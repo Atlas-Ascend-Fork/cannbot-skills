@@ -2,6 +2,8 @@
 
 > 适用架构：arch35（A5 / DAV_3510）；本文 RegBase / Reg / MicroAPI / VF 内容为 arch35 独占。
 
+> **更新提示**：改造后 Transpose 小 shape 已拆成 `10001` / `10011`(2~3D) / `10012`(2D UB 4×4 SIMT) 三档；分核由 128B 改为 **1024B 对齐**（块大小优先、再取最多核），Tiling 改为紧凑结构并支持 GM 指针直读，含 SIMD 的模板去掉 TPipe 改静态 Tensor + Mutex。最新机制见 [转置类算子小 shape 三档模板](transpose_small_shape_tiers.md)；本文保留改造前 `10001` 的逐行说明作为背景，冲突处以新文档为准。
+
 - 策略名:SMALL_SHAPE
 - tilingKey:10001（`KEY_SMALL_SHAPE`）
 - kernel 实现:`arch35/transpose_small_shape.h`(类 `TransposeSmallShape`)

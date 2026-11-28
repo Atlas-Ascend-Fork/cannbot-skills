@@ -39,7 +39,7 @@ DAV_3510 目标的 Reg/MicroAPI 实施先按 [VF 范例库](references/common/ar
 | Elementwise 逐元素类 | Sin, Cos, Abs, Exp | arch35（DAV_3510 / A5） | ✅ [双缓冲设计](references/elementwise/double_buffer_design.md) · [向量化效率优化](references/elementwise/vector_efficiency_design.md) |
 | Broadcast 广播类 | Add, Mul, Sub 等含广播轴算子；**Cdist/距离归约类在 reduce 维=1 时退化为广播** | arch35（DAV_3510 / A5） | ✅ [性能优化指南](references/broadcast/broadcast_design.md)（选型型，见结构 B） |
 | Scatter 按轴散射类 | Scatter, ScatterAdd, ScatterReduce（对应 CANN ScatterElementsV2 / ONNX ScatterElements；**不含** ScatterNd/ScatterUpdate/ScatterList） | arch35（DAV_3510 / A5）的 SIMT 实现 | ✅ [性能优化指南](references/scatter/scatter_design.md)（六条 SIMT 并行/仲裁路径 + 三份范式代码）；跨代际的重复目标写入先读下方公共能力 |
-| Conversion 数据转换类 | Transpose, Concat, Split | arch35（DAV_3510 / A5） | ✅ [Transpose融合设计](references/conversion/transpose_fusion_design.md) · ✅ [性能优化指南](references/conversion/guide.md) |
+| Conversion 数据转换类 | Transpose, Concat, Split | arch35（DAV_3510 / A5） | ✅ [Transpose融合设计](references/conversion/transpose_fusion_design.md) · ✅ [性能优化指南](references/conversion/guide.md) · [小 shape 三档模板](references/conversion/transpose_small_shape_tiers.md) |
 | Convolution 卷积类 | Conv2D, DepthwiseConv, Conv3DDX（反卷积输入梯度 stride≥2）, Conv3DDW（权重梯度） | arch35（DAV_3510 / A5） | ✅ [性能优化指南](references/conv/guide.md) · [Conv3DDX kernel split](references/conv/templates/conv3ddx_kernel_split.md) · [Conv3DDW StreamK + 确定性模板](references/conv/templates/conv3ddw_streamk_deterministic.md)（五文件 direct-launch 与流程说明） |
 | NN 神经网络类 | GroupNorm | — | 📋 规划中 |
 | Random 随机类 | RandomUniform, Dropout | — | 📋 规划中 |
@@ -69,7 +69,7 @@ FA按[分层参考资料](references/flash_attention/arch35/guide.md#从语义�
 |---------|---------|------|
 | **数据依赖写与重复目标归约** | arch22 / arch35 的通用算法选路；具体 API 和收益按目标核验 | [目标所有权、暂存分组与数值顺序](references/common/indexed_write_reduction.md) |
 | **尾块处理（Tail Block）** | arch35；数据量不能被 tile 大小整除 | [尾块处理指南](references/common/arch35/tail_block_design.md) |
-| **小 shape / 时延主导（latency-bound）优化** | arch35；单 case 约 1–10us、固定开销主导：测空核 floor/roofline，逐杆单变量 A/B 与退化即回滚 | [小 shape 时延优化指南](references/common/arch35/small_shape/index.md) |
+| **小 shape / 时延主导（latency-bound）优化** | arch35；单 case 约 1–10us、固定开销主导：测空核 floor/roofline，逐杆单变量 A/B 与退化即回滚 | [小 shape 时延优化指南](references/common/arch35/small_shape/index.md) · [小 shape 通用优化模式](references/common/arch35/small_shape/optimization_patterns.md)（prologue 削减 / 块大小优先分核 / 数据通路选型 / SIMD+SIMT 混合） |
 | **数据搬运（DataCopy）** | arch22；910B 搬运经验，A3 需复验 | [数据搬运](references/common/arch22/datacopy_optimization_design.md) |
 | **UB/TBuf 常驻复用与 Bank 冲突** | 两代分别使用各自 bank 规则；容量与 padding 按目标取证 | [arch22 Bank 冲突](references/common/arch22/ub_bank_conflict.md) · [arch35 常驻复用与 Bank 冲突](references/common/arch35/ub_resident_design.md) |
 | **CV 融合（Cube-Vector 协同）** | arch35；Cube（MMAD）与 Vector（激活/Cast/量化/归约）需协同的融合算子：选数据通路（分离/GM中转/L0C→UB直通）、`__mix__(1,2)` 编程模型、CrossCore 同步纪律、双 AIV 分工 | ✅ [CV融合设计](references/common/arch35/cv_fusion_design.md) |

@@ -1,6 +1,8 @@
 # Transpose 性能调优参考(策略文档 + 可复用 kernel 模板)
 
 > 适用架构：arch35（A5 / DAV_3510）；本文 RegBase / Reg / MicroAPI / VF 内容为 arch35 独占。
+>
+> **小 shape 改造后**：Transpose 小 shape 已拆成 `10001` / `10011` / `10012` 三档，最新机制见 [transpose_small_shape_tiers.md](transpose_small_shape_tiers.md)；可跨算子复用的通用手段（prologue 削减 / 块大小优先分核 / 数据通路选型 / SIMD+SIMT 混合）见 [common/arch35 小 shape 通用优化模式](../common/arch35/small_shape/optimization_patterns.md)。
 
 本目录为 Transpose 算子(AscendC / arch35 / dav-3510)提供**按 tiling 策略组织的调优参考**:开发者或 agent 根据实际入参选定策略后,可直接引用对应 kernel 模板,或仅做微调即可完成调优。每份策略文档均包含两部分:**一、适用场景**(为何需要、解决什么问题、为何提速)与 **二、kernel 执行流程与关键实现**(关键函数流程 + 所用关键技术)。
 
@@ -11,6 +13,7 @@ conversion/
 ├── guide.md                      # 本文:调优工作流入口 + 策略总览 + 关键技术对比
 ├── transpose_tiling_data.md      # TilingData 结构与各参数说明
 ├── transpose_<策略>.md           # 每种策略一份原理与实现文档
+├── transpose_small_shape_tiers.md # 小 shape 三档（10001/10011/10012）落地
 ├── transpose_fusion_design.md    # 融合设计文档
 └── templates/                    # 可复用 kernel 模板代码
     ├── transpose_tiling_data.template   # 所有 TilingData POD 结构定义

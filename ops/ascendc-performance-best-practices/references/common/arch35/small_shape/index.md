@@ -286,6 +286,11 @@ EOF
 
 ---
 
+## 已验证案例
+
+- [小 shape 通用优化模式（Prologue / 分核 / 数据通路 / SIMD+SIMT）](optimization_patterns.md)：把可跨算子复用的模式单独抽出，强调"先分 Prologue 层 / 数据通路层，再逐项做单变量对照实验（A/B）"。
+- [转置类算子小 shape 三档模板（10001/10011/10012）](../../../conversion/transpose_small_shape_tiers.md)：上述模式的完整落地案例，含 GM 直读 vs UB 4×4 SIMT、stripe×chunk 与 4×4 转置。
+
 ## 相关技能
 
 - 性能剖析与上板采集：`ops-profiling` / `ascendc-perf-optimize`
