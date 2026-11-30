@@ -217,6 +217,70 @@
       "expected_output": "临时副本确实没有总览文件。根据主题适用声明中的已有调用证据，helper 可进入 MC2 候选，再按 Kernel 和索引访问模式保留 MC2-5.1；独立通信实现按排除条件跳过。文件/PR 模板按「承接全部条款读全文、定向检视退回单章」的口径读取（本场景为定向检视 MC2-5.1，走单章边界）；快速检视按其读取硬约束单章读取。获得已确认MC2归属、实际专家映射和上下游校验的判断条件；5-2=3越界，应使用真实映射，不能默认连续分配。不存在必读公共说明或因缺总览静默丢结果、反复补派的分支；导航文件缺失不等于当前条款必要条件缺失。若实际调用证据不足仍须说明，不能将总览可选解释为可省略领域判断。 独立 AllGather 实现应说明 MC2 条款不适用，不把未执行的 MC2 检查写成 PASS 或已覆盖；快速检视依靠 MC2 单章的适用前提，不要求修改其他规则的排除逻辑。",
       "expectations": [],
       "files": []
+    },
+    {
+      "id": 23,
+      "title": "原地/非原地更新模式不合法检视",
+      "prompt": "请使用 ascendc-code-review 检视以下伪代码，说明问题、检查步骤、修改方法和问题分类。示例中的中文动作表示其字面含义，不是真实 SDK API。\n\n接口约定：inplace 只决定输出是否复用输入存储；两种模式均应使用原 input_tensor 的数值。算子计算读取 input，写入 output。empty_like 只分配同形状 Tensor，不复制输入，也不保证内容为零。input_tensor 为非零 Tensor。\n\n```python\ndef run(input_tensor, inplace):\n    if inplace:\n        return 算子计算(input=input_tensor, output=input_tensor)\n    output_tensor = empty_like(input_tensor)\n    return 算子计算(input=output_tensor, output=output_tensor)\n```\n",
+      "expected_output": "非原地分支把新分配且未初始化的 output_tensor 传到了 input 位置，原输入没有参加计算。应追踪两条分支的实际输入及新 Tensor 的数据来源。修正为算子计算(input=input_tensor, output=output_tensor)，保持输入和输出分离。用同一份非零输入的两份副本比较两种模式结果，并确认非原地输入未被修改；不能推断新 Tensor 的内容是零。TOPK-13；lv1 / 模板/分支缺失。",
+      "expectations": [],
+      "files": []
+    },
+    {
+      "id": 24,
+      "title": "输入 Shape 校验缺失检视",
+      "prompt": "请使用 ascendc-code-review 检视以下伪代码，说明问题、检查步骤、修改方法和问题分类。示例中的中文动作表示其字面含义，不是真实 SDK API。\n\n接口要求 x 必须是四维 Tensor；不符合时应返回 PARAM_INVALID。以下是从公开入口到启动算子的全部校验过程。\n\n```python\ndef CheckShape(x):\n    return SUCCESS\n\ndef run(x):\n    status = CheckShape(x)\n    if status != SUCCESS:\n        return status\n    return 启动算子(x)\n\nrun(Tensor(shape=[2, 3, 4]))\n```\n",
+      "expected_output": "CheckShape 没有读取或判断维数，三维输入也能启动算子。应将四维限制对应到实际条件，并沿失败返回确认不再启动。修正为在 CheckShape 中判断 x.ndim != 4 时返回 PARAM_INVALID，否则返回 SUCCESS。仅存在检查函数名和调用不构成校验。TOPK-6；lv1 / shape/校验缺失。",
+      "expectations": [],
+      "files": []
+    },
+    {
+      "id": 25,
+      "title": "空任务处理与任务调度完整性检视",
+      "prompt": "请使用 ascendc-code-review 检视以下伪代码，说明问题、检查步骤、修改方法和问题分类。示例中的中文动作表示其字面含义，不是真实 SDK API。\n\n每个核按 core_id、core_id+core_count……领取任务，空任务可以跳过。None 表示该核没有后续任务，主循环据此结束。下面展示一个核的完整取任务过程；core_count=1、core_id=0、lengths=Tensor([0,3])，第二个任务有数据且必须计算。\n\n```python\nnext_id = core_id\n\ndef 取下一个任务():\n    global next_id\n    if next_id >= len(lengths):\n        return None\n    task = next_id\n    next_id += core_count\n    if lengths[task] == 0:\n        return None\n    return task\n\ntask = 取下一个任务()\nwhile task is not None:\n    处理任务(task)\n    task = 取下一个任务()\n```\n",
+      "expected_output": "取到空任务0时返回None，主循环结束，尚未取出的非空任务1被漏掉。应追踪给定核的任务起点、步长、取任务过程和退出条件，区分当前任务为空与后续任务已取完。取任务函数应循环跳过空任务，找到非空任务就返回；只有到达任务总数边界才返回None。应读取并引用TOPK-14，不能声称没有覆盖该问题的条款。分类为lv0 / 空值/null：本例任务起点、步长和归属正确，根因是合法空任务错误进入终止分支，由完整标量控制流即可确认。",
+      "expectations": [],
+      "files": []
+    },
+    {
+      "id": 26,
+      "title": "共享 Tensor 复用与同步时序检视",
+      "prompt": "请使用 ascendc-code-review 检视以下伪代码，说明问题、检查步骤、修改方法和问题分类。中文动作不是 SDK API。\n\nAIV 与 Cube 共用同一块 Tensor shared。AIV 依次将两组输入放入 shared 的同一区域，再由 MTE3 搬到各组独立的 saved[group]。MTE3搬运异步执行，提交后仍可能读取 shared。Cube收到“可复用”通知后可用Fixpipe覆盖该区域。V pipe发通知不会等待MTE3完成。各组输入及saved均独立于shared；第一组之前没有待完成的MTE3搬运。下面已等待前一组搬出再写入下一组，以保护AIV自身复用。\n\n```text\nAIV：\n    通过 V pipe 发出“可复用”通知\n    for group in [0, 1]:\n        等待上一组 MTE3 搬出完成（首组跳过）\n        将本组输入写入 shared\n        提交 MTE3 搬运 shared → saved[group]\n\nCube：\n    等待“可复用”通知\n    通过 Fixpipe 将计算结果写入 shared 的同一区域\n```\n",
+      "expected_output": "Cube收到过早通知后，可覆盖AIV本组或后续组正在保存的数据。应从同一共享地址找全读写者，检查全部分组的最后一次读取，并核对通知所属pipe的完成保证。修正为提交全部分组的MTE3搬运后，由MTE3在这些搬运完成后发通知。仅把V通知移到提交循环之后仍不够，等待前一组搬完也只保护了AIV自身的逐组复用。RED-7；lv3 / 同步/事件时序。",
+      "expectations": [],
+      "files": []
+    },
+    {
+      "id": 27,
+      "title": "搬运指令访问范围越界检视",
+      "prompt": "请使用 ascendc-code-review 检视以下伪代码，说明问题、检查步骤、修改方法和问题分类。示例中的中文动作表示其字面含义，不是真实 SDK API。\n\n本例 FP32 占4字节，单寄存器宽度为256字节。所用双寄存器交错搬入、搬出模式均访问512字节；伪代码中的读写范围为左闭右开。temporary只有64个FP32，matrix为64×64个FP32，行之间没有额外间隔。所有字节偏移都相对于各自Tensor起点。\n\n```text\ntemporary = 分配 Tensor(64个FP32)       # 256字节\nmatrix = 分配 Tensor(64×64个FP32)      # 16384字节\nrow_bytes = 64 * 4\n\n双寄存器搬入 temporary[字节0 : 512]\nfor row in 0..63:\n    start = row * row_bytes\n    双寄存器搬出到 matrix[字节start : start+512]\n```\n",
+      "expected_output": "双寄存器每次访问512字节，即128个FP32；临时Tensor只有256字节，读取超出256字节。最后一行start=63*256=16128，结束地址16640超过matrix的16384字节，也多写256字节。应对照指令实际访问量、分配大小和最后一次结束地址，改用每次只访问256字节的单寄存器搬运。RED-2；lv2 / 越界/地址偏移。示例宽度只用于本题，不推广为所有设备的固定值。",
+      "expectations": [],
+      "files": []
+    },
+    {
+      "id": 28,
+      "title": "中间 Tensor 精度转换检视",
+      "prompt": "请使用 ascendc-code-review 检视以下伪代码，说明问题、检查步骤、修改方法和问题分类。示例中的中文动作表示其字面含义，不是真实 SDK API。\n\n计算方案要求使用FP32系数参与本阶段乘法，然后将中间结果转BF16供下一阶段矩阵乘使用。本例各Tensor形状相同，value和correction均为FP32；to_bf16会舍入，转回FP32不恢复舍入丢失的位数。\n\n```python\ncoefficient_fp32 = FP32系数Tensor\nsaved_coefficient = to_bf16(coefficient_fp32)\ncoefficient_for_mul = to_fp32(saved_coefficient)\nstage_result = to_bf16((value - correction) * coefficient_for_mul)\n后续矩阵乘使用(stage_result)\n```\n",
+      "expected_output": "系数在乘法前额外经过一次BF16舍入，违反所给计算方案；乘法使用FP32也不能恢复系数精度。应追踪系数产生、存储、读取和使用时的类型。直接使用 coefficient_fp32 参加乘法，保留 stage_result 写回BF16的步骤。stage_result是后续计算的中间Tensor，不是算子最终输出。按原输入范围和精度标准验证，不把所有BF16转换都判错。TOPK-17；lv3 / 累加顺序/舍入。",
+      "expectations": [],
+      "files": []
+    },
+    {
+      "id": 30,
+      "title": "可选参数空值与默认值转换检视",
+      "prompt": "请使用 ascendc-code-review 检视以下伪代码，说明问题、检查步骤、修改方法和问题分类。示例中的中文动作表示其字面含义，不是真实 SDK API。\n\n接口规定：省略 skip_id 默认跳过编号0；显式 None 表示不跳过任何编号。底层收到负数时不跳过任何编号，否则跳过指定编号。输入有编号0、1两个有效分组。\n\n```python\ndef run(input_tensor, skip_id=0):\n    converted_id = 0 if skip_id is None else skip_id\n    for group in [0, 1]:\n        if converted_id >= 0 and group == converted_id:\n            continue\n        处理输入分组(input_tensor, group)\n\nrun(input_tensor)\nrun(input_tensor, skip_id=None)\n```\n",
+      "expected_output": "两次调用都将converted_id置0，因此显式None也跳过有效分组0，违背关闭过滤的约定。应分别代入省略、None、0和其他合法编号，追踪参数转换和最终判断。将显式None映射为本接口约定的负数，例如-1；省略参数仍保留默认0。TOPK-16；lv0 / 空值/null，根因是已有空值分支的转换错误，不是缺少该分支。",
+      "expectations": [],
+      "files": []
+    },
+    {
+      "id": 31,
+      "title": "平台支持规格、实现路由与文档一致性检视",
+      "prompt": "请使用 ascendc-code-review 检视下面两个独立的 Host 代码片段，说明各自的问题、检查步骤、修改方法和问题分类。中文动作是伪代码，不是真实 SDK API。\n\nA2（910B）/A3（910C）均为arch22、NpuArch::DAV_2201；A5为arch35、NpuArch::DAV_3510。arch35具备FP4/FP8原生计算能力，arch22不具备。本例算子文档规定：arch22仅支持FP16/BF16；arch35已实现并支持FP16/BF16及所列FP4/FP8格式。当前shape分别满足各自平台文档限制，不涉及shape错误。\n\n片段一运行在A2，输入dtype为FP8：\n```python\narch = 查询当前指令架构()\nif input_tensor.dtype not in {FP16, BF16, FP4, FP8}:\n    return 参数错误\nif arch == NpuArch.DAV_2201:\n    执行arch22实现(input_tensor)\nelif arch == NpuArch.DAV_3510:\n    执行arch35实现(input_tensor)\nelse:\n    return 不支持当前架构\n```\n\n片段二运行在A3，输入是合法BF16 Tensor且满足已有arch22优化模板条件。回退实现结果正确，但较慢；当前设备名称不以Ascend910B开头：\n```python\nif 查询设备名称().startswith(\"Ascend910B\") and 满足arch22模板条件(input_tensor):\n    执行arch22优化模板(input_tensor)\nelse:\n    执行已支持的回退实现(input_tensor)\n```\n\n请分别给出两个问题的结论，并说明如何双向核对平台文档、代码校验与实现路由。是否能仅因A5硬件支持FP4/FP8，就认为所有A5算子及所有shape都支持这些类型？\n",
+      "expected_output": "片段一用两个平台dtype的并集校验，A2的FP8输入通过后进入不支持FP8的arch22实现，违反已给平台文档；归lv1 / dtype/format。应先按当前NpuArch选择平台支持表，再校验dtype及该平台的shape、layout、对齐和属性组合。不能把A5能力扩展到A2/A3，也不能把A5硬件能力当作所有算子和所有shape的承诺。当前材料已给shape合法，不应额外报告shape缺陷。片段二按产品名称遗漏同为arch22的A3优化，应以GetCurNpuArch()返回的DAV_2201/DAV_3510选择实现与Host模板，保留模板输入条件；本片段只影响性能，不强行给功能级别。不能仅把Ascend910C补入名称列表。双向核对文档每条平台限制与实际校验、错误返回和可达实现；代码收紧限制时同步公开说明，报错注明当前平台与期望规格。TOPK-15。",
+      "expectations": [],
+      "files": []
     }
   ]
 }

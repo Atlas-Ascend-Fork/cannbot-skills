@@ -151,6 +151,7 @@ inQueueX.FreeTensor(xLocal);
 
 1. 勿误报标准三段式流水线：Free 的是 **DeQue 返回的变量**（如 `xIn`），而非 Alloc 时的变量名（`xLocal`）——两者为同一 buffer 槽位，属合法配对
 2. 勿误报直接使用范式：`AllocTensor → 使用 → FreeTensor`，不经过 EnQue/DeQue，亦属合法配对
+3. 释放时还需核对异步读写的完成条件。队列语义已保证读写完成前不会复用该槽位时，不要求额外增加手工等待；不能仅因源码中没有显式同步就判错。
 
 ### 专属检视方法
 
@@ -166,6 +167,7 @@ inQueueX.FreeTensor(xLocal);
 1. **无绕过**：任何路径不得跳过该 tensor 的配对调用——提前退出路径漏 Free 泄漏队列槽位（后续 AllocTensor 阻塞），漏 EnQue 则对侧 DeQue 永久等待
 2. **无重复释放**：同一路径不得对同一 tensor Free 两次（如分支内已 Free、分支外又统一 Free）
 3. **队列一致**：FreeTensor 的队列对象必须与该 tensor 的 AllocTensor/DeQue 队列同一，跨队列 Free 属错误
+4. **使用完成**：按实际槽位追踪全部异步读写，确认释放或后续分配不会使尚未完成的访问所用存储被覆盖。不同变量或切片可能指向同一槽位；应结合队列语义或有效同步证明最后一次使用结束后才复用，不能只检查调用是否成对。
 
 **步骤5 — 意见输出**（FAIL + confidence HIGH）：
 - problem_desc：指明具体缺陷路径与变量（如「xLocal（L120 Alloc）在 if (edgeCase) return（L128）路径下未 FreeTensor，inQueueX 槽位泄漏，后续 AllocTensor 将阻塞」）
