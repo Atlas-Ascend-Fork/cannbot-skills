@@ -17,51 +17,25 @@ from pathlib import Path
 
 
 TEST_ROOT = Path(__file__).resolve().parent
-REPOSITORY_ROOT = TEST_ROOT.parents[2]
-LOOKUP_SCRIPT = (
-    REPOSITORY_ROOT / "tools" / "tool-npu-compute" / "scripts" / "lookup_metric.py"
-)
+SKILL_ROOT = TEST_ROOT.parent
+LOOKUP_SCRIPT = SKILL_ROOT / "scripts" / "lookup_metric.py"
 EXPECTED_PATH = TEST_ROOT / "expected" / "metric-lookups.json"
 CSV_EXPECTED_PATH = TEST_ROOT / "expected" / "csv-inspection.json"
 FIXTURE_ROOT = TEST_ROOT / "fixtures" / "real-capture"
-INSPECT_CSV_SCRIPT = (
-    REPOSITORY_ROOT / "tools" / "tool-npu-compute" / "scripts" / "inspect_csv.py"
-)
+INSPECT_CSV_SCRIPT = SKILL_ROOT / "scripts" / "inspect_csv.py"
 HARDWARE_EXPECTED_PATH = TEST_ROOT / "expected" / "hardware-info-inspection.json"
 HARDWARE_FIXTURE_PATH = FIXTURE_ROOT / "HardwareInfo.jsonl"
-HARDWARE_CATALOG_PATH = (
-    REPOSITORY_ROOT
-    / "tools"
-    / "tool-npu-compute"
-    / "assets"
-    / "hardware-info-catalog.json"
-)
-INSPECT_HARDWARE_SCRIPT = (
-    REPOSITORY_ROOT
-    / "tools"
-    / "tool-npu-compute"
-    / "scripts"
-    / "inspect_hardware_info.py"
-)
+HARDWARE_CATALOG_PATH = SKILL_ROOT / "assets" / "hardware-info-catalog.json"
+INSPECT_HARDWARE_SCRIPT = SKILL_ROOT / "scripts" / "inspect_hardware_info.py"
 PIPE_TRACE_EXPECTED_PATH = TEST_ROOT / "expected" / "pipe-trace-inspection.json"
 SECTION_EXPECTED_PATH = TEST_ROOT / "expected" / "section-lookups.json"
 SUMMARY_EXPECTED_PATH = TEST_ROOT / "expected" / "summary-inspection.json"
 COLLECTION_EXPECTED_PATH = TEST_ROOT / "expected" / "collection-inspection.json"
-INSPECT_PIPE_TRACE_SCRIPT = (
-    REPOSITORY_ROOT / "tools" / "tool-npu-compute" / "scripts" / "inspect_pipe_trace.py"
-)
-LOOKUP_SECTION_SCRIPT = (
-    REPOSITORY_ROOT / "tools" / "tool-npu-compute" / "scripts" / "lookup_section.py"
-)
-INSPECT_SUMMARY_SCRIPT = (
-    REPOSITORY_ROOT / "tools" / "tool-npu-compute" / "scripts" / "inspect_summary.py"
-)
-INSPECT_COLLECTION_SCRIPT = (
-    REPOSITORY_ROOT / "tools" / "tool-npu-compute" / "scripts" / "inspect_collection.py"
-)
-VALIDATE_CATALOG_SCRIPT = (
-    REPOSITORY_ROOT / "tools" / "tool-npu-compute" / "scripts" / "validate_catalog.py"
-)
+INSPECT_PIPE_TRACE_SCRIPT = SKILL_ROOT / "scripts" / "inspect_pipe_trace.py"
+LOOKUP_SECTION_SCRIPT = SKILL_ROOT / "scripts" / "lookup_section.py"
+INSPECT_SUMMARY_SCRIPT = SKILL_ROOT / "scripts" / "inspect_summary.py"
+INSPECT_COLLECTION_SCRIPT = SKILL_ROOT / "scripts" / "inspect_collection.py"
+VALIDATE_CATALOG_SCRIPT = SKILL_ROOT / "scripts" / "validate_catalog.py"
 
 
 class LookupMetricTest(unittest.TestCase):
@@ -244,6 +218,81 @@ class InspectCsvTest(unittest.TestCase):
         self.assertIn("**数据行数：**", result.stdout)
         self.assertIn("`aiv_ub_read_bw_gm(GB/s)`", result.stdout)
 
+    def test_task_csv_without_block_columns_is_accepted(self):
+        rows = [row[2:] for row in self.fixture_rows("MemoryUB.csv")]
+        for filename in ("MemoryUB.csv", "renamed.csv"):
+            with (
+                self.subTest(filename=filename),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                path = Path(directory) / filename
+                self.write_csv(path, rows)
+                result = self.run_inspect(path)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                output = json.loads(result.stdout)
+                self.assertEqual(output["section"], "MemoryUB")
+                self.assertEqual(
+                    [column["name"] for column in output["columns"]], rows[0]
+                )
+                self.assertEqual(output["columns"][0]["na_count"], len(rows) - 1)
+
+    def test_current_arithmetic_csv_with_vf_metrics_is_accepted(self):
+        header = [
+            "block_id",
+            "sub_block_id",
+            "aic_time(us)",
+            "aic_total_cycles",
+            "aic_cube_ratio",
+            "aic_cube_fp_ratio",
+            "aic_cube_int_ratio",
+            "aic_cube_total_instr_number",
+            "aic_cube_fp_instr_number",
+            "aic_cube_int_instr_number",
+            "aiv_time(us)",
+            "aiv_total_cycles",
+            "aiv_vec_ratio",
+            "aiv_simd_vf_ratio",
+            "aiv_vec_sfu_ratio",
+            "aiv_simt_vf_ratio",
+            "aiv_simd_vf_time",
+            "aiv_simd_vf_ipc",
+            "aiv_simt_vf_time",
+            "aiv_simt_vf_ipc",
+        ]
+        values = [
+            "0",
+            "vector0",
+            *(["NA"] * 8),
+            "1",
+            "1000",
+            "0.8",
+            "0.2",
+            "0",
+            "0.1",
+            "0.2",
+            "2.5",
+            "0.1",
+            "0.6",
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "renamed.csv"
+            self.write_csv(path, [header, values])
+            result = self.run_inspect(path)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        output = json.loads(result.stdout)
+        self.assertEqual(output["section"], "ArithmeticUtilization")
+        self.assertEqual([column["name"] for column in output["columns"]], header)
+        self.assertEqual(output["columns"][-2]["unit"], "us")
+
+    def test_csv_with_only_one_block_column_is_rejected(self):
+        rows = [row[1:] for row in self.fixture_rows("MemoryUB.csv")]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "MemoryUB.csv"
+            self.write_csv(path, rows)
+            result = self.run_inspect(path)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("缺少字段：block_id", result.stderr)
+
     def test_unknown_and_missing_columns_are_reported(self):
         rows = self.fixture_rows("MemoryUB.csv")
         rows[0][-1] = "unknown_column"
@@ -327,11 +376,11 @@ class InspectHardwareInfoTest(unittest.TestCase):
             encoding="utf-8",
         )
 
-    def inspect_records(self, records):
+    def inspect_records(self, records, output_format="json"):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "HardwareInfo.jsonl"
             self.write_records(path, records)
-            return self.run_inspect(path)
+            return self.run_inspect(path, output_format)
 
     def copied_records(self):
         return json.loads(json.dumps(self.fixture_records))
@@ -460,33 +509,56 @@ class InspectHardwareInfoTest(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertIn("hbm used(MB) 必须是有限非负数", result.stderr)
 
-    def test_chip_info_query_fallback_may_be_empty(self):
-        records = self.copied_records()
-        records[1]["chip info"] = ""
-        result = self.inspect_records(records)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        output = json.loads(result.stdout)
-        device = next(
-            category
-            for category in output["categories"]
-            if category["name"] == "Device Info"
-        )
-        values = {field["name"]: field["value"] for field in device["fields"]}
-        self.assertEqual(values["chip info"], "")
+    def test_empty_device_information_is_accepted(self):
+        for names in (("chip info",), ("arch info",), ("chip info", "arch info")):
+            for output_format in ("json", "markdown"):
+                with self.subTest(names=names, output_format=output_format):
+                    records = self.copied_records()
+                    for name in names:
+                        records[1][name] = ""
+                    result = self.inspect_records(records, output_format)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stderr, "")
+                    if output_format == "json":
+                        output = json.loads(result.stdout)
+                        device = next(
+                            category
+                            for category in output["categories"]
+                            if category["name"] == "Device Info"
+                        )
+                        fields = {}
+                        for field in device["fields"]:
+                            fields[field["name"]] = field["value"]
+                        for name in names:
+                            self.assertEqual(fields[name], "")
+                    else:
+                        self.assertIn("## Device Info", result.stdout)
 
-    def test_other_string_fields_still_reject_empty_values(self):
+    def test_whitespace_only_device_information_is_reported(self):
+        for name in ("chip info", "arch info"):
+            with self.subTest(name=name):
+                records = self.copied_records()
+                records[1][name] = " \t "
+                result = self.inspect_records(records)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn(f"{name} 不能为空", result.stderr)
+
+    def test_empty_category_is_reported(self):
         records = self.copied_records()
-        records[1]["arch info"] = ""
+        records[1]["category"] = ""
         result = self.inspect_records(records)
         self.assertEqual(result.returncode, 2)
-        self.assertIn("arch info 不能为空", result.stderr)
+        self.assertIn("category 必须是非空字符串", result.stderr)
 
-    def test_whitespace_only_chip_info_is_reported(self):
-        records = self.copied_records()
-        records[1]["chip info"] = "   "
-        result = self.inspect_records(records)
-        self.assertEqual(result.returncode, 2)
-        self.assertIn("chip info 不能为空", result.stderr)
+    def test_optional_device_information_still_requires_strings(self):
+        for name in ("chip info", "arch info"):
+            for value in (None, 3510, False):
+                with self.subTest(name=name, value=value):
+                    records = self.copied_records()
+                    records[1][name] = value
+                    result = self.inspect_records(records)
+                    self.assertEqual(result.returncode, 2)
+                    self.assertIn(f"{name} 类型应为 string", result.stderr)
 
 
 class InspectPipeTraceTest(unittest.TestCase):
@@ -544,32 +616,6 @@ class InspectPipeTraceTest(unittest.TestCase):
             "traceEvents": [self.event()] if events is None else events,
         }
 
-    def assert_trace_statistics(self, output, expected):
-        for name in (
-            "event_count",
-            "track_count",
-            "sampled_group_ids",
-            "sampled_group_count",
-            "sampled_core_tracks",
-            "maximum_sampled_groups",
-            "sampling_limited",
-            "tracks_represent_all_enabled_cores",
-            "trace_start_us",
-            "trace_end_us",
-            "trace_span_us",
-        ):
-            self.assertEqual(output[name], expected[name])
-        pipelines = {entry["name"]: entry for entry in output["pipelines"]}
-        self.assertEqual(
-            {name: entry["event_count"] for name, entry in pipelines.items()},
-            expected["pipeline_event_counts"],
-        )
-        self.assertEqual(
-            {name: entry["duration_sum_us"] for name, entry in pipelines.items()},
-            expected["pipeline_duration_sum_us"],
-        )
-        return {(entry["pid"], entry["tid"]): entry for entry in output["tracks"]}
-
     def test_help_describes_json_path_and_output_format(self):
         result = subprocess.run(
             [sys.executable, str(INSPECT_PIPE_TRACE_SCRIPT), "--help"],
@@ -596,7 +642,30 @@ class InspectPipeTraceTest(unittest.TestCase):
         self.assertEqual(output["section"], "Pipeline")
         self.assertEqual(output["header"]["display_time_unit"], "ns")
         self.assertEqual(output["header"]["timestamp_unit"], "us")
-        tracks = self.assert_trace_statistics(output, expected)
+        for name in (
+            "event_count",
+            "track_count",
+            "sampled_group_ids",
+            "sampled_group_count",
+            "sampled_core_tracks",
+            "maximum_sampled_groups",
+            "sampling_limited",
+            "tracks_represent_all_enabled_cores",
+            "trace_start_us",
+            "trace_end_us",
+            "trace_span_us",
+        ):
+            self.assertEqual(output[name], expected[name])
+        pipelines = {entry["name"]: entry for entry in output["pipelines"]}
+        self.assertEqual(
+            {name: entry["event_count"] for name, entry in pipelines.items()},
+            expected["pipeline_event_counts"],
+        )
+        self.assertEqual(
+            {name: entry["duration_sum_us"] for name, entry in pipelines.items()},
+            expected["pipeline_duration_sum_us"],
+        )
+        tracks = {(entry["pid"], entry["tid"]): entry for entry in output["tracks"]}
         track = tracks[("group0.veccore0", "MTE2")]
         self.assertIsNone(track["process_ordinal"])
         self.assertIsNone(track["result_sequence"])
@@ -656,7 +725,31 @@ class InspectPipeTraceTest(unittest.TestCase):
         self.assertEqual(output["header"]["profiling_type"], expected["profiling_type"])
         self.assertEqual(output["header"]["schema_version"], expected["schema_version"])
         self.assertEqual(output["header"]["timestamp_unit"], expected["timestamp_unit"])
-        tracks = self.assert_trace_statistics(output, expected)
+        for name in (
+            "event_count",
+            "track_count",
+            "sampled_group_ids",
+            "sampled_group_count",
+            "sampled_core_tracks",
+            "maximum_sampled_groups",
+            "sampling_limited",
+            "tracks_represent_all_enabled_cores",
+            "trace_start_us",
+            "trace_end_us",
+            "trace_span_us",
+        ):
+            self.assertEqual(output[name], expected[name])
+
+        pipelines = {entry["name"]: entry for entry in output["pipelines"]}
+        self.assertEqual(
+            {name: entry["event_count"] for name, entry in pipelines.items()},
+            expected["pipeline_event_counts"],
+        )
+        self.assertEqual(
+            {name: entry["duration_sum_us"] for name, entry in pipelines.items()},
+            expected["pipeline_duration_sum_us"],
+        )
+        tracks = {(entry["pid"], entry["tid"]): entry for entry in output["tracks"]}
         for key, selected in expected["selected_tracks"].items():
             pid, tid = key.split("|", maxsplit=1)
             actual = tracks[(pid, tid)]
@@ -812,6 +905,26 @@ class LookupSectionTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(json.loads(result.stdout), expected)
 
+    def test_markdown_lists_advanced_section_artifacts(self):
+        result = self.run_lookup(
+            "--section",
+            "PmSampling",
+            "--section",
+            "SourceCounter",
+            "--section",
+            "Communication",
+            "--format",
+            "markdown",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        sampling, source, communication = result.stdout.split("\n\n## ")[1:]
+        self.assertIn("`objdump.txt`", sampling)
+        self.assertIn("`symbolizer.json`", sampling)
+        self.assertIn("`objdump.txt`", source)
+        self.assertNotIn("`symbolizer.json`", source)
+        self.assertIn("`app_communication_summary.jsonl`", communication)
+        self.assertIn("<launch_index>/summary.jsonl`", communication)
+
     def test_unknown_section_lists_supported_names(self):
         result = self.run_lookup("--section", "memory", "--format", "json")
         self.assertEqual(result.returncode, 2)
@@ -894,7 +1007,7 @@ class LookupSectionTest(unittest.TestCase):
         output = json.loads(result.stdout)
         self.assertEqual(
             [section["name"] for section in output["sections"]],
-            self.expected["sets"]["full"],
+            [*self.expected["sets"]["basic"], "ResourceConflictRatio"],
         )
 
     def test_repeated_sets_and_sections_are_deduplicated(self):
@@ -964,14 +1077,129 @@ class InspectSummaryTest(unittest.TestCase):
             if line
         ]
 
-    def inspect_records(self, records):
+    def inspect_records(self, records, output_format="json"):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "summary.jsonl"
             path.write_text(
                 "".join(json.dumps(record) + "\n" for record in records),
                 encoding="utf-8",
             )
-            return self.run_inspect(path)
+            return self.run_inspect(path, output_format)
+
+    def test_performance_hints_are_separate_from_section_summaries(self):
+        for hints in ([], ["检测到低流水线利用率", "check memory bandwidth"]):
+            with self.subTest(hints=hints):
+                records = self.copied_records()
+                records.insert(-1, {"category": "PerformanceHints", "hints": hints})
+                result = self.inspect_records(records)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                output = json.loads(result.stdout)
+                self.assertEqual(output["performance_hints"], hints)
+                self.assertEqual(output["record_count"], len(records))
+                self.assertEqual(
+                    output["section_categories"],
+                    self.expected["real_fixture"]["section_categories"],
+                )
+
+    def test_sampling_only_summary_without_pmu_sections_is_accepted(self):
+        op_info = self.copied_records()[-1]
+        records = [{"category": "PerformanceHints", "hints": []}, op_info]
+        result = self.inspect_records(records)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        output = json.loads(result.stdout)
+        self.assertEqual(output["record_count"], 2)
+        self.assertEqual(output["section_categories"], [])
+        self.assertEqual(output["section_records"], [])
+        self.assertEqual(output["performance_hints"], [])
+        self.assertEqual(
+            output["op_info_summary"]["selected_values"],
+            self.expected["real_fixture"]["op_info_summary"]["selected_values"],
+        )
+
+    def test_legacy_summary_without_performance_hints_is_accepted(self):
+        result = self.inspect_records(self.copied_records())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIsNone(json.loads(result.stdout)["performance_hints"])
+
+    def test_arithmetic_summary_accepts_current_vf_fields(self):
+        records = self.copied_records()
+        index, legacy = next(
+            (index, record)
+            for index, record in enumerate(records)
+            if record["category"] == "ArithmeticUtilization"
+        )
+        revised_names = {
+            "aiv_vec_vf_ratio": "aiv_simd_vf_ratio",
+            "aiv_vec_simt_vf_ratio": "aiv_simt_vf_ratio",
+        }
+        current = {}
+        for name, value in legacy.items():
+            current[revised_names.get(name, name)] = value
+        current.update(
+            aiv_simd_vf_time=0.2,
+            aiv_simd_vf_ipc=2.5,
+            aiv_simt_vf_time=0.1,
+            aiv_simt_vf_ipc=0.6,
+        )
+        records[index] = current
+        result = self.inspect_records(records)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        section = next(
+            section
+            for section in json.loads(result.stdout)["section_records"]
+            if section["category"] == "ArithmeticUtilization"
+        )
+        self.assertEqual(section["fields"][-1]["value"], 0.6)
+
+    def test_performance_hints_must_immediately_precede_op_info(self):
+        records = self.copied_records()
+        records.insert(0, {"category": "PerformanceHints", "hints": []})
+        result = self.inspect_records(records)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("PerformanceHints 必须是倒数第二条记录", result.stderr)
+
+    def test_performance_hints_reject_non_string_arrays(self):
+        for hints in (None, "hint", {}, [1], [True], [None], [["hint"]]):
+            with self.subTest(hints=hints):
+                records = self.copied_records()
+                records.insert(-1, {"category": "PerformanceHints", "hints": hints})
+                result = self.inspect_records(records)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("PerformanceHints.hints 类型应为 string[]", result.stderr)
+
+    def test_duplicate_performance_hints_are_rejected(self):
+        records = self.copied_records()
+        records[-1:-1] = [{"category": "PerformanceHints", "hints": []}] * 2
+        result = self.inspect_records(records)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("重复类别：PerformanceHints", result.stderr)
+
+    def test_performance_hints_markdown_contains_hints(self):
+        records = self.copied_records()
+        records.insert(-1, {"category": "PerformanceHints", "hints": ["检查访存带宽"]})
+        result = self.inspect_records(records, "markdown")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("## PerformanceHints", result.stdout)
+        self.assertIn("检查访存带宽", result.stdout)
+
+    def test_na_sentinel_is_accepted_for_unavailable_summary_fields(self):
+        records = self.copied_records()
+        records[1]["aiv_total_cycles"] = "NA"
+        for name in ("Op Name", "Op Type", "Current Freq", "Block Dim"):
+            records[-1][name] = "NA"
+        result = self.inspect_records(records)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        output = json.loads(result.stdout)
+        self.assertEqual(
+            output["op_info_summary"]["selected_values"]["Block Dim"], "NA"
+        )
+
+    def test_numeric_op_info_fields_reject_strings_other_than_na(self):
+        records = self.copied_records()
+        records[-1]["Block Dim"] = "8"
+        result = self.inspect_records(records)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("OpInfoSummary.Block Dim 类型应为 integer 或 null", result.stderr)
 
     def test_help_describes_jsonl_path_and_output_format(self):
         result = subprocess.run(
@@ -1171,6 +1399,57 @@ class InspectCollectionTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         output = json.loads(result.stdout)
         self.assertEqual(output["unknown_files"], ["unexpected.bin"])
+
+    def test_application_results_preserve_process_and_launch_paths(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for filename in (
+                "Occupancy.json",
+                "SimtWarpOccupancy.json",
+                "summary.db",
+                "objdump.txt",
+                "symbolizer.json",
+            ):
+                (root / filename).touch()
+            process = root / "pid-123"
+            first_launch = process / "device0" / "op-add" / "0"
+            second_launch = process / "device0" / "op-add" / "1"
+            root_launch = root / "device1" / "instance-2" / "3"
+            for launch in (first_launch, second_launch, root_launch):
+                launch.mkdir(parents=True)
+                (launch / "summary.jsonl").touch()
+            (process / "CommunicationTrace.json").touch()
+            (process / "app_communication_summary.jsonl").touch()
+            result = self.run_inspect(root)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        output = json.loads(result.stdout)
+        self.assertEqual(
+            output["root_result"]["recognized_files"],
+            [
+                "Occupancy.json",
+                "SimtWarpOccupancy.json",
+                "objdump.txt",
+                "summary.db",
+                "symbolizer.json",
+            ],
+        )
+        self.assertEqual(
+            {
+                entry["relative_path"]: entry["recognized_files"]
+                for entry in output["collection_results"]
+            },
+            {
+                "pid-123": [
+                    "CommunicationTrace.json",
+                    "app_communication_summary.jsonl",
+                ],
+                "pid-123/device0/op-add/0": ["summary.jsonl"],
+                "pid-123/device0/op-add/1": ["summary.jsonl"],
+                "device1/instance-2/3": ["summary.jsonl"],
+            },
+        )
+        self.assertEqual(output["unknown_files"], [])
 
     def test_unknown_file_in_result_subdirectory_uses_relative_path(self):
         with tempfile.TemporaryDirectory() as directory:

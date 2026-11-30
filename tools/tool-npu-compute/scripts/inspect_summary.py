@@ -18,9 +18,10 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import cli_support
+from cli_support import add_format_argument, configure_cli_loggers, emit_result
+from metric_schema import metric_fields_for_names
 
-LOGGER, OUTPUT_LOGGER = cli_support.configure_cli_loggers(__name__)
+LOGGER, OUTPUT_LOGGER = configure_cli_loggers(__name__)
 
 ASSET_ROOT = Path(__file__).resolve().parents[1] / "assets"
 SUMMARY_CATALOG_PATH = ASSET_ROOT / "summary-catalog.json"
@@ -36,7 +37,7 @@ def parse_arguments():
         description="检查并解释 npu-compute summary.jsonl。"
     )
     parser.add_argument("jsonl_path", type=Path, help="需要检查的 summary JSONL 文件")
-    cli_support.add_format_argument(parser)
+    add_format_argument(parser)
     return parser.parse_args()
 
 
@@ -50,7 +51,7 @@ def load_catalogs():
 
 def load_records(path, record_types):
     try:
-        lines = path.read_text(encoding="utf-8").splitlines()
+        lines = path.read_text(encoding="utf-8").split("\n")
     except (OSError, UnicodeError) as error:
         raise InspectionError(f"读取 summary.jsonl 失败：{error}") from error
 
@@ -62,13 +63,25 @@ def load_records(path, record_types):
             continue
         if op_info_seen:
             raise InspectionError("OpInfoSummary 必须是最后一条记录")
-        category, record = cli_support.parse_jsonl_record(
-            line, line_number, InspectionError
-        )
+        try:
+            record = json.loads(line)
+        except json.JSONDecodeError as error:
+            raise InspectionError(
+                f"第 {line_number} 行 JSON 格式错误：{error.msg}"
+            ) from error
+        if not isinstance(record, dict):
+            raise InspectionError(f"第 {line_number} 行必须是 JSON 对象")
+        if "category" not in record:
+            raise InspectionError(f"第 {line_number} 行缺少 category")
+        category = record["category"]
+        if not isinstance(category, str) or not category:
+            raise InspectionError(f"第 {line_number} 行 category 必须是非空字符串")
         if category not in record_types:
             raise InspectionError(f"未知类别：{category}")
         if category in categories:
             raise InspectionError(f"重复类别：{category}")
+        if "PerformanceHints" in categories and category != "OpInfoSummary":
+            raise InspectionError("PerformanceHints 必须是倒数第二条记录")
         records.append((line_number, category, record))
         categories.add(category)
         op_info_seen = category == "OpInfoSummary"
@@ -80,7 +93,7 @@ def load_records(path, record_types):
     return records
 
 
-def section_fields(category, definition, metric_catalog):
+def section_fields(category, definition, metric_catalog, names):
     source = definition["metric_fields"]
     if source["catalog"] != "metric-catalog.json":
         raise InspectionError(f"{category} 使用未知字段目录：{source['catalog']}")
@@ -88,7 +101,7 @@ def section_fields(category, definition, metric_catalog):
     if section is None:
         raise InspectionError(f"{category} 的指标字段定义不存在")
     excluded = set(source["excluded_fields"])
-    return [field for field in section["fields"] if field["name"] not in excluded]
+    return metric_fields_for_names(section, names, excluded)
 
 
 def validate_field_names(category, record, expected_names):
@@ -111,6 +124,12 @@ def matches_type(value, json_type):
         return value is None
     if json_type == "string":
         return isinstance(value, str)
+    if json_type == "string[]":
+        return isinstance(value, list) and all(isinstance(item, str) for item in value)
+    if json_type == "object":
+        return isinstance(value, dict)
+    if json_type == "object[]":
+        return isinstance(value, list) and all(isinstance(item, dict) for item in value)
     if json_type == "integer":
         return isinstance(value, int) and not isinstance(value, bool)
     if json_type == "number":
@@ -118,7 +137,13 @@ def matches_type(value, json_type):
     return False
 
 
-def validate_value(category, name, value, json_types):
+def validate_value(category, name, value, json_types, unavailable_value=None):
+    if (
+        unavailable_value is not None
+        and value == unavailable_value
+        and ("NA" in json_types or "null" in json_types)
+    ):
+        return
     if not any(matches_type(value, json_type) for json_type in json_types):
         expected = " 或 ".join(json_types)
         raise InspectionError(f"{category}.{name} 类型应为 {expected}")
@@ -129,8 +154,15 @@ def validate_value(category, name, value, json_types):
         raise InspectionError(f"{category}.{name} 不能为空")
 
 
-def inspect_section(category, record, definition, metric_catalog):
-    fields = section_fields(category, definition, metric_catalog)
+def inspect_section(
+    category, record, definition, metric_catalog, json_types, unavailable_value
+):
+    fields = section_fields(
+        category,
+        definition,
+        metric_catalog,
+        [name for name in record if name != "category"],
+    )
     expected_names = ["category", *(field["name"] for field in fields)]
     validate_field_names(category, record, expected_names)
     validate_value(category, "category", record["category"], ["string"])
@@ -138,12 +170,12 @@ def inspect_section(category, record, definition, metric_catalog):
     output_fields = []
     for field in fields:
         value = record[field["name"]]
-        validate_value(category, field["name"], value, ["number", "null"])
+        validate_value(category, field["name"], value, json_types, unavailable_value)
         output_fields.append(
             {
                 "name": field["name"],
                 "value": value,
-                "json_types": ["number", "null"],
+                "json_types": json_types,
                 "meaning": field["meaning"],
                 "unit": field["unit"],
                 "nullable_when": field["na_conditions"],
@@ -158,16 +190,55 @@ def inspect_section(category, record, definition, metric_catalog):
     }
 
 
-def inspect_op_info(record, definition, selected_fields):
-    fields = definition["fields"]
-    expected_names = [field["name"] for field in fields]
-    validate_field_names("OpInfoSummary", record, expected_names)
+def inspect_fields(category, record, fields, unavailable_value=None):
+    validate_field_names(category, record, [field["name"] for field in fields])
 
     output_fields = []
     for field in fields:
         value = record[field["name"]]
-        validate_value("OpInfoSummary", field["name"], value, field["json_types"])
+        validate_value(
+            category,
+            field["name"],
+            value,
+            field["json_types"],
+            unavailable_value,
+        )
         output_fields.append({**field, "value": value})
+    return output_fields
+
+
+def inspect_op_info(record, definition, selected_fields, unavailable_value, legacy):
+    fields = definition["fields"]
+    sampling_field = definition["pm_sampling_field"]
+    application_fields = definition["application_fields"]
+    has_sampling = sampling_field["name"] in record
+    is_application = any(field["name"] in record for field in application_fields)
+    if legacy:
+        overrides = definition["legacy_field_overrides"]
+        fields = [
+            {**field, **overrides.get(field["name"], {})}
+            for field in fields
+            if overrides.get(field["name"], {}) is not None
+        ]
+    if has_sampling:
+        fields = [*fields, sampling_field]
+    if is_application:
+        fields = [*fields, *application_fields]
+    output_fields = inspect_fields("OpInfoSummary", record, fields, unavailable_value)
+
+    if has_sampling:
+        for index, context in enumerate(record[sampling_field["name"]]):
+            inspect_fields(
+                f"OpInfoSummary.PmSamplingContexts[{index}]",
+                context,
+                definition["pm_sampling_context_fields"],
+            )
+    if is_application:
+        for name, reason in record["unavailable_reasons"].items():
+            validate_value(
+                "OpInfoSummary.unavailable_reasons", name, reason, ["string"]
+            )
+
     return {
         "description": definition["description"],
         "data_level": definition["data_level"],
@@ -176,41 +247,95 @@ def inspect_op_info(record, definition, selected_fields):
     }
 
 
+def inspect_roofline(record, definition, unavailable_value):
+    valid_points = [name for name in definition["point_names"] if name in record]
+    validate_field_names("Roofline", record, ["category", *valid_points])
+    points = []
+    for name in valid_points:
+        point = record[name]
+        validate_value("Roofline", name, point, ["object"])
+        fields = inspect_fields(
+            f"Roofline.{name}", point, definition["point_fields"], unavailable_value
+        )
+        points.append({"name": name, "fields": fields})
+    return {"description": definition["description"], "points": points}
+
+
+def inspect_performance_hints(record, definition):
+    inspect_fields("PerformanceHints", record, definition["fields"])
+    return record["hints"]
+
+
 def inspect(path, summary_catalog, metric_catalog):
     record_types = summary_catalog["record_types"]
     records = load_records(path, record_types)
+    op_info_record = records[-1][2]
+    op_info_definition = record_types["OpInfoSummary"]
+    current_only_fields = {
+        name
+        for name, override in op_info_definition["legacy_field_overrides"].items()
+        if override is None
+    }
+    current_only_fields.add(op_info_definition["pm_sampling_field"]["name"])
+    current_only_fields.update(
+        field["name"] for field in op_info_definition["application_fields"]
+    )
+    legacy = current_only_fields.isdisjoint(op_info_record)
+    section_json_types = ["number", "null" if legacy else "NA"]
     section_records = []
     op_info_summary = None
+    performance_hints = None
+    roofline = None
+    unavailable_value = summary_catalog.get("unavailable_value")
     for _, category, record in records:
         definition = record_types[category]
         if category == "OpInfoSummary":
             op_info_summary = inspect_op_info(
-                record, definition, summary_catalog["op_info_selected_fields"]
+                record,
+                definition,
+                summary_catalog["op_info_selected_fields"],
+                unavailable_value,
+                legacy,
             )
+        elif category == "PerformanceHints":
+            performance_hints = inspect_performance_hints(record, definition)
+        elif category == "Roofline":
+            roofline = inspect_roofline(record, definition, unavailable_value)
         else:
             section_records.append(
-                inspect_section(category, record, definition, metric_catalog)
+                inspect_section(
+                    category,
+                    record,
+                    definition,
+                    metric_catalog,
+                    section_json_types,
+                    unavailable_value,
+                )
             )
-    return {
+    result = {
         "file": str(path),
         "record_count": len(records),
         "section_categories": [record["category"] for record in section_records],
         "section_records": section_records,
+        "performance_hints": performance_hints,
         "op_info_summary": op_info_summary,
     }
+    if roofline is not None:
+        result["roofline"] = roofline
+    return result
 
 
 def escape_table_cell(value):
     if value is None:
         return "null"
-    if isinstance(value, list):
-        value = "；".join(str(item) for item in value)
+    if isinstance(value, (dict, list)):
+        value = json.dumps(value, ensure_ascii=False)
     return str(value).replace("|", "\\|").replace("\n", " ")
 
 
 def render_fields(fields):
     lines = [
-        "| 字段 | 实际值 | 类型 | 含义 | 单位 | 可为 null 的条件 | 分析说明 |",
+        "| 字段 | 实际值 | 类型 | 含义 | 单位 | 不可用条件 | 分析说明 |",
         "|---|---|---|---|---|---|---|",
     ]
     for field in fields:
@@ -240,6 +365,21 @@ def render_markdown(result):
     for record in result["section_records"]:
         lines.extend(("", f"## {record['category']}", "", record["description"], ""))
         lines.extend(render_fields(record["fields"]))
+    if "roofline" in result:
+        roofline = result["roofline"]
+        lines.extend(("", "## Roofline", "", roofline["description"]))
+        if not roofline["points"]:
+            lines.extend(("", "未获得有效计算量数据点。"))
+        for point in roofline["points"]:
+            lines.extend(("", f"### {point['name']}", ""))
+            lines.extend(render_fields(point["fields"]))
+    if result["performance_hints"] is not None:
+        lines.extend(("", "## PerformanceHints", ""))
+        lines.extend(
+            f"- {escape_table_cell(hint)}" for hint in result["performance_hints"]
+        )
+        if not result["performance_hints"]:
+            lines.append("无性能提示。")
     op_info = result["op_info_summary"]
     lines.extend(("", "## OpInfoSummary", "", op_info["description"], ""))
     lines.extend(render_fields(op_info["fields"]))
@@ -256,7 +396,7 @@ def main():
         LOGGER.error("错误：%s", error)
         return 2
 
-    cli_support.emit_result(OUTPUT_LOGGER, arguments.format, result, render_markdown)
+    emit_result(OUTPUT_LOGGER, arguments.format, result, render_markdown)
     return 0
 
 

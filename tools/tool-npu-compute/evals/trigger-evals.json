@@ -21,7 +21,7 @@
     {
       "id": "positive_report",
       "context": "",
-      "prompt": "解包 reports/run.npu-rep，并分析里面的性能数据。",
+      "prompt": "解包 /tmp/run.npu-rep，并分析里面的性能数据。",
       "should_trigger": true,
       "reason": "请求解包和分析 npu-compute 专有报告。",
       "category": "artifact"
@@ -45,10 +45,26 @@
     {
       "id": "negative_directory_analysis",
       "context": "",
-      "prompt": "分析 examples/add_custom 的性能瓶颈。",
+      "prompt": "分析 ./examples/add_custom 的性能瓶颈。",
       "should_trigger": false,
       "reason": "仅提供 Ascend 用例目录并要求性能分析，没有具体工具能力需求。",
       "category": "directory"
+    },
+    {
+      "id": "positive_communication_trace",
+      "context": "",
+      "prompt": "这个 npu-compute 的 CommunicationTrace.json 里，通信和计算区间有哪些重叠？",
+      "should_trigger": true,
+      "reason": "需要解释 Application Replay 的通信产物。",
+      "category": "artifact"
+    },
+    {
+      "id": "negative_generic_roofline",
+      "context": "",
+      "prompt": "讲一下 CPU 性能分析中 Roofline 模型的横轴和纵轴。",
+      "should_trigger": false,
+      "reason": "请求解释通用模型，领域为 CPU 性能分析。",
+      "category": "other_domain"
     },
     {
       "id": "negative_memory_analysis",
@@ -77,7 +93,7 @@
     {
       "id": "positive_directory_tool",
       "context": "",
-      "prompt": "用 npu-compute 分析 examples/add_custom。",
+      "prompt": "用 npu-compute 分析 ./examples/add_custom。",
       "should_trigger": true,
       "reason": "目录请求明确指定使用 npu-compute。",
       "category": "directory"

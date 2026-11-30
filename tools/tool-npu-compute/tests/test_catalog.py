@@ -10,38 +10,24 @@
 import csv
 import hashlib
 import json
+import re
+import sys
 import unittest
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from metric_schema import metric_fields_for_names
 
 TEST_ROOT = Path(__file__).resolve().parent
-REPOSITORY_ROOT = TEST_ROOT.parents[2]
+SKILL_ROOT = TEST_ROOT.parent
 FIXTURE_ROOT = TEST_ROOT / "fixtures" / "real-capture"
 MANIFEST_PATH = FIXTURE_ROOT / "fixture-manifest.json"
-REFERENCE_ROOT = REPOSITORY_ROOT / "tools" / "tool-npu-compute" / "references"
-HARDWARE_INFO_CATALOG_PATH = (
-    REPOSITORY_ROOT
-    / "tools"
-    / "tool-npu-compute"
-    / "assets"
-    / "hardware-info-catalog.json"
-)
-METRIC_CATALOG_PATH = (
-    REPOSITORY_ROOT / "tools" / "tool-npu-compute" / "assets" / "metric-catalog.json"
-)
-PIPE_TRACE_CATALOG_PATH = (
-    REPOSITORY_ROOT
-    / "tools"
-    / "tool-npu-compute"
-    / "assets"
-    / "pipe-trace-catalog.json"
-)
-SECTION_CATALOG_PATH = (
-    REPOSITORY_ROOT / "tools" / "tool-npu-compute" / "assets" / "section-catalog.json"
-)
-SUMMARY_CATALOG_PATH = (
-    REPOSITORY_ROOT / "tools" / "tool-npu-compute" / "assets" / "summary-catalog.json"
-)
+REFERENCE_ROOT = SKILL_ROOT / "references"
+HARDWARE_INFO_CATALOG_PATH = SKILL_ROOT / "assets" / "hardware-info-catalog.json"
+METRIC_CATALOG_PATH = SKILL_ROOT / "assets" / "metric-catalog.json"
+PIPE_TRACE_CATALOG_PATH = SKILL_ROOT / "assets" / "pipe-trace-catalog.json"
+SECTION_CATALOG_PATH = SKILL_ROOT / "assets" / "section-catalog.json"
+SUMMARY_CATALOG_PATH = SKILL_ROOT / "assets" / "summary-catalog.json"
 SECTION_EXPECTED_PATH = TEST_ROOT / "expected" / "section-lookups.json"
 SUMMARY_EXPECTED_PATH = TEST_ROOT / "expected" / "summary-inspection.json"
 SECTION_REFERENCES = {
@@ -62,7 +48,14 @@ BASIC_SECTION_SET = [
     "L2Cache",
     "ArithmeticUtilization",
 ]
-FULL_SECTION_SET = [*BASIC_SECTION_SET, "ResourceConflictRatio"]
+FULL_SECTION_SET = [
+    *BASIC_SECTION_SET,
+    "ResourceConflictRatio",
+    "PmSampling",
+    "SourceCounter",
+    "Roofline",
+    "Occupancy",
+]
 EXPECTED_SECTION_SETS = {
     "basic": BASIC_SECTION_SET,
     "full": FULL_SECTION_SET,
@@ -84,13 +77,11 @@ def reference_field_rows(path):
     for line_number, line in enumerate(
         path.read_text(encoding="utf-8").splitlines(), start=1
     ):
-        cells = [cell.strip() for cell in line.strip().split("|")]
-        if len(cells) < 4 or cells[0] or cells[-1]:
+        match = re.match(r"^\|\s*`([^`]+)`\s*\|(.*)\|\s*$", line)
+        if match is None:
             continue
-        name = cells[1]
-        if len(name) < 2 or not name.startswith("`") or not name.endswith("`"):
-            continue
-        rows.append((line_number, [name[1:-1], *cells[2:-1]]))
+        cells = [match.group(1)] + [cell.strip() for cell in match.group(2).split("|")]
+        rows.append((line_number, cells))
     return rows
 
 
@@ -136,7 +127,9 @@ class CatalogContractTest(unittest.TestCase):
                 rows = list(csv.reader(input_file))
             self.assertGreater(len(rows), 1, path.name)
             self.assertEqual(
-                rows[0], [field["name"] for field in section["fields"]], path.name
+                rows[0],
+                [field["name"] for field in metric_fields_for_names(section, rows[0])],
+                path.name,
             )
             for row_number, row in enumerate(rows[1:], start=2):
                 self.assertEqual(len(row), len(rows[0]), f"{path.name}:{row_number}")
@@ -144,10 +137,10 @@ class CatalogContractTest(unittest.TestCase):
                     any(value != "" for value in row), f"{path.name}:{row_number}"
                 )
 
-            reference_rows = reference_field_rows(REFERENCE_ROOT / reference_name)
-            self.assertEqual(
-                [cells[0] for _, cells in reference_rows], rows[0], section_name
+            reference_text = (REFERENCE_ROOT / reference_name).read_text(
+                encoding="utf-8"
             )
+            self.assertIn("CSV 指标目录", reference_text)
 
     def test_hardware_info_fixture_matches_catalog_and_device(self):
         path = FIXTURE_ROOT / self.hardware_info_catalog["output_file"]
@@ -175,44 +168,28 @@ class CatalogContractTest(unittest.TestCase):
     def test_section_references_cover_every_csv_field_in_catalog_order(self):
         sections = self.metric_catalog["sections"]
         self.assertEqual(list(sections), list(SECTION_REFERENCES))
-        required_metadata = {
-            "name",
-            "meaning",
-            "core_types",
-            "unit",
-            "dependencies",
-            "formula",
-            "na_conditions",
-            "analysis_notes",
-        }
-        core_types = {
-            "通用": ["common"],
-            "AIC": ["AIC"],
-            "AIV": ["AIV"],
-            "AIC、AIV": ["AIC", "AIV"],
-        }
         for section_name, reference_name in SECTION_REFERENCES.items():
             fields = sections[section_name]["fields"]
-            reference_rows = reference_field_rows(REFERENCE_ROOT / reference_name)
-            self.assertTrue(reference_rows, reference_name)
-            self.assertEqual(
-                [field["name"] for field in fields],
-                [cells[0] for _, cells in reference_rows],
+            reference_text = (REFERENCE_ROOT / reference_name).read_text(
+                encoding="utf-8"
             )
-            for field, (line_number, cells) in zip(fields, reference_rows):
-                self.assertEqual(len(cells), 8, f"{reference_name}:{line_number}")
-                self.assertTrue(all(cells), f"{reference_name}:{line_number}")
-                self.assertEqual(set(field), required_metadata)
-                self.assertEqual(field["meaning"], cells[1])
-                expected_core_types = core_types.get(cells[2])
-                self.assertIsNotNone(expected_core_types, cells[2])
-                self.assertEqual(field["core_types"], expected_core_types)
-                self.assertEqual(field["unit"], cells[3])
-                self.assertEqual(field["dependencies"], [cells[4]])
-                self.assertEqual(field["formula"], cells[5])
-                self.assertEqual(field["na_conditions"], [cells[6]])
-                self.assertEqual(field.get("analysis_notes"), cells[7])
-                self.assertTrue(all(value for value in field.values()))
+            self.assertIn("CSV 指标目录", reference_text)
+            self.assertRegex(reference_text, r"## (分析要点|使用要点)")
+            for field in fields:
+                self.assertEqual(
+                    set(field),
+                    {
+                        "name",
+                        "meaning",
+                        "core_types",
+                        "unit",
+                        "dependencies",
+                        "formula",
+                        "na_conditions",
+                        "analysis_notes",
+                    },
+                )
+                self.assertTrue(all(field.values()), field["name"])
 
             field_names = [field["name"] for field in fields]
             self.assertEqual(len(field_names), len(set(field_names)), section_name)
@@ -243,10 +220,24 @@ class CatalogContractTest(unittest.TestCase):
         for category in actual_categories:
             fields = category["fields"]
             for field in fields:
-                self.assertEqual(set(field), required_metadata)
+                self.assertEqual(set(field) - {"allow_empty"}, required_metadata)
+                if "allow_empty" in field:
+                    self.assertIs(type(field["allow_empty"]), bool)
+                    self.assertEqual(field["json_type"], "string")
                 self.assertTrue(all(value != "" for value in field.values()))
             field_names = [field["name"] for field in fields]
             self.assertEqual(len(field_names), len(set(field_names)), category["name"])
+
+    def test_only_unavailable_device_strings_allow_empty_values(self):
+        allowed = {
+            (category["name"], field["name"])
+            for category in self.hardware_info_catalog["categories"]
+            for field in category["fields"]
+            if field.get("allow_empty") is True
+        }
+        self.assertEqual(
+            allowed, {("Device Info", "chip info"), ("Device Info", "arch info")}
+        )
 
     def test_hardware_info_reference_covers_every_field_in_category_order(self):
         rows = reference_field_rows(REFERENCE_ROOT / "hardware-info.md")
@@ -355,8 +346,6 @@ class CatalogContractTest(unittest.TestCase):
         catalog = load_json(SECTION_CATALOG_PATH)
         self.assertEqual(catalog["sets"], EXPECTED_SECTION_SETS)
         self.assertEqual(list(catalog["sets"]), ["basic", "full"])
-        self.assertEqual(catalog["sets"]["full"][:-1], catalog["sets"]["basic"])
-        self.assertEqual(catalog["sets"]["full"][-1], "ResourceConflictRatio")
 
     def test_section_catalog_set_members_are_known_and_unique(self):
         catalog = load_json(SECTION_CATALOG_PATH)
@@ -377,16 +366,27 @@ class CatalogContractTest(unittest.TestCase):
         self.assertEqual(catalog["schema_version"], expected["schema_version"])
         self.assertEqual(list(catalog["record_types"]), expected["record_categories"])
 
-        section_categories = expected["record_categories"][:-1]
+        section_categories = expected["record_categories"][:-3]
         for category in section_categories:
             self.assert_summary_section(catalog["record_types"][category], category)
 
         op_info = catalog["record_types"]["OpInfoSummary"]
         self.assert_op_info_summary(op_info)
 
+    def test_summary_catalog_declares_performance_hints_and_na_sentinel(self):
+        catalog = load_json(SUMMARY_CATALOG_PATH)
+        self.assertEqual(catalog["unavailable_value"], "NA")
+        definition = catalog["record_types"]["PerformanceHints"]
+        self.assertEqual(definition["kind"], "performance-hints")
+        self.assertEqual(definition["data_level"], "kernel")
+        self.assertEqual(
+            [(field["name"], field["json_types"]) for field in definition["fields"]],
+            [("category", ["string"]), ("hints", ["string[]"])],
+        )
+
     def assert_summary_section(self, record_type, category):
         self.assertEqual(record_type["kind"], "pmu-section-summary")
-        self.assertEqual(record_type["data_level"], "task-average")
+        self.assertEqual(record_type["data_level"], "task")
         self.assertEqual(
             record_type["metric_fields"],
             {
@@ -410,6 +410,10 @@ class CatalogContractTest(unittest.TestCase):
             "Pid",
             "Current Freq",
             "Rated Freq",
+            "aic_flops_theoretical",
+            "aiv_flops_theoretical",
+            "aic_flops",
+            "aiv_flops",
             "aicore_parallel_utilization",
             "aicore_parallel_balance",
             "aicore_gm_bw_theoretical(GB/s)",

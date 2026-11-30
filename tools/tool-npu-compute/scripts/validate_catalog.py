@@ -20,6 +20,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from cli_support import configure_cli_loggers
+from metric_schema import metric_fields_for_names
 
 from inspect_collection import InspectionError as CollectionInspectionError
 from inspect_collection import inspect as inspect_collection
@@ -88,6 +89,11 @@ SUPPORTED_SECTION_NAMES = [
     "Pipeline",
     "ArithmeticUtilization",
     "ResourceConflictRatio",
+    "PmSampling",
+    "SourceCounter",
+    "Roofline",
+    "Occupancy",
+    "Communication",
 ]
 SUMMARY_RECORD_TYPES = [
     "PipeUtilization",
@@ -97,6 +103,8 @@ SUMMARY_RECORD_TYPES = [
     "L2Cache",
     "ArithmeticUtilization",
     "ResourceConflictRatio",
+    "Roofline",
+    "PerformanceHints",
     "OpInfoSummary",
 ]
 
@@ -154,35 +162,46 @@ def parse_frontmatter(text):
     return frontmatter
 
 
-def _validate_local_links(skill_text):
+def validate_structure():
+    skill_path = SKILL_ROOT / "SKILL.md"
+    require(skill_path.is_file(), f"文件不存在：{skill_path}")
+    skill_text = skill_path.read_text(encoding="utf-8")
+    frontmatter = parse_frontmatter(skill_text)
+    require(
+        set(frontmatter) == {"name", "description", "license"},
+        "SKILL.md frontmatter 必须包含 name、description 和 license",
+    )
+    require(frontmatter["name"] == "tool-npu-compute", "SKILL.md name 不正确")
+    require(bool(frontmatter["description"]), "SKILL.md description 不能为空")
+    require(frontmatter["license"] == "CANN-2.0", "SKILL.md license 不正确")
+
     links = set(markdown_links(skill_text))
-    local_links = {
-        link for link in links if "://" not in link and not link.startswith("#")
-    }
-    for link in local_links:
-        target = SKILL_ROOT / link.split("#", 1)[0]
-        require(target.is_file(), f"SKILL.md 链接的文件不存在：{link}")
-    return links
 
-
-def _validate_reference_links(links):
     references = sorted((SKILL_ROOT / "references").glob("*.md"))
     require(bool(references), "references 目录不能为空")
     reference_paths = {path.resolve() for path in references}
     for reference in references:
         relative = f"references/{reference.name}"
         require(relative in links, f"SKILL.md 未直接链接：{relative}")
-        for link in markdown_links(reference.read_text(encoding="utf-8")):
-            if "://" in link or link.startswith("#"):
+
+    for document in sorted(SKILL_ROOT.rglob("*.md")):
+        for link in markdown_links(document.read_text(encoding="utf-8")):
+            if link.startswith("#"):
                 continue
-            target = (reference.parent / link.split("#", 1)[0]).resolve()
+            path = Path(link.split("#", 1)[0])
+            target = (document.parent / path).resolve()
             require(
-                target not in reference_paths,
-                f"reference 不得互相引用：{reference.name} -> {target.name}",
+                not path.is_absolute()
+                and not re.match(r"^[A-Za-z][A-Za-z0-9+.-]*:", link)
+                and SKILL_ROOT in target.parents,
+                f"{document.name} 链接指向技能目录外：{link}",
+            )
+            require(target.exists(), f"{document.name} 链接目标不存在：{link}")
+            require(
+                document not in reference_paths or target not in reference_paths,
+                f"reference 不得互相引用：{document.name} -> {target.name}",
             )
 
-
-def _validate_required_resources(links):
     required_resources = {
         "assets/analysis-report-template.md",
         "assets/metric-catalog.json",
@@ -206,68 +225,6 @@ def _validate_required_resources(links):
         require(resource in links, f"SKILL.md 未直接链接：{resource}")
 
 
-def validate_structure():
-    skill_path = SKILL_ROOT / "SKILL.md"
-    require(skill_path.is_file(), f"文件不存在：{skill_path}")
-    skill_text = skill_path.read_text(encoding="utf-8")
-    frontmatter = parse_frontmatter(skill_text)
-    require(
-        set(frontmatter) == {"name", "description", "license"},
-        "SKILL.md frontmatter 必须包含 name、description 和 license",
-    )
-    require(frontmatter["name"] == "tool-npu-compute", "SKILL.md name 不正确")
-    require(bool(frontmatter["description"]), "SKILL.md description 不能为空")
-    require(frontmatter["license"] == "CANN-2.0", "SKILL.md license 不正确")
-    links = _validate_local_links(skill_text)
-    _validate_reference_links(links)
-    _validate_required_resources(links)
-
-
-def _validate_metric_section(section_name, reference_name, section):
-    require(
-        section.get("output_file") == f"{section_name}.csv",
-        f"{section_name} 输出文件不一致",
-    )
-    fields = section.get("fields", [])
-    names = [field.get("name") for field in fields]
-    require(bool(names), f"{section_name} 字段不能为空")
-    require(len(names) == len(set(names)), f"{section_name} 存在重复字段")
-
-    reference_rows = reference_field_rows(SKILL_ROOT / "references" / reference_name)
-    require(
-        [cells[0] for _, cells in reference_rows] == names,
-        f"{section_name} 字段与 reference 不一致",
-    )
-    for field, (line_number, cells) in zip(fields, reference_rows):
-        require(
-            len(cells) == 8 and all(cells),
-            f"{reference_name}:{line_number} 字段说明不完整",
-        )
-        require(
-            set(field) == METRIC_FIELD_KEYS,
-            f"{section_name}.{field.get('name')} 属性不完整",
-        )
-        require(
-            all(value for value in field.values()),
-            f"{section_name}.{field['name']} 存在空属性",
-        )
-        core_types = CORE_TYPES.get(cells[2])
-        require(core_types is not None, f"{reference_name}:{line_number} 核类型无效")
-        expected = {
-            "name": cells[0],
-            "meaning": cells[1],
-            "core_types": core_types,
-            "unit": cells[3],
-            "dependencies": [cells[4]],
-            "formula": cells[5],
-            "na_conditions": [cells[6]],
-            "analysis_notes": cells[7],
-        }
-        require(
-            field == expected, f"{section_name}.{field['name']} 与 reference 不一致"
-        )
-
-
 def validate_metric_catalog():
     catalog = load_json(SKILL_ROOT / "assets" / "metric-catalog.json")
     require(catalog.get("schema_version") == 2, "CSV 指标目录 schema_version 必须为 2")
@@ -278,9 +235,35 @@ def validate_metric_catalog():
     )
 
     for section_name, reference_name in SECTION_REFERENCES.items():
-        section = sections.get(section_name)
-        require(section is not None, f"{section_name} Section 不存在")
-        _validate_metric_section(section_name, reference_name, section)
+        section = sections[section_name]
+        require(
+            section.get("output_file") == f"{section_name}.csv",
+            f"{section_name} 输出文件不一致",
+        )
+        fields = section.get("fields", [])
+        names = [field.get("name") for field in fields]
+        require(bool(names), f"{section_name} 字段不能为空")
+        require(len(names) == len(set(names)), f"{section_name} 存在重复字段")
+
+        reference_text = (SKILL_ROOT / "references" / reference_name).read_text(
+            encoding="utf-8"
+        )
+        require(
+            "CSV 指标目录" in reference_text, f"{reference_name} 未声明字段事实来源"
+        )
+        require(
+            "## 分析要点" in reference_text or "## 使用要点" in reference_text,
+            f"{reference_name} 缺少分析指南",
+        )
+        for field in fields:
+            require(
+                set(field) == METRIC_FIELD_KEYS,
+                f"{section_name}.{field.get('name')} 属性不完整",
+            )
+            require(
+                all(value for value in field.values()),
+                f"{section_name}.{field['name']} 存在空属性",
+            )
     return catalog
 
 
@@ -297,6 +280,15 @@ def validate_hardware_catalog():
         catalog.get("format", {}).get("record_order") == names,
         "HardwareInfo 记录顺序不一致",
     )
+    device_id = catalog.get("device_id", {})
+    device_id_field = device_id.get("field", {})
+    require(
+        device_id.get("categories") == names[1:]
+        and set(device_id_field) == HARDWARE_FIELD_KEYS
+        and device_id_field["name"] == "Device Id"
+        and device_id_field["json_type"] == "integer",
+        "HardwareInfo Device Id 定义不一致",
+    )
     for category in categories:
         fields = category.get("fields", [])
         field_names = [field.get("name") for field in fields]
@@ -307,9 +299,16 @@ def validate_hardware_catalog():
         )
         for field in fields:
             require(
-                set(field) == HARDWARE_FIELD_KEYS,
+                set(field) - {"allow_empty"} == HARDWARE_FIELD_KEYS,
                 f"HardwareInfo {category['name']}.{field.get('name')} 属性不完整",
             )
+            if "allow_empty" in field:
+                require(
+                    type(field["allow_empty"]) is bool
+                    and field["json_type"] == "string",
+                    f"HardwareInfo {category['name']}.{field['name']} "
+                    "allow_empty 必须是字符串字段的布尔属性",
+                )
             require(
                 all(value != "" for value in field.values()),
                 f"HardwareInfo {category['name']}.{field['name']} 存在空属性",
@@ -328,7 +327,18 @@ def validate_hardware_catalog():
     return catalog
 
 
-def _validate_pipe_trace_format(trace_format):
+def validate_pipe_trace_catalog():
+    catalog = load_json(SKILL_ROOT / "assets" / "pipe-trace-catalog.json")
+    require(
+        catalog.get("schema_version") == 1,
+        "PipeTrace 目录 schema_version 必须为 1",
+    )
+    require(catalog.get("section") == "Pipeline", "PipeTrace Section 必须为 Pipeline")
+    require(
+        catalog.get("output_file") == "PipeTrace.json",
+        "PipeTrace 输出文件必须为 PipeTrace.json",
+    )
+    trace_format = catalog.get("format", {})
     require(
         trace_format.get("top_level_fields")
         == ["displayTimeUnit", "profilingType", "schemaVersion", "traceEvents"],
@@ -343,9 +353,7 @@ def _validate_pipe_trace_format(trace_format):
         trace_format.get("timestamp_unit") == "us",
         "PipeTrace 事件时间单位必须为 us",
     )
-
-
-def _validate_pipe_trace_sampling(catalog, pipelines):
+    pipelines = catalog.get("pipelines", {})
     require(bool(pipelines), "PipeTrace 流水线定义不能为空")
     require(
         all(
@@ -355,6 +363,13 @@ def _validate_pipe_trace_sampling(catalog, pipelines):
             for item in pipelines.values()
         ),
         "PipeTrace 流水线颜色定义无效",
+    )
+    dfx = catalog.get("dfx_events", {})
+    require(
+        dfx.get("mark_stamp", {}).get("name_prefix") == "MarkStamp"
+        and dfx.get("region", {}).get("name_prefix") == "Region"
+        and len(dfx["region"].get("colors", [])) == 12,
+        "PipeTrace DFX 事件定义不一致",
     )
     sampling = catalog.get("sampling", {})
     require(
@@ -371,8 +386,6 @@ def _validate_pipe_trace_sampling(catalog, pipelines):
         "PipeTrace 轨道边界说明不一致",
     )
 
-
-def _validate_pipe_trace_reference(trace_format, pipelines):
     reference_rows = reference_field_rows(SKILL_ROOT / "references" / "pipeline.md")
     documented_names = {cells[0] for _, cells in reference_rows}
     required_names = {
@@ -384,24 +397,6 @@ def _validate_pipe_trace_reference(trace_format, pipelines):
         required_names.issubset(documented_names),
         "PipeTrace 字段或流水线未在 reference 中完整说明",
     )
-
-
-def validate_pipe_trace_catalog():
-    catalog = load_json(SKILL_ROOT / "assets" / "pipe-trace-catalog.json")
-    require(
-        catalog.get("schema_version") == 1,
-        "PipeTrace 目录 schema_version 必须为 1",
-    )
-    require(catalog.get("section") == "Pipeline", "PipeTrace Section 必须为 Pipeline")
-    require(
-        catalog.get("output_file") == "PipeTrace.json",
-        "PipeTrace 输出文件必须为 PipeTrace.json",
-    )
-    trace_format = catalog.get("format", {})
-    _validate_pipe_trace_format(trace_format)
-    pipelines = catalog.get("pipelines", {})
-    _validate_pipe_trace_sampling(catalog, pipelines)
-    _validate_pipe_trace_reference(trace_format, pipelines)
     return catalog
 
 
@@ -415,19 +410,40 @@ def validate_section_catalog(metric_catalog, hardware_catalog, pipe_trace_catalo
     )
     require(
         set(metric_catalog["sections"]) | {pipe_trace_catalog["section"]}
-        == set(SUPPORTED_SECTION_NAMES),
+        <= set(SUPPORTED_SECTION_NAMES),
         "Section 目录与结果格式目录覆盖范围不一致",
     )
+    advanced = {
+        "SourceCounter": ("summary.db", "sqlite", "scripts/inspect_collection.py"),
+        "PmSampling": ("summary.db", "sqlite", "scripts/inspect_collection.py"),
+        "Roofline": (
+            "summary.jsonl",
+            "summary_record",
+            "scripts/inspect_summary.py",
+        ),
+        "Occupancy": (
+            "SimtWarpOccupancy.json",
+            "occupancy_trace",
+            "scripts/inspect_collection.py",
+        ),
+        "Communication": (
+            "CommunicationTrace.json",
+            "application_trace",
+            "scripts/inspect_collection.py",
+        ),
+    }
     for section in sections:
         name = section["name"]
         if name == "Pipeline":
             expected_file = pipe_trace_catalog["output_file"]
             expected_kind = "pipeline_trace"
             expected_inspector = "scripts/inspect_pipe_trace.py"
-        else:
+        elif name in metric_catalog["sections"]:
             expected_file = metric_catalog["sections"][name]["output_file"]
             expected_kind = "pmu_csv"
             expected_inspector = "scripts/inspect_csv.py"
+        else:
+            expected_file, expected_kind, expected_inspector = advanced[name]
         require(section.get("result_file") == expected_file, f"{name} 结果文件不一致")
         require(section.get("result_kind") == expected_kind, f"{name} 结果类型不一致")
         require(
@@ -442,7 +458,7 @@ def validate_section_catalog(metric_catalog, hardware_catalog, pipe_trace_catalo
     defaults = catalog.get("default_results", [])
     require(
         [entry.get("result_file") for entry in defaults]
-        == [hardware_catalog["output_file"], "summary.jsonl"],
+        == [hardware_catalog["output_file"], "summary.jsonl", "Occupancy.json"],
         "Section 目录默认结果不一致",
     )
     return catalog
@@ -451,7 +467,7 @@ def validate_section_catalog(metric_catalog, hardware_catalog, pipe_trace_catalo
 def validate_summary_section(category, record_type, metric_catalog):
     require(
         record_type.get("kind") == "pmu-section-summary"
-        and record_type.get("data_level") == "task-average",
+        and record_type.get("data_level") == "task",
         f"summary {category} 记录属性不一致",
     )
     require(
@@ -470,73 +486,76 @@ def validate_summary_section(category, record_type, metric_catalog):
     require(category in metric_catalog["sections"], f"summary {category} 没有指标定义")
 
 
-def validate_op_info(op_info, names):
+def validate_performance_hints(record_type):
     require(
-        op_info.get("kind") == "operation-summary"
-        and op_info.get("data_level") == "kernel",
-        "OpInfoSummary 记录属性不一致",
+        record_type.get("kind") == "performance-hints"
+        and record_type.get("data_level") == "kernel",
+        "PerformanceHints 记录属性不一致",
     )
-    fields = op_info.get("fields", [])
-    names.extend(field.get("name") for field in fields)
-    require(bool(names), "OpInfoSummary 字段不能为空")
-    require(len(names) == len(set(names)), "OpInfoSummary 存在重复字段")
+    fields = record_type.get("fields", [])
+    require(
+        [(field.get("name"), field.get("json_types")) for field in fields]
+        == [("category", ["string"]), ("hints", ["string[]"])],
+        "PerformanceHints 字段或类型不一致",
+    )
+    for field in fields:
+        require(
+            set(field) == SUMMARY_FIELD_KEYS
+            and all(value != "" for value in field.values()),
+            f"PerformanceHints.{field.get('name')} 元数据不完整",
+        )
+
+
+def validate_summary_fields(fields, label):
+    names = [field.get("name") for field in fields]
+    require(bool(names), f"{label} 字段不能为空")
+    require(len(names) == len(set(names)), f"{label} 存在重复字段")
     for field in fields:
         require(
             set(field) == SUMMARY_FIELD_KEYS,
-            f"OpInfoSummary.{field.get('name')} 元数据不完整",
+            f"{label}.{field.get('name')} 元数据不完整",
         )
         require(
             all(value != "" for value in field.values()),
-            f"OpInfoSummary.{field['name']} 存在空属性",
+            f"{label}.{field['name']} 存在空属性",
         )
         require(
             isinstance(field["json_types"], list) and field["json_types"],
-            f"OpInfoSummary.{field['name']} 类型定义无效",
+            f"{label}.{field['name']} 类型定义无效",
         )
-
-    return fields
-
-
-def validate_summary_reference(fields, names):
-    reference_rows = reference_field_rows(SKILL_ROOT / "references" / "summary.md")
-    require(
-        [cells[0] for _, cells in reference_rows] == names,
-        "OpInfoSummary 字段与 reference 不一致",
-    )
-    for field, (line_number, cells) in zip(fields, reference_rows):
-        require(
-            len(cells) == 6 and all(cells),
-            f"summary.md:{line_number} 字段说明不完整",
-        )
-        require(
-            field["meaning"].replace("`", "") == cells[1].replace("`", ""),
-            f"summary.md:{line_number} 含义不一致",
-        )
-        require(field["unit"] == cells[2], f"summary.md:{line_number} 单位不一致")
-        require(
-            field["json_types"] == cells[3].split("/"),
-            f"summary.md:{line_number} 类型不一致",
-        )
-        require(
-            field["nullable_when"].replace("`", "") == cells[4].replace("`", ""),
-            f"summary.md:{line_number} null 条件不一致",
-        )
-        require(
-            field["analysis"].replace("`", "") == cells[5].replace("`", ""),
-            f"summary.md:{line_number} 分析说明不一致",
-        )
+    return names
 
 
 def validate_summary_catalog(metric_catalog):
     catalog = load_json(SKILL_ROOT / "assets" / "summary-catalog.json")
     require(catalog.get("schema_version") == 1, "summary 目录 schema_version 必须为 1")
     require(catalog.get("output_file") == "summary.jsonl", "summary 输出文件名不一致")
+    require(catalog.get("unavailable_value") == "NA", "summary 不可用值必须为 NA")
     record_types = catalog.get("record_types", {})
     require(list(record_types) == SUMMARY_RECORD_TYPES, "summary 记录类别或顺序不一致")
-    for category in SUMMARY_RECORD_TYPES[:-1]:
+    for category in SUMMARY_RECORD_TYPES[:-3]:
         validate_summary_section(category, record_types[category], metric_catalog)
-    names = []
-    fields = validate_op_info(record_types["OpInfoSummary"], names)
+    roofline = record_types["Roofline"]
+    require(roofline.get("kind") == "roofline", "Roofline 记录属性不一致")
+    require(
+        validate_summary_fields(roofline["point_fields"], "Roofline")
+        == ["p_peak", "b_peak", "w", "t", "q"],
+        "Roofline 数据点字段不一致",
+    )
+    validate_performance_hints(record_types["PerformanceHints"])
+    op_info = record_types["OpInfoSummary"]
+    require(
+        op_info.get("kind") == "operation-summary"
+        and op_info.get("data_level") == "kernel",
+        "OpInfoSummary 记录属性不一致",
+    )
+    names = validate_summary_fields(op_info["fields"], "OpInfoSummary")
+    require(
+        set(op_info["legacy_field_overrides"]) <= set(names),
+        "历史 OpInfoSummary 字段覆盖项不存在",
+    )
+    validate_summary_fields(op_info["application_fields"], "Application Replay")
+    validate_summary_fields(op_info["pm_sampling_context_fields"], "PmSamplingContexts")
     selected_fields = catalog.get("op_info_selected_fields", [])
     require(
         selected_fields
@@ -552,7 +571,6 @@ def validate_summary_catalog(metric_catalog):
     )
     require(set(selected_fields).issubset(names), "OpInfoSummary 摘要字段不存在")
 
-    validate_summary_reference(fields, names)
     return catalog
 
 
@@ -603,7 +621,8 @@ def _validate_metric_fixtures(metric_catalog):
         path = FIXTURE_ROOT / section["output_file"]
         with path.open(newline="", encoding="utf-8") as input_file:
             rows = list(csv.reader(input_file))
-        expected_header = [field["name"] for field in section["fields"]]
+        fields = metric_fields_for_names(section, rows[0]) if rows else []
+        expected_header = [field["name"] for field in fields]
         require(
             len(rows) > 1 and rows[0] == expected_header,
             f"真实样本表头或数据行不符合定义：{path.name}",
@@ -619,7 +638,13 @@ def _validate_metric_fixtures(metric_catalog):
             )
 
 
-def _validate_hardware_fixture(hardware_catalog):
+def _validate_runtime_fixtures(
+    metric_catalog,
+    hardware_catalog,
+    pipe_trace_catalog,
+    summary_catalog,
+    expected_names,
+):
     hardware_path = FIXTURE_ROOT / hardware_catalog["output_file"]
     records = [
         json.loads(line)
@@ -638,8 +663,6 @@ def _validate_hardware_fixture(hardware_catalog):
             f"HardwareInfo 样本字段不一致：{category['name']}",
         )
 
-
-def _validate_pipe_trace_fixture(pipe_trace_catalog):
     pipe_trace_path = FIXTURE_ROOT / pipe_trace_catalog["output_file"]
     pipe_trace_summary = inspect_pipe_trace(pipe_trace_path, pipe_trace_catalog)
     require(
@@ -658,8 +681,6 @@ def _validate_pipe_trace_fixture(pipe_trace_catalog):
         "PipeTrace 真实样本采样摘要不一致",
     )
 
-
-def _validate_summary_fixture(metric_catalog, summary_catalog):
     summary_path = FIXTURE_ROOT / summary_catalog["output_file"]
     summary_result = inspect_summary(summary_path, summary_catalog, metric_catalog)
     require(
@@ -669,14 +690,6 @@ def _validate_summary_fixture(metric_catalog, summary_catalog):
         "summary 真实样本缺少 Section 汇总或 OpInfoSummary",
     )
 
-
-def _validate_collection_fixture(
-    metric_catalog,
-    hardware_catalog,
-    pipe_trace_catalog,
-    summary_catalog,
-    expected_names,
-):
     collection_result = inspect_collection(
         FIXTURE_ROOT,
         metric_catalog,
@@ -695,25 +708,6 @@ def _validate_collection_fixture(
     require(
         collection_result["unknown_files"] == ["fixture-manifest.json"],
         "完整解包结果检查的未知项目不一致",
-    )
-
-
-def _validate_runtime_fixtures(
-    metric_catalog,
-    hardware_catalog,
-    pipe_trace_catalog,
-    summary_catalog,
-    expected_names,
-):
-    _validate_hardware_fixture(hardware_catalog)
-    _validate_pipe_trace_fixture(pipe_trace_catalog)
-    _validate_summary_fixture(metric_catalog, summary_catalog)
-    _validate_collection_fixture(
-        metric_catalog,
-        hardware_catalog,
-        pipe_trace_catalog,
-        summary_catalog,
-        expected_names,
     )
 
 

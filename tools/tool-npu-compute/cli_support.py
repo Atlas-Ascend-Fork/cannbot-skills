@@ -35,21 +35,6 @@ def add_format_argument(parser):
     )
 
 
-def parse_jsonl_record(line, line_number, error_type):
-    try:
-        record = json.loads(line)
-    except json.JSONDecodeError as error:
-        raise error_type(f"第 {line_number} 行 JSON 格式错误：{error.msg}") from error
-    if not isinstance(record, dict):
-        raise error_type(f"第 {line_number} 行必须是 JSON 对象")
-    if "category" not in record:
-        raise error_type(f"第 {line_number} 行缺少 category")
-    category = record.get("category")
-    if not isinstance(category, str) or not category:
-        raise error_type(f"第 {line_number} 行 category 必须是非空字符串")
-    return category, record
-
-
 def emit_result(output_logger, output_format, result, markdown_renderer: Callable):
     if output_format == "json":
         output_logger.info("%s", json.dumps(result, ensure_ascii=False, indent=2))

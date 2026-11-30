@@ -1,6 +1,6 @@
 # Pipeline 时间线说明
 
-`PipeTrace.json` 是 `Pipeline` Section 的时间线结果。文件中的每个事件表示一条流水线从忙碌开始到忙碌结束的完整区间。
+`PipeTrace.json` 是 `Pipeline` Section 的时间线结果。事件包括流水线的完整忙碌区间、DFX 标记和 DFX 区域。
 
 ## 顶层结构
 
@@ -9,19 +9,19 @@
 | `displayTimeUnit` | string | 时间线查看器的展示单位，当前值为 `ns`。该值不改变 `ts` 和 `dur` 的数据单位。 |
 | `profilingType` | string | 结果类型标识，当前值为 `op`。 |
 | `schemaVersion` | integer | PipeTrace 数据结构版本，当前值为 `1`。 |
-| `traceEvents` | array | 流水线事件数组，可以为空。 |
+| `traceEvents` | array | 事件数组，可以为空。 |
 
 ## 事件字段
 
 | 字段 | JSON 类型 | 含义 |
 |---|---|---|
-| `cname` | string | 流水线对应的时间线颜色名称。 |
-| `dur` | number | 流水线忙碌区间的持续时间，单位为微秒。 |
-| `name` | string | 流水线名称。 |
+| `cname` | string | 流水线或 DFX 区域对应的颜色名称。 |
+| `dur` | number | 事件持续时间，单位为微秒。 |
+| `name` | string | 忙碌区间使用流水线名称，DFX 事件使用标记或区域名称。 |
 | `ph` | string | 完整区间事件标识，当前值为 `X`。 |
 | `pid` | string | 事件所属的来源和 Core 轨道标识。 |
-| `tid` | string | 事件所属的流水线轨道，值与 `name` 一致。 |
-| `ts` | number | 流水线忙碌区间的开始时间，单位为微秒。 |
+| `tid` | string | 事件所属流水线名称。忙碌区间的 `name` 与 `tid` 相同。 |
+| `ts` | number | 事件开始时间，相对于当前 Replay 所有采样通道最早的完整时间戳，单位为微秒。 |
 
 事件覆盖区间为 `[ts, ts + dur]`。`ts` 和 `dur` 均应为有限非负数。事件在 JSON 数组中的位置不用于表示时间先后，分析时应使用 `ts` 排序。
 
@@ -29,7 +29,7 @@
 
 | 流水线 | `cname` | 含义 |
 |---|---|---|
-| `SCALAR` | `startup` | 标量（Scalar）流水线的忙碌区间。 |
+| `SCALAR` | `startup` | Scalar 流水线的忙碌区间。 |
 | `VECTOR` | `rail_idle` | Vector 流水线的忙碌区间。 |
 | `CUBE` | `rail_response` | Cube 流水线的忙碌区间。 |
 | `MTE1` | `thread_state_iowait` | MTE1 流水线的忙碌区间。 |
@@ -38,6 +38,12 @@
 | `FIXP` | `thread_state_unknown` | Fixpipe 流水线的忙碌区间。 |
 
 未出现某类流水线事件只表示该文件中没有对应的完整忙碌区间，不能据此判断该流水线不受支持。
+
+## DFX 标记和区域
+
+- `MarkStamp<id>` 记录一个标记，持续时间为所属 Core 的一个周期，颜色沿用所属流水线。标记编号范围为 0 到 4095，区域的起止标记也可以作为独立事件出现。
+- `Region<id>` 记录同一流水线中配对的起止标记之间的时间。区域编号范围为 0 到 1023，颜色按区域编号对 12 取模，从目录的列表中选取。
+- 两类事件的 `tid` 都是所属流水线名称。内部结束标记会在发布前清理。
 
 ## 轨道标识
 
@@ -68,13 +74,12 @@ Group 和 Core 轨道只表示 `PipeTrace.json` 中实际采样并写入事件�
 
 ## 摘要计算
 
-- 事件数是 `traceEvents` 的元素数量。
+- 事件数是 `traceEvents` 的元素数量。DFX 事件数统计其中的 `MarkStamp` 和 `Region`。
 - 轨道由 `pid` 和 `tid` 共同标识；轨道数是不同 `(pid, tid)` 组合的数量。
 - 时间线开始时间是全部事件 `ts` 的最小值。
 - 时间线结束时间是全部 `ts + dur` 的最大值。
 - 时间跨度是结束时间减去开始时间。
-- 流水线事件数按 `name` 统计。
-- 流水线累计忙碌时间按 `name` 对 `dur` 求和。
+- 各流水线的事件数统计该流水线完整的忙碌区间。流水线和轨道的累计忙碌时间都对其中的忙碌区间 `dur` 求和。
 - 采样 Group 是从事件 `pid` 中提取并去重、升序排列的 `group_id`。
 - 各 Group 的 Core 轨道是该 Group 实际出现事件的 `core` 去重结果。
 
@@ -82,6 +87,6 @@ Group 和 Core 轨道只表示 `PipeTrace.json` 中实际采样并写入事件�
 
 ## 数据边界
 
-- 只有同时找到开始和结束的忙碌区间才会写入事件；缺少任一端点的区间会被跳过。
-- `traceEvents` 为空是合法结构，表示没有写入完整区间，不表示所有流水线都处于空闲状态。
-- 时间线只描述文件中已写入的完整区间，不能单独证明流水线利用率、性能瓶颈或不同轨道之间的因果关系。
+- 忙碌区间只有在找到开始和结束时才写入。未配对的区域标记仍可写为 `MarkStamp`。
+- `traceEvents` 可以为空，表示文件中没有写入事件。
+- 时间线描述采样到的区间和标记。分析流水线利用率、性能瓶颈或不同轨道之间的因果关系还需要相应的性能数据。

@@ -2,49 +2,35 @@
 
 本文件说明字段解释、公式和数据可用性结论应依据哪些信息。遇到目录、参考文档、实际采集数据与代码实现不一致时，先确认差异来源，不组合不一致的信息生成结论。
 
+分析离线报告时优先确认报告生成时的 npu-compute 版本。版本已确认时，以该版本的实现和输出格式为准。版本未知时，可以报告文件中的观测值，但涉及公式、字段支持范围或 `NA` 条件的结论需要标明当前依据和版本不确定性。
+
 ## 来源优先级
 
 事实核对按以下顺序取证：
 
-1. 当前 npu-compute 实现和仓库内的 Section、字段及输出目录定义；
-2. CANN 官方实现、官方文档和仓库维护的开发规范；
-3. 本 Skill 的 `references/`、`assets/` 和目录校验结果；
-4. 用户提供的实际采集报告，用于说明本次观测值和文件状态。
+1. 已安装工具的查询结果用于核对该版本支持的 Set 和 Section。
+2. 实际采集产物用于核对该次采集的文件结构、字段和观测值。
+3. 本 Skill 的参考资料和字段目录用于解释已覆盖版本的指标。若有与报告版本对应的工具实现或官方说明，可用来核对版本差异。
 
-低优先级来源不得覆盖高优先级实现事实。无法从可信来源确认的字段含义、硬件上限或性能结论必须标记为未验证，不补造数值或规则。
+无法确认的字段含义、硬件上限或性能结论标记为未验证。
 
 ## 依据范围
 
 ### Section 与采集配置
 
-- `npu_tools/npu_compute/src/acl_pti/profiling/range_profiler.cpp` 定义 Section 与采集事件集合的对应关系。
-- `npu_tools/npu_compute/src/compute/runtime/section_config.cpp` 处理 Section 配置的读取、去重和有效性检查。
-
-判断 Section 是否受支持时，应同时确认配置入口能够接受该名称，并且采集侧存在对应配置。不使用固定 Event 数字向用户解释指标含义。
+用 `npu-compute --list-sets` 与 `npu-compute --list-sections` 核对已安装版本。离线时使用内置目录，并注明来源。 [Section 目录](../assets/section-catalog.json)
 
 ### CSV 字段与计算
 
-`npu_tools/npu_compute/src/compute/pmu/pmu_csv_writer.cpp` 是以下事实的代码依据：
-
-- CSV 表头、字段顺序和数值格式；
-- AIC、AIV 数据行的组织方式；
-- 周期、时间、比值、带宽和命中率的计算；
-- 混合 Kernel 的时长选择；
-- 字段输出 `NA` 的实现条件。
-
-字段含义、单位、依赖、计算规则和 `NA` 条件整理在各 Section reference 与 `assets/metric-catalog.json` 中。两处内容必须与 CSV 写入实现保持一致。
+按实际 CSV 表头确认格式，再查字段定义、计算口径及 `NA` 条件。 [指标目录](../assets/metric-catalog.json)
 
 ### HardwareInfo 字段
 
-`npu_tools/npu_compute/src/compute/hardware/` 下的实现分别提供主机信息采集、Device 信息采集、数据类型、JSONL 序列化和文件发布逻辑。`references/hardware-info.md` 与 `assets/hardware-info-catalog.json` 中的类别、字段、类型和含义必须与这些实现保持一致。
+按快照类别和设备编号解释字段，结合字段说明区分有效零值与查询缺失。 [硬件信息目录](../assets/hardware-info-catalog.json)
 
 ### Pipeline 时间线
 
-- `npu_tools/npu_compute/src/compute/runtime/section_config.cpp` 定义 `Pipeline` Section 的启用方式。
-- `npu_tools/npu_compute/src/compute/biu/biu_pipeline.cpp` 负责将 BIU 数据转换为完整流水线区间，并写入单个来源片段。
-- `npu_tools/npu_compute/src/cli/report/pipe_trace_finalizer.cpp` 校验并合并来源片段，生成最终 `PipeTrace.json`。
-
-`references/pipeline.md` 与 `assets/pipe-trace-catalog.json` 中的顶层字段、事件字段、流水线颜色、轨道标识和时间单位必须与这些实现保持一致。
+按时间线版本核对事件字段、轨道标识和时间单位。 [PipeTrace 目录](../assets/pipe-trace-catalog.json)
 
 ### 真实采集样本
 
