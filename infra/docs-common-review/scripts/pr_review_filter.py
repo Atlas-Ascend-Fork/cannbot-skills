@@ -17,7 +17,8 @@ docs-common-review PR 检视模式辅助脚本（自包含，不依赖其他 ski
   submit   把渲染好的评论提交到 GitCode PR。安全流程：提交前与 PR 已有评论去重
            （拉取失败即中止，不假定没有重复）→ head SHA 核对 → 首条 smoke test →
            GET 回读验证行号 → 错位 DELETE 撤回并中止批量 → 逐条发送前刷新判重 →
-           行内评论 POST 400 自动降级为普通评论 → 发布记录防重发
+           行内评论 POST 400 先回查（服务端可能已创建，命中直接采用）→ 确认未创建
+           重试一次 → 仍未创建才降级普通评论（正文首行补文件行号）→ 发布记录防重发
 
 Token 获取优先级（对齐 pypto-doc-reviewer 约定）：
   1. --config <json 文件>，格式 {"token": "<令牌>", "baseUrl": "https://api.gitcode.com/api/v5"}
@@ -325,47 +326,109 @@ def api_request(method, url, token, payload=None, timeout=30):
     return json.loads(body) if body else {}
 
 
+def _find_created_comment(base, repo, pr, token, entry):
+    """行内 POST 返回 400 后回查：GitCode 存在"假报错"——服务端实际已创建评论但响应报错。
+    返回 (confirmed, note_id)：confirmed=True 表示回查成功（note_id 为命中的已创建评论，
+    或 None 表示确认未创建）；confirmed=False 表示回查失败、无法确认。
+    """
+    existing = get_existing_comments(base, repo, pr, token)
+    if existing is None:
+        return False, None
+    target = one_line(entry.get("body"))
+    for c in existing:
+        if c.get("id") is None:
+            continue
+        if one_line(c.get("body")) == target:
+            return True, c.get("id")
+    return True, None
+
+
+def _plain_body(entry):
+    """降级普通评论：首行补 文件(:行号) 使位置自含（幂等，已含则不重复追加）。"""
+    body = str(entry.get("body") or "")
+    file = str(entry.get("file") or "").strip()
+    if not file:
+        return body
+    line = entry.get("line")
+    loc = f"{file}:{line}" if line else file
+    first, sep, rest = body.partition("\n")
+    if loc in first:
+        return body
+    return f"{first} {loc}\n{rest}" if sep else f"{first} {loc}"
+
+
 def submit_one(base, repo, pr, token, entry):
-    """提交单条评论。返回 (status, note_id, detail)；status ∈ ok/fallback/failed/mismatch。"""
+    """提交单条评论。返回 (status, note_id, detail)；status ∈ ok/fallback/failed/mismatch。
+
+    行内 POST 返回 400 时的处理（对齐"先回查、不盲目重发"约定）：
+    ① 回查已有评论——服务端可能已创建（假报错），命中则直接采用，不再重发；
+    ② 确认未创建时重试一次（diff 未就绪类瞬态 400 常见，diff 生成后重试即成功）；
+    ③ 重试仍 400 且确认未创建，才降级普通评论，正文首行补 文件(:行号) 保证位置自含；
+    ④ 回查失败（无法确认）时不降级、不重发，报 failed 交由人工核查，避免双发。
+    """
     url = f"{base}/repos/{repo}/pulls/{pr}/comments"
     if entry.get("inline"):
-        try:
-            resp = api_request(
-                "POST",
-                url,
-                token,
-                {
-                    "body": entry["body"],
-                    "path": entry["file"],
-                    "position": entry["line"],
-                    "side": "RIGHT",
-                },
-            )
-            note_id = resp.get("id")
-            if not note_id:
-                return "failed", None, "响应缺少 note_id"
-            check = api_request(
-                "GET", f"{base}/repos/{repo}/pulls/comments/{note_id}", token
-            )
-            new_line = (check.get("position") or {}).get("new_line")
-            if new_line != entry["line"]:
-                api_request(
-                    "DELETE", f"{base}/repos/{repo}/pulls/comments/{note_id}", token
+        for attempt in (1, 2):
+            try:
+                resp = api_request(
+                    "POST",
+                    url,
+                    token,
+                    {
+                        "body": entry["body"],
+                        "path": entry["file"],
+                        "position": entry["line"],
+                        "side": "RIGHT",
+                    },
                 )
-                return (
-                    "mismatch",
-                    note_id,
-                    f"期望行 {entry['line']}，落点 {new_line}，已撤回",
+                note_id = resp.get("id")
+                if not note_id:
+                    return "failed", None, "响应缺少 note_id"
+                check = api_request(
+                    "GET", f"{base}/repos/{repo}/pulls/comments/{note_id}", token
                 )
-            return "ok", note_id, ""
-        except urllib.error.HTTPError as e:
-            if e.code == 400:
+                new_line = (check.get("position") or {}).get("new_line")
+                if new_line != entry["line"]:
+                    api_request(
+                        "DELETE", f"{base}/repos/{repo}/pulls/comments/{note_id}", token
+                    )
+                    return (
+                        "mismatch",
+                        note_id,
+                        f"期望行 {entry['line']}，落点 {new_line}，已撤回",
+                    )
+                return "ok", note_id, ""
+            except urllib.error.HTTPError as e:
+                if e.code != 400:
+                    return "failed", None, f"{e.code} {e.reason}"
+                confirmed, created_id = _find_created_comment(
+                    base, repo, pr, token, entry
+                )
+                if not confirmed:
+                    return (
+                        "failed",
+                        None,
+                        "行内 POST 400 且已有评论回查失败，无法确认服务端是否已创建，"
+                        "该条未提交也未降级（不盲发降级避免重复），请人工核查",
+                    )
+                if created_id is not None:
+                    return (
+                        "ok",
+                        created_id,
+                        "POST 返回 400，但回查发现服务端已创建该评论，直接采用",
+                    )
+                if attempt == 1:
+                    time.sleep(0.5)
+                    continue
                 try:
-                    resp = api_request("POST", url, token, {"body": entry["body"]})
-                    return "fallback", resp.get("id"), "行内锚定失败，已降级普通评论"
+                    resp = api_request("POST", url, token, {"body": _plain_body(entry)})
+                    return (
+                        "fallback",
+                        resp.get("id"),
+                        "行内锚定重试仍失败，已降级普通评论（正文首行含文件行号）",
+                    )
                 except urllib.error.HTTPError as e2:
                     return "failed", None, f"{e2.code} {e2.reason}"
-            return "failed", None, f"{e.code} {e.reason}"
     try:
         resp = api_request("POST", url, token, {"body": entry["body"]})
         return "ok", resp.get("id"), "plain"

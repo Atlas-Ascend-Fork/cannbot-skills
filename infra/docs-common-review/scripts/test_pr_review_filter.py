@@ -18,6 +18,8 @@ import os
 import sys
 import tempfile
 import unittest
+import urllib.error
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -273,6 +275,122 @@ class RenderBodyTest(unittest.TestCase):
         body = prf.render_body(i, "docs/README.md", 3, True)
         self.assertIn("第一行 第二行", body)
         self.assertNotIn("第一行\n第二行", body)
+
+
+class SubmitOneTest(unittest.TestCase):
+    """submit_one 的 400 处理：回查防重发 + 重试 + 降级补文件行号。"""
+
+    ENTRY = {
+        "file": "docs/README.md",
+        "line": 63,
+        "inline": True,
+        "body": "[严重] [通用规则] [AICheck] [重复字/单词检查]\n\n**问题**：x\n\n**建议**：y",
+        "rule_item": "AICheck",
+        "rule_name": "重复字/单词检查",
+    }
+
+    @staticmethod
+    def _http_error_400():
+        return urllib.error.HTTPError(
+            "https://example.com", 400, "Bad Request", None, None
+        )
+
+    def test_400_but_server_created_adopts_existing(self):
+        """假报错：POST 400 但服务端已创建——回查命中直接采用，不重发、不降级。"""
+        posts = []
+
+        def fake_api(method, url, token, payload=None, timeout=30):
+            if method == "POST":
+                posts.append(payload)
+                raise self._http_error_400()
+            raise AssertionError("回查命中后不应发生其他请求")
+
+        created = [{"id": 999, "body": self.ENTRY["body"]}]
+        with (
+            mock.patch.object(prf, "api_request", side_effect=fake_api),
+            mock.patch.object(prf, "get_existing_comments", return_value=created),
+        ):
+            status, note_id, _ = prf.submit_one(
+                "https://example.com", "o/r", 1, "t", dict(self.ENTRY)
+            )
+        self.assertEqual(status, "ok")
+        self.assertEqual(note_id, 999)
+        self.assertEqual(len(posts), 1)
+
+    def test_400_retry_then_fallback_plain_has_location(self):
+        """真不可锚定：两次 400 且确认未创建——降级普通评论，正文首行补文件行号。"""
+        calls = []
+
+        def fake_api(method, url, token, payload=None, timeout=30):
+            calls.append((method, payload))
+            if len(calls) <= 2:
+                raise self._http_error_400()
+            return {"id": "plain-1"}
+
+        with (
+            mock.patch.object(prf, "api_request", side_effect=fake_api),
+            mock.patch.object(prf, "get_existing_comments", return_value=[]),
+        ):
+            status, note_id, _ = prf.submit_one(
+                "https://example.com", "o/r", 1, "t", dict(self.ENTRY)
+            )
+        self.assertEqual(status, "fallback")
+        self.assertEqual(note_id, "plain-1")
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(calls[0][0], "POST")
+        self.assertEqual(calls[1][0], "POST")
+        self.assertEqual(calls[2][0], "POST")
+        self.assertNotIn("path", calls[2][1])
+        self.assertTrue(
+            calls[2][1]["body"].startswith(
+                "[严重] [通用规则] [AICheck] [重复字/单词检查] docs/README.md:63\n"
+            )
+        )
+
+    def test_transient_400_retry_succeeds(self):
+        """瞬态 400（diff 未就绪）：确认未创建后重试一次即成功，落点验证通过。"""
+        seq = []
+
+        def fake_api(method, url, token, payload=None, timeout=30):
+            seq.append(method)
+            if len(seq) == 1:
+                raise self._http_error_400()
+            if method == "GET":
+                return {"position": {"new_line": 63}}
+            return {"id": "inline-1"}
+
+        with (
+            mock.patch.object(prf, "api_request", side_effect=fake_api),
+            mock.patch.object(prf, "get_existing_comments", return_value=[]),
+        ):
+            status, note_id, _ = prf.submit_one(
+                "https://example.com", "o/r", 1, "t", dict(self.ENTRY)
+            )
+        self.assertEqual(status, "ok")
+        self.assertEqual(note_id, "inline-1")
+        self.assertEqual(seq, ["POST", "POST", "GET"])
+
+    def test_400_confirm_failed_no_blind_fallback(self):
+        """400 且回查失败：不降级、不重发，报 failed 交由人工核查（防双发）。"""
+        posts = []
+
+        def fake_api(method, url, token, payload=None, timeout=30):
+            if method == "POST":
+                posts.append(payload)
+                raise self._http_error_400()
+            raise AssertionError("回查失败后不应发生其他请求")
+
+        with (
+            mock.patch.object(prf, "api_request", side_effect=fake_api),
+            mock.patch.object(prf, "get_existing_comments", return_value=None),
+        ):
+            status, note_id, detail = prf.submit_one(
+                "https://example.com", "o/r", 1, "t", dict(self.ENTRY)
+            )
+        self.assertEqual(status, "failed")
+        self.assertIsNone(note_id)
+        self.assertEqual(len(posts), 1)
+        self.assertIn("人工核查", detail)
 
 
 class ResolveTokenTest(unittest.TestCase):

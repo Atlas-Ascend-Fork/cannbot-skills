@@ -114,7 +114,7 @@ metadata:
 ## 执行原则
 
 1. **脚本项直调**：所有模式中的脚本项直接调用脚本命令，不经过原子 skill 的交互流程（范围询问等是它们独立使用时的行为）。工具 5 项逐项独立调用 run_check.js、每项独立结果文件；filename-check 逐目标运行后由 `scripts/merge_json.js` 合并为单一结果文件。
-2. **模型项派 subagent**：punctuation-check / compliance-check / aicheck 以 subagent 执行——subagent 读取并严格遵循对应原子 SKILL.md 的完整流程；subagent 提示词中必须预先指定检查对象、项目根目录、检查范围（免交互）。
+2. **模型项派 subagent**：punctuation-check / compliance-check / aicheck 以 subagent 执行——subagent 读取并严格遵循对应原子 SKILL.md 的完整流程；subagent 提示词中必须预先指定检查对象、项目根目录、检查范围（免交互）。subagent 最终回复必须为**非空回执**（结果文件路径与检出问题总数，检出 0 条时也须落盘结果文件并写 `[]` 后回执）；原子 SKILL.md 的静默要求仅约束检查过程中的解释性输出，**不得抑制本回执**——空回复视同执行失败，按第 4 条重派流程处理。
 3. **全并发启动**：互不依赖的检查在单条消息中同时发出——工具项各自一条 Bash、filename 各目标一条 Bash、三个模型项（punctuation / compliance / aicheck）各一个 subagent（Agent 派发与 Bash 调用可混在同一条消息）；禁止把互不依赖的检查排成先后步骤串行执行。模型三项之间**无顺序约束**（aicheck 不等 compliance：经源码核实，本家族 spoke 的脚本不产出共享中间文件 `output/tag_check_result.json`——该文件仅社区 CI 版本产生，spoke 的 `tag_checker.js` 直接把结果写入调用方传入的输出路径，无从互删；第 1 步预清理历史中间产物进一步保证并发起点干净）。唯一例外：工具 5 项中 markdownlint 先行单独执行（首次运行需将内置脚本复制到固定缓存路径，并发复制同一文件可能互踩），其返回后其余 4 项再并发（缓存确认存在时 5 项同时发出）。环境前置按序完成后再进入上述并发编排：① `node -v` 可用性检查——node 为 hub 硬依赖（见"环境依赖"），不可用即**停止本次质检**并提示安装，禁止带病执行后再逐项失败；② 本次范围含 codespell-check 时，完成"环境依赖 → cspell 词典"的检查/安装前置（已装则跳过）。宿主不支持同消息多工具调用时降级为顺序执行并告知用户。
 4. **完整性校验与失败隔离**：按模式维护期望结果文件清单，全部执行单元返回后核对落盘情况；缺失则重派一次；仍缺失则按第 5 条计入失败清单并在最终汇报中显著标注，禁止用空结果冒充。**任一检查项异常中断（命令失败、超时、subagent 崩溃、重派后仍失败、环境缺失跳过）只影响该项本身，其余检查项必须正常执行并完成聚合，禁止因单项失败中止整个质检或放弃产出报告**。
 5. **失败记录与显著提示（failed_check）**：存在未能成功执行的检查项时：(1) 在聚合前将失败清单写入 `<项目根>/output/failed_checks.json`（JSON 数组，每项 `{"check": "<canonical 检查项名>", "reason": "<具体原因，含错误输出摘要>"}`）；(2) 聚合命令追加 `--failed-file=<项目根>/output/failed_checks.json`，由 aggregate.js 写入 `summary.failed_check`（可选字段，有失败才存在）；(3) 汇总输出时**必须**在汇报最前面输出显著的检查项错误提示块（模板与可能原因映射见"检查项失败提示"节）；(4) `failed_checks.json` 属中间产物，收尾清理。
@@ -193,7 +193,7 @@ Committer 检视 GitCode PR 中 `.md` 变更的入口，检视引擎复用本地
 
 基准分支确定（MR API base 字段 → merge-base 启发式 → 候选两可时询问用户，禁止默认 master）→ 基线核验与范围 sanity check → 变更 `.md` 清单与 diff 红线 → 按所选本地模式检查 → 红线过滤（`scripts/pr_review_filter.py`，只报 PR 引入的问题，存量仅计数）→ PR 检视报告 → 可选行内评论（经用户确认后提交）。
 
-**评论提交（可选增强，默认不执行）**：能力自包含——本地已安装 gitcode-toolkit 时优先委托；未安装时用 `scripts/pr_review_filter.py submit`（Token 经配置文件 `~/.config/opencode/skills/docs-common-review/config/gitcode-config.json` 或环境变量 `GITCODE_TOKEN` 传递，全程不进入对话上下文；脚本内置：与 PR 已有评论去重（拉取失败即中止，不假定没有重复；含 ≤5 行邻近同规则判重）→ head SHA 核对 → smoke test → 回读验证 → 错位撤回 → 逐条发送前刷新判重 → 400 降级普通评论 → 发布记录防重发）。**严禁未经用户确认自动提交。**
+**评论提交（可选增强，默认不执行）**：能力自包含——本地已安装 gitcode-toolkit 时优先委托；未安装时用 `scripts/pr_review_filter.py submit`（Token 经配置文件 `~/.config/opencode/skills/docs-common-review/config/gitcode-config.json` 或环境变量 `GITCODE_TOKEN` 传递，全程不进入对话上下文；脚本内置：与 PR 已有评论去重（拉取失败即中止，不假定没有重复；含 ≤5 行邻近同规则判重）→ head SHA 核对 → smoke test → 回读验证 → 错位撤回 → 逐条发送前刷新判重 → 行内 POST 400 先回查（服务端可能已创建，命中直接采用不重发）→ 确认未创建重试一次 → 仍未创建才降级普通评论（正文首行补文件行号；回查失败时不降级不重发，报 failed 人工核查）→ 发布记录防重发）。**严禁未经用户确认自动提交。**
 
 ## 基准回归（docs-skills-benchmark）
 

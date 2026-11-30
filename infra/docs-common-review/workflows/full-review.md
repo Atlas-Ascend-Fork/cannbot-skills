@@ -78,7 +78,7 @@ echo "filename-check-<序号> $((T1-T0))" > "<项目根>/output/timing/filename-
 - 待检查对象：<目标，多值逗号分隔>
 - 项目根目录：<项目根>
 - 检查范围：全部检查（无需向用户询问范围）
-完成后仅返回：结果文件路径与检出问题总数；其余遵循该 SKILL.md 的静默要求。
+完成后必须返回**非空回执**：结果文件路径与检出问题总数（检出 0 条时仍须落盘结果文件并写 `[]` 后回执）；其余遵循该 SKILL.md 的静默要求，但静默要求不得抑制本回执——空回复视同执行失败，按重派流程处理。
 ```
 
 compliance 同理（`<skill_base>/docs-compliance-check/SKILL.md`，不传 `--skip-*` 参数即全量执行；仓名按其 SKILL.md 第 1.1 步规则由 subagent 自行从项目根目录推导）。aicheck 用 `<skill_base>/docs-basic-aicheck/SKILL.md`，执行全部规则。
