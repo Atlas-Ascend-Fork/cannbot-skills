@@ -1,0 +1,388 @@
+{
+  "run_at": "2026-11-28 (数据集英文重构 + golden 28 重构版 + R7 官方产品清单更新后, 未做墙钟计时)",
+  "dataset": "evals/api/（英文目录重构版, golden 涉及 13 个文档）",
+  "golden": "evals/ascendc_api_bench.md",
+  "duration_seconds": null,
+  "skipped_rules": {
+    "rule_nos": [
+      22,
+      24
+    ],
+    "reason": "R22/R24 依赖更多实现类代码参考（Cosh 等），本轮未执行"
+  },
+  "golden_total": 28,
+  "hit_count": 28,
+  "hit_rate": 1.0,
+  "report_total": 28,
+  "false_positive_count": 0,
+  "precision": 1.0,
+  "level_consistency": 0.9286,
+  "hits": [
+    {
+      "bench_issue": 1,
+      "file_name": "asc_ldca.md",
+      "rule_type": "完备性",
+      "line_number": 3,
+      "issue": "## 功能说明",
+      "matched": {
+        "rule_name": "API章节结构要求",
+        "line_number": 3,
+        "snippet": "## 功能说明"
+      },
+      "level_match": true
+    },
+    {
+      "bench_issue": 2,
+      "file_name": "__float2half_rn.md",
+      "rule_type": "完备性",
+      "line_number": 3,
+      "issue": "## 功能说明",
+      "matched": {
+        "rule_name": "API章节结构要求",
+        "line_number": 3,
+        "snippet": "## 功能说明"
+      },
+      "level_match": true
+    },
+    {
+      "bench_issue": 3,
+      "file_name": "__bfloat162bfloat16_rd.md",
+      "rule_type": "完备性",
+      "line_number": 26,
+      "issue": "## 函数原型",
+      "matched": {
+        "rule_name": "API章节结构要求",
+        "line_number": 26,
+        "snippet": "## 函数原型"
+      },
+      "level_match": true
+    },
+    {
+      "bench_issue": 4,
+      "file_name": "__float2half_rn.md",
+      "rule_type": "完备性",
+      "line_number": 9,
+      "issue": "## 参数说明",
+      "matched": {
+        "rule_name": "API章节结构要求",
+        "line_number": 9,
+        "snippet": "## 参数说明"
+      },
+      "level_match": true
+    },
+    {
+      "bench_issue": 5,
+      "file_name": "__bfloat162bfloat16_rd.md",
+      "rule_type": "完备性",
+      "line_number": 32,
+      "issue": "## 返回值说明",
+      "matched": {
+        "rule_name": "API章节结构要求",
+        "line_number": 32,
+        "snippet": "## 返回值说明"
+      },
+      "level_match": true
+    },
+    {
+      "bench_issue": 6,
+      "file_name": "__bfloat162bfloat16_rd.md",
+      "rule_type": "完备性",
+      "line_number": 51,
+      "issue": "## 调用示例",
+      "matched": {
+        "rule_name": "API章节结构要求",
+        "line_number": 51,
+        "snippet": "## 调用示例"
+      },
+      "level_match": true
+    },
+    {
+      "bench_issue": 7,
+      "file_name": "Trunc.md",
+      "rule_type": "完备性",
+      "line_number": 88,
+      "issue": "## 约束说明",
+      "matched": {
+        "rule_name": "API章节结构要求",
+        "line_number": 88,
+        "snippet": "## 约束说明"
+      },
+      "level_match": true
+    },
+    {
+      "bench_issue": 8,
+      "file_name": "Trunc.md",
+      "rule_type": "完备性",
+      "line_number": 95,
+      "issue": "-   操作数地址对齐要求请参见[通用地址对齐约束](../../../gene",
+      "matched": {
+        "rule_name": "API章节结构要求",
+        "line_number": 95,
+        "snippet": "- 操作数地址对齐要求请参见[通用地址对齐约束](../../../general_description_and_co"
+      },
+      "level_match": true
+    },
+    {
+      "bench_issue": 9,
+      "file_name": "Trunc.md",
+      "rule_type": "完备性",
+      "line_number": 28,
+      "issue": "按元素做浮点数截断，即向零取整操作。计算公式如下：",
+      "matched": {
+        "rule_name": "功能说明或数学表达式",
+        "line_number": 28,
+        "snippet": "按元素做浮点数截断，即向零取整操作。计算公式如下："
+      },
+      "level_match": true
+    },
+    {
+      "bench_issue": 10,
+      "file_name": "asc_ldcg.md",
+      "rule_type": "完备性",
+      "line_number": 186,
+      "issue": "| 参数名 | 描述 |",
+      "matched": {
+        "rule_name": "参数说明规范",
+        "line_number": 186,
+        "snippet": "| 参数名 | 描述 |"
+      },
+      "level_match": true
+    },
+    {
+      "bench_issue": 11,
+      "file_name": "Tanh.md",
+      "rule_type": "完备性",
+      "line_number": 76,
+      "issue": "**表1**  模板参数说明",
+      "matched": {
+        "rule_name": "参数完整说明",
+        "line_number": 76,
+        "snippet": "**表1** 模板参数说明"
+      },
+      "level_match": true
+    },
+    {
+      "bench_issue": 12,
+      "file_name": "Tanh.md",
+      "rule_type": "完备性",
+      "line_number": 120,
+      "issue": "结果示例如下：",
+      "matched": {
+        "rule_name": "调用示例规范",
+        "line_number": 120,
+        "snippet": "结果示例如下："
+      },
+      "level_match": true
+    },
+    {
+      "bench_issue": 13,
+      "file_name": "__float2half_rz.md",
+      "rule_type": "完备性",
+      "line_number": 46,
+      "issue": "## 返回值说明",
+      "matched": {
+        "rule_name": "返回值不同场景的含义说明",
+        "line_number": 46,
+        "snippet": "## 返回值说明"
+      },
+      "level_match": false
+    },
+    {
+      "bench_issue": 15,
+      "file_name": "AscendQuant.md",
+      "rule_type": "可读性",
+      "line_number": 430,
+      "issue": "-   源操作数与操作数可以复用。",
+      "matched": {
+        "rule_name": "前后文一致性",
+        "line_number": 430,
+        "snippet": "- 源操作数与操作数可以复用。"
+      },
+      "level_match": true
+    },
+    {
+      "bench_issue": 16,
+      "file_name": "AscendQuant.md",
+      "rule_type": "可读性",
+      "line_number": 413,
+      "issue": "n：n方向元素个数。n值对应的数据大小需满足32字节对齐的要求，即shape最后",
+      "matched": {
+        "rule_name": "前后文一致性",
+        "line_number": 413,
+        "snippet": "| para | 输入 | 量化接口的参数，AscendQuantParam类型，定义如下方代码所示，其中参数的含义如下"
+      },
+      "level_match": true
+    },
+    {
+      "bench_issue": 17,
+      "file_name": "ReduceSum.md",
+      "rule_type": "完备性",
+      "line_number": 79,
+      "issue": "Atlas A3系列产品，当前只支持true。",
+      "matched": {
+        "rule_name": "参数约束条件描述",
+        "line_number": 79,
+        "snippet": "| srcInnerPad | 输入 | 表示实际需要计算的最内层轴数据是否32Bytes对齐。 Ascend 950P"
+      },
+      "level_match": true
+    },
+    {
+      "bench_issue": 18,
+      "file_name": "__hmul.md",
+      "rule_type": "完备性",
+      "line_number": 49,
+      "issue": "无",
+      "matched": {
+        "rule_name": "返回值不同场景的含义说明",
+        "line_number": 49,
+        "snippet": "无"
+      },
+      "level_match": true
+    },
+    {
+      "bench_issue": 19,
+      "file_name": "asc_ldcg.md",
+      "rule_type": "正确性",
+      "line_number": 35,
+      "issue": "inline long int asc_ldcg(long int * addr",
+      "matched": {
+        "rule_name": "函数重载形式",
+        "line_number": 35,
+        "snippet": "inline long int asc_ldcg(long int * address)"
+      },
+      "level_match": true
+    },
+    {
+      "bench_issue": 20,
+      "file_name": "asc_ldca.md",
+      "rule_type": "正确性",
+      "line_number": 102,
+      "issue": "inline char2 asc_ldca(char2* address)",
+      "matched": {
+        "rule_name": "函数重载形式",
+        "line_number": 102,
+        "snippet": "inline char2 asc_ldca(char2* address)"
+      },
+      "level_match": true
+    },
+    {
+      "bench_issue": 21,
+      "file_name": "ReduceMean.md",
+      "rule_type": "正确性",
+      "line_number": 43,
+      "issue": "__aicore__ inline void ReduceMean(const ",
+      "matched": {
+        "rule_name": "函数重载形式",
+        "line_number": 43,
+        "snippet": "__aicore__ inline void ReduceMean(const LocalTensor<T>& dstT"
+      },
+      "level_match": false
+    },
+    {
+      "bench_issue": 22,
+      "file_name": "AscendQuant.md",
+      "rule_type": "正确性",
+      "line_number": 534,
+      "issue": "输出数据（dstLocal）: [-9 -9 -9 ... 11 510.  1",
+      "matched": {
+        "rule_name": "示例数据是否合理",
+        "line_number": 534,
+        "snippet": "输出数据（dstLocal）: [-9 -9 -9 ... 11 510. 11.]"
+      },
+      "level_match": true
+    },
+    {
+      "bench_issue": 23,
+      "file_name": "AscendQuant.md",
+      "rule_type": "正确性",
+      "line_number": 476,
+      "issue": "-   PER\\_TOKEN/PER\\_GROUP场景，连续计算方向（即n方向）",
+      "matched": {
+        "rule_name": "约束说明是否准确",
+        "line_number": 476,
+        "snippet": "- PER\\_TOKEN/PER\\_GROUP场景，连续计算方向（即n方向）的数据量要求16B对齐。"
+      },
+      "level_match": true
+    },
+    {
+      "bench_issue": 24,
+      "file_name": "AscendQuant.md",
+      "rule_type": "规范性",
+      "line_number": 9,
+      "issue": "- Atlas A3系列品：支持",
+      "matched": {
+        "rule_name": "产品型号支持情况",
+        "line_number": 9,
+        "snippet": "- Atlas A3系列品：支持"
+      },
+      "level_match": true
+    },
+    {
+      "bench_issue": 25,
+      "file_name": "Cosh.md",
+      "rule_type": "规范性",
+      "line_number": 76,
+      "issue": "**表1**  参数说明",
+      "matched": {
+        "rule_name": "模板参数与接口参数",
+        "line_number": 76,
+        "snippet": "**表1** 参数说明"
+      },
+      "level_match": true
+    },
+    {
+      "bench_issue": 26,
+      "file_name": "Acos.md",
+      "rule_type": "规范性",
+      "line_number": 79,
+      "issue": "isReuseSource",
+      "matched": {
+        "rule_name": "模板参数解释顺序",
+        "line_number": 79,
+        "snippet": "| isReuseSource | 是否允许修改源操作数。该参数预留，传入默认值false即可。 |"
+      },
+      "level_match": true
+    },
+    {
+      "bench_issue": 27,
+      "file_name": "Acos.md",
+      "rule_type": "规范性",
+      "line_number": 86,
+      "issue": "srcTensor",
+      "matched": {
+        "rule_name": "函数入参解释顺序",
+        "line_number": 86,
+        "snippet": "| srcTensor | 输入 | 源操作数。 类型为[LocalTensor](../../../basic_api"
+      },
+      "level_match": true
+    },
+    {
+      "bench_issue": 28,
+      "file_name": "Acos.md",
+      "rule_type": "规范性",
+      "line_number": 80,
+      "issue": "操作数的数据类型。支持的数据类型为：float、half。",
+      "matched": {
+        "rule_name": "数据类型顺序",
+        "line_number": 80,
+        "snippet": "| T | 操作数的数据类型。支持的数据类型为：float、half。 |"
+      },
+      "level_match": true
+    },
+    {
+      "bench_issue": 29,
+      "file_name": "Cosh.md",
+      "rule_type": "规范性",
+      "line_number": 105,
+      "issue": "完整样例请参考[算子样例](https://gitee.com/ascend/s",
+      "matched": {
+        "rule_name": "示例跳转链接规范",
+        "line_number": 105,
+        "snippet": "完整样例请参考[算子样例](https://gitee.com/ascend/samples/tree/master/o"
+      },
+      "level_match": true
+    }
+  ],
+  "misses": [],
+  "false_positives": []
+}

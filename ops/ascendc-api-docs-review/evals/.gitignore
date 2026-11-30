@@ -1,0 +1,3 @@
+# 运行产物不入库（bench 每次运行都会重新生成；首次基线存档于 baseline/ 目录）
+/bench-hit-report.json
+/bench-hit-report.md
