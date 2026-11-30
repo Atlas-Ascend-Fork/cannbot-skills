@@ -14,6 +14,7 @@ import { runWizard, selectToolWithDetection, stepLevel, decodePluginChoice } fro
 import { createRepositoryManager } from "../core/repository.js";
 import { installPluginRouted } from "../core/cannbot-delegate.js";
 import { ensureCannbotDiscovery } from "../core/cannbot-installer.js";
+import { logPullStatus } from "../core/repository.js";
 import { getAllPlugins } from "../core/registry.js";
 import { installSkills, interactiveSkillSelect } from "../core/skill-installer.js";
 import { printInstallSummary, printEnhancedSummary } from "../ui/display.js";
@@ -27,7 +28,7 @@ import type { AITool, InstallLevel } from "../types/index.js";
 import { selectTheme } from "../ui/theme.js";
 import { BACK, CANCEL } from "../utils/constants.js";
 
-export async function initCommand(): Promise<void> {
+export async function initCommand(options: { offline?: boolean } = {}): Promise<void> {
   const cwd = process.cwd();
   if (
     existsSync(join(cwd, "package.json")) &&
@@ -50,12 +51,13 @@ export async function initCommand(): Promise<void> {
   spinner.start();
   try {
     const repoManager = createRepositoryManager();
-    await repoManager.ensureRepoAndScan();
+    await repoManager.ensureRepoAndScan({ offline: options.offline });
     spinner.succeed(t("loading_skills_list_complete"));
+    logPullStatus(repoManager.getLastPullOutcome?.());
   } catch {
     spinner.warn(t("loading_skills_list_failed"));
   }
-  await ensureCannbotDiscovery();
+  await ensureCannbotDiscovery({ offline: options.offline });
 
   let step = 0;
   let mode: "plugin" | "skill" = "plugin";

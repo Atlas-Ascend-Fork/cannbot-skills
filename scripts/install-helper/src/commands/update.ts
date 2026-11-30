@@ -8,13 +8,17 @@
 // See LICENSE in the root of the software repository for the full text of the License.
 // ----------------------------------------------------------------------------------------------------------
 
-import { createRepositoryManager } from "../core/repository.js";
+import { createRepositoryManager, logPullStatus } from "../core/repository.js";
 import { boundaryErrors, installPluginRouted } from "../core/cannbot-delegate.js";
 import { ensureCannbotDiscovery, ensureCannbotInstaller } from "../core/cannbot-installer.js";
 import { scanCannbotInstalled } from "../core/cannbot-registry.js";
 import { findPlugin } from "../core/registry.js";
 import { isMigratedPlugin } from "../core/migrated-plugins.js";
 import { scanInstalled } from "../core/manifest.js";
+import { readSkillRecord, getInstalledSkills } from "../core/record.js";
+import { installSkills } from "../core/skill-installer.js";
+import { getCurrentCommit } from "../core/scanner.js";
+import { existsSync } from "fs";
 import { printInstallSummary } from "../ui/display.js";
 import { logger, createSpinner } from "../utils/logger.js";
 import { t } from "../utils/i18n.js";
@@ -27,6 +31,52 @@ interface UpdateTarget {
   tool: AITool;
   level: InstallLevel;
   source: "cannbot" | "skills";
+}
+
+/** One skills.json location (tool+level+installPath) pending refresh.
+ *  Issue #1083: atomic skills previously had no update path at all. */
+interface SkillRefreshTarget {
+  tool: AITool;
+  level: InstallLevel;
+  installPath: string;
+  skills: string[];
+}
+
+function collectSkillLocations(
+  pluginNames: string[],
+  defaultTool?: AITool,
+  defaultLevel?: InstallLevel
+): { targets: SkillRefreshTarget[] } {
+  const record = readSkillRecord();
+  const locations: SkillRefreshTarget[] = [];
+  for (const tool of Object.keys(record)) {
+    if (defaultTool && tool !== defaultTool) continue;
+    for (const level of Object.keys(record[tool])) {
+      if (defaultLevel && level !== defaultLevel) continue;
+      for (const installPath of Object.keys(record[tool][level])) {
+        const skills = record[tool][level][installPath]?.skills || [];
+        if (skills.length > 0) {
+          locations.push({ tool: tool as AITool, level: level as InstallLevel, installPath, skills });
+        }
+      }
+    }
+  }
+
+  if (pluginNames.length === 0) {
+    return { targets: locations };
+  }
+
+  // Match like findSkill/findPlugin do: case/whitespace-insensitive against
+  // the (lowercase) recorded skill ids.
+  const targets: SkillRefreshTarget[] = [];
+  for (const requestedName of pluginNames) {
+    const normalized = requestedName.trim().toLowerCase();
+    const matched = locations
+      .filter((loc) => loc.skills.includes(normalized))
+      .map((loc) => ({ ...loc, skills: [normalized] }));
+    targets.push(...matched);
+  }
+  return { targets };
 }
 
 function legacyUpdateTarget(plugin: InstalledPlugin): UpdateTarget {
@@ -42,7 +92,7 @@ function legacyUpdateTarget(plugin: InstalledPlugin): UpdateTarget {
 
 export async function updateCommand(
   pluginNames: string[],
-  options: { tool?: string; level?: string; yes?: boolean }
+  options: { tool?: string; level?: string; yes?: boolean; offline?: boolean }
 ): Promise<void> {
   // Phase 1: ensureRepoAndScan (discover dynamic plugins + enrich metadata)
   // + cannbot dual-source discovery
@@ -52,8 +102,9 @@ export async function updateCommand(
 
   let repoPath: string;
   try {
-    repoPath = await repoManager.ensureRepoAndScan({ updateCwd: true });
-    updateSpinner.succeed(t("install_repo_ready"));
+    repoPath = await repoManager.ensureRepoAndScan({ updateCwd: true, offline: options.offline });
+    const commit = repoManager.getLastPullOutcome?.()?.commit || getCurrentCommit(repoPath);
+    updateSpinner.succeed(t("repo_ready_with_commit").replace("{commit}", commit.slice(0, 7)));
   } catch (error) {
     updateSpinner.fail(t("repo_clone_failed")
       .replace("{error}", error instanceof Error ? error.message : t("error_unknown"))
@@ -61,7 +112,7 @@ export async function updateCommand(
       .replace("{dir}", ""));
     return;
   }
-  await ensureCannbotDiscovery();
+  await ensureCannbotDiscovery({ offline: options.offline });
 
   // Phase 2: scanInstalled (legacy manifests) + cannbot registry records
   const installed = scanInstalled();
@@ -70,9 +121,10 @@ export async function updateCommand(
   let targets: UpdateTarget[] = [];
   const defaultTool = options.tool ? validateTool(options.tool) : undefined;
   const defaultLevel = options.level ? validateLevel(options.level) : undefined;
+  const skillRefresh = collectSkillLocations(pluginNames, defaultTool, defaultLevel);
 
   if (pluginNames.length === 0) {
-    if (installed.length === 0 && cannbotInstalled.length === 0) {
+    if (installed.length === 0 && cannbotInstalled.length === 0 && skillRefresh.targets.length === 0) {
       logger.info(t("update_no_plugins"));
       logger.info(t("update_install_hint").replace("{cmd}", chalk.cyan("install-helper install <plugin>")));
       return;
@@ -86,11 +138,13 @@ export async function updateCommand(
       // cannbot registry records win for same-name ids (migration policy);
       // legacy resolution must be source-scoped so a same-name cannbot
       // entry never shadows an installed legacy plugin
+      const normalizedSkillName = name.trim().toLowerCase();
       const legacyPlugin = findPlugin(name, { source: "skills" });
       const anyPlugin = findPlugin(name);
       const cannbotMatches = cannbotInstalled.filter((e) => e.id === (anyPlugin?.id || name));
 
-      if (cannbotMatches.length === 0 && !legacyPlugin && !anyPlugin) {
+      if (cannbotMatches.length === 0 && !legacyPlugin && !anyPlugin
+          && !skillRefresh.targets.some((loc) => loc.skills.includes(normalizedSkillName))) {
         logger.error(`${t("error_plugin_not_found")}: ${name}`);
         continue;
       }
@@ -111,7 +165,7 @@ export async function updateCommand(
 
       if (matches.length > 0) {
         targets.push(...matches);
-      } else {
+      } else if (!skillRefresh.targets.some((loc) => loc.skills.includes(normalizedSkillName))) {
         const displayName = cannbotMatches.length
           ? cannbotMatches[0].id
           : legacyPlugin?.displayName || anyPlugin?.displayName || name;
@@ -131,7 +185,7 @@ export async function updateCommand(
     (!defaultTool || target.tool === defaultTool) && (!defaultLevel || target.level === defaultLevel)
   );
 
-  if (targets.length === 0) {
+  if (targets.length === 0 && skillRefresh.targets.length === 0) {
     logger.info(t("update_no_plugins"));
     return;
   }
@@ -191,6 +245,49 @@ export async function updateCommand(
     results.push(result);
   }
 
+  // Phase 3b: refresh atomic skills (issue #1083). Symlink installs track the
+  // cache checkout live, but copy installs (EPERM fallback) and stale or
+  // broken links are frozen — reinstalling from the (just pulled) repo fixes
+  // both and stamps the new sourceCommit into skills.json.
+  if (skillRefresh.targets.length > 0) {
+    const prevCwd = process.cwd();
+    const head = getCurrentCommit(repoPath);
+    try {
+      for (const loc of skillRefresh.targets) {
+        if (loc.level === "project") {
+          if (!existsSync(loc.installPath)) {
+            logger.warn(`${loc.installPath}: ${t("error_not_installed")}, ${t("update_skipped")}`);
+            continue;
+          }
+          process.chdir(loc.installPath);
+        }
+        try {
+          const live = getInstalledSkills(loc.tool, loc.level, loc.installPath, false)
+            .filter((id) => loc.skills.includes(id));
+          if (live.length === 0) continue;
+          const skillResults = await installSkills(live, loc.tool, loc.level, repoPath);
+          for (const r of skillResults) {
+            if (r.success) {
+              logger.success(
+                t("update_skill_refreshed")
+                  .replace("{skill}", r.skillId)
+                  .replace("{commit}", head.slice(0, 7))
+              );
+            } else {
+              logger.warn(`${r.skillId}: ${r.error}`);
+            }
+          }
+        } finally {
+          if (loc.level === "project") {
+            process.chdir(prevCwd);
+          }
+        }
+      }
+    } finally {
+      process.chdir(prevCwd);
+    }
+  }
+
   const summary = results.map((result, index) => {
     const source = targets[index]?.source;
     const plugin = source ? findPlugin(result.pluginId, { source }) : undefined;
@@ -204,5 +301,8 @@ export async function updateCommand(
   });
 
   printInstallSummary(summary);
+
+  logPullStatus(repoManager.getLastPullOutcome?.());
+
   logger.success(t("update_done"));
 }

@@ -254,5 +254,14 @@
   "doctor_cannbot_missing_skills": "{count} skills recorded in the registry are missing on disk",
   "doctor_cannbot_marker_duplicate": "Plugin {plugin} has duplicate marker blocks",
   "doctor_cannbot_marker_unpaired": "Marker blocks are unpaired (start={start}, end={end})",
-  "doctor_cannbot_orphan_record": "Delegated install record for {plugin} is orphaned (no matching cannbot-plugin.json entry)"
+  "doctor_cannbot_orphan_record": "Delegated install record for {plugin} is orphaned (no matching cannbot-plugin.json entry)",
+  "repo_pull_degraded": "⚠ Failed to pull the skills repository; installed content came from cached commit {commit} and may be outdated. Run {cmd} to diagnose, or pass --offline for explicit offline installs",
+  "repo_offline_notice": "ℹ Offline mode: repository update skipped, using the cached checkout",
+  "repo_ready_with_commit": "Repository ready ({commit})",
+  "update_skill_refreshed": "✓ {skill} refreshed to {commit}",
+  "doctor_pull_failed_last": "Last skills-repo pull failed ({date}): installed skills may be outdated. Check the network/CANNBOT_REPO_URL and retry, or use --offline for explicit offline installs",
+  "doctor_pull_stale": "The skills cache has not updated for {days} days; run install-helper update while online to refresh",
+  "repo_pull_diverged": "⚠ The cached repository ({path}) shares no history with the remote (currently at {commit}); git pull can never reconcile it. Rebuild the cache with: rm -rf {path}, then re-run the install/update command",
+  "repo_offline_no_cache": "⚠ Offline mode: no usable local skills-repo cache. Run one online install/list command first to create it, or drop --offline",
+  "repo_pull_state_unpersisted": "⚠ Failed to persist the repository pull state (readonly or missing directory); install-helper doctor will not be able to trace this outcome"
 }

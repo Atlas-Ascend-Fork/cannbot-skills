@@ -71,15 +71,17 @@ export function createCLI(): Command {
   program
     .command("init", { isDefault: false })
     .description("Run interactive installation wizard")
-    .action(async () => {
-      await initCommand();
+    .option("--offline", "Skip repository update and use the cached checkout")
+    .action(async (options: { offline?: boolean }) => {
+      await initCommand(options);
     });
 
   program
     .command("list")
     .description("List available plugins")
-    .action(async () => {
-      await listCommand();
+    .option("--offline", "Skip repository update and use the cached checkout")
+    .action(async (options: { offline?: boolean }) => {
+      await listCommand(options);
     });
 
   program
@@ -106,7 +108,8 @@ export function createCLI(): Command {
     .option("-y, --yes", "Skip confirmation prompts")
     .option("-a, --all", "Install ALL available skills")
     .option("--list", "List all available skills by category")
-    .action(async (names: string[], options: { tool?: string; level?: string; source?: string; yes?: boolean; all?: boolean; list?: boolean }) => {
+    .option("--offline", "Skip repository update and use the cached checkout")
+    .action(async (names: string[], options: { tool?: string; level?: string; source?: string; yes?: boolean; all?: boolean; list?: boolean; offline?: boolean }) => {
       await installCommand(names, options);
     });
 
@@ -128,15 +131,17 @@ export function createCLI(): Command {
     .option("-t, --tool <tool>", "AI tool (opencode, claude, trae, cursor, codex, copilot, codearts, qoder, dsh)")
     .option("-l, --level <level>", "Install level (project, global)")
     .option("-y, --yes", "Skip confirmation prompts")
-    .action(async (plugins: string[], options: { tool?: string; level?: string; yes?: boolean }) => {
+    .option("--offline", "Skip repository update and use the cached checkout")
+    .action(async (plugins: string[], options: { tool?: string; level?: string; yes?: boolean; offline?: boolean }) => {
       await updateCommand(plugins, options);
     });
 
   program
     .command("info <plugin>")
     .description("Show plugin details")
-    .action(async (plugin: string) => {
-      await infoCommand(plugin);
+    .option("--offline", "Skip repository update and use the cached checkout")
+    .action(async (plugin: string, options: { offline?: boolean }) => {
+      await infoCommand(plugin, options);
     });
 
   program

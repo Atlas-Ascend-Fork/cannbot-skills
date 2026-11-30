@@ -8,7 +8,7 @@
 // See LICENSE in the root of the software repository for the full text of the License.
 // ----------------------------------------------------------------------------------------------------------
 
-import { createRepositoryManager } from "../core/repository.js";
+import { createRepositoryManager, logPullStatus, isOfflineNoCacheError } from "../core/repository.js";
 import { installPluginRouted } from "../core/cannbot-delegate.js";
 import { ensureCannbotDiscovery } from "../core/cannbot-installer.js";
 import { scanCannbotInstalled } from "../core/cannbot-registry.js";
@@ -37,14 +37,15 @@ function validateSource(source?: string): PluginSource | undefined {
 
 export async function installCommand(
   names: string[],
-  options: { tool?: string; level?: string; source?: string; yes?: boolean; all?: boolean; list?: boolean }
+  options: { tool?: string; level?: string; source?: string; yes?: boolean; all?: boolean; list?: boolean; offline?: boolean }
 ): Promise<void> {
   const source = validateSource(options.source);
   // Handle --list flag
   if (options.list) {
     try {
       const repoManager = createRepositoryManager();
-      await repoManager.ensureRepoAndScan();
+      await repoManager.ensureRepoAndScan({ offline: options.offline });
+      logPullStatus(repoManager.getLastPullOutcome?.());
     } catch {
     }
     listAllSkills();
@@ -57,8 +58,9 @@ export async function installCommand(
     scanSpinner.start();
     try {
       const scanRepoManager = createRepositoryManager();
-      await scanRepoManager.ensureRepoAndScan();
+      await scanRepoManager.ensureRepoAndScan({ offline: options.offline });
       scanSpinner.succeed(t("loading_skills_list_complete"));
+      logPullStatus(scanRepoManager.getLastPullOutcome?.());
     } catch {
       scanSpinner.warn(t("loading_skills_list_failed"));
     }
@@ -130,8 +132,9 @@ export async function installCommand(
     scanSpinner.start();
     try {
       const scanRepoManager = createRepositoryManager();
-      await scanRepoManager.ensureRepoAndScan();
+      await scanRepoManager.ensureRepoAndScan({ offline: options.offline });
       scanSpinner.succeed(t("loading_skills_list_complete"));
+      logPullStatus(scanRepoManager.getLastPullOutcome?.());
     } catch {
       scanSpinner.warn(t("loading_skills_list_failed"));
     }
@@ -222,12 +225,13 @@ export async function installCommand(
   scanSpinner.start();
   try {
     const scanRepoManager = createRepositoryManager();
-    await scanRepoManager.ensureRepoAndScan();
+    await scanRepoManager.ensureRepoAndScan({ offline: options.offline });
     scanSpinner.succeed(t("loading_skills_list_complete"));
+    logPullStatus(scanRepoManager.getLastPullOutcome?.());
   } catch {
     scanSpinner.warn(t("loading_skills_list_failed"));
   }
-  await ensureCannbotDiscovery();
+  await ensureCannbotDiscovery({ offline: options.offline });
 
   // Classify names into plugins and skills
   const plugins: string[] = [];

@@ -32,7 +32,7 @@ import { selectToolWithDetection } from "../ui/wizard.js";
 
 export async function uninstallCommand(
   names: string[],
-  options: { tool?: string; level?: string; yes?: boolean; all?: boolean; recent?: boolean }
+  options: { tool?: string; level?: string; yes?: boolean; all?: boolean; recent?: boolean; offline?: boolean }
 ): Promise<void> {
   const userSpecifiedTool = !!options.tool;
   const userSpecifiedLevel = !!options.level;
@@ -45,7 +45,7 @@ export async function uninstallCommand(
   // when no installer is present we skip discovery rather than
   // bootstrap-install one.
   if (isCannbotInstallerReady()) {
-    await ensureCannbotDiscovery();
+    await ensureCannbotDiscovery({ offline: options.offline });
   }
   const tool: AITool = options.tool ? validateTool(options.tool) : "opencode";
   const level: InstallLevel = options.level ? validateLevel(options.level) : "project";

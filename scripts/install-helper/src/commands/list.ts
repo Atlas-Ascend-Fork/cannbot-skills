@@ -13,15 +13,21 @@ import { scanInstalled } from "../core/manifest.js";
 import { ensureCannbotDiscovery } from "../core/cannbot-installer.js";
 import { scanCannbotInstalled } from "../core/cannbot-registry.js";
 import { printPluginList } from "../ui/display.js";
-import { createRepositoryManager } from "../core/repository.js";
+import { logger } from "../utils/logger.js";
+import { createRepositoryManager, logPullStatus, isOfflineNoCacheError } from "../core/repository.js";
 
-export async function listCommand(): Promise<void> {
+export async function listCommand(options: { offline?: boolean } = {}): Promise<void> {
   try {
     const repoManager = createRepositoryManager();
-    await repoManager.ensureRepoAndScan();
-  } catch {
+    await repoManager.ensureRepoAndScan({ offline: options.offline });
+    logPullStatus(repoManager.getLastPullOutcome?.());
+  } catch (error) {
+    if (isOfflineNoCacheError(error)) {
+      logger.error(error instanceof Error ? error.message : String(error));
+      return;
+    }
   }
-  await ensureCannbotDiscovery();
+  await ensureCannbotDiscovery({ offline: options.offline });
 
   const plugins = getAllPlugins();
   const installed = scanInstalled();

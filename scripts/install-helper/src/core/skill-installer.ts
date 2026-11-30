@@ -19,6 +19,7 @@ import { isSymlink, removePath } from "../utils/fs-helpers.js";
 import { BACK, CANCEL } from "../utils/constants.js";
 import { logger, printBoxTitle, showOperationHints } from "../utils/logger.js";
 import { t } from "../utils/i18n.js";
+import { getCurrentCommit } from "./scanner.js";
 import { getAllCategories, findSkill, getAllSkills, getSkillSubgroup, getCategorySubgroups, SkillEntry } from "./skill-registry.js";
 import { addSkillsToRecord, removeSkillsFromRecord, getInstalledSkills } from "./record.js";
 import { instantiateIssueHandlerConfig, shouldInitializeIssueHandlerConfig } from "./plugin-installer.js";
@@ -113,7 +114,7 @@ export async function installSkills(
   }
 
   if (installedIds.length > 0) {
-    addSkillsToRecord(installedIds, tool, level, installPath);
+    addSkillsToRecord(installedIds, tool, level, installPath, getCurrentCommit(repoPath));
     if (shouldInitializeIssueHandlerConfig(level, installedIds)) {
       instantiateIssueHandlerConfig(repoPath, installPath);
     }

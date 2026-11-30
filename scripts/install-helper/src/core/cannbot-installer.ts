@@ -470,8 +470,21 @@ function isValidCannbotRepo(path: string): boolean {
 /** Ensures the shallow cannbot mainline cache exists and is TTL-fresh.
  * Returns the cache path, or null when the cache is unavailable (offline
  * first run, clone failure on a stale cache kept as-is). */
-export async function ensureCannbotRepoCache(): Promise<string | null> {
+export async function ensureCannbotRepoCache(
+  options: { offline?: boolean } = {}
+): Promise<string | null> {
   const cachePath = getCannbotRepoCachePath();
+
+  // --offline covers this repo too (PR #1821 review follow-up): an existing
+  // cache is served regardless of TTL with zero git traffic; a missing cache
+  // returns null (snapshot-only discovery) instead of a doomed 600s clone.
+  if (options.offline) {
+    if (isValidCannbotRepo(cachePath)) {
+      return cachePath;
+    }
+    return null;
+  }
+
   const stamp = readCannbotRepoStamp();
   const fresh = Date.now() - stamp < CANNBOT_REPO_TTL_MS;
 
@@ -584,7 +597,9 @@ export function discoverMainlinePlugins(repoPath: string): CannbotPluginEntry[] 
   return entries;
 }
 
-export async function ensureCannbotDiscovery(): Promise<boolean> {
+export async function ensureCannbotDiscovery(
+  options: { offline?: boolean } = {}
+): Promise<boolean> {
   try {
     await ensureCannbotInstaller();
   } catch {
@@ -597,7 +612,7 @@ export async function ensureCannbotDiscovery(): Promise<boolean> {
   const byId = new Map<string, CannbotPluginEntry>();
   for (const entry of discoverCannbotPlugins()) byId.set(entry.id, entry);
 
-  const repoPath = await ensureCannbotRepoCache();
+  const repoPath = await ensureCannbotRepoCache(options);
   if (repoPath) {
     for (const entry of discoverMainlinePlugins(repoPath)) byId.set(entry.id, entry);
   }

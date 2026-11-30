@@ -254,5 +254,14 @@
   "doctor_cannbot_missing_skills": "注册表记录的 Skills 中有 {count} 个在磁盘上不存在",
   "doctor_cannbot_marker_duplicate": "插件 {plugin} 存在重复的标记块",
   "doctor_cannbot_marker_unpaired": "标记块不配对（start={start}, end={end}）",
-  "doctor_cannbot_orphan_record": "插件 {plugin} 的委托安装记录已悬空（cannbot-plugin.json 中无对应记录）"
+  "doctor_cannbot_orphan_record": "插件 {plugin} 的委托安装记录已悬空（cannbot-plugin.json 中无对应记录）",
+  "repo_pull_degraded": "⚠ 仓库拉取失败，本次安装内容来自缓存版本 {commit}，可能不是最新。可运行 {cmd} 排查网络或使用 --offline 显式离线安装",
+  "repo_offline_notice": "ℹ 离线模式：跳过仓库更新，使用当前缓存",
+  "repo_ready_with_commit": "仓库就绪（{commit}）",
+  "update_skill_refreshed": "✓ {skill} 已刷新至 {commit}",
+  "doctor_pull_failed_last": "技能仓库上次拉取失败（{date}）：安装内容可能过期。请检查网络/CANNBOT_REPO_URL 后重试，或使用 --offline 显式离线安装",
+  "doctor_pull_stale": "技能缓存已 {days} 天未成功更新，建议在联网环境执行 install-helper update 刷新",
+  "repo_pull_diverged": "⚠ 缓存仓库（{path}）与远端历史已分叉，git pull 无法合并（当前停在 {commit}）。请删除后重建缓存：rm -rf {path}，再重新执行安装/更新命令",
+  "repo_offline_no_cache": "⚠ 离线模式：本地没有可用的技能仓库缓存。请先联网执行一次安装/列表命令建立缓存，或去掉 --offline",
+  "repo_pull_state_unpersisted": "⚠ 仓库拉取状态未能持久化（目录只读或不可写），install-helper doctor 将无法回溯本次结果"
 }

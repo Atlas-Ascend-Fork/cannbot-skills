@@ -227,7 +227,10 @@ describe("publish integrity — real npm pack tarball", () => {
       cwd: ROOT,
       encoding: "utf-8",
     });
-    const files = JSON.parse(out)[0].files.map((f: any) => f.path);
+    // npm <=11 emits an array; npm 12 emits { "<name>": {...} }.
+    const parsed: any = JSON.parse(out);
+    const entry = Array.isArray(parsed) ? parsed[0] : Object.values(parsed)[0];
+    const files = entry.files.map((f: any) => f.path);
     for (const req of [
       "bin/install-helper.js",
       "bin/package.json",

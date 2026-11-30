@@ -631,7 +631,7 @@ describe("uninstall --tool isolation (#797)", () => {
     const { fileURLToPath } = await import("url");
     const __dirname = dirname(fileURLToPath(import.meta.url));
     const src = readFileSync(join(__dirname, "..", "src", "commands", "uninstall.ts"), "utf-8");
-    const callIndex = src.indexOf("await ensureCannbotDiscovery()");
+    const callIndex = src.indexOf("await ensureCannbotDiscovery(");
     expect(callIndex).toBeGreaterThan(-1);
     const classifyIndex = src.indexOf("for (const query of names)");
     expect(classifyIndex).toBeGreaterThan(callIndex);

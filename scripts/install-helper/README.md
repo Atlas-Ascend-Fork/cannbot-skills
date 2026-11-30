@@ -51,7 +51,8 @@ install-helper install --all --tool opencode --level global --yes
 | `install-helper install <name>` | 安装指定插件或 Skill（自动识别） |
 | `install-helper install --list` | 按类别列出所有可用 Skills |
 | `install-helper install --all --tool <tool> --yes` | 一键安装全部 Skills |
-| `install-helper update [plugin]` | 更新已安装的插件 |
+| `install-helper update [plugin]` | 更新已安装的插件与原子 Skill（先拉取仓库再重装） |
+| `install-helper install/update --offline` | 跳过仓库拉取，显式使用本地缓存（离线环境） |
 | `install-helper uninstall <plugin>` | 卸载指定插件 |
 | `install-helper uninstall` | 交互式批量卸载（checkbox 勾选） |
 | `install-helper uninstall --all` | 卸载全部已安装 Skills 和 Plugins |
@@ -199,6 +200,10 @@ install-helper uninstall --recent --yes
 install-helper doctor              # 仅检测
 install-helper doctor --fix        # 检测 + 自动修复
 ```
+
+doctor 会检查技能仓库缓存的新鲜度：上次 `git pull` 失败（网络/防火墙/CANNBOT_REPO_URL 不可达）或连续 7 天以上未成功更新时给出警告——此时安装到的 Skill 可能不是仓库最新版。安装/更新命令在拉取失败时也会在结果中提示缓存所在的 commit；确需离线安装时使用 `install-helper install <name> --offline` 显式跳过拉取。
+
+原子 Skill 以软链方式安装并随缓存仓自动跟进；`install-helper update` 会一并刷新技能记录（Windows 无符号链接权限时的拷贝安装也会被重装到最新并更新 `skills.json` 中的 `sourceCommit`）。
 
 ### 语言管理
 

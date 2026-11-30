@@ -33,7 +33,13 @@ const fixture = vi.hoisted(() => ({
 }));
 
 vi.mock("../src/core/repository.js", () => ({
-  createRepositoryManager: () => ({ ensureRepoAndScan: fixture.ensureRepoAndScan }),
+  createRepositoryManager: () => ({
+    ensureRepoAndScan: fixture.ensureRepoAndScan,
+    getLastPullOutcome: () => undefined,
+  }),
+  formatPullWarning: () => null,
+  logPullStatus: () => undefined,
+  isOfflineNoCacheError: () => false,
 }));
 vi.mock("../src/core/cannbot-delegate.js", () => ({
   boundaryErrors: () => [],
@@ -50,6 +56,10 @@ vi.mock("../src/core/registry.js", () => ({
   findPlugin: (id: string) => ({ id, displayName: id }),
 }));
 vi.mock("../src/core/manifest.js", () => ({ scanInstalled: () => fixture.installed }));
+vi.mock("../src/core/record.js", () => ({
+  readSkillRecord: () => ({}),
+  getInstalledSkills: () => [],
+}));
 vi.mock("../src/ui/display.js", () => ({ printInstallSummary: fixture.printInstallSummary }));
 vi.mock("../src/utils/logger.js", () => ({
   logger: fixture.logger,

@@ -26,10 +26,49 @@ import {
   countMarkerBlocks,
   findOrphanedDelegatedRecords,
 } from "../core/cannbot-registry.js";
-import { getConfigRoot, getSkillsRoot, getAgentsDir, getConfigFileName } from "../utils/paths.js";
+import { getCannbotConfigDir, getConfigRoot, getSkillsRoot, getAgentsDir, getConfigFileName } from "../utils/paths.js";
+import { readPullState, isDivergedPullError } from "../core/repository.js";
 import { logger } from "../utils/logger.js";
 import { t } from "../utils/i18n.js";
 import type { AITool } from "../types/index.js";
+
+/** Skills-repo cache pulls that keep failing (or never succeed) mean every
+ *  install silently serves stale content — issue #1083. doctor surfaces the
+ *  recorded pull state so users can tell "old version" apart from "latest". */
+const PULL_STALE_DAYS = 7;
+
+export function checkRepoPullState(): string[] {
+  const state = readPullState();
+  if (!state) return [];
+
+  const failureAt = state.lastFailureAt ? Date.parse(state.lastFailureAt) : NaN;
+  const successAt = state.lastSuccessAt ? Date.parse(state.lastSuccessAt) : NaN;
+
+  if (!Number.isNaN(failureAt) && (Number.isNaN(successAt) || failureAt > successAt)) {
+    if (state.diverged || isDivergedPullError(state.lastError || "")) {
+      return [
+        t("repo_pull_diverged")
+          .replaceAll("{path}", join(getCannbotConfigDir(), "repo"))
+          .replace("{commit}", (state.lastCommit || "").slice(0, 7)),
+      ];
+    }
+    return [
+      t("doctor_pull_failed_last").replace(
+        "{date}",
+        String(state.lastFailureAt).slice(0, 19).replace("T", " ")
+      ),
+    ];
+  }
+
+  if (!Number.isNaN(successAt)) {
+    const days = Math.floor((Date.now() - successAt) / 86400000);
+    if (days >= PULL_STALE_DAYS) {
+      return [t("doctor_pull_stale").replace("{days}", String(days))];
+    }
+  }
+
+  return [];
+}
 
 export async function doctorCommand(options: { fix?: boolean } = {}): Promise<void> {
   console.log();
@@ -167,6 +206,14 @@ export async function doctorCommand(options: { fix?: boolean } = {}): Promise<vo
   const cannbotResult = doctorCannbotSection(options);
   warnings += cannbotResult.warnings;
   fixes += cannbotResult.fixes;
+
+  // skills-repo cache freshness (issue #1083): failed or long-stale pulls
+  // mean installs keep serving outdated skill content.
+  const pullLines = checkRepoPullState();
+  for (const line of pullLines) {
+    console.log(chalk.yellow("  ⚠ ") + line);
+    warnings += 1;
+  }
 
   console.log();
   console.log(chalk.dim("  " + "─".repeat(46)));

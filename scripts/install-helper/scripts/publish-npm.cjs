@@ -54,7 +54,10 @@ function verifyMainPackage(rootDir = ROOT) {
     cwd: rootDir,
     encoding: "utf-8",
   });
-  const files = JSON.parse(out)[0].files.map((f) => f.path);
+  // npm <=11 emits an array; npm 12 emits { "<name>": {...} }. Accept both.
+  const parsed = JSON.parse(out);
+  const entry = Array.isArray(parsed) ? parsed[0] : Object.values(parsed)[0];
+  const files = entry.files.map((f) => f.path);
   const missing = REQUIRED_FILES.filter((req) => !files.includes(req));
   if (missing.length > 0) {
     console.error(`  ✗ Main package is missing required files: ${missing.join(", ")}`);

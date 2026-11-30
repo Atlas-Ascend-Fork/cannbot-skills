@@ -9,6 +9,7 @@
 // ----------------------------------------------------------------------------------------------------------
 
 import { existsSync, readdirSync, readFileSync, mkdirSync } from "fs";
+import { execFileSync } from "child_process";
 import { join, dirname } from "path";
 import { fileURLToPath } from "url";
 import { parse as parseYaml } from "yaml";
@@ -173,7 +174,7 @@ export function scanSkills(repoPath: string): ScannedSkill[] {
   for (const pluginDir of PLUGIN_SCAN_DIRS) {
     const pluginParent = join(repoPath, pluginDir);
     if (!existsSync(pluginParent)) continue;
-    
+
     for (const plugin of safeReaddir(pluginParent)) {
       const pluginPath = join(pluginParent, plugin);
       if (!isDirectory(pluginPath)) continue;
@@ -212,7 +213,7 @@ function parseFrontmatter(filePath: string): { name: string; description: string
   try {
     const content = readFileSync(filePath, "utf-8");
     const lines = content.split("\n");
-    
+
     if (lines.length < 3) return null;
     if (lines[0].trim() !== "---") return null;
 
@@ -249,8 +250,23 @@ function parseFrontmatter(filePath: string): { name: string; description: string
 export function getCurrentCommit(repoPath: string): string {
   try {
     const headFile = join(repoPath, ".git", "HEAD");
-    if (!existsSync(headFile)) return "unknown";
-    
+    if (!existsSync(headFile)) {
+      // Linked git worktrees keep `.git` as a FILE pointing at the worktree
+      // metadata, so the file-based fast path cannot see HEAD at all
+      // (issue #774). Ask git itself — it resolves worktrees, and also
+      // covers exotic checkouts where the ref layout is unexpected.
+      try {
+        const commit = execFileSync("git", ["rev-parse", "--verify", "HEAD"], {
+          cwd: repoPath,
+          encoding: "utf-8",
+          stdio: ["ignore", "pipe", "ignore"],
+        }).trim();
+        return commit || "unknown";
+      } catch {
+        return "unknown";
+      }
+    }
+
     const headContent = readFileSync(headFile, "utf-8").trim();
     if (headContent.startsWith("ref: ")) {
       const refPath = join(repoPath, ".git", headContent.slice(5));
@@ -280,15 +296,15 @@ export function readScanCache(): ScanCache | null {
   try {
     const cachePath = getCachePath();
     if (!existsSync(cachePath)) return null;
-    
+
     const content = readFileSync(cachePath, "utf-8");
     const cache = JSON.parse(content) as ScanCache;
-    
+
     if (!cache.skills || !cache.timestamp) return null;
-    
+
     const age = Date.now() - cache.timestamp;
     if (age > scanConfig.cacheTtlMs) return null;
-    
+
     return cache;
   } catch {
     return null;
@@ -320,9 +336,9 @@ function scanDirectory(
 ): void {
   for (const entry of safeReaddir(dirPath)) {
     const fullPath = join(dirPath, entry);
-    
+
     if (EXCLUDE_DIRS.has(entry)) continue;
-    
+
     if (!isDirectory(fullPath)) continue;
 
     const skillMd = join(fullPath, "SKILL.md");

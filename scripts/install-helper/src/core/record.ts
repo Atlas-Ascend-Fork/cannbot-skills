@@ -300,6 +300,10 @@ export interface SkillInstallEntry {
   skills: string[];
   installTime: string;
   batches?: SkillBatchRecord[];
+  /** Skills-repo commit the installed content was resolved from. Symlink
+   *  installs track the cache checkout live; copy installs (EPERM fallback)
+   *  are frozen at this commit — `update` refreshes both to HEAD. */
+  sourceCommit?: string;
 }
 
 export interface SkillInstallRecord {
@@ -341,7 +345,8 @@ export function addSkillsToRecord(
   skillIds: string[],
   tool: AITool,
   level: InstallLevel,
-  installPath: string
+  installPath: string,
+  sourceCommit?: string
 ): void {
   const record = readSkillRecord();
   if (!record[tool]) record[tool] = {};
@@ -359,6 +364,9 @@ export function addSkillsToRecord(
     }
   }
   entry.installTime = now;
+  if (sourceCommit) {
+    entry.sourceCommit = sourceCommit;
+  }
   if (newSkills.length > 0) {
     if (!entry.batches) entry.batches = [];
     entry.batches.push({
