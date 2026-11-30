@@ -13,6 +13,9 @@ gitcode 三条链接的路径为刻意不存在的探针路径 (替换后目标�
 - 社区版文档: <https://www.hiascend.com/document/detail/zh/CANNCommunityEdition/latest/ops/sample>
 - Pytorch 文档: <https://www.hiascend.com/document/detail/zh/Pytorch/latest/model/sample>
 - TF 文档: <https://www.hiascend.com/document/detail/zh/TensorFlowCommunity/latest/ops/sample>
+- 社区版英文文档: <https://www.hiascend.com/document/detail/en/CANNCommunityEdition/latest/ops/sample>
+- Pytorch 英文文档: <https://www.hiascend.com/document/detail/en/Pytorch/latest/model/sample>
+- TF 英文文档: <https://www.hiascend.com/document/detail/en/TensorFlowCommunity/latest/ops/sample>
 
 ## 产品内容示例
 

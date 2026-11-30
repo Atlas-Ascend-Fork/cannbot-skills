@@ -51,12 +51,12 @@ ASCEND_LINK_PATTERN = re.compile(rb'(gitcode\.com/Ascend/(?!docs/)(?!pytorch/)[\
 # 4. gitcode.com/Ascend/pytorch 仓库的 master -> CommonTerms 手册名称汇总表第三列第一个
 #    pytorch 链接的分支号 (懒加载, 仅当目标中存在该类链接时才在线查询)
 PYTORCH_CODE_PATTERN = re.compile(rb'(gitcode\.com/Ascend/pytorch/(?:blob|tree)/)master(?![\w.-])')
-# 5. www.hiascend.com CANN 社区版: latest -> 分支名删除 '.' 与 '-'
-HIAS_CANN_PATTERN = re.compile(rb'(www\.hiascend\.com/document/detail/zh/CANNCommunityEdition/)latest(/)')
-# 6. www.hiascend.com Pytorch: latest -> Ascend 分支删除 '.'
-HIAS_PYTORCH_PATTERN = re.compile(rb'(www\.hiascend\.com/document/detail/zh/Pytorch/)latest(/)')
-# 7. www.hiascend.com TensorFlowCommunity: latest -> 分组后的 9.x.0 删除 '.'
-HIAS_TF_PATTERN = re.compile(rb'(www\.hiascend\.com/document/detail/zh/TensorFlowCommunity/)latest(/)')
+# 5. www.hiascend.com CANN 社区版 (zh/en 文档路径同规则): latest -> 分支名删除 '.' 与 '-'
+HIAS_CANN_PATTERN = re.compile(rb'(www\.hiascend\.com/document/detail/(?:zh|en)/CANNCommunityEdition/)latest(/)')
+# 6. www.hiascend.com Pytorch (zh/en 文档路径同规则): latest -> Ascend 分支删除 '.'
+HIAS_PYTORCH_PATTERN = re.compile(rb'(www\.hiascend\.com/document/detail/(?:zh|en)/Pytorch/)latest(/)')
+# 7. www.hiascend.com TensorFlowCommunity (zh/en 文档路径同规则): latest -> 分组后的 9.x.0 删除 '.'
+HIAS_TF_PATTERN = re.compile(rb'(www\.hiascend\.com/document/detail/(?:zh|en)/TensorFlowCommunity/)latest(/)')
 
 CANN_VERSION_RE = re.compile(r'^(\d+)\.(\d+)\.(\d+)(-beta\.\d+)?$')
 PYTORCH_TERMS_PATH = 'FrameworkPTAdapter/CommonTerms/{0} TorchNPU手册名称汇总.md'
