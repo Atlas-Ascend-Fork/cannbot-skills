@@ -23,17 +23,49 @@ REPO=""
 PR_NUMBER=""
 COMMENT="compile"
 
+require_option_value() {
+    local opt="$1"
+    local argc="$2"
+    local val="${3:-}"
+    if [[ "$argc" -lt 2 || -z "$val" || "$val" == -* ]]; then
+        echo "Option ${opt} requires a non-empty value" >&2
+        exit 2
+    fi
+}
+
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        --repo) REPO="$2"; shift 2 ;;
-        --pr) PR_NUMBER="$2"; shift 2 ;;
-        --comment) COMMENT="$2"; shift 2 ;;
-        *) echo "Unknown argument: $1"; exit 2 ;;
+        --repo)
+            require_option_value "$1" "$#" "${2:-}"
+            REPO="$2"
+            shift 2
+            ;;
+        --pr)
+            require_option_value "$1" "$#" "${2:-}"
+            PR_NUMBER="$2"
+            shift 2
+            ;;
+        --comment)
+            require_option_value "$1" "$#" "${2:-}"
+            COMMENT="$2"
+            shift 2
+            ;;
+        *) echo "Unknown argument: $1" >&2; exit 2 ;;
     esac
 done
 
 if [ -z "$REPO" ] || [ -z "$PR_NUMBER" ]; then
-    echo "Usage: bash trigger_pr_pipeline.sh --repo <owner/repo> --pr <N> [--comment <text>]"
+    echo "Usage: bash trigger_pr_pipeline.sh --repo <owner/repo> --pr <N> [--comment <text>]" >&2
+    exit 2
+fi
+
+if [[ ! "$REPO" =~ ^[^/[:space:]]+/[^/[:space:]]+$ ]]; then
+    echo "Invalid --repo format (expected owner/repo): $REPO" >&2
+    exit 2
+fi
+
+if [[ ! "$PR_NUMBER" =~ ^[1-9][0-9]*$ ]]; then
+    echo "Invalid --pr number (expected positive integer): $PR_NUMBER" >&2
     exit 2
 fi
 
