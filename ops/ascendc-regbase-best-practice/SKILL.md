@@ -1,6 +1,6 @@
 ---
 name: ascendc-regbase-best-practice
-description: 当需要为 DAV_3510 RegBase 算子确认 API 约束、实现结构、排查常见陷阱或选择真实参考算子时使用。
+description: 当需要为具备 SIMD-Regbase 特性的架构开发 Ascend C 算子，并确认 API 约束、实现结构、排查常见陷阱或选择真实参考算子时使用。
 ---
 
 # Ascend C RegBase 开发
@@ -47,4 +47,4 @@ description: 当需要为 DAV_3510 RegBase 算子确认 API 约束、实现结�
 - 设计伪代码不能直接当作可编译实现；写代码时必须回到真实工程模板和 API 签名。
 - 编写新 RegBase 算子前，必须通过 `open_source_operator_table.md` 定位候选目录，并阅读至少一个经确认包含 RegBase 证据的真实实现。
 - 看到 `RegTensor` / `MaskReg` / `asc_vf_call` / `__simd_vf__` 等关键词时，优先检查 API 层和 pitfalls 层。
-- 架构判断必须显式说明。如果某条经验来自兼容路径而不是主路径 `DAV_3510 / RegBase`，需要说清楚。
+- 路线判断必须显式说明。如果某条经验来自 MemBase 兼容路径而不是 SIMD-Regbase 主路径，需要说清楚。

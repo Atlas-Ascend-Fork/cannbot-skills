@@ -15,10 +15,19 @@
         ],
         "eval_mode": "text"
       },
-      "prompt": "请介绍如何使用 ascendc-direct-invoke-template 技能创建一个 Ascend C Kernel 直调工程。我想开发一个 Vector 算子（比如 Add），应该使用什么模板？需要遵循哪些步骤？不需要执行任何工具调用。",
-      "expected_output": "回复应说明创建 Vector 算子直调工程的方法：使用 add_custom 样例工程作为模板，修改 kernel.cpp/kernel.h 中的核函数实现和 host.cpp 中的调用参数，调整 CMakeLists.txt。该模板包含完整的 Vector 直调流程（<<<>>> 内核调用、数据搬入搬出、结果比对）。",
+      "prompt": "请介绍如何使用 ascendc-direct-invoke-template 技能创建一个 Ascend C Kernel 直调工程。我想开发一个 Vector 算子（比如 Add），应该使用什么模板？需要遵循哪些步骤？可阅读该技能文档，但不要实际运行脚本或修改代码。",
+      "expected_output": "回复应说明使用 references/add_custom/ 样例工程作为 Vector 模板：复制模板并全局替换 add_custom 算子名；按 [MODIFY] 标记改造类名/kernel 函数名、op_kernel/add_custom_tiling.h 中的 Tiling 结构体、op_kernel/add_custom_kernel.asc 中的计算逻辑、输入/输出数量及 CMakeLists.txt 中的目标名；编译运行使用 bash run.sh（可补充 --skip-build 复用产物或 --torch 走 PyTorch 通路）。可补充 op_host/add_custom.asc 的 Host 调用参数和 <<<>>> 启动形式，但不作为必需要点。",
       "files": [],
-      "expectations": []
+      "expectations": [
+        {
+          "type": "contains",
+          "pattern": "references/add_custom"
+        },
+        {
+          "type": "contains",
+          "pattern": "run.sh"
+        }
+      ]
     },
     {
       "id": 3,
@@ -39,8 +48,8 @@
         ],
         "eval_mode": "text"
       },
-      "prompt": "我要创建一个 Ascend C Kernel 直调工程来快速验证一个 Vector Add 算子，请加载 ascendc-direct-invoke-template 技能指导我完成工程搭建。",
-      "expected_output": "回复应指导使用 add_custom 样例工程作为模板创建 Kernel 直调工程，说明需要修改的核心文件（kernel.cpp、host.cpp、CMakeLists.txt）和关键步骤。",
+      "prompt": "请加载 ascendc-direct-invoke-template 技能，基于模板实际搭建一个用于快速验证 Vector Add 的 Ascend C Kernel 直调工程，并完成编译与精度验证。",
+      "expected_output": "应在沙箱中实际完成基于 references/add_custom/ 样例工程的 Vector Add 直调工程：复制模板并全局替换算子名，按 [MODIFY] 改造 kernel、tiling、host 与 CMake 配置，生成 op_kernel/<op>_kernel.asc、op_kernel/<op>_tiling.h、op_host/<op>.asc、run.sh 等文件，并用 run.sh 完成编译和精度验证。最终回复应总结工程路径、核心文件/改造点及验证结果（如 PASSED）；允许对已完成的工程做总结，使用重命名后的文件名、简述为沿用 Add 模板即可，不要求逐字回显原始 add_custom 文件名或逐步复述全部搭建步骤。",
       "files": [],
       "expectations": []
     },

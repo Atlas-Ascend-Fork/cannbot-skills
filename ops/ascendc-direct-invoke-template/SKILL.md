@@ -32,6 +32,7 @@ description: Kernel直调工程模板，用于创建 Ascend C Kernel 直调工�
    - 类名和 kernel 函数名
    - Tiling 结构体（`add_custom_tiling.h`）
    - 计算逻辑（`add_custom_kernel.asc`）
+   - Host 调用参数（`op_host/add_custom.asc`：函数名/参数、`add_custom_kernel<<<blockNum, nullptr, stream>>>(...)` 启动配置、Tiling 传递）
    - 输入/输出数量
    - `CMakeLists.txt` 中的目标名
 4. **编译运行**：

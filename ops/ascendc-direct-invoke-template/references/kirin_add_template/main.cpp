@@ -27,11 +27,53 @@ extern "C" __global__ __aicore__ void add_custom(GM_ADDR x, GM_ADDR y, GM_ADDR z
 extern "C" __global__ __aicore__ void add_custom(GM_ADDR x, GM_ADDR y, GM_ADDR z, GM_ADDR tiling);
 #endif
 
+enum class TilingCheck : int32_t {
+    OK = 0,
+    V1_BLOCK_NUM,
+    V2_TOTAL_LENGTH,
+    V3_NUM_PER_CORE,
+    V4_TAIL,
+    V5_COVERAGE,
+};
+
+static TilingCheck ValidateTiling(const AddTilingData &t)
+{
+    if (t.blockNum < 1)    return TilingCheck::V1_BLOCK_NUM;
+    if (t.totalLength < 1) return TilingCheck::V2_TOTAL_LENGTH;
+    if (t.numPerCore == 0 || t.numPerCore % TILE_LENGTH != 0) return TilingCheck::V3_NUM_PER_CORE;
+    if (t.tailNumLastCore < 1 || t.tailNumLastCore > t.numPerCore) return TilingCheck::V4_TAIL;
+    const uint64_t covered = static_cast<uint64_t>(t.numPerCore) * (t.blockNum - 1) + t.tailNumLastCore;
+    if (covered != t.totalLength) return TilingCheck::V5_COVERAGE;
+    return TilingCheck::OK;
+}
+
+enum ExitCode : int32_t {
+    OK = 0,
+    CONTRACT_VIOLATION = 1,
+    TILING_READ_FAILURE = 2,
+};
+
 int32_t main(int32_t argc, char* argv[])
 {
-    uint32_t totalLength = 8 * 2048;
-    size_t inputByteSize = totalLength * sizeof(uint16_t);
-    size_t outputByteSize = totalLength * sizeof(uint16_t);
+    AddTilingData tiling;
+    size_t tilingFileSize = 0;
+    if (!ReadFile("./input/tiling.bin", tilingFileSize, &tiling, sizeof(tiling)) ||
+        tilingFileSize != sizeof(tiling)) {
+        std::cerr << "[VALIDATION] TILING_READ" << std::endl;
+        return TILING_READ_FAILURE;
+    }
+
+    TilingCheck check = ValidateTiling(tiling);
+    if (check != TilingCheck::OK) {
+        std::cerr << "[VALIDATION] V" << static_cast<int32_t>(check) << std::endl;
+        return CONTRACT_VIOLATION;
+    }
+
+    size_t inputByteSize = static_cast<size_t>(tiling.totalLength) * sizeof(uint16_t);
+    size_t outputByteSize = inputByteSize;
+
+    INFO_LOG("Add totalLength=%u blockNum=%u numPerCore=%u tailNumLastCore=%u",
+             tiling.totalLength, tiling.blockNum, tiling.numPerCore, tiling.tailNumLastCore);
 
 #ifdef ASCENDC_CPU_DEBUG
     // Kirin暂不支持该编译分支
@@ -43,7 +85,7 @@ int32_t main(int32_t argc, char* argv[])
     ReadFile("./input/input_y.bin", inputByteSize, y, inputByteSize);
 
     AscendC::SetKernelMode(KernelMode::AIV_MODE);
-    ICPU_RUN_KF(add_custom, blockDim, x, y, z);
+    ICPU_RUN_KF(add_custom, tiling.blockNum, x, y, z, &tiling);
 
     WriteFile("./output/output_z.bin", z, outputByteSize);
 
@@ -56,16 +98,6 @@ int32_t main(int32_t argc, char* argv[])
     CHECK_ACL(aclrtSetDevice(deviceId));
     aclrtStream stream = nullptr;
     CHECK_ACL(aclrtCreateStream(&stream));
-
-    uint32_t availableCoreNum = 1;
-
-    AddTilingData tiling;
-    tiling.totalLength = totalLength;
-    uint32_t totalTiles = (totalLength + TILE_LENGTH - 1) / TILE_LENGTH;
-    uint32_t tilesPerCore = (totalTiles + availableCoreNum - 1) / availableCoreNum;
-    uint32_t blockNum = tiling.blockNum = (totalTiles + tilesPerCore - 1) / tilesPerCore;
-    tiling.numPerCore = tilesPerCore * TILE_LENGTH;
-    tiling.tailNumLastCore = totalLength - tiling.numPerCore * (blockNum - 1);
 
     uint8_t *xHost, *yHost, *zHost;
     uint8_t *xDevice, *yDevice, *zDevice;
@@ -86,7 +118,7 @@ int32_t main(int32_t argc, char* argv[])
     CHECK_ACL(aclrtMemcpy(yDevice, inputByteSize, yHost, inputByteSize, ACL_MEMCPY_HOST_TO_DEVICE));
     CHECK_ACL(aclrtMemcpy(tilingDevice, sizeof(AddTilingData), &tiling, sizeof(AddTilingData), ACL_MEMCPY_HOST_TO_DEVICE));
 
-    add_custom<<<blockNum, nullptr, stream>>>(xDevice, yDevice, zDevice, tilingDevice);
+    add_custom<<<tiling.blockNum, nullptr, stream>>>(xDevice, yDevice, zDevice, tilingDevice);
     CHECK_ACL(aclrtSynchronizeStream(stream));
 
     CHECK_ACL(aclrtMemcpy(zHost, outputByteSize, zDevice, outputByteSize, ACL_MEMCPY_DEVICE_TO_HOST));
@@ -104,5 +136,5 @@ int32_t main(int32_t argc, char* argv[])
     CHECK_ACL(aclrtResetDevice(deviceId));
     CHECK_ACL(aclFinalize());
 #endif
-    return 0;
+    return OK;
 }

@@ -17,6 +17,10 @@
   - `add_custom.cpp:20`：`USE_CORE_NUM` 从 8 改为 1（Kirin 单核）
   - `add_custom.cpp:77-78`：`TQue` 队列深度参数从 `BUFFER_NUM` 改为 `1`
   - `main.cpp:29`：`blockDim` 从 8 改为 1（与 USE_CORE_NUM 一致）
+- **tiling 文件注入 + Host 契约校验改造**（Host 不再实现 tiling 计算）：
+  - `add_custom_tiling.h`：冻结 16 字节契约（`static_assert`）
+  - `main.cpp`：删除 Host 侧切分计算，改为读取 `input/tiling.bin` + `ValidateTiling` 契约校验
+  - `scripts/gen_data.py`：新增 `gen_tiling()` 生成 `input/tiling.bin`
 - **新增文件**：`README.md`，替换上游原始 README，改为 Kirin 适配说明文档（含目录结构、运行方式、基于模板开发新算子的完整指引）。
 - **其余源文件未做修改**：`run.sh`、`data_utils.h`、`CMakeLists.txt`、`cmake/*`、`scripts/*`、`input/.keep`、`output/.keep`。
 
@@ -25,7 +29,7 @@
 本地拷贝不会自动跟随上游更新。若需要同步：
 
 1. 从上游对应 commit 重新拷贝（参考本文件「拷贝时 commit」字段升级到新版本）。
-2. 重新应用「与上游的差异」中列出的 Kirin 适配修改（USE_CORE_NUM、TQue 队列深度、blockDim）。
+2. 重新应用「与上游的差异」中列出的 Kirin 适配修改（USE_CORE_NUM、TQue 队列深度、blockDim）与 tiling 文件注入改造。
 3. 更新本 README.md 的 Kirin 适配说明（如有新内容需补充）。
 4. 在 CHANGELOG 记录同步动作与新 commit 哈希。
 5. 同步时再次剔除 build/、可执行文件、`*.bin`。

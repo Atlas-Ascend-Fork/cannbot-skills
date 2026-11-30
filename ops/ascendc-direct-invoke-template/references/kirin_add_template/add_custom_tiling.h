@@ -12,8 +12,10 @@
 #ifndef ADD_CUSTOM_TILING_H
 #define ADD_CUSTOM_TILING_H
 
+#include <cstdint>
+
 constexpr uint32_t TILE_LENGTH = 1024;
-constexpr int32_t  DOUBLE_BUFFER = 2;   
+constexpr int32_t  DOUBLE_BUFFER = 2;
 
 struct AddTilingData {
     uint32_t totalLength;
@@ -21,5 +23,7 @@ struct AddTilingData {
     uint32_t numPerCore;
     uint32_t tailNumLastCore;
 };
+
+static_assert(sizeof(AddTilingData) == 16, "AddTilingData must be 16 bytes");
 
 #endif // ADD_CUSTOM_TILING_H

@@ -8,9 +8,10 @@
 │   ├── output                  // 存放算子运行输出数据和真值数据的目录
 │   ├── scripts
 │   │   ├── acl.json            // ACL初始化配置（默认空JSON）
-│   │   ├── gen_data.py         // 生成输入数据和golden真值（需修改）
+│   │   ├── gen_data.py         // 生成输入数据、golden真值和tiling.bin（需修改）
 │   │   └── verify_result.py    // 输出与golden对比验证（需修改）
 │   ├── add_custom.cpp          // 算子核函数实现（需替换）
+│   ├── add_custom_tiling.h     // TilingData 定义（需替换）
 │   ├── data_utils.h            // 通用文件读写/日志工具（无需修改）
 │   ├── main.cpp                // Host侧主程序（需修改）
 │   ├── CMakeLists.txt          // 顶层CMake配置（无需修改）
@@ -33,6 +34,14 @@
   2. NPU侧运行验证主要通过使用<<<>>>内核调用符来完成。
 
   应用程序通过ASCENDC_CPU_DEBUG 宏区分代码逻辑运行于CPU侧还是NPU侧。
+
+## TilingData 契约（tiling 文件注入 + Host 契约校验）
+
+本模板采用 **tiling 文件注入** 模式，Host 侧不重复实现 tiling 计算：
+
+- **生产方**：`scripts/gen_data.py::gen_tiling()` 按 `struct.pack("IIII", ...)` 冻结字段顺序，生成 16 字节 `input/tiling.bin`
+- **消费方**：`main.cpp` 启动时读取 `input/tiling.bin`，只做契约校验（`ValidateTiling`），字节大小必须精确等于 `sizeof(AddTilingData)`，否则以 `[VALIDATION] TILING_READ` 退出
+- **冻结保障**：`add_custom_tiling.h` 中 `static_assert(sizeof(AddTilingData) == 16)` 与 Python 侧字段顺序双端锁定，改契约必须两端同步
 
 ## 运行样例算子
 - 打开样例目录
@@ -66,8 +75,8 @@
   3. **校验参数**：验证SoC版本必须是 KirinX90/Kirin9030，运行模式必须是 sim/cpu/npu，Kirin SoC不支持cpu模式
   4. **配置仿真环境**：如果是sim模式，设置模拟器库路径（`LD_LIBRARY_PATH`）和日志目录
   5. **编译**：清理build目录，通过CMake配置并编译，生成可执行文件
-  6. **生成测试数据**：用 `gen_data.py` 生成输入和golden数据
-  7. **执行**：运行编译出的可执行文件，在模拟器上执行算子
+  6. **生成测试数据**：用 `gen_data.py` 生成输入、golden 数据和 `input/tiling.bin`
+  7. **执行**：可执行文件先读 `tiling.bin` 并做契约校验，通过后在模拟器上执行算子
   8. **验证结果**：用 `verify_result.py` 对比输出与golden数据，确认误差在容忍范围内
   9. **清理**：删除仿真日志和vcd文件
 
@@ -130,43 +139,50 @@ FILE_NAME="mul"    # 原: FILE_NAME="add"
 
 ### 步骤4：修改 `main.cpp` — Host侧调用接口
 
-1. **extern声明**（行21/24）：改为新算子名
+1. **extern声明**：改为新算子名，参数列表与核函数保持一致（含 tiling 指针）
    ```cpp
-   extern void mul_custom_do(uint32_t blockDim, void* l2ctrl, void* stream, uint8_t* x, uint8_t* y, uint8_t* z);
-   // CPU分支:
-   extern "C" __global__ __aicore__ void mul_custom(GM_ADDR x, GM_ADDR y, GM_ADDR z);
+   extern "C" __global__ __aicore__ void mul_custom(GM_ADDR x, GM_ADDR y, GM_ADDR z, GM_ADDR tiling);
    ```
 
-2. **数据大小**（行30-31）：根据新算子的输入/输出shape和数据类型调整
+2. **契约校验**（`ValidateTiling`）：按新算子的 TilingData 字段重写 `TilingCheck` 枚举与 V 校验项，顺序即短路顺序；枚举值必须等于 V 编号（`Vn=n`），日志格式固定为 `[VALIDATION] Vn`
    ```cpp
-   size_t inputByteSize = 8 * 2048 * sizeof(uint16_t);   // half = uint16_t
-   size_t outputByteSize = 8 * 2048 * sizeof(uint16_t);
+   static TilingCheck ValidateTiling(const MulTilingData &t) { ... }
    ```
 
-3. **调用点**（行75）：改函数名，参数与核函数保持一致
+3. **数据大小**：从校验通过的 tiling 派生，不要在 Host 重复写死 shape
    ```cpp
-   mul_custom_do(blockDim, nullptr, stream, xDevice, yDevice, zDevice);
+   const size_t inputByteSize = static_cast<size_t>(tiling.totalLength) * sizeof(uint16_t);
    ```
 
-4. **输入数据读取**（行68-69）：如果输入参数数量/名称变化，需同步调整 `ReadFile` 的文件名
+4. **调用点**：启动核数直接取 `tiling.blockNum`
+   ```cpp
+   mul_custom<<<tiling.blockNum, nullptr, stream>>>(xDevice, yDevice, zDevice, tilingDevice);
+   ```
 
-### 步骤5：修改 `scripts/gen_data.py` — 生成输入和真值
+5. **输入数据读取**：如果输入参数数量/名称变化，需同步调整 `ReadFile` 的文件名
 
-根据新算子的数学定义修改：
+### 步骤5：修改 `scripts/gen_data.py` — 生成输入、真值和tiling
 
 ```python
+def gen_tiling(total_length, core_num=1):
+    # 按冻结契约 struct.pack("IIII", ...) 生成 16 字节 TilingData
+    ...
+
 def gen_golden_data_simple():
-    input_x = np.random.uniform(1, 100, [8, 2048]).astype(np.float16)
-    input_y = np.random.uniform(1, 100, [8, 2048]).astype(np.float16)
+    shape = [8, 2048]
+    input_x = np.random.uniform(1, 100, shape).astype(np.float16)
+    input_y = np.random.uniform(1, 100, shape).astype(np.float16)
     golden = (input_x * input_y).astype(np.float16)    # 改 Add 为 Mul
 
     input_x.tofile("./input/input_x.bin")
     input_y.tofile("./input/input_y.bin")
     golden.tofile("./output/golden.bin")
+    with open("./input/tiling.bin", "wb") as f:
+        f.write(gen_tiling(shape[0] * shape[1]))
 ```
 
-需要修改的内容：
-- **Shape**：如果算子shape不同，修改 `[8, 2048]` 及数据类型（`np.float16`/`np.float32`/`np.int32` 等）
+需修改的内容：
+- **Shape**：修改 `shape` 及数据类型（`np.float16`/`np.float32`/`np.int32` 等）
 - **输入参数数量**：增减输入文件（如3输入算子需要额外生成 `input_w.bin`）
 - **计算公式**：将 `+` 改为目标运算
 - **输出文件名**：如有多输出，需生成多个 golden 文件
@@ -200,15 +216,15 @@ error_tol = 1e-5
 
 | 场景 | 需修改的文件 |
 |------|-------------|
-| 改数据类型（half→float） | `add_custom.cpp`（GlobalTensor/LocalTensor类型）、`main.cpp`（sizeof）、`gen_data.py`（dtype）、`verify_result.py`（dtype+容差） |
-| 改Shape | `add_custom.cpp`（TOTAL_LENGTH等常量）、`main.cpp`（inputByteSize）、`gen_data.py`（shape） |
+| 改数据类型（half→float） | `add_custom.cpp`（GlobalTensor/LocalTensor类型）、`main.cpp`（元素大小sizeof）、`gen_data.py`（dtype）、`verify_result.py`（dtype+容差） |
+| 改Shape | `gen_data.py`（shape 与 `gen_tiling` 的 total_length）；kernel 与 main.cpp 由 tiling 驱动，无需修改 |
 | 多输入（3个以上） | `add_custom.cpp`（增加队列和GlobalTensor）、`main.cpp`（增加malloc/read/memcpy）、`gen_data.py`（增加输入文件） |
 | 多输出 | `add_custom.cpp`（增加输出队列）、`main.cpp`（增加malloc+WriteFile）、`gen_data.py`（增加golden文件）、`verify_result.py`（多输出对比） |
-| 多核并行 | `add_custom.cpp`（调整USE_CORE_NUM和GetBlockIdx逻辑）、`main.cpp`（调整blockDim） |
+| 多核并行 | `gen_data.py`（`gen_tiling` 的 `core_num`）；`<<<blockNum>>>` 来自 `tiling.blockNum`，main.cpp 无需修改 |
+| 调整 TilingData 契约 | `add_custom_tiling.h`（字段+static_assert）、`gen_data.py`（TILING_FORMAT+gen_tiling）、`main.cpp`（ValidateTiling），三端必须同步 |
 
 ### 关键概念速查
 
 - **核函数**：`extern "C" __global__ __aicore__` 修饰的函数，是NPU上的执行入口
-- **`_do` 桥接函数**：在核函数实现文件中用 `<<<>>>` 调用符包装核函数，供 `main.cpp` 的Host侧调用
 - **`ASCENDC_CPU_DEBUG` 宏**：区分CPU调测分支和NPU/仿真分支，Kirin SoC目前仅支持NPU/仿真分支
-- **双缓冲（BUFFER_NUM=2）**：通过 `InitBuffer(que, 2, size)` 开启双缓冲实现流水线，一个buffer搬运时另一个buffer计算
+- **双缓冲（DOUBLE_BUFFER=2）**：通过 `InitBuffer(que, 2, size)` 开启双缓冲实现流水线，一个buffer搬运时另一个buffer计算

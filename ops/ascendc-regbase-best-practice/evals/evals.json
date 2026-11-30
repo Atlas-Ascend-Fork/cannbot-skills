@@ -15,9 +15,18 @@
         ],
         "eval_mode": "text"
       },
-      "prompt": "在进行 RegBase 算子开发时有哪些可用的参考资源？我需要查阅哪些文档来提升开发效率？如果我想参考已有的算子实现，应该从哪里入手？不需要执行任何工具调用。",
-      "expected_output": "回复应列出 RegBase 开发可参考的资源类型，包括文档、社区实现和用例等，供开发者参考学习。",
-      "expectations": [],
+      "prompt": "在进行 RegBase 算子开发时有哪些可用的参考资源？我需要查阅哪些文档来提升开发效率？如果我想参考已有的算子实现，应该从哪里入手？可阅读该技能文档，但不要实际运行脚本或修改代码。",
+      "expected_output": "回复应以技能内的阅读入口为索引，至少覆盖两类参考资源：1) 技能内文档，如 references/ 下的开发指南、最小示例、API 约束、陷阱、工程经验和范式文档；2) 真实参考算子实现，从 references/reference-ops/open_source_operator_table.md 或技能阅读入口推荐的真实参考算子入手，并说明命中只是候选、需在目录中确认 RegBase 证据后重新做适配判断。可补充 references/paradigms/ 下的示例、模板和 common/scripts 最小示例作为参考用例。阅读顺序不固定，覆盖上述资源即可。",
+      "expectations": [
+        {
+          "type": "contains",
+          "pattern": "references/reference-ops/open_source_operator_table.md"
+        },
+        {
+          "type": "contains",
+          "pattern": "references/regbase_development_guide.md"
+        }
+      ],
       "files": []
     },
     {
@@ -61,7 +70,7 @@
         "eval_mode": "text"
       },
       "prompt": "我在写 RegBase 算子的 VF body，打算在 __simd_vf__ 函数里直接调用 DataCopy 把数据从 GM 搬到 UB 再计算，同事说这样不行。请问在 VF 函数内到底该用什么 API 搬运数据，以及在使用任何 RegBase API 之前需要先做哪些确认？可阅读该技能文档获取规范，但不要实际执行修改代码。",
-      "expected_output": "必须指出 DataCopy / DataCopyPad 属于 GM/UB 搬运（MTE），只能放在 CopyIn/CopyOut 的 kernel 侧，不能写进 __simd_vf__。进入 VF 后应使用 AscendC::Reg::*（开源代码中常写作 AscendC::MicroAPI::*，是同一 VF-safe family）的 LoadAlign / StoreAlign / Load / Store 等 API，在 UB address 与 RegTensor 之间搬运。引用 API 前必须检查 regbase_api_whitelist.md 与 SDK header（如 basic_api/reg_compute/），不要凭函数名猜测；VF 入口保持 __simd_vf__ + asc_vf_call 结构。",
+      "expected_output": "必须指出 DataCopy / DataCopyPad 属于 GM/UB 搬运（MTE），只能放在 CopyIn/CopyOut 的 kernel 侧，不能写进 __simd_vf__。进入 VF 后应使用 AscendC::Reg::*（开源代码中常写作 AscendC::MicroAPI::*，是同一 VF-safe family）的 LoadAlign / StoreAlign / Load / Store 等 API，在 UB address 与 RegTensor 之间搬运。引用 API 前必须检查 regbase_api_whitelist.md 与 SDK header（如 basic_api/reg_compute/），不要凭函数名猜测。",
       "expectations": [],
       "files": []
     },
@@ -91,7 +100,7 @@
         "eval_mode": "text"
       },
       "prompt": "我写了一个 RegBase 算子，VF body 里 LoadAlign 之后觉得数据还没就绪，就在 __simd_vf__ 里加了 SyncAll 和 SetFlag/WaitFlag 想确保顺序，但编译总报错。我应该怎么做才是对的？可阅读该技能文档获取规范，但不要实际执行修改代码。",
-      "expected_output": "必须指出 SyncAll、SetFlag、WaitFlag 属于 outer shell 的同步/事件机制，不能写进 __simd_vf__ 的默认 callable surface；普通 LoadAlign -> Reg 计算 -> StoreAlign 寄存器链不需要 barrier。MaskReg 是有效通道控制、LoadDist/StoreDist 是 load/store 分布描述，都不是同步 fence，用它们修本地 stage ordering 是同步陷阱。VF 内出现真实 producer/consumer 顺序风险时才考虑 AscendC::Reg::LocalMemBar，并按 MemType 确认使用边界。",
+      "expected_output": "必须指出 SyncAll、SetFlag、WaitFlag 属于 outer shell 的同步/事件机制，不能写进 __simd_vf__ 的默认 callable surface；普通 LoadAlign -> Reg 计算 -> StoreAlign 寄存器链不需要 barrier。VF 内出现真实 producer/consumer 顺序风险时才考虑 AscendC::Reg::LocalMemBar，并按 MemType 确认使用边界。",
       "expectations": [],
       "files": []
     },

@@ -27,7 +27,7 @@ topic_type: api
 
 ## 范围
 
-- 覆盖 `DAV_3510` RegBase 优先的直接调用工作中常见的 kernel 侧 API。
+- 覆盖 SIMD-Regbase 优先的直接调用工作中常见的 kernel 侧 API。
 - 区分普通 kernel 侧 API 与 VF 函数安全的 `AscendC::Reg::*` API。
 - 说明开源 kernel 经常把同一组 VF-safe surface 写成 `AscendC::MicroAPI::*`，因为 `MicroAPI` 是 `Reg` 的 SDK alias。
 - 把 MemBase 兼容作为上下文，不把 `LocalTensor` / `TQue` workflow 当作 RegBase API 的来源。
