@@ -1304,7 +1304,7 @@ function main() {
                     rule_level: '提示',
                     file_name: fileName,
                     line_number: String(issue.line),
-                    location: `vscode://file/${absolutePath}:${issue.line}`,
+                    location: `${absolutePath.replace(/\\/g, "/")}:${issue.line}`,
                     suggestion: issue.message,
                 });
             }

@@ -21,10 +21,10 @@ metadata:
 | link-validity-check | 链接可访问性检查 | 同上 | 同上 |
 | resource-existence-check | 资源存在性检查 | 同上 | 同上 |
 | codespell-check | 单词拼写检查 | 同上 | 同上 |
-| filename-check | Markdown 文件命名规范检查 | 脚本（node，黑盒直调） | docs-filename-check/docs-filename-check.js |
-| punctuation-check | 标点符号检查（空格缺失/冗余、中英混排等） | 原子 skill（模型+脚本） | docs-punctuation-check/SKILL.md |
-| compliance-check | 合规性检查（术语、敏感词、标签、编码、table、目录层级） | 原子 skill（模型+脚本） | docs-compliance-check/SKILL.md |
-| aicheck | 基于上下文语义的 AI 检查（一致性、冗余、可读性、结构完整性） | 原子 skill（模型+脚本） | docs-basic-aicheck/SKILL.md |
+| filename-check | Markdown 文件与图片文件（png/jpg/svg）命名规范检查 | 脚本（node，黑盒直调） | docs-filename-check/docs-filename-check.js |
+| punctuation-check | 标点符号检查（空格缺失/冗余、中英混排、句末标点、单位符号、感叹号使用等） | 原子 skill（模型+脚本） | docs-punctuation-check/SKILL.md |
+| compliance-check | 合规性检查（术语、敏感词、标签、编码、table、目录层级、公式格式、表图编号、引用规范/锚点/链接/引用块） | 原子 skill（模型+脚本） | docs-compliance-check/SKILL.md |
+| aicheck | 基于上下文语义的 AI 检查（一致性、冗余、可读性、结构完整性、API 一致性——检测到 API 特征时触发） | 原子 skill（模型+脚本） | docs-basic-aicheck/SKILL.md |
 
 前 5 项通过 `run_check.js` 的 `--checks` 参数执行；为获得单项耗时与独立结果文件，各检查项独立调用一次（每项结果文件 `tool-based-<检查项>-result.json`）。该脚本另支持 toc-check、file-naming-check 等，本家族不暴露，视为非法输入。
 
@@ -38,9 +38,9 @@ metadata:
 | resource_check、资源检查 | resource-existence-check |
 | codespell、拼写检查 | codespell-check |
 | filename、文件命名检查 | filename-check |
-| punctuation、标点检查、空格检查 | punctuation-check |
-| compliance、合规检查、术语检查 | compliance-check |
-| AICheck、AI 检查、语义检查 | aicheck |
+| punctuation、标点检查、空格检查、单位符号检查 | punctuation-check |
+| compliance、合规检查、术语检查、公式检查、引用检查 | compliance-check |
+| AICheck、AI 检查、语义检查、API 一致性检查 | aicheck |
 
 命中别名按映射执行；未命中任何 canonical / 别名的名称视为非法输入：停止执行并向用户列出 9 项合法名，禁止模糊猜测执行。
 
@@ -48,7 +48,7 @@ metadata:
 
 | 维度 | 覆盖检查项 |
 | --- | --- |
-| 规范性 | markdownlint、tag-closed-check、punctuation-check、filename-check、compliance-check（标签/编码/table/目录层级） |
+| 规范性 | markdownlint、tag-closed-check、punctuation-check、filename-check、compliance-check（标签/编码/table/目录层级/公式格式/引用规范） |
 | 正确性 | link-validity-check、resource-existence-check、codespell-check、compliance-check（术语/敏感词）、aicheck |
 | 完备性 | aicheck（结构完整性） |
 | 可读性 | aicheck（一致性/冗余/可读性） |
@@ -60,7 +60,7 @@ metadata:
 | 模式 | 覆盖检查项 | 特点 | 最小环境（见"环境依赖"） |
 | --- | --- | --- | --- |
 | 门禁模式（ci-gated） | markdownlint、codespell-check、tag-closed-check、link-validity-check、resource-existence-check + compliance-check 的两个脚本步骤（芯片/位置标签、MD 编码格式） | 纯脚本管线，脚本项并发执行，秒级完成；报告给出门禁 pass/fail | node + npm（仅 cspell 词典未装时用一次） |
-| 全量模式（full） | 9 项全部 | 覆盖最全；脚本项与模型项同消息全并发（含 aicheck；唯一例外是 markdownlint 首跑缓存预热先行），耗时与成本最高 | node + npm（仅词典未装时用一次） |
+| 全量模式（full） | 9 项全部 | 覆盖最全；脚本项与模型项同消息全并发（含 aicheck；唯一例外是 markdownlint 首跑缓存预热仅先于其余 4 项工具检查，不约束 filename 与模型项），耗时与成本最高 | node + npm（仅词典未装时用一次） |
 | 自定义模式（custom） | 用户勾选的任意组合 | 确定性执行勾选项；用户未给清单时必须先弹 9 项多选框（见"模式选择"硬约束） | node 恒需（聚合链路 + filename-check）；npm 仅勾 codespell-check 时需要 |
 | PR 检视（pr-review） | 默认全量（9 项），可显式指定其他本地模式 | 自动定位 GitCode PR 变更 `.md` 文件后复用本地检查引擎，diff 红线过滤仅报 PR 引入的问题；可选行内评论（经用户确认，默认仅报告） | 同所选本地模式；另需 git、python 3（变更红线过滤与评论提交脚本）与网络（PR 信息查询）；提交评论另需 Token 配置 |
 
@@ -99,23 +99,46 @@ metadata:
 - 结构：`{"summary": {...}, "issues": [...]}`；issues 为 11 字段统一 JSON（rule_group、rule_item、rule_type、rule_name、snippet、description、rule_level、file_name、line_number、location、suggestion）
 - 聚合层统一规范化（各原子能力输出存在口径差异，全部在此收敛，不改动原子 skill）：
   - `rule_group` 统一改写为"通用规则"
-  - `location` 去除 `vscode://file/` 等协议前缀、反斜杠统一为 `/`，格式为 `绝对路径:行号`；无行号的检查项（如 filename-check）仅绝对路径
+  - `location` 统一为正斜杠路径，格式为 `绝对路径:行号`；无行号的检查项（如 filename-check）仅绝对路径
   - `line_number` 无行号时为空串
 - summary 字段：模式、问题总数、按级别计数（严重/一般/提示）、按检查项计数、`check_timing_ms`（各检查项执行耗时，毫秒）、输入文件使用/跳过情况；门禁模式额外含 `gate`（passed、blocking_issues、warning_issues）；**可选字段 `failed_check`（仅当存在未成功执行的检查项时存在）**：数组，每项 `{"check": "<canonical 检查项名>", "reason": "<具体失败原因>"}`，其非空时问题总数不代表全量结论（呈现规范见"检查项失败提示"节）
 - 排序固定为 文件名 → 行号 → 检查项 → 描述，同输入产出逐字节一致（评测可复现）
 
 ### 通用收尾（所有模式，汇报完成后必须执行）
 
-1. 询问用户是否导出 csv / md（多选：CSV / Markdown / 两者都要 / 不导出；用户明确跳过询问视同不导出）。
+**顺序硬性约束（不可调换）**：① 询问导出 → ② 按选择导出 → ③ 清理 → ④ 断言 → ⑤ 检查点。**禁止在得到用户的导出决定之前执行任何清理命令**——分项结果文件是同参数重跑 aggregate 导出的唯一输入，先删后问将导致用户选择导出时无法重跑；也不得用"如需导出可告知"之类弱化表述替代第 1 条的明确询问。
+
+1. 询问用户是否导出 csv / md（四选项一次给出：CSV / Markdown / 两者都要 / 不导出；用户明确跳过询问视同不导出）。该询问必须出现在汇报正文的收尾段，不得省略、不得后置到清理之后。
 2. 选择导出时，以相同 `--inputs / --mode / --timing / --output`（及本次聚合使用过的 `--failed-file`，如有）重跑 aggregate.js 并追加 `--format=<csv / md / csv,md>`，向用户汇报新产物路径；产物与 JSON 同目录同名异扩展名。
-3. **清理中间产物（必做，不可跳过）**：删除 `<项目根>/output/` 下本次生成的分项结果文件（tool-based-*-result.json、filename-check-result.json、compliance-gate-result.json、punctuation-markdown-check-result.json、compliance-markdown-check-result.json、general-markdown-check-result.json）、`filename-*/`、`timing/`（计时目录）、`temp/`、`failed_checks.json`（失败清单）、各原子 skill 的中间文件与临时目录（名称集合见各 workflow 第 1 步的预清理命令），以及产物目录中本次未生成的历史 csv/md；**唯一例外**是聚合失败时保留现场供排查。
-4. 完成后输出 `[CHECKPOINT: 收尾完成]`（汇报未完成或中间产物未清理时禁止输出）。
+3. **清理中间产物（必做，不可跳过）**：删除 `<项目根>/output/` 下本次生成的分项结果文件（tool-based-*-result.json、filename-check-result.json、compliance-gate-result.json、punctuation-markdown-check-result.json、compliance-markdown-check-result.json、general-markdown-check-result.json）、`filename-*/`、`timing/`（计时目录）、`temp/`、`failed_checks.json`（失败清单）、各原子 skill 的中间文件与临时目录（名称集合见各 workflow 第 1 步的预清理命令），以及产物目录中本次未生成的历史 csv/md；**唯一例外**是聚合失败时保留现场供排查。可直接执行的清理命令（集合＝各 workflow 第 1 步预清理清单 + 本次合并产物，通配段保持在引号外）：
+
+```bash
+rm -rf "<项目根>/output/"tool-based-*-result.json \
+  "<项目根>/output/filename-check-result.json" \
+  "<项目根>/output/"filename-* \
+  "<项目根>/output/punctuation-markdown-check-result.json" \
+  "<项目根>/output/compliance-markdown-check-result.json" \
+  "<项目根>/output/compliance-gate-result.json" \
+  "<项目根>/output/general-markdown-check-result.json" \
+  "<项目根>/output/"tag_check_result.json \
+  "<项目根>/output/"encoding_format_check_result.json \
+  "<项目根>/output/"prohibited_words_check_result.json \
+  "<项目根>/output/"null_cell_check_result.json \
+  "<项目根>/output/"catalog_num_check_result.json \
+  "<项目根>/output/"mix_language_check_result.json \
+  "<项目根>/output/timing" "<项目根>/output/temp" \
+  "<项目根>/output/failed_checks.json" \
+  "<项目根>/output/punctuation" "<项目根>/output/compliance" "<项目根>/output/general"
+```
+
+4. **清理断言（必做）**：清理后执行 `ls "<项目根>/output/"`，输出中**只允许**出现最终产物（`docs-common-review-result.json` 与本次导出的 csv/md）；出现任何其他条目即为清理未完成，回到第 3 条重删并复查，禁止未清空即输出收尾检查点。
+5. 完成后输出 `[CHECKPOINT: 收尾完成]`（汇报未完成或中间产物未清理时禁止输出）。
 
 ## 执行原则
 
 1. **脚本项直调**：所有模式中的脚本项直接调用脚本命令，不经过原子 skill 的交互流程（范围询问等是它们独立使用时的行为）。工具 5 项逐项独立调用 run_check.js、每项独立结果文件；filename-check 逐目标运行后由 `scripts/merge_json.js` 合并为单一结果文件。
 2. **模型项派 subagent**：punctuation-check / compliance-check / aicheck 以 subagent 执行——subagent 读取并严格遵循对应原子 SKILL.md 的完整流程；subagent 提示词中必须预先指定检查对象、项目根目录、检查范围（免交互）。subagent 最终回复必须为**非空回执**（结果文件路径与检出问题总数，检出 0 条时也须落盘结果文件并写 `[]` 后回执）；原子 SKILL.md 的静默要求仅约束检查过程中的解释性输出，**不得抑制本回执**——空回复视同执行失败，按第 4 条重派流程处理。
-3. **全并发启动**：互不依赖的检查在单条消息中同时发出——工具项各自一条 Bash、filename 各目标一条 Bash、三个模型项（punctuation / compliance / aicheck）各一个 subagent（Agent 派发与 Bash 调用可混在同一条消息）；禁止把互不依赖的检查排成先后步骤串行执行。模型三项之间**无顺序约束**（aicheck 不等 compliance：经源码核实，本家族 spoke 的脚本不产出共享中间文件 `output/tag_check_result.json`——该文件仅社区 CI 版本产生，spoke 的 `tag_checker.js` 直接把结果写入调用方传入的输出路径，无从互删；第 1 步预清理历史中间产物进一步保证并发起点干净）。唯一例外：工具 5 项中 markdownlint 先行单独执行（首次运行需将内置脚本复制到固定缓存路径，并发复制同一文件可能互踩），其返回后其余 4 项再并发（缓存确认存在时 5 项同时发出）。环境前置按序完成后再进入上述并发编排：① `node -v` 可用性检查——node 为 hub 硬依赖（见"环境依赖"），不可用即**停止本次质检**并提示安装，禁止带病执行后再逐项失败；② 本次范围含 codespell-check 时，完成"环境依赖 → cspell 词典"的检查/安装前置（已装则跳过）。宿主不支持同消息多工具调用时降级为顺序执行并告知用户。
+3. **全并发启动**：互不依赖的检查在单条消息中同时发出——工具项各自一条 Bash、filename 各目标一条 Bash、三个模型项（punctuation / compliance / aicheck）各一个 subagent（Agent 派发与 Bash 调用可混在同一条消息）；禁止把互不依赖的检查排成先后步骤串行执行。模型三项之间**无顺序约束**，可安全并发（设计依据：各 spoke 无共享中间文件，spoke 变更时须维持此约束）。唯一例外：**工具 5 项内部**——markdownlint 先于其余 4 项工具检查执行（首次运行需将内置脚本复制到固定缓存路径，并发复制同一文件可能互踩），其返回后其余 4 项再并发（缓存确认存在时 5 项同时发出）；该预热**不涉及** filename 与三个模型项，它们与 markdownlint 同消息并发，不得等待其返回。环境前置按序完成后再进入上述并发编排：① `node -v` 可用性检查——node 为 hub 硬依赖（见"环境依赖"），不可用即**停止本次质检**并提示安装，禁止带病执行后再逐项失败；② 本次范围含 codespell-check 时，完成"环境依赖 → cspell 词典"的检查/安装前置（已装则跳过）。宿主不支持同消息多工具调用时降级为顺序执行并告知用户。
 4. **完整性校验与失败隔离**：按模式维护期望结果文件清单，全部执行单元返回后核对落盘情况；缺失则重派一次；仍缺失则按第 5 条计入失败清单并在最终汇报中显著标注，禁止用空结果冒充。**任一检查项异常中断（命令失败、超时、subagent 崩溃、重派后仍失败、环境缺失跳过）只影响该项本身，其余检查项必须正常执行并完成聚合，禁止因单项失败中止整个质检或放弃产出报告**。
 5. **失败记录与显著提示（failed_check）**：存在未能成功执行的检查项时：(1) 在聚合前将失败清单写入 `<项目根>/output/failed_checks.json`（JSON 数组，每项 `{"check": "<canonical 检查项名>", "reason": "<具体原因，含错误输出摘要>"}`）；(2) 聚合命令追加 `--failed-file=<项目根>/output/failed_checks.json`，由 aggregate.js 写入 `summary.failed_check`（可选字段，有失败才存在）；(3) 汇总输出时**必须**在汇报最前面输出显著的检查项错误提示块（模板与可能原因映射见"检查项失败提示"节）；(4) `failed_checks.json` 属中间产物，收尾清理。
 6. **宿主降级**：运行环境不支持 subagent 时，改为按顺序自行执行各原子 skill，并告知用户耗时将增加。
@@ -155,7 +178,7 @@ metadata:
 
 | 依赖 | 级别与触发条件 | 用途 | 缺失时 |
 | --- | --- | --- | --- |
-| node | 硬依赖，恒需 | 全部脚本项与公共链路：工具 5 项（run_check.js）、filename-check 的 docs-filename-check.js、punctuation 的 7 个脚本、compliance 的 5 个脚本、aicheck 的 repeate_char_checker.js（三个"模型项"均为模型 + node 脚本混合体，不存在零脚本依赖的检查项）；另有 merge_json.js（filename 合并）、aggregate.js（聚合与导出）、failed_checks.json 写盘（node -e） | 各 workflow 进入检查编排前前置 `node -v`，不可用 → **停止本次质检**（无 node 则任何模式都无法聚合产出报告，禁止带病执行后再逐项失败）并提示安装：Windows `winget install OpenJS.NodeJS.LTS`；Ubuntu/Debian `sudo apt install -y nodejs npm`；EulerOS `sudo yum install -y nodejs npm`。前置通过后的运行期脚本失败按执行原则 4/5 失败隔离，不按环境缺失处理 |
+| node | 硬依赖，恒需 | 全部脚本项与公共链路：工具 5 项（run_check.js）、filename-check 的 docs-filename-check.js、punctuation 的 8 个脚本、compliance 的 7 个脚本、aicheck 的 repeate_char_checker.js（三个"模型项"均为模型 + node 脚本混合体，不存在零脚本依赖的检查项）；另有 merge_json.js（filename 合并）、aggregate.js（聚合与导出）、failed_checks.json 写盘（node -e） | 各 workflow 进入检查编排前前置 `node -v`，不可用 → **停止本次质检**（无 node 则任何模式都无法聚合产出报告，禁止带病执行后再逐项失败）并提示安装：Windows `winget install OpenJS.NodeJS.LTS`；Ubuntu/Debian `sudo apt install -y nodejs npm`；EulerOS `sudo yum install -y nodejs npm`。前置通过后的运行期脚本失败按执行原则 4/5 失败隔离，不按环境缺失处理 |
 | npm（随 Node.js 安装） | 条件依赖，仅 codespell-check 且 cspell 词典未装时（词典已装则全程不触碰 npm） | 安装 cspell 词典（见下方"cspell 词典"） | 词典无法安装时跳过 codespell-check 并明示，禁止编造结果（处理规则见下方"cspell 词典"） |
 | 网络 | 分级隐性依赖：① cspell 词典安装（npm 源，一次性）② 外链检查 ③ compliance 术语源（运行期）——检查脚本本体已随技能内置（本地直调），不依赖网络 | — | ① 见下方"cspell 词典"；② 内网/无外网环境为 run_check.js 加 `--disable-external`，避免外链误报；③ 由 compliance 原子 skill 按其自身规则降级执行并如实披露，不阻断其他检查项 |
 
@@ -199,7 +222,7 @@ Committer 检视 GitCode PR 中 `.md` 变更的入口，检视引擎复用本地
 
 用户要求 **跑基准回归 / benchmark 对齐检查 / 基线对齐 / 检测 skill 修改后的结果对齐或性能变化** 时：读取并严格遵循 [docs-skills-benchmark/README.md](docs-skills-benchmark/README.md) 的标准执行流程（固定样例全量模式重跑 → `bench.js convert` 转换 → `bench.js compare` 对齐比对（含执行完备性硬校验）→ `bench.js perf convert / perf compare` 耗时对比 → 差异与耗时反馈）。要点：
 
-- 检查对象固定为 `docs-skills-benchmark/bench测试数据集.md`，模式固定全量，不询问模式与 csv/md 导出；含耗时对比目的时按 README 预热一次并丢弃首跑结果；
+- 检查对象固定为 `docs-skills-benchmark/dataset/bench测试数据集.md`，模式固定全量，不询问模式与 csv/md 导出；含耗时对比目的时按 README 预热一次并丢弃首跑结果；
 - 对齐判定与差异反馈口径以 README"对齐判定口径"为准，不对齐时逐类反馈差异明细，禁止替用户判定可忽略；
 - 执行完备性硬校验：`compare` 的 `--new` 传聚合 JSON，`summary.failed_check` 非空即本次基准不可信（强制不对齐），逐项反馈失败检查项与原因，禁止以部分结果宣称基线对齐；
 - 耗时对比为提示级：按 README"耗时对比口径"输出逐项耗时对比表与显著回归/显著改善标记，不因耗时差异判定基准不通过，仅当同环境连续多次"显著回归"才提示性能劣化嫌疑；
@@ -226,11 +249,13 @@ docs-common-review/
 ├── docs-punctuation-check/     # 原子：标点检查（skill）
 ├── docs-compliance-check/      # 原子：合规检查（skill）
 ├── docs-basic-aicheck/         # 原子：AI 语义检查（skill）
-└── docs-skills-benchmark/      # 家族级基准回归（固定样例 + common_bench.md 基线 + scripts/bench.js 对齐工具，见其 README.md）
+├── docs-skills-benchmark/      # 家族级基准回归（dataset/ + baseline/vN/ + scripts/bench.js，见其 README.md）
+├── docs-api-review/            # 试点：API 参考模板质检（独立调用，不编排）
+└── docs-diagram-check/         # 试点：图形规范检查（独立调用，不编排）
 ```
 
 > **说明**：
 >
-> 家族内另含其他skill，目前处于试点阶段，支持独立调用，暂不纳入9项通用检查的门禁/全量/自定义模式编排：
-> - docs-api-review：CANN通用的API参考模板质检skill。
-> - docs-diagram-check：CANN通用的图形规范检查，包括drawio图形（.drawio.svg）与mermaid语法图。
+> 家族内另含试点 skill，支持独立调用，暂不纳入 9 项通用检查的门禁/全量/自定义模式编排：
+> - docs-api-review：CANN 通用的 API 参考模板质检 skill。
+> - docs-diagram-check：CANN 通用的图形规范检查，包括 drawio 图形（.drawio.svg）与 mermaid 语法图。

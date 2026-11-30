@@ -15,7 +15,7 @@
 
 - **互不依赖的检查全部并发**：工具 5 项（各自一条 Bash）、filename 各目标（各自一条 Bash）、punctuation / compliance / aicheck（各自一个 subagent）在同一条消息中发出；Agent 派发与 Bash 调用可混合同发。禁止把互不依赖的检查排成先后步骤串行执行。
 - **无顺序约束**：三个模型项之间不需要任何先后等待（aicheck 不等 compliance）。曾存在"aicheck 等 compliance"约束，其前提经源码核实不成立——本家族 spoke 的 `tag_checker.js` 直接把结果写入调用方传入的输出路径，spoke 侧无人产出 `output/tag_check_result.json`（该文件仅社区 CI 版本产生），无从互删；第 1 步预清理历史中间产物进一步保证并发起点干净。
-- **缓存预热**：工具 5 项中 markdownlint 先行单独执行（首次运行需将内置脚本复制到固定缓存路径，并发复制同一文件可能互踩），其返回后其余 4 项再并发（缓存确认存在时 5 项全部同消息发出）。
+- **缓存预热（仅约束工具 5 项内部，不涉及 filename 与模型项）**：markdownlint 先于**其余 4 项工具检查**（tag-closed / link-validity / resource-existence / codespell）执行——首次运行需将内置脚本复制到固定缓存路径，并发复制同一文件可能互踩；其返回后这 4 项再并发（缓存确认存在时 5 项全部同消息发出）。filename 各目标与 3 个 subagent **不参与**该预热约束：与 markdownlint 同消息并发发出，不得排队等待其返回。
 
 ## 产物
 
@@ -44,6 +44,8 @@
 4. Agent：compliance-check subagent
 5. Agent：aicheck subagent（无任何等待，与 compliance 同消息发出）
 
+**单消息并发硬性约束**：预清理完成后，markdownlint、filename 全部目标、3 个 subagent 必须作为**同一条消息**一次派发完毕（即上方 1–5 项）。禁止先单独执行 markdownlint、待其返回后才派发 filename 或任一 subagent——缓存预热只约束其余 4 项工具检查（见消息 2），与 filename、subagent 无任何先后关系。
+
 **消息 2**（markdownlint 返回、缓存就绪后）：Bash（tag-closed-check）+ Bash（link-validity-check）+ Bash（resource-existence-check）+ Bash（codespell-check），四条同消息并发。
 
 **工具项调用模板**（`<检查项>` 替换为 canonical 名，每项一条 Bash）：
@@ -68,7 +70,10 @@ T1=$(date +%s%3N)
 echo "filename-check-<序号> $((T1-T0))" > "<项目根>/output/timing/filename-check-<序号>.txt"
 ```
 
+- **计时文件为硬性产物**：`timing/filename-check-<序号>.txt` 与结果目录同为该目标执行的组成部分，禁止省略；目标多于 5 个合并为一条 Bash 顺序执行时，每个目标仍须独立落盘各自的计时文件（模板内的 mkdir / T0 / T1 / echo 随目标逐段重复）。
+
 - 重名文件检查按脚本语义覆盖文件所在目录的第一层 `.md`。
+- 图片文件命名检查（png/jpg/svg，依据《文档写作规范》"图片"）：hub 按文件目标派发时解析各 `.md` 的 `![alt](url)` 引用检查引用文件名（中文字符/特殊字符/超 70 字符，行号定位到引用行）；目录目标（脚本独立使用）为第一层物理图片扫描。
 - 内网/无外网环境为 run_check.js 加 `--disable-external`；检查脚本为技能内置本地直调，运行不依赖网络。
 
 **subagent 提示词模板**（以 punctuation 为例；派发时记录当前时间戳，供耗时兜底计算）：
@@ -110,10 +115,13 @@ echo "<检查项> <毫秒数>" > "<项目根>/output/timing/<检查项>.txt"
 node <skill_base>/scripts/merge_json.js \
   --inputs=<项目根>/output/filename-1/filename-markdown-check-result.json,<项目根>/output/filename-2/filename-markdown-check-result.json,... \
   --output=<项目根>/output/filename-check-result.json
-rm -rf <项目根>/output/filename-*
+rm -rf "<项目根>/output/"filename-*
+ls "<项目根>/output/" | grep '^filename-' || echo "OK: filename 中间目录已清理"
 ```
 
 - `--inputs` 按实际生成的 `filename-<n>/filename-markdown-check-result.json` 逐个列出；`rm -rf` 在 merge 成功后执行。
+- **删除命令通配符不可省略**：只给路径前缀加引号，`filename-*` 通配段保持在引号外（写法 `"<项目根>/output/"filename-*`）；把整段包进引号（如 `"<项目根>/output/filename-"`）或漏写 `*` 会使通配失效，`filename-<n>/` 目录残留。
+- **执行后断言（必做）**：上方 `ls | grep` 必须输出 OK 行；若仍列出 `filename-<n>` 条目，重新执行 `rm` 后再断言一次，仍残留则在收尾汇报中如实报告，禁止未清理即输出检查点。
 - 输出 `[CHECKPOINT: filename 合并完成]`
 
 ### 第 5 步：完整性校验
@@ -131,6 +139,8 @@ rm -rf <项目根>/output/filename-*
 | punctuation-check | punctuation-markdown-check-result.json |
 | compliance-check | compliance-markdown-check-result.json |
 | aicheck | general-markdown-check-result.json |
+
+**计时文件同步核对（硬性）**：每个**实际执行**的检查项都必须有对应 `timing/` 计时文件（工具项与 filename 各目标由调用模板写盘、模型项由第 3 步写盘）。发现已执行项缺计时文件时立即按第 3 步口径补记（当前时间戳减派发/开始时间戳），禁止任何已执行项在 `summary.check_timing_ms` 中缺键——汇报表耗时列出现"—"即判定本步骤未完成。环境缺失跳过的项不补记。分目标的 `filename-check-<n>` 计时键由 aggregate.js 自动归并为单键 `filename-check`（求和），无需手工合并。
 
 逐项核对落盘；缺失项重派对应执行单元一次（重派后覆盖同名计时文件）；仍缺失则在第 7 步汇报中明确标注"该检查项结果缺失"，禁止以空结果冒充。环境缺失而跳过的项（如 cspell 词典无法安装跳过 codespell-check）不计缺失。**重派后仍缺失的项与环境缺失跳过的项，连同第 3 步记录的命令/subagent 失败项，一并计入失败清单**（第 6 步写入 failed_checks.json）。
 
@@ -163,12 +173,12 @@ summary（模式、总数、级别分布、检查项分布、各检查项耗时�
 
 - 输出 `[CHECKPOINT: 结果输出完成]`
 
-随后**必须**执行 SKILL.md"通用收尾"：询问是否导出 csv/md → 按选择重跑 aggregate（同参数 + `--format=...`）→ 清理中间产物（必做）→ 输出 `[CHECKPOINT: 收尾完成]`。
+随后**必须**按 SKILL.md"通用收尾"的硬性顺序执行：**先在汇报中询问** csv/md 导出（四选项：CSV / Markdown / 两者都要 / 不导出）→ 按选择重跑 aggregate（同参数 + `--format=...`）→ **得到导出决定后**清理中间产物（必做，命令与断言见通用收尾）→ 输出 `[CHECKPOINT: 收尾完成]`。禁止先清理后询问——中间产物删除后无法同参数重跑导出。
 
 ## 约束
 
 - 不得跳过 9 项中的任何一项（环境缺失时须明示跳过原因）
 - **任一检查项失败只影响该项本身**：记录失败清单并入 summary.failed_check（呈现见 SKILL.md"检查项失败提示"节），其余项正常执行并完成聚合，禁止因单项失败中止
-- 全部 9 项无顺序依赖：同消息并发发出，禁止串行排队（唯一例外：markdownlint 首跑缓存预热先行）
+- 全部 9 项无顺序依赖：同消息并发发出，禁止串行排队（唯一例外：markdownlint 首跑缓存预热仅先于其余 4 项工具检查，不约束 filename 与 subagent——它们与 markdownlint 同消息发出）
 - subagent 执行期间主 Agent 不重复执行原子检查
 - 报告零编造，仅来自各执行单元真实输出与聚合结果

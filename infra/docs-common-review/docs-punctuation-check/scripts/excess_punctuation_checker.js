@@ -215,21 +215,38 @@ class ExcessPunctuationChecker {
     processed = this.removeHtmlComments(processed);
     processed = this.removeMarkdownHeadings(processed);
     processed = this.removeMarkdownEmphasis(processed);
+    processed = this.removeMarkdownStrikethrough(processed);
     processed = this.removeRelativePaths(processed);
     processed = this.removeCliOptions(processed);
     return processed;
   }
 
   /**
+   * 移除 Markdown 删除线 ~~text~~ 的语法标记
+   * 成对删除线仅剥离 ~~ 标记、保留内部文本（若替换为空白，行内相邻标点会被
+   * 连续标点判定按"跳过空白"规则误报为连续标点）；未成对的 ~~ 序列移除波浪号本身
+   * @param {string} line
+   * @returns {string}
+   */
+  removeMarkdownStrikethrough(line) {
+    let result = line.replace(/~~([\s\S]*?)~~/g, '$1');
+    result = result.replace(/~~/g, '');
+    return result;
+  }
+
+  /**
    * 移除行内代码段
-   * 匹配反引号包裹的内容（`[^`]+`），替换为等长占位符以保持位置对齐
+   * 匹配反引号包裹的内容（`[^`]+`），替换为等长反引号占位符以保持位置对齐
+   * 占位符使用反引号而非空格：空格会被连续标点扫描器的"跳过空白"逻辑穿透，
+   * 导致行内代码两侧的标点被误判为连续（如 `self`。`value`, → 空格→跳过→。，连续误报）；
+   * 反引号不在标点集合且非空白，扫描器遇到即断链，正确隔离两侧标点
    * 对应 delta-spec.md UC005 Scenario 6 行内代码排除
    * @param {string} line
    * @returns {string}
    */
   removeInlineCode(line) {
     return line.replace(/`[^`]+`/g, (match) => {
-      return ' '.repeat(match.length);
+      return '`'.repeat(match.length);
     });
   }
 
@@ -509,7 +526,7 @@ class ExcessPunctuationChecker {
       const filePath = error.filePath || this.inputPath;
       const fileName = path.basename(filePath);
       const absolutePath = path.resolve(filePath);
-      const location = `vscode://file/${absolutePath}:${error.line}`;
+      const location = `${absolutePath.replace(/\\/g, "/")}:${error.line}`;
 
       return {
         rule_group: '通用规则',

@@ -8,9 +8,14 @@ const path = require('path');
  * 检查 Markdown 文档内容中多余空格的问题：
  * 1. 中文间空格：中文和中文之间不能有空格（如 `中文 中文`）
  * 2. 中英文间空格：中文和英文之间不能有空格，白名单产品名除外（如 `中文 English`）
- * 3. 中文标点左侧空格：中文标点符号左侧不允许有多余空格（如 `我知道 。`）
- * 4. 中文标点右侧空格：中文标点符号右侧不允许有空格（如 `我知道， 你不知道。`）
- * 5. 英文标点右侧空格：英文标点符号右侧空格不超过1个，末尾不允许有多余空格（如 `Static Check,  punctuation`、`Static Check. `）
+ * 3. 中文数字间空格：中文与数字之间不能有空格（如 `为 16 核` 应为 `为16核`、`A3 训练` 应为 `A3训练`）
+ * 4. 数值单位间空格：数值与单位之间不能有空格（如 `100 GB` 应为 `100GB`，单位词表判定，仅含中文的行）
+ * 5. 中文标点左侧空格：中文标点符号左侧不允许有多余空格（如 `我知道 。`）
+ * 6. 中文标点右侧空格：中文标点符号右侧不允许有空格（如 `我知道， 你不知道。`）
+ * 7. 英文标点右侧空格：英文标点符号右侧空格不超过1个，末尾不允许有多余空格（如 `Static Check,  punctuation`、`Static Check. `）
+ * 8. 快捷键空格：快捷键组合中"+"前后不留空格（如 `Ctrl + S` 应为 `Ctrl+S`），仅识别修饰键开头的组合链
+ *
+ * 依据《文档写作规范》"空格"：数值和单位、中文与英文、中文与数字之间均不加空格（如 50m、10kg、昇腾AI处理器、36ºC）。
  *
  * 例外（不检查）：代码段（```围栏代码块）、回显内容、命令行内容（以 `$` 或 `#` 开头的行）、行内代码（反引号包裹的内容）
  *
@@ -31,15 +36,18 @@ class ExcessSpaceChecker {
     this.whitelist = [];
     // 排除文件列表路径，可被测试覆盖以验证异常处理
     this.excludeFilePath = path.join(__dirname, '..', 'assets', 'exclude-files.json');
-    // 产品名白名单路径，可被测试覆盖以验证异常处理
-    this.whitelistFilePath = path.join(__dirname, '..', 'references', 'product_names_whitelist.json');
+    // 标点白名单路径，可被测试覆盖以验证异常处理
+    this.whitelistFilePath = path.join(__dirname, '..', 'references', 'punctuation_whitelist.json');
     this.suggestions = {
       chinese_chinese_space: '中文之间不应有空格，请删除多余空格',
       chinese_english_space: '中英文之间不应有空格，请删除多余空格',
+      chinese_digit_space: '中文与数字之间不应有空格，请删除多余空格',
+      digit_unit_space: '数值与单位之间不应有空格，请删除多余空格（如 100GB 而非 100 GB）',
       chinese_punct_left_space: '中文标点符号左侧不应有空格，请删除多余空格',
       chinese_punct_right_space: '中文标点符号右侧不应有空格，请删除多余空格',
       english_punct_right_space: '英文标点符号右侧空格不超过1个，请删除多余空格',
-      english_punct_left_space: '英文标点符号左侧不应有空格，请删除多余空格'
+      english_punct_left_space: '英文标点符号左侧不应有空格，请删除多余空格',
+      shortcut_key_space: '快捷键组合中"+"前后不应有空格，请删除多余空格（如 Ctrl+S）'
     };
     // 加载产品名白名单（规则2使用，constructor 中加载便于单元测试直接调用方法）
     this.loadWhitelist();
@@ -139,8 +147,10 @@ class ExcessSpaceChecker {
   }
 
   /**
-   * 加载产品名白名单
-   * 读取 references/product_names_whitelist.json（3 类 49 条），异常时白名单为空
+   * 加载标点白名单
+   * 读取 references/punctuation_whitelist.json 的 product_names 类别（产品名空格豁免），
+   * 异常时白名单为空。文件为全技能通用的标点特殊情况豁免清单，
+   * 后续标点类豁免可新增类别键并在对应脚本中消费
    * 对应 delta-spec.md 4.3 白名单匹配逻辑、delta-design.md DD-004
    */
   loadWhitelist() {
@@ -150,7 +160,7 @@ class ExcessSpaceChecker {
         this.whitelist = data.product_names || [];
       }
     } catch (e) {
-      // product_names_whitelist.json 不存在或格式错误，白名单为空
+      // punctuation_whitelist.json 不存在或格式错误，白名单为空
       this.whitelist = [];
     }
   }
@@ -250,12 +260,11 @@ class ExcessSpaceChecker {
    * @param {string} filePath
    */
   checkChineseEnglishSpace(text, lineNum, filePath) {
-    // 注意：正则使用 [a-zA-Z] 而非 [a-zA-Z0-9]，有意排除数字（0-9）。
-    // 用户需求：数字和单位之间的空格不校验（如 "100 个"、"使用 100"），
-    // 因为数字+空格+中文的模式常见于"数字+单位"场景，属于合理用法。
-    // 仅对字母与中文之间的空格进行校验（如 "GB 内存"、"使用 GB"）。
+    // 依据《文档写作规范》"空格"：数值和单位、中文与英文、中文与数字之间均不加空格
+    // （如 50m、10kg、昇腾AI处理器、36ºC）。
+    // 历史版本曾按旧需求豁宽数字场景（"100 个"判定为合理用法），规范收紧为紧凑口径后已按规范对齐。
 
-    // 模式1：中文 + 空格+ + 英文（字母，不含数字）
+    // 模式1：中文 + 空格+ + 英文字母（中英文之间不加空格）
     const re1 = /([\u4e00-\u9fff])(\s+)([a-zA-Z])/g;
     let match;
     while ((match = re1.exec(text)) !== null) {
@@ -275,7 +284,7 @@ class ExcessSpaceChecker {
       }
     }
 
-    // 模式2：英文（字母，不含数字） + 空格+ + 中文
+    // 模式2：英文字母 + 空格+ + 中文（中英文之间不加空格）
     const re2 = /([a-zA-Z])(\s+)([\u4e00-\u9fff])/g;
     while ((match = re2.exec(text)) !== null) {
       const spaceStart = match.index + match[1].length;
@@ -291,6 +300,67 @@ class ExcessSpaceChecker {
           filePath: filePath,
           snippet: this.getSnippet(text, match)
         });
+      }
+    }
+
+    // 模式3：中文 + 空格+ + 数字（中文与数字之间不加空格，如 "为 16 核" 应为 "为16核"）
+    const re3 = /([\u4e00-\u9fff])(\s+)(\d)/g;
+    while ((match = re3.exec(text)) !== null) {
+      const spaceStart = match.index + match[1].length;
+      const spaceEnd = spaceStart + match[2].length;
+      const beforeText = text.substring(0, spaceStart);
+      const afterText = text.substring(spaceEnd);
+
+      if (!this.isWhitelisted(text, spaceStart, beforeText, afterText)) {
+        this.errors.push({
+          type: 'chinese_digit_space',
+          message: '中文与数字之间多余空格',
+          line: lineNum,
+          filePath: filePath,
+          snippet: this.getSnippet(text, match)
+        });
+      }
+    }
+
+    // 模式4：数字 + 空格+ + 中文（如 "16 核" 应为 "16核"、"A3 训练" 应为 "A3训练"）
+    const re4 = /(\d)(\s+)([\u4e00-\u9fff])/g;
+    while ((match = re4.exec(text)) !== null) {
+      const spaceStart = match.index + match[1].length;
+      const spaceEnd = spaceStart + match[2].length;
+      const beforeText = text.substring(0, spaceStart);
+      const afterText = text.substring(spaceEnd);
+
+      if (!this.isWhitelisted(text, spaceStart, beforeText, afterText)) {
+        this.errors.push({
+          type: 'chinese_digit_space',
+          message: '中文与数字之间多余空格',
+          line: lineNum,
+          filePath: filePath,
+          snippet: this.getSnippet(text, match)
+        });
+      }
+    }
+
+    // 模式5：数值 + 空格+ + 单位符号（数值与单位之间不加空格，如 "100 GB" 应为 "100GB"）。
+    // 仅单位词表命中才判定，避免 "图1 CI" 等编号+空格+普通单词的误报；
+    // 仅作用于含中文的行（纯英文行按英文排版习惯不判）
+    if (/[\u4e00-\u9fff]/.test(text)) {
+      const re5 = /(\d)(\s+)(m|s|g|ms|ns|us|ps|kg|km|cm|mm|nm|GB|KB|MB|TB|PB|EB|Hz|kHz|MHz|GHz|THz|bps|Kbps|Mbps|Gbps)\b/gi;
+      while ((match = re5.exec(text)) !== null) {
+        const spaceStart = match.index + match[1].length;
+        const spaceEnd = spaceStart + match[2].length;
+        const beforeText = text.substring(0, spaceStart);
+        const afterText = text.substring(spaceEnd);
+
+        if (!this.isWhitelisted(text, spaceStart, beforeText, afterText)) {
+          this.errors.push({
+            type: 'digit_unit_space',
+            message: '数值与单位之间多余空格',
+            line: lineNum,
+            filePath: filePath,
+            snippet: this.getSnippet(text, match)
+          });
+        }
       }
     }
   }
@@ -421,63 +491,67 @@ class ExcessSpaceChecker {
   }
 
   /**
-   * 白名单匹配（仅影响规则2）
-   * 3 类白名单匹配逻辑：
-   * - 类别1（中英文混排产品名）：产品名内部空格允许
-   * - 类别2（纯英文+数字产品名）和类别3（特殊格式产品名）：右侧出现中文时空格允许，左侧出现中文时空格不允许
+   * 白名单匹配（作用于中英文/中文数字/数值单位空格检查，即 checkChineseEnglishSpace 的全部模式）
+   * 依据 references/punctuation_whitelist.json 的 product_names 类别，仅一类豁免：
+   * - 空格位于产品名内部（如 "Ascend 910"、"Atlas 200I" 的内部空格）→ 豁免
+   * - 产品名与中文之间的空格**不豁免**：《文档写作规范》"空格"紧凑口径要求中文与英文/数字之间
+   *   不加空格（如 "Ascend 910 处理器" 应写为 "Ascend 910处理器"）
    * @param {string} text 行全文
    * @param {number} spaceIndex 空格起始索引
-   * @param {string} beforeText 空格前的文本
-   * @param {string} afterText 空格后的文本
+   * @param {string} beforeText 空格前的文本（保留签名兼容，当前逻辑不使用）
+   * @param {string} afterText 空格后的文本（保留签名兼容，当前逻辑不使用）
    * @returns {boolean} true=豁免（不报告），false=不豁免（报告）
    */
   isWhitelisted(text, spaceIndex, beforeText, afterText) {
-    // 计算空格文本（用于类别2/3右侧中文的1空格限制）
-    const spaceText = text.substring(spaceIndex, text.length - afterText.length);
-
     for (const productName of this.whitelist) {
-      const hasCJK = /[\u4e00-\u9fff]/.test(productName);
-      const hasChinesePunct = /[，。；：！？、（）《》【】\u201C\u201D\u2018\u2019]/.test(productName);
-
-      let category;
-      if (hasCJK) {
-        category = 1; // 中英文混排
-      } else if (hasChinesePunct) {
-        category = 3; // 特殊格式
-      } else {
-        category = 2; // 纯英文+数字
-      }
-
-      if (category === 1) {
-        // 类别1：检查空格是否在产品名内部
-        let searchStart = 0;
-        let idx;
-        while ((idx = text.indexOf(productName, searchStart)) !== -1) {
-          const productEnd = idx + productName.length;
-          if (spaceIndex > idx && spaceIndex < productEnd) {
-            return true; // 空格在产品名内部，豁免
-          }
-          searchStart = idx + 1;
+      // 空格位于产品名内部 → 豁免（产品名自身写法含空格，如 "Ascend 910"）
+      let searchStart = 0;
+      let idx;
+      while ((idx = text.indexOf(productName, searchStart)) !== -1) {
+        const productEnd = idx + productName.length;
+        if (spaceIndex > idx && spaceIndex < productEnd) {
+          return true; // 空格在产品名内部，豁免
         }
-      } else {
-        // 类别2/3：右侧出现中文时，恰好1个空格允许，2个及以上不豁免
-        // beforeText 以产品名结尾，且 afterText 以中文开头
-        if (beforeText.endsWith(productName) && /^[\u4e00-\u9fff]/.test(afterText)) {
-          if (spaceText.length === 1) {
-            return true; // 右侧中文，1个空格，豁免
-          }
-          // 2个及以上空格，不豁免（继续检查其他产品名或最终报告）
-        }
-        // 左侧出现中文时不豁免（不返回 true，继续检查其他产品名）
+        searchStart = idx + 1;
       }
     }
-    return false; // 未命中白名单，不豁免
+    return false; // 未命中白名单或空格在产品名与中文之间，不豁免
+  }
+
+  /**
+   * 规则7：快捷键组合空格检测
+   * 依据《文档写作规范》"空格"：键盘组合快捷键在文本中出现时，"+"前后不留空格（如 Ctrl+S）。
+   * 仅识别以修饰键开头的组合链（如 Ctrl + S、Shift + N、Alt + F4），
+   * 避免将数学表达式 a + b、x + 1 误报为快捷键
+   * @param {string} text
+   * @param {number} lineNum
+   * @param {string} filePath
+   */
+  checkShortcutKeySpacing(text, lineNum, filePath) {
+    // 修饰键与常见键名词表（快捷键链的合法组成）
+    const keyWord = 'Ctrl|CTRL|Control|Shift|SHIFT|Alt|ALT|Option|OPT|Fn|FN|Cmd|CMD|Command|Win|WIN|Meta|Super|Esc|ESC|Enter|Tab|Space|Home|End|PgUp|PgDn|PageUp|PageDown|Ins|Del|Delete|Backspace|PrtSc|PrintScreen';
+    // 快捷键链：修饰键开头，+ 连接 1~4 个键名（键名可为词表词、F 功能键或短字母数字）
+    const chainRe = new RegExp('\\b(?:' + keyWord + ')((?:\\s*\\+\\s*(?:' + keyWord + '|F\\d{1,2}|[A-Za-z0-9]{1,4}))){1,4}', 'g');
+    let match;
+    while ((match = chainRe.exec(text)) !== null) {
+      const chain = match[0];
+      // 链中任一"+"两侧出现空格 → 报告（每条链只报一次）
+      if (/\s\+|\+\s/.test(chain)) {
+        this.errors.push({
+          type: 'shortcut_key_space',
+          message: '快捷键组合中"+"前后不应有空格',
+          line: lineNum,
+          filePath: filePath,
+          snippet: chain
+        });
+      }
+    }
   }
 
   /**
    * 对单个文件执行多余空格检查
    * 读取文件内容，识别代码段状态，逐行跳过代码段和回显/命令行，
-   * 提取行内代码后对剩余内容执行 6 条多余空格校验规则
+   * 提取行内代码后对剩余内容执行 7 条多余空格校验规则
    * 对应 delta-design.md 6.1.2 方法说明、delta-spec.md Scenario 20（单文件读取失败跳过）
    * @param {string} filePath
    */
@@ -499,13 +573,14 @@ class ExcessSpaceChecker {
         // 提取并跳过行内代码（反引号包裹内容）
         const textToCheck = this.extractInlineCode(line);
 
-        // 执行 6 条多余空格校验规则
+        // 执行 7 条多余空格校验规则
         this.checkChineseChineseSpace(textToCheck, lineNum, filePath);
         this.checkChineseEnglishSpace(textToCheck, lineNum, filePath);
         this.checkChinesePunctuationLeftSpace(textToCheck, lineNum, filePath);
         this.checkChinesePunctuationRightSpace(textToCheck, lineNum, filePath);
         this.checkEnglishPunctuationRightSpace(textToCheck, lineNum, filePath);
         this.checkEnglishPunctuationLeftSpace(textToCheck, lineNum, filePath);
+        this.checkShortcutKeySpacing(textToCheck, lineNum, filePath);
       });
     } catch (e) {
       // 单文件读取失败，跳过该文件继续检查其他文件
@@ -523,13 +598,14 @@ class ExcessSpaceChecker {
       const filePath = error.filePath || this.inputPath;
       const fileName = path.basename(filePath);
       const absolutePath = path.resolve(filePath);
-      const location = `vscode://file/${absolutePath}:${error.line}`;
+      const location = `${absolutePath.replace(/\\/g, "/")}:${error.line}`;
 
       return {
         rule_group: '通用规则',
         rule_item: 'punctuation-check',
         rule_type: '规范性',
-        rule_name: '多余空格',
+        // 快捷键空格为独立规则名（对应 references/rules.md 第 2 节"快捷键空格"），其余类型归"多余空格"
+        rule_name: error.type === 'shortcut_key_space' ? '快捷键空格' : '多余空格',
         snippet: error.snippet || '',
         description: error.message,
         rule_level: '提示',

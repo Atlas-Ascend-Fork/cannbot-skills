@@ -413,13 +413,6 @@
     "exceptions": []
   },
   {
-    "nonstandardTerm": "未完成",
-    "standardTerm": "",
-    "errorCategory": "通用敏感词",
-    "correctionSuggestion": "请删除！",
-    "exceptions": []
-  },
-  {
     "nonstandardTerm": "需用户补齐",
     "standardTerm": "",
     "errorCategory": "通用敏感词",

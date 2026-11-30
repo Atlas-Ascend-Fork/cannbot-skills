@@ -8,9 +8,9 @@ const path = require('path');
  * 检查 Markdown 文档内容中缺少空格的问题：
  * 1. 英文标点邻接：英文标点符号（.,;:!?)直接与英文字母相邻且无空格（如 Hello,World）
  * 2. 英文与数字间：英文字母与数字相邻且无空格（如 IP112、12types）
- * 3. 数学符号前后：数学符号（= ≠ ≈ ÷ > < >= ≥ <= ≤）前后缺少空格（如 a=b、x≥y）
+ * 3. 数学符号前后：数学符号（= ≠ ≈ ÷ > < >= ≥ <= ≤ ~）前后缺少空格（如 a=b、x≥y）
  *
- * 例外（不检查）：回显内容、代码段（```围栏代码块）、命令行内容、行内代码（反引号包裹）、HTML 标签（<tag> 形式）、Markdown 链接 URL、裸 URL
+ * 例外（不检查）：回显内容、代码段（```围栏代码块）、命令行内容、行内代码（反引号包裹）、HTML 标签（<tag> 形式）、Markdown 链接 URL、裸 URL、Markdown 删除线（~~text~~）、行内公式（$...$）
  * 文件扩展名白名单：当 . 后为常见文件扩展名（如 sh、cpp、md）时跳过不报告
  *
  * 参考：markdown-punctuation-quality-checker/scripts/miss_punctuation_checker.js (MissPunctuationChecker)
@@ -187,7 +187,8 @@ class MissSpaceChecker {
    * @returns {string} 移除 HTML 标签后的文本
    */
   extractHtmlTags(text) {
-    return text.replace(/<[^>]+>/g, '');
+    // 正则要求 < 后紧跟字母（HTML 标签名），排除 <=、>= 等数学比较符号被误删
+    return text.replace(/<\/?[a-zA-Z][^>]*>/g, '');
   }
 
   /**
@@ -204,6 +205,32 @@ class MissSpaceChecker {
     // 正则2：裸 URL → 替换为空
     result = result.replace(/https?:\/\/[^\s)"']+/g, '');
     return result;
+  }
+
+  /**
+   * 移除 Markdown 删除线 ~~text~~（含未闭合的 ~~ 序列）
+   * 依据《文档写作规范》"空格"：~ 前后应加空格；但 ~~text~~ 为 Markdown 删除线语法，
+   * 纳入数学符号检查会误报，故先整体移除（成对优先，未成对序列一并移除波浪号本身）
+   * @param {string} text
+   * @returns {string}
+   */
+  extractStrikethrough(text) {
+    // 成对删除线：~~text~~ 整体移除
+    let result = text.replace(/~~[\s\S]*?~~/g, '');
+    // 未成对的 ~~ 序列（未闭合删除线）：移除波浪号本身，避免参与数学符号检查
+    result = result.replace(/~{2,}/g, '');
+    return result;
+  }
+
+  /**
+   * 移除行内公式 $...$（成对定界的行内公式内容）
+   * 依据《文档写作规范》"标点符号"：数学式等结构串整体保持半角，公式内容内的
+   * = + - 等符号不参与正文空格检查（如 $ax^2+bx+c=0$ 不报"数学符号前后缺少空格"）
+   * @param {string} text
+   * @returns {string}
+   */
+  extractInlineFormulas(text) {
+    return text.replace(/\$[^$\n]+\$/g, '');
   }
 
   /**
@@ -281,8 +308,8 @@ class MissSpaceChecker {
    * @param {string} filePath
    */
   checkMathSymbolSpacing(text, lineNum, filePath) {
-    // 数学符号（多字符优先匹配：>= 在 > 之前，<= 在 < 之前）
-    const symbolRe = /(>=|<=|≥|≤|≠|≈|÷|=|>|<)/g;
+    // 数学符号（多字符优先匹配：>= 在 > 之前，<= 在 < 之前；~ 依据《文档写作规范》"空格"规则纳入）
+    const symbolRe = /(>=|<=|≥|≤|≠|≈|÷|=|>|<|~)/g;
     let match;
     while ((match = symbolRe.exec(text)) !== null) {
       const symbol = match[0];
@@ -345,8 +372,8 @@ class MissSpaceChecker {
         // 跳过回显/命令行
         if (this.isEchoOrCommand(line)) return;
 
-        // 提取并跳过行内代码（反引号包裹内容），移除 HTML 标签，移除 Markdown 链接 URL 和裸 URL
-        const textToCheck = this.extractMarkdownLinks(this.extractHtmlTags(this.extractInlineCode(line)));
+        // 提取并跳过行内代码（反引号包裹内容），移除 HTML 标签，移除 Markdown 链接 URL 和裸 URL，移除删除线 ~~...~~，移除行内公式 $...$
+        const textToCheck = this.extractMarkdownLinks(this.extractHtmlTags(this.extractInlineFormulas(this.extractStrikethrough(this.extractInlineCode(line)))));
 
         // 执行 3 条空格校验规则
         this.checkEnglishPunctuationAdjacency(textToCheck, lineNum, filePath);
@@ -370,7 +397,7 @@ class MissSpaceChecker {
       const filePath = error.filePath || this.inputPath;
       const fileName = path.basename(filePath);
       const absolutePath = path.resolve(filePath);
-      const location = `vscode://file/${absolutePath}:${error.line}`;
+      const location = `${absolutePath.replace(/\\/g, "/")}:${error.line}`;
 
       return {
         rule_group: '通用规则',

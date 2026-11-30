@@ -5,9 +5,12 @@ const path = require('path');
 /**
  * CatalogNumChecker - 目录层级检查器
  *
- * 检查 Markdown 文档内容中标题层级是否超过4层：
- * 1. 标题层级不超过4层（即最多 ####）
- * 2. 出现 #####（5级）或 ######（6级）标题为违规
+ * 检查 Markdown 文档内容中标题层级与标题序号问题：
+ * 1. 标题层级不超过 4 层（即最多 ####）：
+ *    出现 #####（5级）、######（6级）标题为违规
+ * 2. 标题手工序号检查（依据《文档写作规范》"标题"：标题中不能手工添加序号）：
+ *    如 "## 1. 安装CANN" 应改为 "## 安装CANN"、"## 1、安装" 应去掉 "1、"、
+ *    "### 2.1.3 概述" 应去掉 "2.1.3"
  *
  * 参考：markdown-punctuation-quality-checker/scripts/path_checker.js (PathChecker)
  */
@@ -23,7 +26,8 @@ class CatalogNumChecker {
     this.errors = [];
     this.excludeList = [];
     this.suggestions = {
-      heading_level_exceeded: '文档内目录层级不能超过4层'
+      heading_level_exceeded: '文档内目录层级不能超过4层',
+      heading_manual_numbering: '标题中不能手工添加序号，请删除序号（如将"## 1. 安装CANN"改为"## 安装CANN"）'
     };
   }
 
@@ -153,8 +157,9 @@ class CatalogNumChecker {
   }
 
   /**
-   * 检查标题行层级
-   * 检测行是否为 ATX 标题（行首最多3个空格 + # + 空格），统计 # 数量，若超过4则记录问题
+   * 检查标题行层级与手工序号
+   * 检测行是否为 ATX 标题（行首最多3个空格 + # + 空格），统计 # 数量，若超过4则记录问题（层级规则）；
+   * 标题文本以序号开头（如 "## 1. 安装"、"## 1、安装"、"### 2.1.3 概述"）则记录手工序号问题
    * 对应 delta-spec.md 4.3 标题层级检查规则 + Scenario 1-4, 12-14
    * @param {string} line
    * @param {number} lineNum
@@ -181,6 +186,19 @@ class CatalogNumChecker {
         headingSnippet: line.trim()
       });
     }
+
+    // 标题手工序号检查：依据《文档写作规范》"标题"——标题中不能手工添加序号
+    // 匹配序号形式：数字+点（1.）、数字+顿号（1、）、数字+全角点（1．）、多级序号（2.1.3）
+    const manualNumberingRe = /^ {0,3}#{1,6}\s+\d+((\.\d+)+|[\.、．])/;
+    if (manualNumberingRe.test(line)) {
+      this.errors.push({
+        type: 'heading_manual_numbering',
+        message: '标题中不能手工添加序号，请删除标题开头的序号',
+        line: lineNum,
+        filePath: filePath,
+        headingSnippet: line.trim()
+      });
+    }
   }
 
   /**
@@ -194,13 +212,15 @@ class CatalogNumChecker {
       const filePath = error.filePath || this.inputPath;
       const fileName = path.basename(filePath);
       const absolutePath = path.resolve(filePath);
-      const location = `vscode://file/${absolutePath}:${error.line}`;
+      const location = `${absolutePath.replace(/\\/g, "/")}:${error.line}`;
+      // 层级超限类 → "单md层级合法"；手工序号类 → "标题手工序号"（对应 references/rules.md 第 2 节）
+      const isManualNumbering = error.type === 'heading_manual_numbering';
 
       return {
         rule_group: '通用规则',
         rule_item: 'compliance-check',
         rule_type: '规范性',
-        rule_name: '单md层级合法',
+        rule_name: isManualNumbering ? '标题手工序号' : '单md层级合法',
         snippet: error.headingSnippet || '',
         description: error.message,
         rule_level: '提示',

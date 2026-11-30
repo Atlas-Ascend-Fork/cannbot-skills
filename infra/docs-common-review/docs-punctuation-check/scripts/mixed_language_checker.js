@@ -11,6 +11,9 @@ const path = require('path');
  * - 句末标点归整句主语言
  * - 括号判定看内容语言
  * - 数字内部标点一律半角
+ * - 结构串例外：取值范围、shape、数学式等结构串（如 (0, 100)、(2, 3, 4)）整体保持半角
+ * - 结构串半角（主动方向）：全角括号包裹的结构串（如 （0，100））应改半角 (0, 100)
+ * - 数字半角：数字应使用半角字符（全角数字０-９判定为问题）
  *
  * 跳过区域：代码块、行内代码、YAML front matter、HTML 注释/标签
  *
@@ -84,6 +87,8 @@ class MixedLanguageChecker {
       en_parenthesis: '英文片段中应使用英文半角括号"()"，请修正',
       en_bracket: '英文片段中应使用英文半角方括号"[]"，请修正',
       en_brace: '英文片段中应使用英文半角花括号"{}"，请修正',
+      structured_fullwidth: '结构串应整体保持半角格式，请将全角括号与内部逗号改为半角（如 （0，100） 改为 (0, 100)）',
+      fullwidth_digit: '数字应使用半角字符，请将全角数字０-９改为半角0-9'
     };
   }
 
@@ -233,6 +238,11 @@ class MixedLanguageChecker {
       // HTML 标签（<br>, <img>, 等）
       const htmlTagRegex = /<\/?[a-zA-Z][^>]*>/g;
       text = text.replace(htmlTagRegex, '');
+
+      // GitHub 引用块告警标记（[!NOTE]/[!TIP]/[!CAUTION]/[!WARNING]/[!IMPORTANT]）
+      // 属引用块语法标记而非文档标点，剥离后仅检查内容文本
+      const alertRegex = /\[!(?:NOTE|TIP|CAUTION|WARNING|IMPORTANT)\]/gi;
+      text = text.replace(alertRegex, '');
 
       // 行内代码（反引号包裹内容）——跳过反引号内内容
       const inlineCodeRegex = /`[^`]+`/g;
@@ -592,6 +602,26 @@ class MixedLanguageChecker {
   }
 
   /**
+   * 判断括号内容是否为结构串（取值范围、shape、数学式、代码、版本号等）
+   * 依据《文档写作规范》"文字表述规范·标点符号"：凡是具有语法或语义结构的符号串
+   * （取值范围、shape、数学式、代码、路径、URL 等）应整体保持其半角格式，
+   * 不按中文标点规则转换（如 (0, 100)、[0, 1]、(2, 3, 4)、(batch, seq_len, dim)）。
+   * 判定标准：内容不含 CJK 字符，仅由字母/数字/下划线/空白/常见半角符号组成，
+   * 且含数字、逗号、下划线、等号或嵌套括号之一（纯英文短语注解不算结构串）。
+   * @param {string} content 括号内文本
+   * @returns {boolean}
+   */
+  isStructuredContent(content) {
+    if (!content || content.trim() === '') return false;
+    // 含 CJK 字符 → 中文内容，非结构串
+    if (/[\u4E00-\u9FFF]/.test(content)) return false;
+    // 仅允许：字母/数字/下划线/空白/逗号/点/加减/冒号分号/嵌套括号/等号/斜杠
+    if (!/^[\w\s,.\-+:;()\[\]{}<>=\/]*$/.test(content)) return false;
+    // 结构特征：数字、逗号、下划线、等号或嵌套括号（纯单词短语不算）
+    return /[\d,_=()\[\]{}]/.test(content);
+  }
+
+  /**
    * 标点应属语言判定
    * 按优先级判定标点应属语言
    * 对应 delta-design.md DD-005、delta-spec.md 裁决规则 2.1-2.2
@@ -636,6 +666,41 @@ class MixedLanguageChecker {
     // 1f. 列表编号 —— 裁决 2.8
     if (char === '.' && this.isListItemNumber(text, pos)) {
       return 'skip';
+    }
+
+    // 1g. 结构串括号例外 —— 《文档写作规范》"标点符号"：取值范围、shape、数学式等
+    // 具有语法或语义结构的符号串整体保持半角（如 (0, 100)、[0, 1]、(2, 3, 4)），
+    // 括号内容为结构串时判为 english，不报中英文标点混用。
+    // 取值范围允许混用括号（如 (-20, 50]、[0, 100)），开/闭括号均按"就近跨类型"匹配对侧
+    if (char === '(' || char === '[' || char === '{') {
+      let closePos = -1;
+      for (let i = pos + 1; i < text.length; i++) {
+        if (text[i] === ')' || text[i] === ']' || text[i] === '}') {
+          closePos = i;
+          break;
+        }
+        if (text[i] === '(' || text[i] === '[' || text[i] === '{') {
+          break; // 中途遇到其他开括号 → 嵌套场景，交由后续规则判定
+        }
+      }
+      if (closePos > 0 && this.isStructuredContent(text.substring(pos + 1, closePos))) {
+        return 'english';
+      }
+    }
+    if (char === ')' || char === ']' || char === '}') {
+      let openPos = -1;
+      for (let i = pos - 1; i >= 0; i--) {
+        if (text[i] === '(' || text[i] === '[' || text[i] === '{') {
+          openPos = i;
+          break;
+        }
+        if (text[i] === ')' || text[i] === ']' || text[i] === '}') {
+          break; // 中途遇到其他闭括号 → 嵌套场景，交由后续规则判定
+        }
+      }
+      if (openPos >= 0 && this.isStructuredContent(text.substring(openPos + 1, pos))) {
+        return 'english';
+      }
     }
 
     // 2. 句末标点归整句主语言 —— 裁决 2.1
@@ -732,6 +797,72 @@ class MixedLanguageChecker {
   }
 
   /**
+   * 结构串半角检查（主动方向）
+   * 依据《文档写作规范》"标点符号"：取值范围、shape、数学式等具有语法或语义结构的符号串
+   * 应整体保持半角格式——中文行文中用全角括号包裹的结构串（如 （0，100））判定为问题，
+   * 正确写法为半角 (0, 100)。
+   * 判定标准：全角开括号（（【｛）至最近闭括号（任意类型，兼容 （0, 100] 混用宽度）之间内容，
+   * 经全角逗号归一化后为"含分隔符的结构串"才报告；普通中文括注（如"（约100）"、"（参见第3章）"）
+   * 与纯数字括注"（100）"不判
+   * @param {string} text 可检查文本
+   * @param {number} lineNum 行号
+   * @param {string} filePath 文件路径
+   */
+  checkStructuredFullWidth(text, lineNum, filePath) {
+    const openers = { '（': '）', '【': '】', '｛': '｝' };
+    const closers = '）】｝]';
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i];
+      if (!openers[ch]) {
+        continue;
+      }
+      // 找最近的闭括号（任意类型）
+      let closePos = -1;
+      for (let j = i + 1; j < text.length; j++) {
+        if (closers.includes(text[j])) {
+          closePos = j;
+          break;
+        }
+        if (openers[text[j]]) {
+          break; // 嵌套开括号 → 非简单结构串，放弃
+        }
+      }
+      if (closePos === -1) {
+        continue;
+      }
+      const content = text.substring(i + 1, closePos);
+      // 全角逗号/分号归一化后判定
+      const normalized = content.replace(/，/g, ',').replace(/；/g, ';');
+      if (this.isStructuredRange(normalized)) {
+        this.errors.push({
+          type: 'structured_fullwidth',
+          message: '结构串应整体保持半角格式（全角括号包裹的取值范围/shape/数学式）',
+          line: lineNum,
+          filePath: filePath,
+          snippet: this.extractSnippet(text, i)
+        });
+      }
+      i = closePos; // 跳过已处理区间
+    }
+  }
+
+  /**
+   * 判断内容（全角逗号已归一化）是否为"含分隔符的结构串"（取值范围/shape/数学式形态）
+   * 比豁免方向（isStructuredContent）更严格：必须含逗号/分号分隔且无 CJK 与其他中文标点，
+   * 避免误伤普通中文括注
+   * @param {string} content
+   * @returns {boolean}
+   */
+  isStructuredRange(content) {
+    if (!content || content.trim() === '') return false;
+    if (/[\u4e00-\u9fff]/.test(content)) return false;
+    // 仅允许结构字符（字母/数字/下划线/空白/逗号/分号/点/加减/冒号/等号/比较符/半角括号/斜杠/星号）
+    if (!/^[\w\s,;.\-+:;=()<>*\/]+$/.test(content)) return false;
+    // 必须含分隔符（逗号或分号）——纯数字/单词括注不判
+    return /[,;]/.test(content);
+  }
+
+  /**
    * 标点混用检查核心
    * 对文本中每个标点字符执行检查
    * 对应 delta-design.md 6.1.2 checkPunctuation
@@ -753,6 +884,23 @@ class MixedLanguageChecker {
     // 遍历每个字符检查标点
     for (let i = 0; i < text.length; i++) {
       const char = text[i];
+
+      // 检查全角数字（数字应使用半角字符，连续全角数字合并为一处报告）
+      if (char >= '\uFF10' && char <= '\uFF19') {
+        let runEnd = i;
+        while (runEnd < text.length && text[runEnd] >= '\uFF10' && text[runEnd] <= '\uFF19') {
+          runEnd++;
+        }
+        this.errors.push({
+          type: 'fullwidth_digit',
+          message: '数字应使用半角字符（检测到全角数字"' + text.substring(i, runEnd) + '"）',
+          line: lineNum,
+          filePath: filePath,
+          snippet: this.extractSnippet(text, i),
+        });
+        i = runEnd - 1;
+        continue;
+      }
 
       // 检查半角标点（英文标点出现在中文上下文中）
       if (this.punctuationMap[char]) {
@@ -875,6 +1023,8 @@ class MixedLanguageChecker {
         // 对可检查文本执行标点检查
         if (line.text && line.text.trim().length > 0) {
           this.checkPunctuation(line.text, line.lineNum, filePath, line.type);
+          // 结构串半角检查（主动方向：全角括号包裹的结构串应改半角）
+          this.checkStructuredFullWidth(line.text, line.lineNum, filePath);
         }
       }
     } catch (e) {
@@ -894,13 +1044,14 @@ class MixedLanguageChecker {
       const filePath = error.filePath || this.inputPath;
       const fileName = path.basename(filePath);
       const absolutePath = path.resolve(filePath);
-      const location = `vscode://file/${absolutePath}:${error.line}`;
+      const location = `${absolutePath.replace(/\\/g, "/")}:${error.line}`;
 
       return {
         rule_group: '通用规则',
         rule_item: 'punctuation-check',
         rule_type: '规范性',
-        rule_name: '中英文符号混用',
+        // 结构串半角为独立规则名（对应 references/rules.md 第 2 节"结构串半角"），其余类型归"中英文符号混用"
+        rule_name: error.type === 'structured_fullwidth' ? '结构串半角' : (error.type === 'fullwidth_digit' ? '数字半角' : '中英文符号混用'),
         snippet: error.snippet || '',
         description: error.message,
         rule_level: '一般',

@@ -5,8 +5,11 @@ description: |
   - 检查/质检/审核 Markdown 文档是否符合合规性规范
   - Markdown 内容规范性检查
   - Markdown 文档术语、表格、隐私合规性检查
+  - Markdown 公式格式/公式语法（LaTeX）合规性检查
+  - Markdown 引用规范（书名号）、锚点使用、链接形式、引用块规范性检查
+  - Markdown 表格/图片描述编号连续性检查（表 N/图 N 间隔 1 递增）
   - 审查/检查 Markdown 文档合规性
-  触发词：合规检查、术语检查、敏感词检查、标签检查、编码格式检查、table规范、目录层级检查
+  触发词：合规检查、术语检查、敏感词检查、标签检查、编码格式检查、table规范、目录层级检查、公式检查、公式格式检查、引用检查、锚点检查、链接形式检查、引用块检查、表图编号检查
   仅承接用户点名的合规类专项检查；通用质检（多检查项组合、全量模式、门禁模式）请使用统一入口 docs-common-review。
 version: 1.0.0
 metadata:
@@ -119,7 +122,7 @@ metadata:
 | rule_level | string | 级别 | 必须与规则文件中的级别一致 |
 | file_name | string | 文档名称 | 必须是用户输入的Markdown文档名称 |
 | line_number | string | 问题行号 | 必须从带行号的文档内容中直接获取 |
-| location | string | 问题所在的行链接 | vscode://file/绝对路径:行号 |
+| location | string | 问题所在位置 | 绝对路径:行号 |
 | suggestion | string | 问题的具体修改建议 | 直接给出正确形式，不包含行号 |
 
 ## 执行流程
@@ -186,15 +189,17 @@ metadata:
 
 ### 第 2 步：执行分析
 
-**脚本执行顺序（强制，禁止调整）**：步骤 2.3 ~ 2.7 的检查脚本必须严格按下表顺序**依次**执行，禁止调整顺序、禁止并行执行、禁止因用户强调"重点检查某项"而改变顺序；某步骤被用户参数跳过（`--skip-tag`/`--skip-encoding`）时，按编号顺序继续执行下一个未跳过的步骤。每个脚本执行完毕必须先输出对应 CHECKPOINT，再执行下一个脚本。脚本检出的结果（`rule_name`/`rule_type`/`rule_level`）以 `references/rules.md` 第 2 节定义为准。
+**脚本执行顺序（强制，禁止调整）**：步骤 2.3 ~ 2.8 的检查脚本必须严格按下表顺序**依次**执行，禁止调整顺序、禁止并行执行、禁止因用户强调"重点检查某项"而改变顺序；某步骤被用户参数跳过（`--skip-tag`/`--skip-encoding`）时，按编号顺序继续执行下一个未跳过的步骤。每个脚本执行完毕必须先输出对应 CHECKPOINT，再执行下一个脚本。脚本检出的结果（`rule_name`/`rule_type`/`rule_level`）以 `references/rules.md` 第 2 节定义为准。
 
 | 执行顺序 | 步骤 | 脚本 | 对应规则（rules.md 第 2 节） |
 | --- | --- | --- | --- |
 | 1 | 2.3 | scripts/tag_checker.js | 芯片标签的合法性检查、位置标签的合法性检查 |
 | 2 | 2.4 | scripts/encoding_format_checker.js | MD编码格式检查 |
 | 3 | 2.5 | scripts/prohibited_words_checker.js | 敏感词检查（机器词库部分） |
-| 4 | 2.6 | scripts/null_cell_checker.js | table规范 |
-| 5 | 2.7 | scripts/catalog_num_checker.js | 单md层级合法 |
+| 4 | 2.6 | scripts/null_cell_checker.js | table规范、表格列数超限 |
+| 5 | 2.7 | scripts/catalog_num_checker.js | 单md层级合法、标题手工序号 |
+| 6 | 2.8 | scripts/formula_checker.js | 公式格式检查 |
+| 7 | 2.9 | scripts/caption_num_checker.js | 表图编号连续 |
 
 #### 2.1 基础准备
 
@@ -204,17 +209,22 @@ metadata:
 
 #### 2.2 批量检查文档（LLM 规则检查）
 
-本步骤由 LLM 逐条执行 `references/rules.md` 第 1 节定义的**全部 3 条规则**，缺一不可：
+本步骤由 LLM 逐条执行 `references/rules.md` 第 1 节定义的**全部 8 条规则**，缺一不可：
 
 | 规则名称 | 数据来源 | 强制要求 |
 | --- | --- | --- |
 | 术语检查 | terms-and-abbreviations.md 引用的三个官方术语源 | 数据源获取失败时按步骤 1.2 的失败处理执行，禁止假报"未发现问题" |
 | 隐私检查 | rules.md 隐私检查定义（工号/IP/姓名/邮箱/手机号 + 错别字映射） | **无对应脚本，只能由 LLM 在本步骤逐行执行**，漏检即为执行不完整 |
 | 敏感词检查 | sensitive-words-internal.md 全部章节 | 与步骤 2.5 脚本（prohibited-words.json）双源互补，本步骤不得因脚本存在而跳过或缩小范围 |
+| 公式语法检查 | rules.md 公式语法检查定义 | 检查公式定界符（`$` / `$$`）内内容是否为 LaTeX 语法；文档无公式定界符时无检出 |
+| 引用规范检查 | rules.md 引用规范检查定义 | 文档类引用须用书名号《》包裹并附超链接；无文档类引用时无检出 |
+| 锚点使用检查 | rules.md 锚点使用检查定义 | 文档内图/表/章节引用须附锚点链接；无此类引用时无检出 |
+| 链接形式检查 | rules.md 链接形式检查定义 | 仓内链接用相对链接、仓间用绝对链接；无链接时无检出 |
+| 引用块规范检查 | rules.md 引用块规范检查定义 | 引用块类型语义匹配、嵌套元素合规；无引用块时无检出 |
 
 对于每个待检查文档：先用带行号方式读取本文件内容，逐条应用规则；行号须从本次读取的带行号内容中获取。
 
-1. LLM 规则集合固定为上表 3 条规则，**严禁跳过其中任何一条**（仅当用户明确要求跳过某条规则时才可跳过该条）
+1. LLM 规则集合固定为上表 8 条规则，**严禁跳过其中任何一条**（仅当用户明确要求跳过某条规则时才可跳过该条）
 2. 对于每个规则：
     - **读取规则描述**：直接从上下文中的规则数据获取
     - **读取参考资料**：直接从上下文中的参考资料获取（如果该规则引用了参考文件）
@@ -224,7 +234,7 @@ metadata:
         - 如果不匹配，则剔除该问题结果
     - **保留结果**：将检查结果保存到 `output/compliance-markdown-check-result.json` 文件中
         - 如果是非问题或者未发现问题，禁止将结果保存到 `output/compliance-markdown-check-result.json` 文件中
-3. 每处理完一个文件的一条规则，必须按"逐行扫描执行规范"第 4 节追加 `[COVERED] <file_name> | <rule_name>` 记录；**全部 [COVERED] 记录齐全（文档列表 × 3 条 LLM 规则）后才允许进入步骤 2.3**
+3. 每处理完一个文件的一条规则，必须按"逐行扫描执行规范"第 4 节追加 `[COVERED] <file_name> | <rule_name>` 记录；**全部 [COVERED] 记录齐全（文档列表 × 8 条 LLM 规则）后才允许进入步骤 2.3**
 
 完成后必须在对话中输出 [CHECKPOINT: 批量检查文档完成]
 
@@ -266,6 +276,20 @@ metadata:
 - 命令格式：`node <技能目录绝对路径>/scripts/catalog_num_checker.js <md文件绝对路径> <项目根目录绝对路径>/output/compliance-markdown-check-result.json`
 
 完成后必须在对话中输出 [CHECKPOINT: Markdown目录层级检查完成]
+
+#### 2.8 执行公式格式检查脚本
+
+- 调用当前技能目录下 `scripts/formula_checker.js` 脚本
+- 命令格式：`node <技能目录绝对路径>/scripts/formula_checker.js <md文件绝对路径> <项目根目录绝对路径>/output/compliance-markdown-check-result.json`
+
+完成后必须在对话中输出 [CHECKPOINT: 公式格式检查完成]
+
+#### 2.9 执行表图编号连续性检查脚本
+
+- 调用当前技能目录下 `scripts/caption_num_checker.js` 脚本
+- 命令格式：`node <技能目录绝对路径>/scripts/caption_num_checker.js <md文件绝对路径> <项目根目录绝对路径>/output/compliance-markdown-check-result.json`
+
+完成后必须在对话中输出 [CHECKPOINT: 表图编号连续性检查完成]
 
 ### 第 3 步：汇总输出
 
@@ -336,10 +360,12 @@ docs-compliance-check/
 │   └── terms-and-abbreviations.md (术语和缩略语)
 ├── scripts/
 │   ├── tag_checker.js (标签检查脚本)
-│   ├── catalog_num_checker.js (Markdown目录层级检查脚本)
+│   ├── catalog_num_checker.js (Markdown目录层级与标题手工序号检查脚本)
 │   ├── encoding_format_checker.js (MD编码格式检查脚本)
-│   ├── null_cell_checker.js (table规范检查脚本)
+│   ├── null_cell_checker.js (table规范与表格列数检查脚本)
 │   ├── prohibited_words_checker.js (敏感词检查脚本)
+│   ├── formula_checker.js (公式格式检查脚本)
+│   ├── caption_num_checker.js (表图编号连续性检查脚本)
 │   └── npus.json (NPU配置)
 └── assets/
     └── exclude-files.json (Markdown文件白名单)

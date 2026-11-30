@@ -272,7 +272,7 @@ class PathChecker {
    */
   checkLinuxPath(line, lineNum, filePath) {
     // 剥离 URL（如 https://gitcode.com/...）和 HTML 标签（如 </colgroup>）避免误识别为 Linux 路径
-    const cleanedLine = line.replace(/\w+:\/\/[^\s]*/g, '').replace(/<[^>]+>/g, '');
+    const cleanedLine = line.replace(/\w+:\/\/[^\s]*/g, '').replace(/\/?[a-zA-Z][^>]*>/g, '');
 
     // 如果该行包含 Windows 盘符路径，则跳过 Linux 路径检查（避免误报）
     // 使用负向回顾断言排除 URL 协议（如 https:// 中的 s:/）
@@ -366,7 +366,7 @@ class PathChecker {
    */
   checkIllegalChars(line, lineNum, filePath) {
     // 剥离 URL（如 https://gitcode.com/...）和 HTML 标签（如 </colgroup>）避免误识别为路径
-    const cleanedLine = line.replace(/\w+:\/\/[^\s]*/g, '').replace(/<[^>]+>/g, '');
+    const cleanedLine = line.replace(/\w+:\/\/[^\s]*/g, '').replace(/\/?[a-zA-Z][^>]*>/g, '');
 
     // 识别行中的路径内容（Windows路径或Linux路径）
     // 使用负向回顾断言排除 URL 协议（如 https:// 中的 s:/）
@@ -450,7 +450,7 @@ class PathChecker {
       const filePath = error.filePath || this.inputPath;
       const fileName = path.basename(filePath);
       const absolutePath = path.resolve(filePath);
-      const location = `vscode://file/${absolutePath}:${error.line}`;
+      const location = `${absolutePath.replace(/\\/g, "/")}:${error.line}`;
 
       return {
         rule_group: '通用规则',

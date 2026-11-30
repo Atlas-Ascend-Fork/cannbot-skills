@@ -463,7 +463,7 @@ class TagChecker {
       const absolutePath = path.resolve(filePath);
       const lines = this.fileLinesMap[filePath] || this.lines;
       const lineContent = lines[error.line - 1] || '';
-      const location = `vscode://file/${absolutePath}:${error.line}`;
+      const location = `${absolutePath.replace(/\\/g, "/")}:${error.line}`;
 
       return {
         rule_group: '通用规则',

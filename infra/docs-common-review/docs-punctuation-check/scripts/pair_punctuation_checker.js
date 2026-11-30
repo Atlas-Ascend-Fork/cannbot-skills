@@ -9,7 +9,7 @@ const path = require('path');
  * 1. 检查 10 类成对标点符号：() [] （）《》【】 "" "" '' <> {}
  * 2. 栈式匹配：开始符号入栈，结束符号与栈顶匹配
  * 3. 计数法：直双引号 " 每行出现奇数次则不匹配
- * 4. 例外场景：编号格式、围栏标记行、行内代码、取值范围、HTML标签、引用标记、连续恰好三个尖括号
+ * 4. 例外场景：编号格式、代码块内直双引号奇偶判定（回显例外）、围栏标记行、行内代码、取值范围、HTML标签、引用标记、连续恰好三个尖括号
  *
  * 参考：markdown-punctuation-quality-checker/scripts/miss_punctuation_checker.js (MissPunctuationChecker)
  *       markdown-punctuation-quality-checker/scripts/path_checker.js (PathChecker)
@@ -265,8 +265,9 @@ class PairPunctuationChecker {
    * @param {string} line - 预处理后的行
    * @param {number} lineNum - 行号
    * @param {string} filePath - 文件路径
+   * @param {boolean} inCodeBlock - 是否为代码块内内容行（true 时跳过直双引号奇偶判定，回显例外）
    */
-  scanPairs(line, lineNum, filePath) {
+  scanPairs(line, lineNum, filePath, inCodeBlock) {
     // 维护当前行的栈（按行独立扫描，行末残余报告为不匹配）
     const stack = [];
     const openSymbols = Object.keys(this.pairs);
@@ -347,8 +348,8 @@ class PairPunctuationChecker {
       });
     }
 
-    // 直双引号奇数次：报告不匹配
-    if (straightQuoteCounts['"'] % 2 !== 0) {
+    // 直双引号奇数次：报告不匹配（代码块内的行跳过——回显例外）
+    if (!inCodeBlock && straightQuoteCounts['"'] % 2 !== 0) {
       // 找到最后一个直双引号的位置
       let lastQuotePos = line.lastIndexOf('"');
       this.errors.push({
@@ -403,17 +404,23 @@ class PairPunctuationChecker {
       const lines = content.split('\n');
       this.fileLinesMap[filePath] = lines;
 
+      // 代码块状态：依据《文档写作规范》"标点符号"成对标点例外——回显里面的标点符号
+      // 不成对属合法场景。代码块内难以可靠区分代码与回显，采取折中策略：
+      // 括号类栈式配对仍检查（可发现示例代码的真实语法错误），仅跳过直双引号
+      // 奇偶判定（回显/字符串内容中的引号不成对是最常见误报源）
+      const codeBlockFlags = this.isInCodeBlock(lines);
+
       lines.forEach((line, index) => {
         const lineNum = index + 1;
 
-        // 仅跳过围栏标记行（```），代码段内容也需要检查
+        // 跳过围栏标记行
         if (lines[index].trim().startsWith('```')) return;
 
         // 预处理：标记例外场景
         const processedLine = this.preprocessLine(line);
 
-        // 栈式扫描
-        this.scanPairs(processedLine, lineNum, filePath);
+        // 栈式扫描（代码块内的行跳过直双引号奇偶判定）
+        this.scanPairs(processedLine, lineNum, filePath, codeBlockFlags[index]);
       });
     } catch (e) {
       // 单文件读取失败，跳过该文件继续检查
@@ -431,7 +438,7 @@ class PairPunctuationChecker {
       const filePath = error.filePath || this.inputPath;
       const fileName = path.basename(filePath);
       const absolutePath = path.resolve(filePath);
-      const location = `vscode://file/${absolutePath}:${error.line}`;
+      const location = `${absolutePath.replace(/\\/g, "/")}:${error.line}`;
 
       return {
         rule_group: '通用规则',

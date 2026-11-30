@@ -1,32 +1,122 @@
 # docs-skills-benchmark 家族基准回归
 
-> 目的：以人工维护的 `common_bench.md` 为测试集基线、`perf_bench.md` 为耗时基线，固定输入样例
-> `bench测试数据集.md`，在 **skill 修改后** 重跑家族检查管线，验证两件事：
-> ① 检查结果是否仍与测试集基线**对齐**；② 各检查项耗时相对耗时基线的变化（提示级）。
-> 不对齐时把差异明细反馈给用户，由用户判断是"预期改进（按保护机制更新基线）"还是"非预期回归（修正 skill）"。
+> 目的：skill 修改后自动验证检出能力与耗时是否回归，**用户只做判断，不做操作**。
+
+## 文件关系图
+
+```
+┌─────────────────┐     ┌──────────────────────────┐     ┌─────────────────┐
+│   dataset/       │     │       baseline/           │     │    runs/         │
+│                  │     │                           │     │                  │
+│  bench测试数据集.md │────▶│  vN_YYYY-MM-DD/         │◀────│  align_report.md │
+│  (固定输入)       │     │  ├── common_bench.md     │     │  (实际 vs 预期)  │
+│  *.svg           │     │  ├── perf_bench.md       │     │                  │
+│                  │     │  └── align_metrics.md    │     │  perf_report.md  │
+│                  │     │  (最新 vN = 活跃基线)    │     │  (耗时对比)      │
+└─────────────────┘     └──────────────────────────┘     └─────────────────┘
+         │                        │                          ▲
+         │                        │                          │
+         ▼                        ▼                          │
+┌─────────────────────────────────────────────────────────────────┐
+│                     scripts/bench.js                             │
+│  convert: 聚合JSON → bench格式   compare: 新结果 vs 基线        │
+│  perf convert: 提取耗时          perf compare: 耗时对比          │
+│  protect: 基线保护校验           format-check: 格式校验          │
+│  selftest: 工具自检（自动发现最新 vN）                          │
+└─────────────────────────────────────────────────────────────────┘
+                              ▲
+                              │
+                    ┌──────────────────┐
+                    │    Agent 编排     │
+                    │  (自动执行+提示)   │
+                    └──────────────────┘
+```
+
+## 用户体验路径
+
+### 场景 1：修改了检查规则（最常见）
+
+```
+用户："我改了 XX 检查项的规则"
+  │
+  ▼ Agent 自动执行
+  ├── 全量模式重跑（脚本+LLM）
+  ├── compare 对齐比对
+  ├── perf 耗时对比
+  │
+  ▼ Agent 汇报结果
+  ├── ✅ 对齐通过 → 结束
+  └── ❌ 不对齐 → 逐类列出差异
+        │
+        ▼ Agent 判断变更幅度
+        ├── 小变更（措辞/级别微调）→ 提示"是否更新基线条目？"
+        │     └── 用户确认 → Agent 更新 common_bench.md 对应条目
+        └── 大变更（新增/移除脚本、口径翻正、检出数>20%）→ 提示"是否更新基线+记录版本？"
+              └── 用户确认 → Agent 更新基线 + 快照到 baseline/vN/
+```
+
+### 场景 2：新增了检测规则
+
+```
+用户："我新增了 XX 检查规则"
+  │
+  ▼ Agent 自动执行
+  ├── dataset/ 尾部纯增量追加样例（不改既有行号）
+  ├── 全量重跑 → compare → 差异为新检出（多检）
+  │
+  ▼ Agent 提示
+  ├── "新增规则检出 N 条，是否采纳入基线？"
+  │     └── 用户确认 → Agent 追加基线条目 + 更新分布表
+  └── "涉及能力变更，是否记录版本基线？"
+        └── 用户确认 → Agent 快照 baseline/vN/
+```
+
+### 场景 3：只想看当前状态（不修改）
+
+```
+用户："跑一下基准看效果"
+  │
+  ▼ Agent 自动执行
+  ├── 全量重跑 → compare → perf compare
+  └── 汇报：命中率 X%、漏检 N 条、多检 N 条、耗时对比表
+```
+
+## 自动化与人工决策的分界
+
+| 步骤 | 自动/人工 | 说明 |
+| --- | --- | --- |
+| 全量重跑 | **自动** | Agent 编排，无需用户操作 |
+| convert + compare + perf | **自动** | Agent 依次执行 bench.js 命令 |
+| 差异分析 | **自动** | Agent 逐类分类差异 |
+| 基线条目更新 | **人工确认** | Agent 提示，用户拍板 |
+| 版本基线快照 | **人工确认** | 仅大变更时提示 |
+| 耗时基线刷新 | **自动建议** | 新增/移除脚本时 Agent 主动提示刷新 perf_bench.md |
+| 基线回滚 | **人工操作** | 用户从 git 历史或 baseline/vN/ 恢复 |
 
 ## 基准构成
 
-| 文件 | 角色 | 说明 |
-| --- | --- | --- |
-| `bench测试数据集.md` | 固定输入样例 | 内置已知问题（标签、链接、拼写、标点、合规、语义等），**禁止修改**——改它等于换考卷，基线随即失效 |
-| `common_bench.md` | 测试集基线（人工维护） | 79 条人工维护的标准问题集（缺陷目录口径：一缺陷一条；引擎对同一缺陷的重复报告由 compare 吸收通道收敛）；更新受"测试集保护机制"约束：**只允许修改与新增，删除须逐条证据并通过 `bench.js protect` 校验**（见下） |
-| `perf_bench.md` | 耗时基线（perf golden） | 各检查项标准耗时（逐项毫秒）；**2026-11-17 已按建档流程完成首建档**（基准刷新轮产物，9 项计时、无失败检查项；此前的预置参考值已退役）；头部若含"参考性质"标志行会被 `perf compare` 拒绝；**仅同环境可比** |
-| `scripts/bench.js` | 基准工具 | `convert` / `compare` / `selftest` + `perf convert` / `perf compare` + `protect`（测试集保护校验）/ `format-check`（格式规范校验），均依赖 node；`compare` 在 `--new` 传聚合 JSON 时附带执行完备性硬校验 |
-| `runs/` | 运行产物 | 最近一次重跑的 `common_bench_test.md`、对齐报告 `align_report.md`、耗时快照 `perf_bench_test.md`、耗时对比报告 `perf_report.md` 与保护校验报告 `protect_report.md`（覆盖式写入） |
-| `output/` | 聚合产物 | 全量模式检查的最终 JSON（待检文档同级 output/ 约定，由 hub 生成） |
+| 文件 | 角色 | 谁维护 | 自动刷新条件 |
+| --- | --- | --- | --- |
+| `dataset/bench测试数据集.md` | 固定输入样例 | Agent（纯增量扩样） | 新增检测规则时由 Agent 追加样例 |
+| `dataset/*.svg` | 测试夹具（图片命名/编号/资源引用） | Agent（随样例追加） | 随 dataset 扩样同步创建 |
+| `baseline/vN_YYYY-MM-DD/common_bench.md` | 最新版本测试集基线（bench.js 自动发现最新 vN 目录） | Agent 更新 + 用户确认 | 检出差异经用户确认为"预期改进"时 |
+| `baseline/vN_YYYY-MM-DD/perf_bench.md` | 最新版本耗时基线（bench.js 自动发现最新 vN 目录） | Agent 更新 + 用户确认 | 新增/移除脚本后 Agent 主动提示刷新 |
+| `baseline/vN_YYYY-MM-DD/` | **版本自包含记录**（common_bench.md + perf_bench.md + align_metrics.md），用户看最新 vN 目录即可了解完整基线状态 | Agent 快照 + 用户确认 | 能力变更幅度较大时（见"版本基线记录"） |
+| `scripts/bench.js` | 基准工具 | 开发者 | — |
+| `runs/` | 每轮运行产物（gitignore） | 自动（覆盖式） | 每次基准运行自动更新 |
+| hub 级 `output/` | 聚合产物（gitignore，位于 docs-common-review/output/） | 自动 | 每次全量模式运行 |
 
 > 测试集基线引擎不包括markdownlint，该能力源于[markdownlint项目](https://github.com/DavidAnson/markdownlint/blob/main/README.md)，本项目暂不做变更。
 
-## 标准执行流程（skill 修改后执行）
+## 标准执行流程（Agent 自动编排，用户只需决策）
 
-执行者为 Agent（在 docs-common-review 会话中按本流程编排），五步：
+Agent 在 docs-common-review 会话中按以下流程自动编排，用户**不需要手动执行任何命令**：
 
 ### 第 1 步：全量模式重跑
 
 按 [hub 全量模式](../workflows/full-review.md) 对基准样例执行 9 项检查（含 3 个模型项 subagent）：
 
-- 检查对象：`docs-skills-benchmark/bench测试数据集.md`（绝对路径）
+- 检查对象：`docs-skills-benchmark/dataset/bench测试数据集.md`（绝对路径）
 - 项目根目录：`docs-common-review`（中间产物落其 `output/`，运行前先按门禁模式第 1 步预清理，避免历史遗留污染聚合）
 - 基准场景不询问 csv/md 导出、不询问模式（固定全量模式），聚合完成后直接清理中间产物
 - 最终产物：`docs-skills-benchmark/output/docs-common-review-result.json`
@@ -41,13 +131,13 @@ node docs-skills-benchmark/scripts/bench.js convert \
   --output=docs-skills-benchmark/runs/common_bench_test.md
 ```
 
-产出与基线同构的"问题N" Markdown（引擎名使用基线写法，可直接与 `common_bench.md` diff 肉眼比对）。
+产出与基线同构的"问题N" Markdown（引擎名使用基线写法，可直接与 `baseline/vN_YYYY-MM-DD/common_bench.md` diff 肉眼比对）。
 
 ### 第 3 步：对齐比对（含执行完备性硬校验）
 
 ```bash
 node docs-skills-benchmark/scripts/bench.js compare \
-  --golden=docs-skills-benchmark/common_bench.md \
+  --golden=docs-skills-benchmark/baseline/vN_YYYY-MM-DD/common_bench.md \
   --new=docs-skills-benchmark/output/docs-common-review-result.json \
   --report=docs-skills-benchmark/runs/align_report.md
 ```
@@ -68,13 +158,13 @@ node docs-skills-benchmark/scripts/bench.js perf convert \
   --input=docs-skills-benchmark/output/docs-common-review-result.json \
   --output=docs-skills-benchmark/runs/perf_bench_test.md
 node docs-skills-benchmark/scripts/bench.js perf compare \
-  --golden=docs-skills-benchmark/perf_bench.md \
+  --golden=docs-skills-benchmark/baseline/vN_YYYY-MM-DD/perf_bench.md \
   --new=docs-skills-benchmark/runs/perf_bench_test.md \
   --report=docs-skills-benchmark/runs/perf_report.md
 ```
 
 退出码：`0`=已生成耗时对比报告（**提示级，不代表基线对齐结论**）；`2`=输入错误
-（如耗时基线 `perf_bench.md` 尚未建立——首次使用先按下方"耗时基线建档"建立，再进入本步）。
+（如耗时基线 `baseline/vN_YYYY-MM-DD/perf_bench.md` 尚未建立——首次使用先按下方"耗时基线建档"建立，再进入本步）。
 `--new` 也可直接传聚合 JSON 跳过 `perf convert`；快照文件用于留档，建议保留。
 
 ### 第 5 步：反馈
@@ -151,7 +241,7 @@ node docs-skills-benchmark/scripts/bench.js perf compare \
 
 ## 测试集保护机制（基线版本演进守则）
 
-适用对象：测试集基线 `common_bench.md` 及任何 bench 同构问题集文件。基线更新遵循：
+适用对象：测试集基线 `baseline/vN_YYYY-MM-DD/common_bench.md` 及任何 bench 同构问题集文件。基线更新遵循：
 
 - **只允许"修改"与"新增"**：修正条目字段、合入预期改进、扩充问题集均为允许操作，无须经由。
 - **不允许删除前一版本已有条目**：确需删除（确认误报、重复条目、数据集变更等）时，必须逐条提供
@@ -161,7 +251,7 @@ node docs-skills-benchmark/scripts/bench.js perf compare \
 
 ```bash
 node docs-skills-benchmark/scripts/bench.js protect \
-  --old=docs-skills-benchmark/common_bench.md \
+  --old=docs-skills-benchmark/baseline/vN_YYYY-MM-DD/common_bench.md \
   --new=<更新候选文件> \
   [--reasons=<删除理由.json>] [--report=docs-skills-benchmark/runs/protect_report.md]
 ```
@@ -206,8 +296,71 @@ compliance L13/L39/L43/L215×2、tag L64），加 aicheck 连续两轮稳定新�
 L110 注释标点/L116 aclnn/L176 表格标点；aicheck L30"标点误用"与基线 punctuation 条目为同一缺陷跨引擎，
 不采纳），63 → 79 条（修改 0、删除 0）。同日耗时基线完成首建档（覆盖预置参考值；脚本项为本轮实测，
 punct/compliance 为 subagent 墙钟兜底、aicheck 为主会话墙钟）。
+2026-11-28 基线由 79 条更新为 85 条（经 protect 校验：纯新增 6 条、删除 0、修改 0，报告见 runs/protect_report.md）：
+同步 2026-11-02《文档写作规范》新增规则的首次落地——compliance 侧收编 4 条（公式格式检查 L311 块级 `$$`
+须单独成行、L313 行内 `$` 未成对、表格列数超限 L329、标题手工序号 L335），punctuation 侧收编 2 条（快捷键
+空格 L339、数学符号 ~ 空格 L339），字段逐字取自引擎真实输出。同轮完成误报豁免修复：mixed_language 结构串
+半角例外（L33 取值范围括号 2 条误报消除，含混用括号 (-20, 50] 跨类型就近匹配）、excess_punctuation 删除线
+豁免、miss_space 行内公式与删除线豁免、pair_punctuation 代码块内直双引号奇偶跳过（回显例外，括号类检查
+保留）。数据集尾部纯增量扩样（新增检测规则扩样节，既有内容与行号不变）。
+2026-11-28 P2 语义规则批次落地（基线 85 → 86 条，经 protect 校验：新增 1、删除 0）：punctuation 侧新增句末标点
+检查（LLM，提示级）与单位符号检查（LLM + unit_checker.js 双源，提示级），基线收编单位脚本检出 1 条（L361
+缩写单位复数）；compliance 侧 LLM 规则由 4 条扩至 8 条（新增引用规范/锚点使用/链接形式/引用块规范，均提示级）；
+aicheck 侧修订三项（写作风格一致性句末标点子项改为规范口径优先、内容可读性专业性子项纳入感叹号语义检查、
+代码段可读性增加"15 行以上整块无注释"提示）。误报修复：mixed_language 剥离 GitHub 告警标记
+（[!NOTE]/[!TIP]/[!CAUTION]/[!WARNING]/[!IMPORTANT]，语法标记不判为标点混用）。数据集尾部纯增量扩样 P2 节。
+LLM 类新规则（句末标点、单位符号 LLM 部分、引用类四条、aicheck 三项修订）的基线条目待全量重跑后按基线更新
+流程从新鲜产物采纳；句末标点口径修正预计影响 aicheck 既有句末标点类检出（问题48/51 待全量重跑复核）。
+2026-11-28 G18 空格口径按规范对齐（方案 1：以规范为准，基线 86 → 88 条，经 protect 校验：新增 2、删除 0）：
+excess_space_checker 落实《文档写作规范》"数值和单位、中文与英文、中文与数字之间均不加空格"——新增中文与数字
+（双向）、数值与单位（单位词表判定、仅含中文行）三类空格检出，删除旧需求豁免注释（js:253"100 个属合理用法"为
+空格派旧口径，规范已收紧为紧凑口径）。修复两条存量漏检（基线问题10"为 16 核"、问题14"100 GB"现可检出）；
+新增基线 2 条（L105"图1 算子调用"、L168"表1 仿真执行参数说明"按严格口径判违规）；L291/294"A3 训练系列"
+命中产品名白名单豁免（文档化例外）。存量基线问题16（"CPU16"建议加空格）与规范紧凑方向矛盾且规范未管制
+"英文与数字"，待全量重跑后证据化删除。
+2026-11-28 filename-check 新增图片文件命名检查（基线 88 → 91 条，经 protect 校验：新增 3、删除 0）：
+docs-filename-check.js 落实《文档写作规范》"图片"四条规则——①png/jpg/svg（含 .jpeg 变体）②英文字母命名
+（大小写均可，不允许中文）③下划线/中划线/数字连接 ④名称 ≤70 字符。双模式：.md 文件目标解析 `![]()`
+引用检查引用文件名（hub 派发模式，行号定位引用行），目录目标第一层物理扫描。基线收编 3 条（L400 中文名
+架构示意图.svg、L402 特殊字符 my.image.svg、L404 超长名 72 字符），数据集尾部纯增量扩样并新增 4 个实体
+SVG 样例文件（资源存在性不受干扰）。
+勘误：前条 G18 记录中"L291/294 命中产品名白名单豁免"表述有误——实为维护者同日已将数据集产品行压缩为
+紧凑写法（L291/294/297 "Atlas A3 训练系列产品"→"Atlas A3系列产品"等，维护者确认保留），该场景已不存在。
+L50 行尾空格为数据集刻意埋设的错误示例（基线问题20 目标缺陷，维护者确认保留），会话期间被外部编辑
+两次剥离、已两次恢复在位；基准运行前请确认该行尾空格存在（编辑器"保存时裁剪行尾空白"设置会持续剥离它，
+建议对本文件关闭该项）。标点白名单（punctuation_whitelist.json）同步恢复维护者版本（31 条：移除已无对应
+场景的 11 条中文产品线名，新增 BFLOAT16/HIFLOAT8），文件名与泛化定位按维护者指示改为标点符号特殊情况
+通用豁免清单；同日按维护者指示收紧白名单豁免口径——仅豁免产品名内部空格，"产品名+空格+中文"
+（如 Ascend 910 处理器）不再放行，正确写法为紧凑形式（Ascend 910处理器）。
+2026-11-28 结构串半角主动检查落地（基线 91 → 93 条，经 protect 校验：新增 2、删除 0）：mixed_language_checker
+新增"结构串半角"规则（规范性/一般）——中文行文中全角括号（（【｛）包裹的取值范围/shape/数学式等结构串
+判定为问题（如 （0，100） 应为 (0, 100)），内容判定经全角逗号归一化且必须含分隔符（纯数字/中文括注不判，
+避免误伤）；与既有豁免方向（半角结构串不判混用）构成规范 ：499 双向闭环。基线收编 2 条（L410），数据集
+尾部纯增量扩样。
+2026-11-28 aicheck 吸纳 API 文档一致性能力（对标 md-review-skill PH/CC 维度，基线无变化——LLM 类
+条件触发规则，基线条目待全量重跑采纳）："内容一致性检查"新增第 7 条（API 原型一致性，语言无关——C 原型与
+Python 签名均适用，锚定文档内接口声明↔参数说明表↔调用示例三方互查（参数表遗漏原型参数、调用多传/少传/
+错序均报），可只读检索仓内 `.h`/`.hpp`/`.py` 源文件作参考、无命中降级为文档内部互查并明示）；
+"内容可读性检查"新增第 6 条（代码样例正确性：符号可溯源/调用一致/无语法错误）。参数解释准确性维度
+（PA）经评估不吸纳（不够通用，类型/约束/InOut 标注等描述性核对依赖接口语义上下文）。触发条件：文档含
+API 特征（接口声明/参数说明表/调用示例/include 任一）。数据集尾部纯增量扩样 API 节（原型-参数表-调用三方
+埋缺：参数表漏 out 说明、调用多传 num 且 num 未定义）。
+2026-11-28 P0 两项落地（基线 93 → 95 条，经 protect 校验：新增 2、删除 0）：①tag_checker npu 合法值扩至
+15 个（新增 5162A/9020/9050/kirin1-3，对齐线上规范"产品标签使用规范"取值表；基线标签检出零变化，
+"910B"仍非法）；②mixed_language_checker 新增"数字半角"规则（规范性/一般）——全角数字０-９判定为问题
+（连续全角数字合并为一处报告，对应远端 PN-04"数字使用半角字符"），基线收编 2 条（L435 全角数字样例），
+数据集尾部纯增量扩样。
+2026-11-28 感叹号使用检查归属调整（基线无变化——LLM 类规则迁移，无存量基线条目）：由 aicheck"内容可读性
+检查"第 4 子项迁至 punctuation-check 第 1 节独立规则"感叹号使用检查"（规范性/提示，SKILL 步骤 2.1.10）；
+例外场景（代码/命令/URL/告警标记语法）随规则迁移，aicheck 内容可读性第 4 条恢复为仅口语化检查。
+2026-11-28 compliance 新增表图编号连续性检查（基线 95 → 97 条，经 protect 校验：新增 2、删除 0）：
+caption_num_checker.js 落实表格/图片描述编号规范——表格上方表头描述（"表 N"/"**表N**"）与图片描述
+（"图 N"）若带数字序号，单 md 内同类编号须连续递增（间隔 1）；跳跃（缺号）、错乱、重复均报提示级问题。
+表题须邻接 Markdown/HTML 表格、图题须邻接图片引用才计数，非行首引用（"详见表 N"）天然排除。基线
+收编 2 条（L439 表 1→3 跳跃、L445 图 1→3 跳跃），数据集尾部纯增量扩样（加粗前缀样例同时验证加粗
+表题/图题识别）。
 
-## 基线更新流程（common_bench.md，受保护机制约束）
+## 基线更新流程（baseline/vN_YYYY-MM-DD/common_bench.md，受保护机制约束）
 
 仅当用户确认差异为**预期改进**（如规则升级、误报修复、检出能力增强）时执行：
 
@@ -216,15 +369,42 @@ punct/compliance 为 subagent 墙钟兜底、aicheck 为主会话墙钟）。
 2. 将预期差异合入更新候选（新文件）：修改对应条目或新增条目；候选中相对前版被删除的条目，
    逐条准备删除理由文件（`engine` + `line` + `reason` + `evidence`）；
 3. 保护校验：执行上方 `protect` 命令，exit 1 时禁止覆盖，补齐证据后重跑直至通过；
-4. 通过后以候选覆盖 `common_bench.md`，提交说明注明合入内容与删除证据；
-5. 格式校验：`node scripts/bench.js format-check --input=common_bench.md --strict-ctx` 须通过；
+4. 通过后以候选覆盖 `baseline/vN_YYYY-MM-DD/common_bench.md`，提交说明注明合入内容与删除证据；
+5. 格式校验：`node scripts/bench.js format-check --input=baseline/vN_YYYY-MM-DD/common_bench.md --strict-ctx` 须通过；
 6. 重跑 `node scripts/bench.js selftest` 确认工具与新基线自洽。
 
 禁止在对齐比对与保护校验完成前静默覆盖基线。测试集基线更新不必同步耗时基线，两者独立维护。
 
+## 版本基线记录（baseline/ 目录，用户确认制）
+
+**触发条件**（满足任一即提示用户）：
+
+| 变更类型 | 判定标准 |
+| --- | --- |
+| 新增/移除检查脚本 | 新增 .js 脚本文件或删除既有脚本 |
+| 规则口径翻正 | 检查方向反转（如空格口径从"加空格"改为"不加空格"） |
+| 新增规则类别 | 新增独立的 rule_name（如"公式格式检查""表图编号连续"） |
+| 检出数变化 >20% | 任一引擎检出条数相对上轮变化超过 20% |
+| 基线条目批量变更 | 单次新增 ≥5 条或删除 ≥3 条基线条目 |
+
+**不触发**（日常修改无需记录版本基线）：
+
+- 措辞/描述/建议微调
+- 级别微调（提示→一般等）
+- 文档/SKILL.md 补充
+- 单条基线修正
+
+**流程**：
+
+1. Agent 检测到上述触发条件 → 在基准比对反馈中**提示用户**："本次改动涉及 XX（变更类型），是否记录版本基线到 baseline/？"
+2. 用户确认 → 快照 common_bench.md + perf_bench.md + align_metrics.md 到 `baseline/vN_YYYY-MM-DD/`（**版本自包含**：每个 vN 目录内含完整基线文件与指标，用户直接看最新 vN 目录即可了解当前基线全貌）
+3. bench.js 自动发现最新 vN 目录（`findLatestBaseline()`），无需维护根目录副本
+4. 用户拒绝 → 仅更新最新 vN 内的基线文件，不新建版本目录
+5. baseline/ 目录只增不改，需要回滚时从 git 历史或旧 vN 目录拷贝文件到新 vN 目录
+
 ## 问题集格式规范（format-check）
 
-`common_bench.md` 及任何 bench 同构问题集须满足：
+`baseline/vN_YYYY-MM-DD/common_bench.md` 及任何 bench 同构问题集须满足：
 
 - 问题编号从 1 起连续递增（`## 问题N`）；
 - 每块 8 字段**齐全、按序且非空**：检查引擎、问题类型、文件路径、位置行号、问题上下文、问题描述、修改建议、严重程度；
@@ -237,12 +417,12 @@ punct/compliance 为 subagent 墙钟兜底、aicheck 为主会话墙钟）。
   （上下文自身含反引号时用双反引号定界），此包裹约定由 `--strict-ctx` 校验。
 
 ```bash
-node docs-skills-benchmark/scripts/bench.js format-check --input=docs-skills-benchmark/common_bench.md --strict-ctx
+node docs-skills-benchmark/scripts/bench.js format-check --input=docs-skills-benchmark/baseline/vN_YYYY-MM-DD/common_bench.md --strict-ctx
 ```
 
 退出码 `0`=合规 / `1`=存在违规 / `2`=输入错误。
 
-## 耗时基线建档 / 重建（perf_bench.md）
+## 耗时基线建档 / 重建（baseline/vN_YYYY-MM-DD/perf_bench.md）
 
 仅当环境未变且需要建立或刷新标准耗时时执行（2026-11-17 已完成首建档；换环境或 skill 性能
 优化后按以下流程重建，重建前可先看现行基线预判各检查项量级：秒级脚本项 / 分钟级模型项）：
@@ -251,12 +431,12 @@ node docs-skills-benchmark/scripts/bench.js format-check --input=docs-skills-ben
 2. 按第 1 步预热一次全量模式并丢弃结果，再完整跑第二次；
 3. 对第二次产物执行 `perf convert` 生成 `runs/perf_bench_test.md`，确认计时无一次性成本混入、
    无失败检查项（快照头部"执行完备性"应为"无失败检查项"）；
-4. 用其覆盖 `perf_bench.md`，提交说明注明重建原因（如"性能优化后刷新标准耗时"或"更换运行环境"）；
+4. 用其覆盖 `baseline/vN_YYYY-MM-DD/perf_bench.md`，提交说明注明重建原因（如"性能优化后刷新标准耗时"或"更换运行环境"）；
 5. 重跑 `node scripts/bench.js selftest` 确认工具自洽。
 
 基线头部含"参考性质"标志行时 `perf compare` 退出码 2 并提示先建档（首建档已解除）；
 按上述流程建档/重建覆盖后即可正常作为 golden 对比。
-注：建档时 `perf_bench.md` 与本轮 `runs/perf_bench_test.md` 完全一致属预期（基线即由建档轮快照
+注：建档时 `baseline/vN_YYYY-MM-DD/perf_bench.md` 与本轮 `runs/perf_bench_test.md` 完全一致属预期（基线即由建档轮快照
 覆盖而来）；两者自**下一次重跑**起开始分化——runs 快照随每轮覆盖刷新，基线保持固定，
 `perf compare` 展示逐项差值与显著回归/改善标记。
 禁止在计时不可信（含失败检查项、未预热）时建档。
@@ -282,3 +462,14 @@ node docs-skills-benchmark/scripts/bench.js selftest
   连续两次都不对齐且差异一致，才可判定为 skill 行为变化。
 - **耗时噪声**：模型项墙钟随 LLM 出 token 速度与 API 延迟波动（宽阈值缓解）；脚本项受 CPU 负载与
   缓存冷热影响（同环境 + 预热缓解）；换机器/换环境的耗时不可直接对比（耗时基线不迁移）。
+
+2026-11-28 全量重跑基线刷新（97 → 103 条，经 protect 校验：新增 10、删除 4（已证据化，见
+runs/delete_reasons.json））：
+**删除 4 条旧口径残留**：问题6（L9 英文单词与圆括号间距——miss_space 该检查已停用）、问题16（L34
+CPU16 缺空格——规范收紧为紧凑口径）、问题17（L38 英文双空格——excess_space 不查英英间距）、问题19
+（L50 代码段=前后空格——code_lint 当前不查此模式）。
+**新增 10 条 LLM 规则条目**：punctuation 3 条（句末标点×2 L348/L349、感叹号 L353）；compliance 4 条
+（引用规范 L356、锚点使用 L359、链接形式 L362、引用块规范 L367）；aicheck 3 条（API 原型一致性 L55、
+整块无注释 L372、代码样例调用不一致 L447）。
+基线分布：punctuation 43 / AICheck 25 / compliance 26 / tag 2 / codespell 1 / filename 4 / link 1 /
+resource 1。

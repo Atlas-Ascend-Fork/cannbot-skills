@@ -97,6 +97,7 @@ function normalizeIssue(raw) {
 function normalizeLocation(loc) {
   if (!loc) return '';
   let s = String(loc).trim();
+  // 兼容历史 spoke 输出的 vscode:// 协议前缀（当前 spoke 已统一输出纯路径，此为容错清理）
   if (s.indexOf('vscode://file/') === 0) s = s.slice('vscode://file/'.length);
   else if (s.indexOf('vscode://') === 0) s = s.slice('vscode://'.length);
   return s.split('\\').join('/');
@@ -184,6 +185,18 @@ function loadTiming(val) {
       if (m) out[m[1]] = parseInt(m[2], 10);
     }
   }
+  // filename 分目标计时键（filename-check-<n>）归并为 canonical 单键 filename-check（求和），
+  // 与 summary.by_check / 汇报表的检查项口径一致，避免 filename-check 行耗时缺失
+  let fnSum = 0;
+  let fnFound = false;
+  for (const k of Object.keys(out)) {
+    if (/^filename-check-\d+$/.test(k)) {
+      fnSum += out[k];
+      fnFound = true;
+      delete out[k];
+    }
+  }
+  if (fnFound) out['filename-check'] = (out['filename-check'] || 0) + fnSum;
   return out;
 }
 

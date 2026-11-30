@@ -260,7 +260,7 @@ class EncodingFormatChecker {
         rule_level: '严重',
         file_name: fileName,
         line_number: '1',
-        location: `vscode://file/${absolutePath}:1`,
+        location: `${absolutePath.replace(/\\/g, "/")}:1`,
         suggestion: this.suggestions.encoding_error
       };
     });

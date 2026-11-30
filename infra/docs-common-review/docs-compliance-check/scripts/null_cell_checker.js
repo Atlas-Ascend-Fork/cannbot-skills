@@ -3,11 +3,14 @@ const fs = require('fs');
 const path = require('path');
 
 /**
- * NullCellChecker - 表格空单元格检查器
+ * NullCellChecker - 表格空单元格与列数检查器
  *
- * 检查 Markdown 文档中表格单元格的空值问题：
+ * 检查 Markdown 文档中表格单元格的空值与列数问题：
  * 规则1: Markdown 表格按 `|` 分隔的单元格是否为空或仅含空格（跳过表格分隔行）
  * 规则2: HTML 表格 `<td>` 和 `<th>` 元素的文本内容是否为空或仅含空格
+ * 规则3: Markdown 表格列数超过 9 列（依据《文档写作规范》"表格"：表格列数不能超过9列；
+ *         每个表格仅报首行（表头行）一次，避免逐行重复报告）
+ * 规则4: HTML 表格单个 `<tr>` 行的单元格数超过 9 列
  *
  * 不检查代码段（```围栏代码块）内的表格。
  *
@@ -28,7 +31,9 @@ class NullCellChecker {
     this.excludeFilePath = path.join(__dirname, '..', 'assets', 'exclude-files.json');
     this.suggestions = {
       markdown_empty_cell: '表格单元格不能为空',
-      html_empty_cell: '表格单元格不能为空'
+      html_empty_cell: '表格单元格不能为空',
+      markdown_column_exceeded: '表格列数不能超过9列，建议拆分表格或重构内容',
+      html_column_exceeded: '表格列数不能超过9列，建议拆分表格或重构内容'
     };
   }
 
@@ -137,6 +142,8 @@ class NullCellChecker {
       const content = fs.readFileSync(filePath, 'utf8');
       const lines = content.split('\n');
       let inCodeBlock = false;
+      // 上一有效行是否为 Markdown 表格行（含分隔行），用于识别表格首行（表头行）
+      let wasTableLine = false;
 
       // 构建去除代码段后的完整文本（代码段内行替换为空行，保持行数不变）
       // 用于 HTML 表格全文正则匹配，支持跨行 <td>/<th> 元素
@@ -150,17 +157,20 @@ class NullCellChecker {
         if (trimmed.startsWith('```')) {
           inCodeBlock = !inCodeBlock;
           processedLines.push(''); // 围栏标记行替换为空行
+          wasTableLine = false; // 代码块中断表格连续性
           return;
         }
 
         // 跳过代码段内行（Scenario 14）— 替换为空行保持行号一致
         if (inCodeBlock) {
           processedLines.push('');
+          wasTableLine = false; // 代码块中断表格连续性
           return;
         }
 
         // 对非代码段内容执行 Markdown 表格检查（逐行）
-        this.checkMarkdownTable(line, lineNum, filePath);
+        this.checkMarkdownTable(line, lineNum, filePath, wasTableLine);
+        wasTableLine = this.isMarkdownTableRow(line) || this.isTableSeparatorLine(line);
 
         // 保留非代码段行用于 HTML 表格全文检查
         processedLines.push(line);
@@ -204,15 +214,17 @@ class NullCellChecker {
   }
 
   /**
-   * 规则1：Markdown 表格空单元格检查
+   * 规则1+规则3：Markdown 表格空单元格与列数检查
    * 检测行是否为表格行，跳过分隔行，按 `|` 分隔单元格，
-   * 检查每个单元格是否为空或仅含空格
+   * 检查每个单元格是否为空或仅含空格（规则1）；
+   * 表格首行（表头行）列数超过 9 列时报告一次（规则3，依据《文档写作规范》"表格"）
    * 对应 delta-spec.md 规则1、Scenario 1/2/3
    * @param {string} line
    * @param {number} lineNum
    * @param {string} filePath
+   * @param {boolean} wasTableLine 上一有效行是否为表格行（用于识别表格首行）
    */
-  checkMarkdownTable(line, lineNum, filePath) {
+  checkMarkdownTable(line, lineNum, filePath, wasTableLine) {
     if (!this.isMarkdownTableRow(line)) return;
 
     // 按竖线分隔单元格
@@ -221,6 +233,17 @@ class NullCellChecker {
     // 去除行首和行尾的 |
     const innerContent = trimmed.replace(/^\|/, '').replace(/\|$/, '');
     const cells = innerContent.split(/(?<!\\)\|/g);
+
+    // 规则3：列数超限检查——仅表格首行（表头行）报告一次，避免逐行重复报告
+    if (!wasTableLine && cells.length > 9) {
+      this.errors.push({
+        type: 'markdown_column_exceeded',
+        message: '表格列数超过9列（当前 ' + cells.length + ' 列），表格列数不能超过9列',
+        line: lineNum,
+        filePath: filePath,
+        snippet: trimmed
+      });
+    }
 
     cells.forEach((cell, index) => {
       const cellTrimmed = cell.trim();
@@ -285,6 +308,25 @@ class NullCellChecker {
         });
       }
     }
+
+    // 规则4：HTML 表格列数检查——统计每个 <tr> 行的单元格数（<td>/<th> 数量）
+    // 依据《文档写作规范》"表格"：表格列数不能超过9列；每个 <tr> 行报告一次
+    const trRegex = /<tr[^>]*>([\s\S]*?)<\/tr>/gi;
+    let trMatch;
+    while ((trMatch = trRegex.exec(text)) !== null) {
+      const cellCount = (trMatch[1].match(/<(?:td|th)\b/gi) || []).length;
+      if (cellCount > 9) {
+        const lineNum = text.substring(0, trMatch.index).split('\n').length;
+        const snippet = trMatch[0].split('\n')[0];
+        this.errors.push({
+          type: 'html_column_exceeded',
+          message: '表格列数超过9列（当前 ' + cellCount + ' 列），表格列数不能超过9列',
+          line: lineNum,
+          filePath: filePath,
+          snippet: snippet
+        });
+      }
+    }
   }
 
   /**
@@ -298,20 +340,22 @@ class NullCellChecker {
       const filePath = error.filePath || this.inputPath;
       const fileName = path.basename(filePath);
       const absolutePath = path.resolve(filePath);
-      const location = `vscode://file/${absolutePath}:${error.line}`;
+      const location = `${absolutePath.replace(/\\/g, "/")}:${error.line}`;
+      // 空单元格类 → "table规范"；列数超限类 → "表格列数超限"（对应 references/rules.md 第 2 节）
+      const isColumnExceeded = error.type === 'markdown_column_exceeded' || error.type === 'html_column_exceeded';
 
       return {
         rule_group: '通用规则',
         rule_item: 'compliance-check',
         rule_type: '规范性',
-        rule_name: 'table规范',
+        rule_name: isColumnExceeded ? '表格列数超限' : 'table规范',
         snippet: error.snippet || '',
         description: error.message,
         rule_level: '一般',
         file_name: fileName,
         line_number: error.line.toString(),
         location: location,
-        suggestion: '表格单元格不能为空，请填写内容'
+        suggestion: this.suggestions[error.type] || '表格单元格不能为空，请填写内容'
       };
     });
   }

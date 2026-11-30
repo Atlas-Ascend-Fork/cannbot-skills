@@ -288,14 +288,160 @@ IMPL_OP_INFERSHAPE(AddExample).InferShape(InferShapeAddExample);
 * Ascend 950PR
 <!-- end id1 -->
 <!--npu="A3" id2 -->
-* Atlas A3 训练系列产品/Atlas A3 推理系列产品
+* Atlas A3系列产品
 <!-- end id2 -->
 <!--npu="910B" id3 -->
-* Atlas A2 训练系列产品/Atlas A2 推理系列产品
+* Atlas A2系列产品
 <!-- end id3 -->
 <!-- npu="910" id3 -->
-* Atlas 训练系列产品
+* Atlas训练系列产品
 <!-- end id3 -->
 
 ---
 Developers, please note that this this article is only a test sample set. Its content is fictional and has no practical meaning
+
+## 新增检测规则扩样
+
+本节为新增检测规则扩样区域（纯增量追加，不改动既有内容，既有行号不变）。
+
+### 公式格式样例
+
+行内公式闭合样例（不应报错）：方程$2+3=5$有两个根。
+
+块级公式混写样例（应报错，定界符须单独成行）：$$5 + 3 = 8$$
+
+行内公式未闭合样例（应报错）：判别式$\Delta为非负数。
+
+块级公式规范样例（不应报错）：
+
+$$
+3 + 4 = 7
+$$
+
+### 结构串豁免样例（不应报错）
+
+取值范围为(0, 100)，数据shape为(2, 3, 4)，温度区间为[-20, 50]。
+
+删除线语法样例（不应报错）：~~旧版本已废弃~~。
+
+### 表格列数样例（应报错，超过9列）
+
+|参数|说明|类型|必选|默认值|取值范围|单位|精度|示例|备注|
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+|alpha|学习率|float|是|0.001|(0, 1)|无|高|0.01|无|
+
+### 标题手工序号样例（应报错）
+
+## 1. 手工序号标题样例
+
+### 快捷键与波浪号样例（应各报一次）
+
+保存文件可使用快捷键Ctrl+S，另支持Shift + N组合，适用核数为2~8个。
+
+## 新增检测规则扩样三（P2语义规则）
+
+本节为P2语义规则扩样区域（纯增量追加，不改动既有内容，既有行号不变）。
+
+### 句末标点样例（应报错：短语与句子混合未统一加句号）
+
+- 输入张量
+- 输出张量
+- 该参数控制算子是否启用近似计算模式。
+
+### 感叹号样例（应报错：非警告语境使用感叹号）
+
+这个工具非常好用！性能提升很明显！
+
+### 书名号样例（应报错：引用手册未用书名号包裹）
+
+安装步骤请参考CANN软件安装文档或访问官网。
+
+### 单位符号样例（应报错：缩写单位复数）
+
+磁盘容量为10GBs，数据传输速率为5Gbps。
+
+### 锚点样例（应报错：引用表格未用锚点链接）
+
+参数详细说明见表1。
+
+### 链接形式样例（应报错：仓内链接使用绝对URL）
+
+仓内绝对链接样例：详见[使用约束](https://gitcode.com/cann/cann-obp-1128/blob/master/README.md)的说明。
+
+文档内锚点样例（不应报错）：详见[主要功能](#主要功能)章节。
+
+### 引用块语义样例（应报错：NOTE块承载警告内容）
+
+> [!NOTE]注意
+> 如不避免，可能导致设备损坏。
+
+### 无注释代码块样例（应报错：15行以上整块无注释）
+
+```python
+import torch
+import torch_npu
+
+def run_add_example():
+    input_tensor = torch.randn(100, 200)
+    output_tensor = torch_npu.npu_add(input_tensor.npu(), approximate='none')
+    return output_tensor
+
+def print_result():
+    tensor = run_add_example()
+    print(tensor.shape)
+    print(tensor.dtype)
+
+if __name__ == "__main__":
+    print_result()
+```
+
+### 图片文件命名样例（前三个应报错，最后一个不应报错）
+
+![架构图](架构示意图.svg)
+
+![流程图](my.image.svg)
+
+![超长名称图](aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.svg)
+
+![规范命名图](ci_dailydetail.svg)
+
+### 结构串全角误用样例（应报错）
+
+取值范围为（0，100），数据shape为（2，3，4）。
+
+### API 文档一致性样例（应触发参数完整性与调用一致性检查）
+
+函数原型：
+
+```c
+int32_t AddExample(const float *x, const float *y, float *out);
+```
+
+参数说明：
+
+|参数名|输入/输出|说明|
+| --- | --- | --- |
+|x|输入|第一个输入张量的指针。|
+|y|输入|第二个输入张量的指针。|
+
+调用示例：
+
+```c
+int32_t ret = AddExample(x, y, out, num);
+```
+
+### 全角数字样例（应报错）
+
+流水线深度为１６级，批量大小为３２。
+
+### 表图编号连续性样例（应报错：编号跳跃）
+
+**表3** 自定义参数说明
+
+|参数|类型|说明|
+| --- | --- | --- |
+|mode|字符串|运行模式。|
+
+**图3** 运行流程
+
+![运行流程](run_flow.svg)

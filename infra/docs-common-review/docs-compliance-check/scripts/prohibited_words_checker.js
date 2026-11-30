@@ -211,7 +211,7 @@ class ProhibitedWordsChecker {
     return this.errors.map(error => {
       const absolutePath = path.resolve(error.filePath);
       const fileName = path.basename(error.filePath);
-      const location = `vscode://file/${absolutePath}:${error.line}`;
+      const location = `${absolutePath.replace(/\\/g, "/")}:${error.line}`;
       return {
         rule_group: '通用规则',
         rule_item: 'compliance-check',

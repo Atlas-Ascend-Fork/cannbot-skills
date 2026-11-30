@@ -1472,8 +1472,21 @@ function cloneRecord(r, extra) {
   return Object.assign(c, extra || {});
 }
 
+// 自动发现最新版本基线路径（baseline/vN_YYYY-MM-DD/common_bench.md，取 N 最大的目录）
+function findLatestBaseline(filename) {
+  const baselineDir = path.join(__dirname, '..', 'baseline');
+  if (!fs.existsSync(baselineDir)) return null;
+  const versions = fs.readdirSync(baselineDir)
+    .filter(d => /^v(\d+)_\d{4}-\d{2}-\d{2}$/.test(d))
+    .map(d => ({ dir: d, n: parseInt(d.match(/^v(\d+)/)[1], 10) }))
+    .sort((a, b) => b.n - a.n);
+  if (versions.length === 0) return null;
+  const fp = path.join(baselineDir, versions[0].dir, filename || 'common_bench.md');
+  return fs.existsSync(fp) ? fp : null;
+}
+
 function cmdSelftest(args) {
-  const goldenPath = args.golden || path.join(__dirname, '..', 'common_bench.md');
+  const goldenPath = args.golden || findLatestBaseline('common_bench.md');
   const failures = [];
   let total = 0;
   const check = (name, ok, detail) => {
