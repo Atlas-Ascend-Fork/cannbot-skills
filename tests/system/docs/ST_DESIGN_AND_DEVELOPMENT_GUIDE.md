@@ -12,7 +12,7 @@
 
 ### 1.2 看护流程
 
-GitCode PR 的 `UT_cannbot-skills` 随现有 PR 流水线执行，`ST_test` 调用 RDV 运行符合条件的文本题。两者的范围见 [PR 校验与执行入口](#224-pr-校验与执行入口)。
+GitCode PR 的 `UT_cannbot-skills` 随现有 PR 流水线执行，`ST_test` 调用 RDV 运行符合条件的文本题和文件题。仓内 OpenCode 执行器用于本地调试。两条 PR 检查的范围见 [PR 校验与执行入口](#224-pr-校验与执行入口)。
 
 ### 1.3 ST 用例看护维度
 
@@ -131,8 +131,8 @@ GitCode PR 现有流水线的 `UT_cannbot-skills` 通过 `ut.sh` 无参数调用
 
 - 新题所在题库填写 `skill_name` 或 `team_name`。每题使用 `title`、`prompt`、`expected_output`，将单题执行限时放在 `config.timeout`。同一文件的 ID 不重复。语义要求放在 `expected_output`，结构化断言写 `expectations`，使用下文列出的 `type` 和非空字符串 `pattern`。单题的 `name`、`assertions` 不作相应字段的别名。
 - 本地 ST 可执行 `text`、`file_based` 和 `cann_bench`。使用对应模式的本地判定，`files` 不会将输入附件放入沙箱。单题执行默认 600 秒。`main.py` 还给整个 pytest 子进程设置时限。指定单题时取该题的 `config.timeout`，未配用 1200 秒。批量执行取已配最大值，至少 1200 秒。
-- GitCode 的 `ST_test` 调用 runner 上的 RDV `ci-pr-verify.sh`。普通 PR 选择启用且平台匹配的 `text` 题，按 `expected_output` 做文本评审。要执行结构化断言、文件内容评审或算子评测，使用支持相应模式的入口。RDV 的单题执行限时读取 `config.timeout`，未配置时默认 600 秒。现有工作流给 `ci-pr-verify.sh` 传入 `--timeout 3600`，这是整次等待时限。
-- RDV Core 正式采用固定 PR 文本题输入附件能力后，才能在这条普通 PR 链路用 `files`。填写插件相对路径，或带同一插件前缀的仓库相对路径。执行器按固定 PR 合并版本和原题 ID 读取同插件目录内的普通文件，以原文件名放入题目工作目录。路径越界、LFS 指针、缺少文件或目标文件名冲突会报错。
+- GitCode 的 `ST_test` 调用 runner 上的 RDV `ci-pr-verify.sh`。RDV 从固定 PR 输入确定受影响的用例来源，选择启用的 `text` 和 `file_based` 题。未指定硬件筛选时不按平台标签排除问答题。文本题按 `expected_output` 评审，文件题执行支持的结构化断言。`cann_bench` 使用算子评测入口。RDV 的单题执行限时读取 `config.timeout`，未配置时默认 600 秒。现有工作流给 `ci-pr-verify.sh` 传入 `--timeout 3600`，这是整次等待时限。
+- RDV 按 `files` 配置向 PR 文本题和文件题配送输入附件。填写插件相对路径，或带同一插件前缀的仓库相对路径。执行器按固定 PR 合并版本和原题 ID 读取同插件目录内的普通文件，以原文件名放入题目工作目录。路径越界、LFS 指针、缺少文件或目标文件名冲突会报错。
 
 最小文本题示例：
 
@@ -231,7 +231,7 @@ GitCode PR 现有流水线的 `UT_cannbot-skills` 通过 `ut.sh` 无参数调用
 
 #### file_based 模式
 
-适合验证代码、配置、文档等生成文件。本地执行器补充交付文件提示，评审会话从沙箱读取文件并依据 `expected_output` 评审。普通 GitCode PR ST 仍选取 `text` 题。
+适合验证代码、配置、文档等生成文件。本地执行器补充交付文件提示，评审会话从沙箱读取文件并依据 `expected_output` 评审。GitCode PR 的 RDV 文件题按结构化断言检查实际产物。
 
 受 PR UT 检查的启用文件题必须在 `expectations` 声明至少一条原始结构化断言，包括继承题库顶层 `file_based` 的题。RDV 的文件评测入口需要这些断言才能执行，并支持 `file_exists`、`file_list`、`file_contains` 和 `contains`。例如可用 `{"type": "file_exists", "pattern": "output/diagram.svg"}` 检查输出文件，再用 `expected_output` 描述质量要求。[Expectations 类型详解](#23-expectations-类型详解)
 
@@ -358,7 +358,18 @@ python -m pytest tests/system/scripts/test_team_basic.py -k ops-registry-invoke 
 python tests/system/scripts/main.py --repo-root . --changed-files ops/cann-env-setup/evals/evals.json --eval-id 1 --ascend-platform A2
 ```
 
-按变更集运行本地评测时，可以使用 `tests/gate_check.sh` 包装器。未显式选择且未设置 `ASCEND_PLATFORM` 时，该包装器默认使用 A2。GitCode PR 页面分别查看 UT 和 `ST_test` 结果。
+按验证目标选择入口：
+
+| 验证目标 | 入口 |
+| --- | --- |
+| 本地检查 Skill 或 Team 的结构和用例 | 使用上面的 pytest 基础检查。旧 Skill 基础检查命令和报告选项见 [旧入口迁移](../../README.md#旧入口迁移)。 |
+| 本地复现指定用例 | 环境就绪后使用上面的 `main.py --changed-files … --eval-id …` 命令。调用方提供变更清单和平台，并自行准备环境。 |
+| 本地按变更或白名单批量验证 | 使用 `tests/gate_check.sh`。它处理环境准备、变更清单、`--all` 和 `--repeat`。未显式选择且未设置 `ASCEND_PLATFORM` 时默认 A2。 |
+| 核对 PR 的选例、附件、结果和放行 | 在 GitCode PR 上分别查看 UT 与 `ST_test`。继续在原 Skill 或 Team 的 `evals/evals.json` 中维护用例，并保留所引用的材料和断言。 |
+
+外部任务可通过 `gate_check.sh` 保留平台默认值、环境准备、重复执行与 HTML 报告。已自行准备环境的单次评测可直接调用 `main.py`，传入明确的文件清单、题目和平台。
+
+[CANNBot 的 TileLang 插件 ST](https://gitcode.com/cann/cannbot/blob/master/plugins-official/tilelang-op-orchestrator/evals/README.md) 通过独立输出目录复用本仓的 Team pytest、加载器和配置。运行该插件的本地 ST 时，按链接中的说明提供本仓的 `tests/system` 路径。
 
 ### 2.9 配置新的 Skill / Team 扫描路径
 

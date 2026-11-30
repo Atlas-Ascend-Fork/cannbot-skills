@@ -1,11 +1,10 @@
 # CANN Skills 测试框架
 
-本仓库自动化测试分为**两个独立入口**，职责不同、互不替代：
-
-| 入口                   | 触发                            | 测试内容                                                          | 是否需要 AI CLI |
-| ---------------------- | ------------------------------- | ----------------------------------------------------------------- | --------------- |
-| **静态 UT 测试** | `./tests/run-tests.sh --fast` | L1 单元测试：skill/agent/team 结构、内容、依赖图、evals.json 门禁 | 否              |
-| **ST 测试**      | `./tests/gate_check.sh`       | AI 语义评测：Phase 1 静态验证 + Phase 2 AI 语义评测               | 是（opencode）  |
+| 要验证的内容 | 入口 |
+| --- | --- |
+| Skill、Agent、Team 的结构、依赖与题库格式 | 本地运行 `./tests/run-tests.sh --fast`，GitCode PR 查看 `UT_cannbot-skills`。 |
+| GitCode PR 的实际选题、执行与回传 | 查看 PR 的 `ST_test`。该任务由 RDV 执行，题库仍维护在对应 Skill 或 Team 的 `evals/evals.json`。 |
+| 本地复现或批量评测 | 使用下文的 pytest、`main.py` 或 `gate_check.sh`。动态评测需要 Linux、OpenCode 和可用的模型配置。 |
 
 ---
 
@@ -21,7 +20,7 @@
 | ---------- | --------------------------------------------- | ---------------------------------------------------------------------------------------------- |
 | Skill 结构 | `unit/skills/test-structure.sh`             | S-STR-01~21：frontmatter、name/description 格式、references/、内链、evals 基础校验、脚本可执行 |
 | Skill 内容 | `unit/skills/test-content.sh`               | S-CON-01~09 + S-STR-13：触发关键词、触发条件、渐进式披露、三段式、反模式                       |
-| 评测门禁   | `unit/skills/test-evals-required.sh`        | **S-EVAL-01**：每个 skill 必须提供合法 `evals/evals.json`                              |
+| 评测门禁   | `unit/skills/test-evals-required.sh`        | **S-EVAL-01**：检查受管 Skill 的题库，对 PR 涉及的 Skill 及直接变更的 Team 题库检查整库格式                              |
 | Agent      | `unit/agents/`                              | A-STR-01~09 / A-CON-01~09：结构、内容、skills 依赖                                            |
 | Team       | `unit/teams/`                               | T-STR-01~08 / T-CON-01~03 / 版本看护（marketplace 依赖链）                                    |
 | 依赖图     | `unit/test-dependency-graph.sh`             | DG-01~11：marketplace.json / plugin.json / AGENTS.md / init.sh 交叉引用                        |
@@ -47,7 +46,7 @@
 ./tests/run-tests.sh --fast --auto-fix
 ```
 
-> 完整参数（`--parallel`、`--incremental-ci`、`--output json`、HTML 报告等）见 `tests/README.md`。
+> 完整参数请运行 `./tests/run-tests.sh --help`。
 
 ### 1.4 目录结构
 
@@ -67,146 +66,45 @@ tests/unit/
 
 ---
 
-## Part 2：ST 测试（gate_check.sh）
+## Part 2：本地 ST 和 GitCode PR ST
 
-### 2.1 概述
+### GitCode PR ST
 
-ST（System Test）是基于 Python/pytest 的 **AI 语义评测**系统。`tests/gate_check.sh` 自动检测变更文件，识别受影响的 skill/team，执行两阶段评测并输出统一 HTML 报告，验证技能在实际对话中的回复质量与正确性。
+[GitCode 工作流](../.gitcode/workflows/cannbot-skills_actions.yml) 的 `ST_test` 调用 RDV，运行所选题库中启用的文本题和文件题，并将结果回传至 PR。题目、附件、断言和超时配置见 [ST 用例设计与开发规范](system/docs/ST_DESIGN_AND_DEVELOPMENT_GUIDE.md#224-pr-校验与执行入口)。
 
-### 2.2 核心工作流程
+### 本地检查单个 Skill 或 Team
 
-```
-输入：repo_root + changed_files
-    ├─ 识别受影响的 skills / teams（从变更文件路径提取）
-    ├─ 加载评测用例（{skill}/evals/evals.json）
-    ├─ Phase 1: 静态结构验证（秒级，无需 AI）
-    │   ├─ Skill: test_skill_basic.py（evals.json + SKILL.md 结构校验）
-    │   └─ Team: test_team_basic.py（evals.json + AGENTS.md/plugin.json/init.sh 校验）
-    ├─ Phase 2: AI 语义评测（分钟级，需 opencode CLI）
-    │   ├─ Skill: test_skill_evals.py（沙箱 symlink skill 目录）
-    │   └─ Team: test_team_evals.py（沙箱部署完整 team 环境）
-    │   ├─ 执行 Session：加载 target 发送 prompt → 收集 AI 回复
-    │   └─ 评测 Session：评审回复质量（AI 评审 / cann_bench 确定性评测）
-    │       └─ 断言验证：contains / not_contains / file_exists / skill_activated 等
-    ├─ 保存结果（统一 HTML 报告 + JSON 归档）
-    └─ 返回：通过（0）/ 失败（1）
-```
-
-> Phase 1 失败则该 target 不进入 Phase 2。
-
-### 2.3 评测用例格式（evals.json）
-
-存放在 `{skill}/evals/evals.json`（Team 为 `{team}/evals/evals.json`），由 `evals_json_parser.py` 解析：
-
-```json
-{
-  "skill_name": "cann-env-setup",
-  "eval_mode": "text",
-  "evals": [
-    {
-      "id": 1,
-      "title": "检查NPU驱动安装命令",
-      "config": {
-        "max_tokens": 200000,
-        "ascend_platforms": ["A2"],
-        "eval_mode": "text"
-      },
-      "prompt": "我有一台昇腾服务器，想检查NPU驱动是否已安装，应该用什么命令？",
-      "expected_output": "回复应说明使用 npu-smi info 命令检查驱动",
-      "expectations": [
-        { "type": "contains", "pattern": "npu-smi info" }
-      ],
-      "files": []
-    }
-  ]
-}
-```
-
-**顶层字段**：`skill_name` / `team_name`（二选一，须与目录名一致）、`eval_mode`（`text` 默认 / `file_based` / `cann_bench`）。
-
-**`config` 关键字段**：
-
-| 字段                    | 说明                                                               |
-| ----------------------- | ------------------------------------------------------------------ |
-| `max_tokens`          | Token 硬上限                                                       |
-| `max_tokens_by_model` | 按模型 Token 上限，如`{"deepseek-v4-flash": 140000}`             |
-| `ascend_platforms`    | 适用平台（A2/A3/A5/Kirin；Kirin 为端侧平台）                       |
-| `distractor_skills`   | 正向看护：干扰 skill 列表                                          |
-| `disabled`            | 跳过该用例                                                         |
-| `timeout`             | 执行超时（秒，默认 600）                                           |
-| `dim_thresholds`      | 维度阈值覆盖                                                       |
-| `cann_bench_*`        | cann_bench 模式专用（operator/level/device/no_perf/warmup/repeat） |
-
-**`expectations` 断言类型**：`contains`、`not_contains`、`file_exists`、`file_list`、`file_contains`、`skill_activated`。
-
-### 2.4 沙箱隔离
-
-每个用例在独立沙箱中执行，互不干扰：
-
-| 类型       | 部署方式                                                                                  |
-| ---------- | ----------------------------------------------------------------------------------------- |
-| Skill      | 软链接 skill 目录到沙箱`.opencode/skills/`（默认）；`SKILL_SANDBOX_COPY=1` 切复制模式 |
-| Team       | 沙箱中执行`init.sh project opencode <sandbox>`                                          |
-| cann_bench | 额外部署 cann-bench 仓库副本、任务定义文件与工程模板                                      |
-
-沙箱目录：`tests/system/sandboxes/<skill>_eval_<id>/`（含 `logs/` session 数据）。
-
-### 2.5 运行方式
+在仓库根目录安装依赖。基础检查无需 OpenCode，可在原生 Windows 上运行。
 
 ```bash
-# CI 门禁（自动检测变更，对比 origin/master）
-./tests/gate_check.sh
+python -m pip install -r tests/system/scripts/requirements.txt
+python -m pytest tests/system/scripts/test_skill_basic.py -v -k cann-env-setup
+python -m pytest tests/system/scripts/test_team_basic.py -v -k ops-registry-invoke
+```
 
-# 指定变更文件 / 平台 / 重复轮数 / 全量扫描
-CHANGED_FILES="ops/ascendc-st-design/SKILL.md" ./tests/gate_check.sh
+如需在 Linux 上复现单题，先配置 OpenCode 和模型，再运行以下命令。`main.py` 先做基础检查，通过后才启动动态评测。
+
+```bash
+python tests/system/scripts/main.py --repo-root . \
+    --changed-files ops/cann-env-setup/evals/evals.json \
+    --eval-id 1 --ascend-platform A2
+```
+
+### 本地按变更或白名单批量评测
+
+`gate_check.sh` 负责依赖和运行环境准备，再调用 `main.py`。它优先使用仓库根目录的 `pr_filelist.txt`，其次用 `CHANGED_FILES`，最后用 `git diff`。未指定平台且没有 `ASCEND_PLATFORM` 时默认 A2。`--all` 按 [本地 ST 配置](system/config/st-test.config) 扫描，`--repeat` 重复运行。
+
+```bash
+CHANGED_FILES="ops/cann-env-setup/evals/evals.json" ./tests/gate_check.sh
 ./tests/gate_check.sh --ascend-platform A2 --ascend-platform A3
 ./tests/gate_check.sh --repeat 3
 ./tests/gate_check.sh --all
-
-# main.py 直接调用（支持并行、仅重生成报告）
-python tests/system/scripts/main.py \
-    --repo-root /path/to/repo \
-    --changed-files ops/ascendc-st-design/SKILL.md \
-    --parallel auto
-
-# 直接运行 pytest（本地调试）
-cd tests/system/scripts
-python -m pytest test_skill_basic.py -v -k "skill-name"        # Phase 1
-python -m pytest test_skill_evals.py --skill skill-name -v     # Phase 2
-python -m pytest test_skill_evals.py --skill skill-name --eval-id 3 -v
-
-# 重试机制（默认 1 = 不重试）
-EVAL_EXEC_RETRIES=3 python -m pytest test_skill_evals.py --skill skill-name -v
 ```
 
-### 2.6 配置（tests/system/config/st-test.config）
+本地编排器在 `tests/system/results/` 写 HTML 报告，在 `tests/system/logs/` 写日志和会话。没有匹配对象时生成跳过报告。本地题库发现、沙箱、评分和常见问题见 [ST 用例设计与开发规范](system/docs/ST_DESIGN_AND_DEVELOPMENT_GUIDE.md)。
 
-```yaml
-skill_dirs: ["ops", "graph", "model", "infra", "runtime"]   # 扫描路径
-skill_whitelist: ["cann-env-setup"]                          # 白名单（为空表示全部）
-team_dirs: ["plugins-official", "plugins-community"]       # Team 扫描路径
-team_whitelist: [...]                                        # Team 白名单
-```
+### 旧入口迁移
 
-### 2.7 注意事项
+早期的 Skill 基础检查包装脚本 `tests/system/scripts/run_eval.py` 已移除。请使用上文的 Skill pytest 命令。需要原先可选的 HTML 或 JSON 报告时，安装对应 pytest 插件后传入 `--html=<文件> --self-contained-html` 或 `--json-report --json-report-file=<文件>`。
 
-1. 仅白名单内、且目录下有 `evals.json` 的 target 才执行 Phase 2。
-2. Phase 1 失败则跳过 Phase 2。
-3. 退出码：全部通过返回 0，任一失败返回 1。
-4. 评审机制：评审 Agent 通过 Write 工具填写 `review-template.md` 模板，框架正则解析评分（不再依赖 JSON 输出）。
-5. cann_bench 模式需 NPU 环境，通过条件：编译通过 + 精度达标 + 综合得分 > 50；依赖 cann-bench 仓库（`CANN_BENCH_PATH` 可覆盖默认路径）。
-6. 依赖安装：`pip install -r tests/system/scripts/requirements.txt`。
-
-### 目录结构（精简）
-
-```
-tests/system/
-├── config/          # st-test.config + 评审模板（review-template*.md / skip-report-template.html）
-├── docs/            # ST_DESIGN_AND_DEVELOPMENT_GUIDE.md / USER_GUIDE.md / 覆盖度文档
-├── scripts/         # main.py / pytest 用例 / evals_json_parser.py / sandbox_manager.py / opencode_runner.py
-├── results/         # HTML 报告输出
-├── logs/            # 运行日志与归档
-└── sandboxes/       # 沙箱隔离目录（<skill>_eval_<id>/）
-```
-
-> 脚本清单与目录详解见 `tests/README.md`；评测用例编写规范见 `tests/system/docs/ST_DESIGN_AND_DEVELOPMENT_GUIDE.md`。
+需要查看 OpenCode 启动和会话选项时，运行 `python tests/system/scripts/opencode_runner.py --help`。

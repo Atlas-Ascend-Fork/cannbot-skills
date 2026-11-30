@@ -1,7 +1,6 @@
 # CANNBot Skills 测试能力
 
-> **主题**：CANNBot（cannbot-skills 仓库）Skill 测试体系的能力现状
-> **一句话结论**：已建成 **「静态规范 UT + AI 语义 ST + 端到端算子冒烟」三层质量看护体系**，2026-08-29 的 ST 历史基准为 **102 个 Skill + 18 个 Team、841 个启用评测用例**，在 PR 合入门禁中自动运行；第三层冒烟看护（算子生成能力 Daily 看护）正在建设中。
+> GitCode PR 的 ST 由 RDV 选题、执行和回传。仓内 `tests/gate_check.sh` 用于本地评测。入口选择见 [ST 用例设计与开发规范](ST_DESIGN_AND_DEVELOPMENT_GUIDE.md#28-用例开发工作流)。本文保留三层看护设计及 2026-08-29 历史覆盖基准。
 
 ---
 
@@ -50,8 +49,8 @@ flowchart TD
 flowchart TD
     subgraph 质量防线["三层质量看护体系"]
         UT["第一层 UT · 规范静态看护<br/>run-tests.sh --fast · 秒级 · 无 AI CLI<br/>结构 / 格式 / 依赖 · CI 硬性门禁<br/>「形态合规」"]
-        ST["第二层 ST · AI 语义动态看护（核心）<br/>gate_check.sh · 分钟级 · opencode CLI<br/>Skill/Team 能力正确性与稳定性 · PR 门禁<br/>「行为正确」"]
-        SM["第三层 冒烟 · 算子生成能力看护（建设中）<br/>benchmark + cann_bench · 小时级 · 周期任务<br/>端到端算子生成不退化<br/>「整体可用」"]
+        ST["第二层 ST · 动态评测<br/>GitCode PR 调用 RDV<br/>本地用 gate_check.sh 或 main.py<br/>「行为正确」"]
+        SM["第三层 冒烟 · 算子生成能力看护<br/>benchmark + cann_bench · 小时级 · 周期任务<br/>端到端算子生成不退化<br/>「整体可用」"]
     end
     UT --> ST --> SM
 ```
@@ -68,7 +67,7 @@ flowchart TD
 | 校验域             | 规则                                  | 核心内容                                                                 |
 | ------------------ | ------------------------------------- | ------------------------------------------------------------------------ |
 | Skill 结构 / 内容  | S-STR-01~21 / S-CON-01~09            | frontmatter、触发关键词、渐进式披露、内链有效性                          |
-| **评测门禁** | **S-EVAL-01**                   | **每个 Skill 必须提供合法 `evals/evals.json`（缺失即拦截 CI）**  |
+| **评测门禁** | **S-EVAL-01**                   | 受管 Skill 必须有 `evals/evals.json`，涉及的 Skill 和直接变更的 Team 题库接受整库格式校验  |
 | Agent / Team       | A-STR/CON-01~09 / T-STR-01~08        | 结构、内容、skills 依赖、版本看护                                        |
 | 依赖图             | DG-01~11                              | `marketplace.json → plugin.json → AGENTS.md → init.sh` 交叉引用一致 |
 | 版本 / 换行 / 安装 | test-version / line-endings / install | 三源版本号同步、CRLF 检测、多 IDE 安装产物                               |
@@ -78,15 +77,15 @@ flowchart TD
 
 ---
 
-## 4. 第二层 ST — AI 语义动态看护（核心，`tests/gate_check.sh`）
+## 4. 第二层 ST — 仓内 OpenCode 执行流程
 
 ### 4.1 定位与全流程
 
-基于 Python/pytest 的 **AI 语义评测系统**：验证 Skill/Team 在真实对话中的回复质量与正确性，CI 流水线自动触发、变更驱动精准评测，支持多平台（A2/A3/A5/Kirin）与多轮重复求稳定通过率。
+仓内执行器基于 Python/pytest，使用 OpenCode 检查 Skill 或 Team 的行为，支持 A2/A3/A5/Kirin 平台筛选与多轮重复。下图说明本地包装器的流程。
 
 ```mermaid
 flowchart TD
-    CI["CI 流水线 gate_check.sh"] --> DET["变更检测<br/>pr_filelist.txt / git diff origin/master"]
+    LOCAL["本地 gate_check.sh"] --> DET["变更检测<br/>pr_filelist.txt / git diff origin/master"]
     DET --> P1["Phase 1 静态结构验证<br/>test_skill_basic / test_team_basic · 秒级 · 无 AI"]
     P1 -->|失败| BLOCK["✗ 阻断，不进入语义评测"]
     P1 -->|通过| P2["Phase 2 AI 语义评测 · 分钟级 · 沙箱隔离"]
@@ -94,13 +93,13 @@ flowchart TD
     EXEC --> JUDGE["评测 Session（独立 opencode）<br/>按四维标准打分 40/30/20/10"]
     EXEC --> ASSERT["断言引擎<br/>contains / not_contains / file_* / skill_activated"]
     EXEC --> TOKEN["Token 预算检查<br/>对比 max_tokens 上限"]
-    JUDGE --> FINAL["最终判定：总分≥60 且各维≥阈值<br/>且断言全过 且 Token 未超限"]
+    JUDGE --> FINAL["最终判定：评审通过、各维达标<br/>且断言全过、Token 未超限"]
     ASSERT --> FINAL
     TOKEN --> FINAL
-    FINAL --> OUT["统一 HTML/JSON 报告 · 结果可回溯"]
+    FINAL --> OUT["HTML 报告及日志归档"]
 ```
 
-**沙箱隔离**：每个用例在独立沙箱 `sandboxes/<skill>_eval_<id>/` 执行，仅透传最小环境变量（PATH/HOME/LLM 密钥），防不可信 prompt 泄露令牌。
+**沙箱隔离**：每个用例在独立沙箱 `sandboxes/<skill>_eval_<id>/` 执行，运行前请按本地 OpenCode 环境要求配置模型和凭据。
 
 ### 4.2 五维看护（2026-08-29 历史覆盖）
 
@@ -176,11 +175,11 @@ npu-smi info -t usages -i <device_id>
 
 ---
 
-## 5. 第三层 冒烟 — 整体算子生成能力（建设中）
+## 5. 第三层 冒烟 — 整体算子生成能力
 
 - **定位**：三层看护的第三层，对接 cann-bench，看护「AI 生成算子代码 → 编译 → 精度 → 性能」端到端能力，是代码上库后的**长期防线**
-- **已具备**：① benchmark 批量评测框架（`tests/benchmark/run_eval.py`，提示词→多 Agent 生成→编译→评分→whl）；② cann_bench 模式已接入合入门禁（`gate_check.sh` 自动 clone cann-bench）；③ 历史 A5 记录包含 `ops-direct-invoke`（mish）、`ops-direct-invoke-flash`（mish、sigmoid）3 个用例；其中 `ops-direct-invoke` 旧插件已于 2026-10-23 迁出、`ops-direct-invoke-flash` 旧插件已于 2026-10-29 迁出，现行入口见 [cannbot](https://gitcode.com/cann/cannbot/tree/master/plugins-official/ops-direct-invoke)
-- **下一步**：补齐 Daily 周期调度 → 扩展算子覆盖面（level1~level3）→ 建立长期趋势报告与异常告警
+- 仓内批量执行入口见 [Benchmark 使用说明](../../benchmark/README.md)。RDV 的相应运行见[工作流测评](https://cannbot.cloud/workflows)。
+- 历史 A5 记录包含 `ops-direct-invoke`（mish）与 `ops-direct-invoke-flash`（mish、sigmoid）。两插件分别于 2026-10-23 和 2026-10-29 从本仓迁出，现行实现见 [CANNBot 插件目录](https://gitcode.com/cann/cannbot/tree/master/plugins-official)。
 
 ---
 
@@ -215,14 +214,14 @@ npu-smi info -t usages -i <device_id>
 
 ## 7. 与 anthropics 测试手段的对比
 
-| 维度     | anthropics Evaluating_skill.md                          | CANNBot ST（gate_check.sh）                   |
+| 维度     | anthropics Evaluating_skill.md                          | CANNBot 仓内 ST（历史对照）                   |
 | -------- | ------------------------------------------------------- | --------------------------------------------- |
-| 目的     | 单 Skill 开发期**质量提升闭环**                   | 仓库级**CI 合入门禁**持续看护           |
+| 目的     | 单 Skill 开发期**质量提升闭环**                   | 本地验证 Skill 或 Team 的行为           |
 | 基线对比 | **核心**：with/without Skill 双跑，delta 证明价值 | 无基线，直接验证回复正确性                    |
-| 迭代     | `iteration-N/` + benchmark + 盲评 + 人工反馈          | 每次 PR 独立运行，无跨版本回归对比            |
+| 迭代     | `iteration-N/` + benchmark + 盲评 + 人工反馈          | 按本次输入独立运行，无跨版本回归对比            |
 | 规模化   | 单 Skill 细粒度迭代                                     | **102 Skill + 18 Team 批量**，沙箱并行  |
 | 断言     | `assertions`（LLM 打分 + 机械检查）                   | `expectations` 六类 + 语义评审 + Token 预算 |
-| 视角     | 「这个 Skill 好不好」                                   | 「这次合入有没有引入回归」                    |
+| 视角     | 「这个 Skill 好不好」                                   | 「本次运行是否达到用例要求」                    |
 
 **可借鉴**：① with/without 基线对比（量化 Skill 价值，支撑「该不该收」决策）；② 跨迭代回归统计（从「单次门禁」升级为「趋势看护」，呼应第三层冒烟）；③ 盲评（降低评审偏见）。
 
@@ -240,4 +239,4 @@ npu-smi info -t usages -i <device_id>
 
 ---
 
-*数据来源：`tests/system/docs/ST_DESIGN_AND_DEVELOPMENT_GUIDE.md`、`ST_COVERAGE_REPORT.md`、`ST_COVERAGE_SPECIFICATION.md`、`tests/run-tests.sh`、`tests/gate_check.sh`、`tests/benchmark/README.md`、`wangyi_ws/Evaluating_skill.md`。*
+*数据来源：`tests/system/docs/ST_DESIGN_AND_DEVELOPMENT_GUIDE.md`、`ST_COVERAGE_REPORT.md`、`ST_COVERAGE_SPECIFICATION.md`、`tests/run-tests.sh`、`tests/gate_check.sh`和 `tests/benchmark/README.md`。*
