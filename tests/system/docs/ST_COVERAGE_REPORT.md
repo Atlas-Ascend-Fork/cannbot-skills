@@ -199,7 +199,7 @@
 | --- | :--: | :--: | :--: | :--: | :--: | :--: |
 | autoresearch | 0 |   |   |   |   |   |
 | cannbot-knowledge | 0 |   |   |   |   |   |
-| catlass-dsl-generator | 0 |   |   |   |   |   |
+| [catlass-python-generator（2026-11-24 已迁出）](https://gitcode.com/cann/cannbot/tree/master/plugins-community/catlass-python-generator) | 0 |   |   |   |   |   |
 | ops-perf-evolution | 0 |   |   |   |   |   |
 | [ops-perf-optimize（2026-10-29 已迁出）](https://gitcode.com/cann/cannbot/tree/master/plugins-official/ops-perf-optimize) | 0 |   |   |   |   |   |
 | [shmem-ops-generator（2026-11-04 已迁出）](https://gitcode.com/cann/cannbot/tree/master/plugins-community/shmem-ops-generator) | 0 |   |   |   |   |   |
