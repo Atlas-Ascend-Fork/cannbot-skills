@@ -51,14 +51,14 @@ for k from n-1 down to 0:
 
 ```cpp
 // FindSplitAxis — 以 effective_shape 为坐标系选择单根切分轴
-// perBufElems = ((ubPerCore / physNodes) & ~(ubBlockSize - 1)) / dtypeSize，dtypeSize 按实际计算精度选取
+// perBufElems = ((ubPerCore / allocatedSlots) & ~(ubBlockSize - 1)) / dtypeSize，dtypeSize 按实际计算精度选取
 // ubBlockSize 来自 Ops::Base::GetUbBlockSize(ctx_)（util/platform_util.h），不要写 32；
 // Ops::Base::CeilDiv 需在 tiling 侧 #include "util/math_util.h"（位于 op_common/op_host 下）
 void FindSplitAxis(const std::vector<int64_t>& maxBroShape,
-                   int64_t dtypeSize, int64_t ubPerCore, int64_t physNodes, int64_t ubBlockSize,
+                   int64_t dtypeSize, int64_t ubPerCore, int64_t allocatedSlots, int64_t ubBlockSize,
                    SplitResult &out)
 {
-    int64_t perBufBytes = (ubPerCore / physNodes) & ~(ubBlockSize - 1);
+    int64_t perBufBytes = (ubPerCore / allocatedSlots) & ~(ubBlockSize - 1);
     int64_t perBufElems = perBufBytes / dtypeSize;
     int64_t rank = static_cast<int64_t>(maxBroShape.size());
     int64_t inner = 1;
@@ -164,9 +164,9 @@ DoTiling():
   6. rank 上限校验                    → rank_ > RANK_8 时 OP_LOGE_FOR_INVALID_SHAPES_WITH_REASON 报错返回
                                        （防止 delta = R - rank_ 为负数导致数组负索引）
   7. CheckBroadcastShape()           → broadcast 兼容校验（输入同维非 1 一致 + 输出稠密）
-  8. perBufBytes = (ubSize / P) & ~(ubBlockSize - 1)   # P 来自 DAG 分析结论
+  8. perBufBytes = ((ubSize - reservedBytes) / allocatedSlots) & ~(ubBlockSize - 1)   # allocatedSlots = allocation.slots
   9. perBufElems = perBufBytes / dtypeSize   # dtypeSize 按实际计算精度选取
-  10. FindSplitAxis(maxBroShape, dtypeSize, ubSize, physNodes, ubBlockSize, split)
+  10. FindSplitAxis(maxBroShape, dtypeSize, ubSize - reservedBytes, allocatedSlots, ubBlockSize, split)
   11. MultiCoreSplit(maxBroShape, split, coreNum, multicore)
   12. CalTilingKey()                 → key = (rank <= RANK_4) ? RANK_4 : RANK_8
   13. WriteTilingData()              → 填充 BroadcastTilingData<RANK>
@@ -179,7 +179,7 @@ DoTiling():
 
 > 简述是按buffer个数均匀分配，还是在 tiling 切分逻辑中实时计算(每个buffer大小不同)
 
-按 buffer 个数均匀分配：`perBufBytes = (UB / P) & ~(ubBlockSize - 1)`（P 个 buffer 均分 UB；ubBlockSize 来自 `Ops::Base::GetUbBlockSize`，当前平台为 32B 对齐）。
+按 buffer 个数均匀分配：`perBufBytes = ((UB - reservedBytes) / N_slots) & ~(ubBlockSize - 1)`（实际 N_slots 个槽均分扣除保留区后的 UB；ubBlockSize 来自 `Ops::Base::GetUbBlockSize`，当前平台为 32B 对齐）。
 
 ### 5.2 Workspace 分配
 
@@ -455,7 +455,7 @@ ge::graphStatus {OP}Tiling::RunTiling()
 
 ### 8.5 DoTilingAndSet 模板函数
 
-按 RANK 模板实例化，填充 TilingData 全字段、设置 BlockDim、打印维测日志。完整伪码见 §4。平台参数（coreNum/ubSize/ubBlockSize）在本函数内通过 `ctx_->GetPlatformInfo()` + `platform_ascendc::PlatformAscendC` 现场获取并做零值守卫（`GetCoreNumAiv` / `GetCoreMemSize(UB)`，`ubBlockSize` 用 `Ops::Base::GetUbBlockSize(ctx_)` 获取，`perBufBytes = (ubPerCore / physNodes) & ~(ubBlockSize - 1)`），任一为 0 视为环境异常直接失败。
+按 RANK 模板实例化，填充 TilingData 全字段、设置 BlockDim、打印维测日志。完整伪码见 §4。平台参数（coreNum/ubSize/ubBlockSize）在本函数内通过 `ctx_->GetPlatformInfo()` + `platform_ascendc::PlatformAscendC` 现场获取并做零值守卫（`GetCoreNumAiv` / `GetCoreMemSize(UB)`，`ubBlockSize` 用 `Ops::Base::GetUbBlockSize(ctx_)` 获取，`perBufBytes = (ubPerCore / allocatedSlots) & ~(ubBlockSize - 1)`），任一为 0 视为环境异常直接失败。
 
 ### 8.6 IMPL_OP_OPTILING 注册宏
 
@@ -469,3 +469,5 @@ IMPL_OP_OPTILING({OP}).Tiling(TilingFunc{OP}).TilingParse<{OP}CompileInfo>(Tilin
 - `{OP}` = 算子名 CamelCase，与 `OP_ADD({OP})` 一致
 - `TilingParse<{OP}CompileInfo>` 的模板参数须与 tiling 头文件中定义的 `{OP}CompileInfo`（空结构）一致
 - TilingFunc 签名固定为 `static ge::graphStatus(gert::TilingContext*)`
+
+**预算输入契约**：FindSplitAxis 的 ubPerCore 是扣除独立保留区后的可用容量，allocatedSlots 取 allocation.slots；调用前检查槽数、剩余容量、对齐粒度及最小 tile。N_slots、S 与 ALLOCATED_SLOTS 在同一实现中均指实际槽数，不能混用物理峰值 P。

@@ -1,5 +1,7 @@
 # Broadcast 类算子 DESIGN.md 生成规范
 
+具体设计与评审先读 [统一校验契约](../common/regbase-design-validation.md)：完整文件与内嵌证据均可交付，使用同一输入/计数口径；C1′/C10、实际槽位预算与 Cast 适用范围按契约引用执行。
+
 本文件是 broadcast 类算子方案设计的**知识索引入口 + 生成强制规范**。 broadcast 类算子生成 `DESIGN.md` 时，**必须**遵守本文件的规则。
 
 ---
@@ -109,16 +111,16 @@
 
 **[3.3.2] 物理存活节点（P）**
 
-- **必读**：[common/vf-split-fusion-rules.md](../common/vf-split-fusion-rules.md)（VF 段编排，C1-C9）、[broadcast-standard-dag-buffers.md](references/broadcast-template-standard/broadcast-standard-dag-buffers.md) §1.1、§1.2、§3，[broadcast-standard-kernel-template.md](references/broadcast-template-standard/broadcast-standard-kernel-template.md) §5.2、§5.3
-- **指引**：P = f(计算流, API 能力, 算法实现)。计数域为 UB buffer，寄存器不计入；VF 寄存器链融合可消掉中间量（不落 UB）。下界自检：P < 输入数+输出数 → 须显式解释被寄存器链消掉的中间量。先按 [common/vf-split-fusion-rules.md](../common/vf-split-fusion-rules.md)（C1-C9）做 VF 段编排定段边界，融合穷举方法论见 [broadcast-standard-dag-buffers.md](references/broadcast-template-standard/broadcast-standard-dag-buffers.md) §1.2。段编排与融合定型后，B0/B1.. 复用映射由 [common/scripts/allocate.py](../common/scripts/allocate.py) 生成（设计侧只声明调度顺序 / pinned 约束），P 峰值与 WAR / 下界自检交 [common/scripts/physical_p.py](../common/scripts/physical_p.py) 验证——脚本调用时机、顺序与落盘要求以 [common/vf-split-fusion-rules.md](../common/vf-split-fusion-rules.md) §12 为准（三步管线：liveness.py P_baseline 预计算 → allocate.py 槽位分配 → physical_p.py P 峰值校验），**本范式要求三步全部执行，产物见产出 (6)**
+- **必读**：[common/vf-split-fusion-rules.md](../common/vf-split-fusion-rules.md)（VF 段编排，C1–C9、C1′、C10）、[broadcast-standard-dag-buffers.md](references/broadcast-template-standard/broadcast-standard-dag-buffers.md) §1.1、§1.2、§3，[broadcast-standard-kernel-template.md](references/broadcast-template-standard/broadcast-standard-kernel-template.md) §5.2、§5.3
+- **指引**：P = f(计算流, API 能力, 算法实现)。计数域为 UB buffer，寄存器不计入；VF 寄存器链融合可消掉中间量（不落 UB）。下界自检：P < 输入数+输出数 → 须核对 I/O 错峰及真实物化路径，不能以内部中间量数抵扣 I/O 数。先按 [common/vf-split-fusion-rules.md](../common/vf-split-fusion-rules.md)（C1–C9、C1′、C10）做 VF 段编排定段边界，融合穷举方法论见 [broadcast-standard-dag-buffers.md](references/broadcast-template-standard/broadcast-standard-dag-buffers.md) §1.2。段编排与融合定型后，B0/B1.. 复用映射由 [common/scripts/allocate.py](../common/scripts/allocate.py) 生成（设计侧只声明调度顺序 / pinned 约束），P 峰值与 WAR / 下界自检交 [common/scripts/physical_p.py](../common/scripts/physical_p.py) 验证——脚本调用时机、顺序与落盘要求以 [common/vf-split-fusion-rules.md](../common/vf-split-fusion-rules.md) §12 为准（三步管线：liveness.py P_baseline 预计算 → allocate.py 槽位分配 → physical_p.py P 峰值校验），**本范式要求三步全部执行，产物见产出 (6)**
 - **产出**：
-  (1) `##### 核心原则` — P = f(计算流, API 能力, 算法实现)。计数域为 UB buffer，寄存器不计入；VF 寄存器链融合可消掉中间量。下界自检：P < 输入数+输出数 → 须显式解释被寄存器链消掉的中间量
+  (1) `##### 核心原则` — P = f(计算流, API 能力, 算法实现)。计数域为 UB buffer，寄存器不计入；VF 寄存器链融合可消掉中间量。下界自检：P < 输入数+输出数 → 须核对 I/O 错峰及真实物化路径，不能以内部中间量数抵扣 I/O 数
   (2) `##### 可用 API 能力` — 表格：API | 能力 | 对物理节点的意义 | 来源。必须检查：NDDMA 随路 broadcast、RegBase 寄存器指令集（打开 `../../api/regbase_api_whitelist.md` 逐条核对存在性）
-  (3) `##### VF 融合穷举分析` — 段边界先按 [common/vf-split-fusion-rules.md](../common/vf-split-fusion-rules.md)（C1-C9）判定；段内列出所有相邻 Vector 操作对，逐对判据：RegBase 指令存在？链长 ≤ 7？多消费者不打断链，但融合后峰值 ≤ 目标 P 方可全融，超 P 则拆分。Cast 可参与 VF 融合（`Reg::Cast` 寄存器指令，见 [common/cast-rules.md](../common/cast-rules.md) §4.3），不作为断点
+  (3) `##### VF 融合穷举分析` — 段边界先按 [common/vf-split-fusion-rules.md](../common/vf-split-fusion-rules.md)（C1–C9、C1′、C10）判定；段内列出所有相邻 Vector 操作对，逐对判据：RegBase 指令存在？链长策略是否已复核？多消费者物化计入实际配槽；按槽数、大小和固定空间核验 UB 预算，超预算时比较调度、tile 或拆分候选。Cast 按 [统一适用范围](../common/cast-rules.md) 区分已验证的链内寄存器转换与独立物化转换
    (4) `##### {dtype} 物理 trace` — 每种 dtype 独立 trace（从 spec.yaml dtype_policy 提取）。从 CopyIn S1 到 CopyOut Sn 每步展开，禁止写总结。每步标注 执行前/中/后: 持有=[B0,B1,...] + 消费者推理，峰值标 `← P_{dtype}=N 峰值`。Buffer 用 B0/B1/... 命名（B 名映射由 [common/scripts/allocate.py](../common/scripts/allocate.py) 产出，按脚本输出复核誊写）。标 regbase
-  (5) `##### 结论表` — 汇总各 dtype 路径下的 P 值。含 perBufBytes、perBufElems。结论表并列记录 P、P_baseline（liveness.py --pinned）、L（liveness.py 无 pinned）三个值——**融合后 P 与 L / P_baseline 不保证普遍大小关系**（VF 融合消掉中间量可降 P，链上并发输入增多/多消费者物化/新增搬入可升 P），禁止以 P ≥ L 或 P ≥ P_baseline 作门禁；但**同一基线动作流（同 steps 与 excluded）下 P_baseline ≥ L 恒成立**（pinned 仅补计独占项，不减少峰值）；P 相对 P_baseline 的升降须给出解释（降=消掉哪些中间量 / 升=新增哪些并发输入或物化）；与脚本输出不一致处须逐项说明。自动 sanity check 沿用 physical_p.py 既有的「P < 输入数+输出数 → 强制解释」判据
-  (6) `##### 脚本管线产物` — **执行权归属（显式）：本产出由读到本节的集中设计任务（通常为 write-design-host-tiling——该任务读本文件、产出 HostTiling.md 的 P 结论表与「VF 融合穷举分析」）就地执行一次**（与 reduction 范式 [3.4] 对齐；下游 write-design-kernel / write-design-api / 分支设计任务只消费本产出结果，不重复执行、不得以「顺延至后续任务」为由推迟）。按 [common/vf-split-fusion-rules.md](../common/vf-split-fusion-rules.md) §12 三步管线执行 liveness.py → allocate.py → physical_p.py：脚本输入 JSON（计算图 / tensor 级物理流 / B 名物理流）与输出结论（P_baseline、槽位映射、P 峰值、WAR 检查、下界自检）落盘 `$WORK_DIR/design/liveness/`；**禁止以顺延声明推迟落盘——目录受限时在当前任务内落最近可用位置并在设计文档登记绝对路径**；物理 trace（产出 (4)）与结论表（产出 (5)）须与脚本输出一致（按脚本输出复核誊写）；physical_p.py 的 WAR 违规或下界自检未通过时不得进入 tiling，回退调整语义约束后重跑 allocate→physical_p
-- **约束**：对照 [broadcast-standard-dag-buffers.md](references/broadcast-template-standard/broadcast-standard-dag-buffers.md) §3 自查；产出 (6) 的脚本输入/输出文件必须真实存在（含 steps/pinned 声明的输入 JSON 与含 P_baseline/P/WAR 结论的输出 JSON），禁止只写脚本名不落盘
+  (5) `##### 结论表` — 汇总各 dtype 路径下的 P 值。含 perBufBytes、perBufElems。结论表记录 P、实际槽数 N_slots 和 P_baseline（liveness.py，显式声明 pinned）；L 为可选交叉参考（同一未融合输入显式清空 pinned 后计算；不传 --pinned 不会清除 JSON 中的 pinned）——**融合后 P 与 L / P_baseline 不保证普遍大小关系**（VF 融合消掉中间量可降 P，链上并发输入增多/多消费者物化/新增搬入可升 P），禁止以 P ≥ L 或 P ≥ P_baseline 作门禁；但**同一基线动作流（同 steps 与 excluded）下 P_baseline ≥ L 恒成立**（pinned 仅补计独占项，不减少峰值）；P 相对 P_baseline 的升降须给出解释（降=消掉哪些中间量 / 升=新增哪些并发输入或物化）；与脚本输出不一致处须逐项说明。自动 sanity check 沿用 physical_p.py 既有的「P < 输入数+输出数 → 强制解释」判据
+  (6) `##### 脚本管线产物` — **执行权归属（显式）：本产出由读到本节的集中设计任务（通常为 write-design-host-tiling——该任务读本文件、产出 HostTiling.md 的 P 结论表与「VF 融合穷举分析」）就地执行一次**（与 reduction 范式 [3.4] 对齐；下游 write-design-kernel / write-design-api / 分支设计任务只消费本产出结果，不重复执行、不得以「顺延至后续任务」为由推迟）。按 [common/vf-split-fusion-rules.md](../common/vf-split-fusion-rules.md) §12 三步管线执行 liveness.py → allocate.py → physical_p.py：脚本输入 JSON（计算图 / tensor 级物理流 / B 名物理流）与输出结论（P_baseline、槽位映射、P 峰值、WAR 检查、下界自检）在允许额外文件时落盘 `$WORK_DIR/design/liveness/`，单文档限制下按校验契约内嵌完整证据；**禁止顺延执行；只允许单文档时使用 design_evidence.py 内存入口，将完整证据嵌入获准文档并用 --verify 只读复算，不能另找目录写文件**；物理 trace（产出 (4)）与结论表（产出 (5)）须与脚本输出一致（按脚本输出复核誊写）；physical_p.py 的 WAR 违规须修复并重跑 allocate→physical_p；下界提示须核对真实 I/O 路径并记录可验证解释，经评审核实后才能进入 tiling，不为消除合法提示而强制改流
+- **约束**：对照 [broadcast-standard-dag-buffers.md](references/broadcast-template-standard/broadcast-standard-dag-buffers.md) §3 自查；产出 (6) 的脚本输入/输出证据必须真实存在（独立文件或完整内嵌块）（含 steps/pinned 声明的输入 JSON 与含 P_baseline/P/WAR 结论的输出 JSON），禁止只有脚本名或摘要而无完整可复算证据
 
 ---
 
@@ -213,13 +215,13 @@
 
 - **必读**：[broadcast-template-overview.md](references/broadcast-template-overview.md) §5（代码模板）、[broadcast-standard-kernel-template.md](references/broadcast-template-standard/broadcast-standard-kernel-template.md) §2
 - **指引**：先写**开发指导推导**，再按模板写代码。这个类的成员里有几个数字不是凭空定的，逐一追问：
-  1. `PHYS_NODES` 为什么是这个值？它和 §3.3 有什么关系？
+  1. `ALLOCATED_SLOTS` 为什么是这个值？它和 §3.3 有什么关系？
   2. `MAX_INPUT_SLOTS` / `MAX_OUTPUT_SLOTS` 为什么是这个数？来源是什么？
   3. `NDDMA_DIMS` 的公式为什么是 `min(RANK, 5)`？NDDMA 的硬件限制是什么？
 - **产出**：
   (1) `#### Kernel 类声明` — 开发指导推导（写出当前算子对应的具体值）+ 代码
-  - **代码**：以 [broadcast-template-overview.md](references/broadcast-template-overview.md) §5 的 Kernel 类声明模板（原 kernel.h.templ，已内联）为准，替换 5 个占位符（{OP_SNAKE}/{OP}/{PHYS_NODES}/{MAX_INPUTS}/{MAX_OUTPUTS}）。模板中的 `{{` `}}` 为字面花括号，复制后转为单 `{` `}`。**代码块必须标 ` ```c++ `**
-- **约束**：⚠ 确认推导段列出了 PHYS_NODES/MAX_INPUT_SLOTS/NDDMA_DIMS 的来源；确认所有占位符已替换
+  - **代码**：以 [broadcast-template-overview.md](references/broadcast-template-overview.md) §5 的 Kernel 类声明模板（原 kernel.h.templ，已内联）为准，替换 5 个占位符（{OP_SNAKE}/{OP}/{ALLOCATED_SLOTS}/{MAX_INPUTS}/{MAX_OUTPUTS}）。模板中的 `{{` `}}` 为字面花括号，复制后转为单 `{` `}`。**代码块必须标 ` ```c++ `**
+- **约束**：⚠ 确认推导段列出了 ALLOCATED_SLOTS/MAX_INPUT_SLOTS/NDDMA_DIMS 的来源；确认所有占位符已替换
 
 ---
 

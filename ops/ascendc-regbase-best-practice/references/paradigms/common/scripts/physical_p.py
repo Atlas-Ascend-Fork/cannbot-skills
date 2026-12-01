@@ -53,9 +53,18 @@ import json
 import sys
 from os.path import dirname, join
 
+from spec_validation import validate_branches, validate_pinned
+
 
 def simulate(steps, pinned=()):
     """两遍扫描：第一遍建立 (buffer, 内容序号)→消费者总数；第二遍持有法则仿真。"""
+    pinned = set(pinned)
+    validate_pinned(pinned, {b for step in steps for b in step.get("writes", [])})
+    return _simulate(steps, pinned)
+
+
+def _simulate(steps, pinned):
+    """Simulate a variant after validating pinned against the complete model."""
     pinned = set(pinned)
     warnings = []
 
@@ -145,34 +154,40 @@ def simulate(steps, pinned=()):
     return peak, peak_step, trace, warnings
 
 
+def analyze_variants(spec):
+    """Validate the complete model and return each exclusive variant's result."""
+    validate_branches(spec)
+    pinned = spec.get("pinned", [])
+    validate_pinned(pinned, {b for step in spec["steps"] for b in step.get("writes", [])})
+    branches = spec.get("exclusive_branches") or []
+    branch_ids = {
+        sid
+        for branch in branches
+        for sid in branch
+    }
+    results = []
+    for branch in branches or [None]:
+        # Preserve schedule order. Pinned slots remain reserved in every variant,
+        # even when their producer belongs to a different exclusive branch.
+        steps = [
+            step
+            for step in spec["steps"]
+            if branch is None or step["id"] not in branch_ids or step["id"] in branch
+        ]
+        results.append(_simulate(steps, pinned))
+    return results
+
+
 def analyze(spec):
-    branches = spec.get("exclusive_branches")
-    if branches:
-        # Tuple Reduce 互斥分支：公共步骤 + 每个分支组成变体，P 取各变体峰值 max（不叠加）
-        step_ids = {s["id"] for s in spec["steps"]}
-        for bi, br in enumerate(branches):
-            for sid in br:
-                if sid not in step_ids:
-                    raise ValueError(
-                        f"exclusive_branches 分支{bi} 的 step id '{sid}' 不存在于 steps——"
-                        f"拼错的 id 会静默漏跑步骤、P 被低估且无报错"
-                    )
-        branch_ids = {sid
-                      for br in branches
-                      for sid in br}
-        results = []
-        for br in branches:
-            ids = set(br)
-            # 保序筛选（与 liveness.py run_variant 同口径）：变体 = 原输入 steps 的相对顺序下
-            # 保留公共步骤与本分支步骤。禁止 common+branch 拼接——那会把公共链提到分支之前，
-            # 使 z 提前覆写 B0、分支后读到的已非原值，计数序列不再对应任何合法执行
-            # （实测合法 3 槽输入被误报 P=2，且恰好躲过下界自检）。
-            variant = [s for s in spec["steps"] if s["id"] not in branch_ids or s["id"] in ids]
-            results.append(simulate(variant, spec.get("pinned", [])))
-        best = max(results, key=lambda r: r[0])
-        return best + (len(results),)
-    peak, ps, trace, warns = simulate(spec["steps"], spec.get("pinned", []))
-    return peak, ps, trace, warns, 1
+    """Return the peak variant trace and warnings from all variants (duplicates retained)."""
+    results = analyze_variants(spec)
+    best = max(results, key=lambda result: result[0])
+    warnings = [
+        warning
+        for result in results
+        for warning in result[3]
+    ]
+    return best[0], best[1], best[2], warnings, len(results)
 
 
 def lower_bound_check(spec, p):

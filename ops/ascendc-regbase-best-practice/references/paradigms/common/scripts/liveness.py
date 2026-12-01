@@ -15,7 +15,7 @@
 """liveness.py — 逻辑存活节点（L）/ P_baseline 计算器。
 
 用途：
-  1. P 的理论下界（原 L 值）交叉校验——L 已从设计流程移除，本脚本以秒级计算
+  1. 给定调度下未融合逻辑存活峰值（L）交叉参考——不作为融合后 P 的理论下界，本脚本计算
      替代原 LLM 逐 op 手写 trace 的叙事成本（防呆价值保留、成本归零）。
   2. P_baseline（不考虑 VF 融合的基线 P）预计算——传入 pinned（独占分配、
      全程驻留计入的 tensor）即可得到 P_baseline。
@@ -28,7 +28,7 @@
       ...
     ],
     "pinned":   ["preReduceResult"],      // 可选：独占分配 tensor，全程计 1（→ P_baseline 模式）
-    "excluded": ["var_sum"],              // 可选：跨阶段驻留、归属其他阶段的 tensor，不计入
+    "excluded": ["var_sum"],              // 可选：已隔离、已扣预算且不复用的保留区 tensor，不计入
     "exclusive_branches": [["B1S1", "B1S2"], ["B2S1"]]  // 可选：Tuple Reduce 互斥分支（按 step id），
                                           //   各分支与公共步骤组成变体，L 取各变体峰值 max（不叠加）
   }
@@ -55,6 +55,8 @@ import json
 import sys
 from os.path import dirname, join
 
+from spec_validation import validate_branches, validate_producers
+
 
 def load_spec(path):
     with open(path, "r", encoding="utf-8") as f:
@@ -65,7 +67,7 @@ def simulate(steps, pinned=(), excluded=()):
     """对给定顺序的 steps 做 liveness 仿真。
 
     返回 (L, peak_step, trace_lines)。pinned 全程计 1 且不参与释放推导；
-    excluded 不计入持有（归属其他阶段）。
+    excluded 不计入持有；调用方须证明保留区隔离、预算已扣且不复用。
     """
     pinned = set(pinned)
     excluded = set(excluded)
@@ -83,7 +85,7 @@ def simulate(steps, pinned=(), excluded=()):
     for st in steps:
         before = sorted(live)
         # 输入必须已存活（DAG 顺序校验）。excluded 例外：跨阶段驻留量可被读取
-        # （归属其他阶段、由该阶段保证可用）但不计入持有——否则 excluded 字段
+        # （调用方已证明独立保留区隔离、预算扣除及访问安全）但不计入持有——否则 excluded 字段
         # 一旦被后续步骤读取就直接报错，"持有但不计入"的跨阶段建模无法表达。
         for t in st["inputs"]:
             if t not in live and t not in excluded:
@@ -123,17 +125,11 @@ def run_variant(spec, step_ids):
 
 
 def analyze(spec):
+    validate_branches(spec)
+    validate_producers(spec, "outputs")
     branches = spec.get("exclusive_branches")
     if branches:
         # 互斥分支：公共步骤 + 每个分支组成一个变体，峰值取 max（不叠加）
-        step_ids = {s["id"] for s in spec["steps"]}
-        for bi, br in enumerate(branches):
-            for sid in br:
-                if sid not in step_ids:
-                    raise ValueError(
-                        f"exclusive_branches 分支{bi} 的 step id '{sid}' 不存在于 steps——"
-                        f"拼错的 id 会静默漏跑步骤、P 被低估且无报错"
-                    )
         branch_ids = {sid
                       for br in branches
                       for sid in br}
@@ -152,7 +148,7 @@ def analyze(spec):
 
 def print_report(spec, peak, peak_step, trace, variants):
     pinned = spec.get("pinned", [])
-    mode = f"P_baseline（含 pinned {pinned}）" if pinned else "L（理论下界）"
+    mode = f"P_baseline（含 pinned {pinned}）" if pinned else "L（给定调度下的未融合逻辑存活峰值）"
     print(f"=== {mode} 仿真结果（{variants} 个变体取 max） ===")
     for row in trace:
         pin = f" +{row['pinned']}(pinned)" if row["pinned"] else ""
@@ -165,7 +161,7 @@ def print_report(spec, peak, peak_step, trace, variants):
     if pinned:
         print("（pinned 为独占分配 tensor，全程计 1——此值即 P_baseline）")
     else:
-        print("（无 pinned 时为纯 tensor liveness——即 P 的理论下界，供交叉校验）")
+        print("（无 pinned 时为给定调度下的未融合逻辑存活峰值；与融合后 P 无普遍大小关系）")
 
 
 DEMO_PRE = {
@@ -188,13 +184,13 @@ DEMO_PRE = {
 
 def demo():
     ok = True
-    # 用例 1：最优调度（先 mean 链再 invert_std 链）→ L = 3（文档已知答案）
+    # 用例 1：示例调度（先 mean 链再 invert_std 链）→ L = 3（文档已知答案）
     peak, _, _, _ = analyze(DEMO_PRE)
     if peak != 3:
         print(f"FAIL: demo L 期望 3，实际 {peak}")
         ok = False
     else:
-        print("PASS: 最优调度 L = 3（与 reduction-binary-base-dag-buffers §2 已知答案一致）")
+        print("PASS: 示例调度 L = 3（与 reduction-binary-base-dag-buffers §2 已知答案一致）")
     # 用例 2：pinned preReduceResult → P_baseline = 4（文档已知答案）
     spec = dict(DEMO_PRE)
     spec["pinned"] = ["mean_var_count"]
@@ -224,7 +220,7 @@ def demo():
         print(f"FAIL: 朴素顺序期望 4，实际 {peak}")
         ok = False
     else:
-        print("PASS: 朴素顺序 L = 4 > 最优调度 3（验证调度顺序敏感性）")
+        print("PASS: 朴素顺序 L = 4 > 示例调度 3（验证调度顺序敏感性）")
     # 用例 4：pinned 中流产出（随仓 example-dag.json + --pinned mu：mu 在 S2 产出、
     # S4 消费，峰值时刻仍在存活）——pinned 只计一次，P_baseline = 池峰值 2 + mu = 3
     # （防 pinned 双计回归）

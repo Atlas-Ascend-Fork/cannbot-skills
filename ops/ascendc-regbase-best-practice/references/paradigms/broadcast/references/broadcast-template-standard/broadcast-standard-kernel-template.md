@@ -57,7 +57,7 @@ class BroadcastKernel {
     const BroadcastTilingData<RANK> *td_ = nullptr;
     AscendC::GlobalTensor<T> gmIn_[MAX_INPUT_SLOTS];
     AscendC::GlobalTensor<T> gmOut_[MAX_OUTPUT_SLOTS];
-    AscendC::TBuf<AscendC::TPosition::VECCALC> buf_[PHYS_NODES];
+    AscendC::TBuf<AscendC::TPosition::VECCALC> buf_[ALLOCATED_SLOTS];
     AscendC::MultiCopyParams<T, NDDMA_DIMS> nddmaParams_[MAX_INPUT_SLOTS];
     int64_t nddmaOuterIters_[MAX_INPUT_SLOTS];
     int64_t nddmaDims_ = 0;
@@ -73,8 +73,8 @@ public:
         for (int i = 0; i < td_->numOutputs; i++) {
             gmOut_[i].SetGlobalBuffer((__gm__ T*)outputs[i]);
         }
-        // Init TBuf — P 个 buffer 均分 UB，32B 对齐
-        for (int i = 0; i < PHYS_NODES; i++) {
+        // Init TBuf — 实际 N_slots 个槽均分扣除保留区后的 UB，32B 对齐
+        for (int i = 0; i < ALLOCATED_SLOTS; i++) {
             pipe_.InitBuffer(buf_[i], td_->perBufBytes);
         }
         // 预计算 NDDMA 静态参数（5 字段：loopSize/loopSrcStride/loopDstStride/loopLpSize=0/loopRpSize=0）
@@ -287,9 +287,9 @@ UB 内数据按 effective_shape 的 UB 内轴排布：`ubFactor × ∏_{j>k} d_j
 
 Cast 是精度策略的物理实现。`Cast(dst, src, roundMode, count)` — 第四个参数 `roundMode` 不可省略。
 
-**硬件约束**：Cast src 和 dst 必须是两块独立的 UB buffer，**不能 in-place**。原因：FP16 元素 2B，FP32 元素 4B，即使元素数相同，src/dst 字节量不同，硬件不支持重叠读写。
+**当前独立转换模板要求**：Cast src 和 dst 使用两块独立的 UB buffer，不做 in-place 复用；按各自 dtype 宽度预留容量，并将独立转换的读写纳入物理 trace。此要求不推广为所有 Cast 实现的硬件限制；已验证的链内 `Reg::Cast` 按 [统一 Cast 规则](../../../common/cast-rules.md) 判断。
 
-**与 VF 融合的关系**：Cast 不走 Vector 寄存器链路，**不可与前后 Vector 操作融合**。VF 函数始终以 `float` 实例化（不是 `T`），Cast 围在 VF 外侧：
+**与 VF 融合的关系**：当前模板采用独立转换并落 UB，当前实现不与前后计算融合。经验证改为链内寄存器转换时须同步修改实现并重算预算，见 [统一 Cast 范围](../../../common/cast-rules.md)。VF 函数始终以 `float` 实例化（不是 `T`），Cast 围在 VF 外侧：
 
 ```
 [Cast FP16→FP32] → [VF<float>] → [Cast FP32→FP16]
@@ -607,3 +607,5 @@ for (int64_t flat = start; flat < end; flat++) {
 2. **Python 交叉验证**：计算流序列 / 循环 count / 地址偏移 / NDDMA 参数，4 块纯逻辑各出 Python 对比，随机 case 100 次
 3. **API 接口契约检查**：每个 `DataCopy`/`DataCopyPad`/NDDMA 调用点，逐项对照约束速查表（方向、count 约束、入参单位、结构体字段）
 4. **持有法则 sync 推导**：按持有法则格式标注每步三态持有 → 推导 RAW/WAR → 和代码 Mutex 临界区（Lock/Unlock 逐对）逐项对照
+
+`ALLOCATED_SLOTS` 来自当前实现的 allocation.slots，须与 Host 预算分母一致，物理流与映射中的每个 Bk 都必须对应已初始化槽位；不能用峰值 P 决定数组长度。

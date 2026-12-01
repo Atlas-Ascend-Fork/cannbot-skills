@@ -27,9 +27,13 @@ description: 当需要为具备 SIMD-Regbase 特性的架构开发 Ascend C 算�
 - 陷阱和精度风险：`references/pitfalls/index.md`
 - 工程经验和路线判断：`references/dev-experience/index.md`
 - 算子范式设计：`references/paradigms/`，每个范式以自身 `patterns.md` 为入口，按需渐进展开更深层参考、示例和模板。
-- VF 段编排规则（C1-C9）：`references/paradigms/common/vf-split-fusion-rules.md`——Reduce / Broadcast / 多段融合类范式设计的必读第一步，判定段边界、物化点与段级/段内两层分工。
+- VF 段编排规则（C1–C9、C1′、C10）：`references/paradigms/common/vf-split-fusion-rules.md`——Reduce / Broadcast / 多段融合类范式设计的必读第一步，判定段边界、物化点与段级/段内两层分工。
 - L / P 峰值计算脚本：`references/paradigms/common/scripts/`（liveness.py / allocate.py / physical_p.py）——L/P_baseline 计算器、槽位分配器与 P 峰值计算器。段编排方案定型后必跑：先声明调度/pinned/分支约束，allocate.py 产出复用映射与 B 名物理流，再交 physical_p.py 验证；脚本输入与输出随交付件落盘。
 - 真实参考实现：`references/reference-ops/open_source_operator_table.md`
+
+## RegBase 设计校验契约
+
+具体 Reduction/Broadcast 设计与评审必须读取 [设计校验契约](references/paradigms/common/regbase-design-validation.md)。当前集中设计任务执行三脚本，不顺延；仅允许写单个设计文档时使用 design_evidence.py 内存入口与 --verify。交付未融合基线、实际槽数、物理峰值、UB 字节预算和 C10 成本表。纯知识查询不触发执行义务。
 
 ## 按阶段选择
 

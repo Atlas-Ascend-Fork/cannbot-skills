@@ -49,7 +49,8 @@
     2. 分支内 tensor 只允许在同一分支内消费——公共步骤或异分支读取分支内
        tensor 属于模型违例（该依赖应把消费步骤声明进同一分支）。
     3. 跨阶段驻留量（归属其他阶段分析的 tensor，如驻 cacheBuf 的归约结果）
-       不进本阶段输入，按范式文档口径归属其分配阶段。
+       只有独立保留区已扣除容量且不与本阶段槽位复用时才可排除；否则
+       联合分析真实生产与消费步骤，不能仅按阶段归属排除。
     4. 无消费者的产出（悬空 tensor）其槽**不复用、占槽到流程结束**——三脚本
        统一口径（liveness/physical_p「持有到流程结束」、allocate blocked()
        恒阻断），防悬空漏 CopyOut 导致 P 低估（同一份流 allocate 槽数 <
@@ -75,6 +76,8 @@ import json
 import sys
 from physical_p import analyze as pp_analyze  # P 峰值语义复用：分配器出映射，physical_p 当裁判
 
+from spec_validation import validate_branches, validate_producers
+
 
 def load_spec(path):
     if path == "-":
@@ -94,32 +97,8 @@ def allocate(spec):
     pinned_tensors = list(dict.fromkeys(spec.get("pinned", [])))
     branches = spec.get("exclusive_branches") or []
 
-    branch_of = {}  # step id -> 分支编号
-    step_ids = {st["id"] for st in steps}
-    for bi, br in enumerate(branches):
-        for sid in br:
-            if sid not in step_ids:
-                raise ValueError(
-                    f"exclusive_branches 分支{bi} 的 step id '{sid}' 不存在于 steps——"
-                    f"拼错的 id 会静默漏跑步骤、P 被低估且无报错"
-                )
-            if sid in branch_of:
-                raise ValueError(f"step '{sid}' 同时属于多个互斥分支")
-            branch_of[sid] = bi
-
-    # ---- 结构校验 ----
-    written_by = {}  # tensor -> 写入它的 step 下标
-    for idx, st in enumerate(steps):
-        for t in st.get("writes", []):
-            if t in written_by:
-                raise ValueError(
-                    f"step {st['id']}: tensor '{t}' 被写入多次——输入须为单赋值（SSA）形态，"
-                    f"循环累积请改写为逐轮新 tensor"
-                )
-            written_by[t] = idx
-    for t in pinned_tensors:
-        if t not in written_by:
-            raise ValueError(f"pinned tensor '{t}' 从未被写入——独占槽必须有产出的内容")
+    branch_of = validate_branches(spec)
+    written_by = validate_producers(spec, "writes")
 
     def variant_of(st):
         return branch_of.get(st["id"], "common")

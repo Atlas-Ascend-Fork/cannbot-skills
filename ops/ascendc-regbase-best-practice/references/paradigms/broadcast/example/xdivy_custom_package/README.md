@@ -96,7 +96,7 @@ GetShapeInfo
   ├── read input/output shapes from TilingContext (const gert::Shape& reference, no copy)
   ├── whitelist-check dtype {fp32, fp16, bf16}, then dtypeSize = ge::GetSizeByDataType(dtype)
   │     (2 for fp16/bf16, 4 for fp32)
-  └── classify dtype → physNodes P (3 for fp32, 4 for fp16/bf16 cast path)
+  └── classify dtype → physNodes = allocated slot count (3 for fp32, 4 for fp16/bf16 cast path)
 
 PadAndSqueeze  (host-side, namespace Xdivy)
   ├── right-align shapes (pad shorter with 1s)
@@ -113,7 +113,7 @@ RunTiling rank dispatch
   └── else:         R=8, SetTilingKey(GET_TPL_TILING_KEY(XDIVY_RANK_8))
 
 DoTilingAndSet<R>
-  ├── perBufBytes = (UB / P) & UB_ALIGN_MASK   (32-byte aligned)
+  ├── perBufBytes = (UB / physNodes) & UB_ALIGN_MASK   (32-byte aligned)
   ├── FindSplitAxis: pick innermost dim that overflows perBufBytes
   ├── MultiCoreSplit: distribute tiles across cores
   ├── PrecomputeStrides (broadcast-aware)
@@ -130,7 +130,7 @@ S2: Compare(x1, 0, EQ)  → maskEq   (regZero = x1 - x1)
 S3: Select(maskEq, 0, regDiv) → regFinal
 ```
 
-Chain length 3 ≤ 7 (the hardware limit), so intermediate values stay in registers and never touch UB. This is the key optimisation that makes the broadcast kernel bandwidth-efficient.
+This implementation keeps intermediate values in registers without UB materialization. Its chain length 3 is below the project review threshold 7, which is not a hardware limit and does not by itself prove fusion legality. This is the key optimisation that makes the broadcast kernel bandwidth-efficient.
 
 ## Building and Testing
 
@@ -161,3 +161,5 @@ To create a new broadcast operator (e.g. `MulBroadcast` computing `y = x1 * x2` 
 4. **Rename kernel symbol** in `op_kernel/xdivy.cpp` (`__global__ __aicore__ void xdivy` → `mul_broadcast`) AND the `opFile.value` binding in `op_host/xdivy_def.cpp` AND `KERNEL_FILE` in `CMakeLists.txt`.
 5. **Adjust `MAX_INPUT_SLOTS` / `MAX_OUTPUT_SLOTS`** in `op_kernel/arch35/xdivy_tiling_struct.h` if your operator has more inputs/outputs.
 6. **Update test data patterns** in `tests/{geir,aclnn}/*.cpp` to match your operator's expected outputs.
+
+**Legacy example scope:** `PHYS_NODES_FP32/PHYS_NODES_FP16/physNodes_` denote fixed allocation counts (3/4), not a general equality between slots and peak P. The existing Kernel allocates the corresponding 3/4 buffers. This example has no separate UB reservation. New implementations follow the template contract: use `allocation.slots` for arrays and initialization, and align `(UB-reservedBytes)/N_slots` for both the budget and tiling. Do not infer allocation counts from peak P.

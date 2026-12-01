@@ -2,6 +2,20 @@
 
 > b16↔fp32、int32↔fp32、int8/uint8↔fp32 的 CastTrait 配置和 DIST 配对。
 
+## 适用范围：融合与 UB 预算
+
+Reduction、Broadcast 均按实际转换实现判断，不按范式名称或输入 dtype 一概判断。以下规则是两类范式共同的 Cast 判定入口。
+
+| 实际实现 | VF 融合 | UB 预算 |
+|---|---|---|
+| 已验证 VF-safe 的寄存器 `Reg::Cast` | dtype、CastTrait、DIST、mask 与后续指令兼容时可融合；Cast 计入静态计算指令数；链长 7 是项目复核阈值，超阈按 [统一规则](vf-split-fusion-rules.md) 验证 | 纯寄存器中间转换不单独增加 UB；跨链、分叉或其他消费者需要物化时计入真实槽位 |
+| 独立转换阶段（包括 LocalTensor Cast，或单独调用转换 VF 并将结果写回 UB） | 与前后计算断链；即使内部使用 Reg::Cast，也不能据此声称已与前后融合 | 按实际源/目标缓冲区及生命周期计数；现有 b16↔fp32 独立转换模板保留不重叠的源/目标空间 |
+| API 能力或布局、舍入、mask 兼容性尚未确认 | 不批准融合，先保留独立转换并核实能力 | 保留独立路径预算，不预先扣减中转空间 |
+
+Reduction 的融合示例使用第一类；Broadcast 当前 DAG/模板默认采用第二类。Broadcast 只有在明确修改具体实现、验证目标平台 API 与转换配置并重算物理流之后，才可采用第一类。不能仅因输入为 FP16/BF16 就一律增加 Cast 中转槽，也不能仅因存在 Reg::Cast 就删除现有模板的中转槽。
+
+设计文档须记录每处 Cast 的实现类别、API/配置依据、融合或断链决定及物化位置；未验证的指令不可通过此规则加入白名单。配置示例见下文，融合能力核验见 [段内融合规则](../reduction/references/reduction-vf-fusion-rules.md)。
+
 ## 1 CastTrait 结构定义
 
 ```cpp

@@ -276,6 +276,8 @@ void BroadcastMergeAxis(std::vector<int64_t>& maximumBroShape, std::vector<std::
 
 // FindSplitAxis: 从最内维向外找第一个超出 UB 预算的维作为切分轴，
 // 输出主块元素数 ubFactor / 块数 ubOuter / 尾块 ubTail
+// physNodes 是实际分配槽数的历史参数名；本例 ubPerCore 无独立保留区。
+// 新方案以 (UB-reservedBytes)/allocation.slots 预算，Host 切分与 Kernel 分配必须一致。
 void FindSplitAxis(const std::vector<int64_t>& maxBroShape, int64_t dtypeSize, int64_t ubPerCore, int64_t physNodes,
                    int64_t ubBlockSize, SplitResult& out)
 {

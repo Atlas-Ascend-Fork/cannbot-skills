@@ -1,5 +1,7 @@
 # Reduction 类算子 DESIGN.md 生成规范
 
+具体设计与评审先读 [统一校验契约](../common/regbase-design-validation.md)：完整文件与内嵌证据均可交付，使用同一输入/计数口径；C1′/C10、实际槽位预算与 Cast 适用范围按契约引用执行。
+
 本文件是 reduction 类算子方案设计的**知识索引入口 + 生成强制规范**。spec-to-design 技能为 reduction 类算子生成 `DESIGN.md` 时，**必须**遵守本文件的规则。
 
 ---
@@ -115,9 +117,9 @@
 
 **[3.4] 存活节点脚本管线（集中执行，跨分支唯一产物）**（通用）
 
-- **指引**：本范式 [5.1]/[6.1]/[7.1] 产出 (2) 的「脚本管线产物」**统一由首个到达 UB 划分分析的集中设计任务（通常为 write-design-host-tiling——该任务读本文件、产出 HostTiling.md 的 P 结论表）执行一次**：按 [common/vf-split-fusion-rules.md](../common/vf-split-fusion-rules.md) §12 三步管线 [common/scripts/liveness.py](../common/scripts/liveness.py) → [common/scripts/allocate.py](../common/scripts/allocate.py) → [common/scripts/physical_p.py](../common/scripts/physical_p.py)，preReduce / postReduce **分阶段各跑一份**（Group 模板追加 Phase 2 差异 B 名物理流的 physical_p 增量校验），全算子共一份产物落盘 `$WORK_DIR/design/liveness/`，**禁止以顺延声明推迟落盘——目录受限时在当前任务内落最近可用位置并在设计文档登记绝对路径**
-- **执行权归属（防顺延断链）**：分支设计任务（DESIGN-BRANCH-K）**不读本文件、不执行脚本**，只消费 `design/liveness/` 产物与 HostTiling.md「P 结论表」的锚定结论；任何设计任务**不得以「归分支设计任务 / 后续任务 / per-template 产出」为由推迟执行或落盘**——实测该顺延路径的接棒者不存在（三级顺延全部过站后产物仍缺失）
-- **产出**：(1) pre 阶段 dag / alloc / flow JSON 与 liveness.py、physical_p.py 输出（P_pre_baseline、P_pre、WAR、下界自检）(2) post 阶段同套（P_post_baseline、P_post）(3) Group Phase 2 差异物理流的 physical_p 增量校验输出（如路由到 Group 模板）(4) HostTiling.md「P 结论表」与脚本输出的一致性对账（P、P_baseline、L 三个值并列记录——**融合后 P 与 L / P_baseline 不保证普遍大小关系**（禁止以 P ≥ L / P ≥ P_baseline 作门禁；同一基线动作流下 P_baseline ≥ L 恒成立——pinned 仅补计独占项）；P 相对 P_baseline 的升降须解释（降=消掉哪些中间量 / 升=新增哪些并发输入或物化）；不一致以脚本输出修正 P 结论表；自动 sanity check 沿用 physical_p.py 的「P < 输入数+输出数 → 强制解释」）
+- **指引**：本范式 [5.1]/[6.1]/[7.1] 产出 (2) 的「脚本管线产物」**统一由首个到达 UB 划分分析的集中设计任务（通常为 write-design-host-tiling——该任务读本文件、产出 HostTiling.md 的 P 结论表）执行一次**：按 [common/vf-split-fusion-rules.md](../common/vf-split-fusion-rules.md) §12 三步管线 [common/scripts/liveness.py](../common/scripts/liveness.py) → [common/scripts/allocate.py](../common/scripts/allocate.py) → [common/scripts/physical_p.py](../common/scripts/physical_p.py)，preReduce / postReduce 均须覆盖；已融合为同一实际流时允许共用证据，但须列出逻辑阶段到 steps 的映射，并重核保留区与计数域（Group Phase 2 有不同实际流时追加配槽与 physical_p 校验，B 名流必须来自分配器），全算子共一份产物在允许额外文件时落盘 `$WORK_DIR/design/liveness/`，单文档限制下按校验契约内嵌完整证据，**禁止顺延执行；只允许单文档时使用 design_evidence.py 内存入口，将完整证据嵌入获准文档并用 --verify 只读复算，不能另找目录写文件**
+- **执行权归属（防顺延断链）**：分支设计任务（DESIGN-BRANCH-K）**不读本文件、不执行脚本**，只消费独立文件或内嵌证据产物与 HostTiling.md「P 结论表」的锚定结论；任何设计任务**不得以「归分支设计任务 / 后续任务 / per-template 产出」为由推迟执行或落盘**——实测该顺延路径的接棒者不存在（三级顺延全部过站后产物仍缺失）
+- **产出**：(1) pre 阶段 dag / alloc / flow JSON 与 liveness.py、physical_p.py 输出（P_pre_baseline、P_pre、WAR、下界自检）(2) post 阶段同套（P_post_baseline、P_post）(3) Group Phase 2 的 tensor 流、allocate 映射与 physical_p 校验输出（如路由到 Group 模板）(4) HostTiling.md「P 结论表」与脚本输出的一致性对账（记录 P、实际槽数 N_slots 和 P_baseline；L 仅作可选交叉参考——**融合后 P 与 L / P_baseline 不保证普遍大小关系**（禁止以 P ≥ L / P ≥ P_baseline 作门禁；同一基线动作流下 P_baseline ≥ L 恒成立——pinned 仅补计独占项）；P 相对 P_baseline 的升降须解释（降=消掉哪些中间量 / 升=新增哪些并发输入或物化）；不一致以脚本输出修正 P 结论表；自动 sanity check 沿用 physical_p.py 的「P < 输入数+输出数 → 强制解释」）
 
 ---
 
@@ -150,11 +152,11 @@
 
 **[5.1] UB 划分（物理存活节点 P + VF 融合 + Buffer 分类 + Double Buffer）**
 
-- **必读**：[common/vf-split-fusion-rules.md](../common/vf-split-fusion-rules.md)（VF 段编排，C1-C9）、[reduction-empty-dag-buffers.md](references/reduction-template-empty/reduction-empty-dag-buffers.md) §1；⛔ Tuple Reduce 场景：额外必读 [reduction-tuple-reduce.md](references/reduction-tuple-reduce.md)
-- **指引**：计算图从算子公式推导（不依赖合轴）。VF 段编排（C1-C9 定段边界）→ 段内 VF 融合分析（[reduction-vf-fusion-rules.md](references/reduction-vf-fusion-rules.md)）→ 复用映射由 [common/scripts/allocate.py](../common/scripts/allocate.py) 生成（设计侧只声明调度顺序 / pinned / 互斥分支约束）→ P 峰值与 WAR / 下界自检交 [common/scripts/physical_p.py](../common/scripts/physical_p.py) 验证，物理 trace 按脚本输出复核誊写 → 额外 buffer → Buffer 分类汇总表。Double Buffer 当前不开启。脚本调用时机、顺序与落盘要求以 [common/vf-split-fusion-rules.md](../common/vf-split-fusion-rules.md) §12 为准（三步管线：[common/scripts/liveness.py](../common/scripts/liveness.py) P_baseline 预计算 → allocate.py 槽位分配 → physical_p.py P 峰值校验），**本范式要求三步全部执行，产物见产出 (2)**
+- **必读**：[common/vf-split-fusion-rules.md](../common/vf-split-fusion-rules.md)（VF 段编排，C1–C9、C1′、C10）、[reduction-empty-dag-buffers.md](references/reduction-template-empty/reduction-empty-dag-buffers.md) §1；⛔ Tuple Reduce 场景：额外必读 [reduction-tuple-reduce.md](references/reduction-tuple-reduce.md)
+- **指引**：计算图从算子公式推导（不依赖合轴）。VF 段编排（C1–C9、C1′、C10 定段边界）→ 段内 VF 融合分析（[reduction-vf-fusion-rules.md](references/reduction-vf-fusion-rules.md)）→ 复用映射由 [common/scripts/allocate.py](../common/scripts/allocate.py) 生成（设计侧只声明调度顺序 / pinned / 互斥分支约束）→ P 峰值与 WAR / 下界自检交 [common/scripts/physical_p.py](../common/scripts/physical_p.py) 验证，物理 trace 按脚本输出复核誊写 → 额外 buffer → Buffer 分类汇总表。Double Buffer 当前不开启。脚本调用时机、顺序与落盘要求以 [common/vf-split-fusion-rules.md](../common/vf-split-fusion-rules.md) §12 为准（三步管线：[common/scripts/liveness.py](../common/scripts/liveness.py) P_baseline 预计算 → allocate.py 槽位分配 → physical_p.py P 峰值校验），**本范式要求三步全部执行，产物见产出 (2)**
 - **产出**：
   - (1) **Empty**：计算图 + P_baseline + 下界自检 + 可用 API 能力表 + VF 融合穷举分析 + VF 融合方案 + {dtype} 物理 trace + P 结论表（P_post）+ Buffer 分类汇总表 + **Double Buffer 决策结论**
-  - (2) **脚本管线产物**（**执行权归 [3.4] 集中任务，本模板不单独跑；本条为消费契约**）：[common/scripts/liveness.py](../common/scripts/liveness.py) → [common/scripts/allocate.py](../common/scripts/allocate.py) → [common/scripts/physical_p.py](../common/scripts/physical_p.py) 按 §12 三步管线的产物（P_baseline、槽位映射、P 峰值、WAR 检查、下界自检）落盘 `$WORK_DIR/design/liveness/`（**禁止以顺延声明推迟落盘——目录受限时在当前任务内落最近可用位置并在设计文档登记绝对路径**）；(1) 中的 P_baseline / 物理 trace / P 结论表须与脚本输出一致（按脚本输出复核誊写，P/P_baseline/L 三值并列记录且升降有解释（融合后 P 与 L / P_baseline 无普遍大小关系、禁止以不等式作门禁；同一基线动作流下 P_baseline ≥ L 恒成立））；physical_p.py 的 WAR 违规或下界自检未通过时不得进入 tiling，回退调整语义约束后重跑 allocate→physical_p
+  - (2) **脚本管线产物**（**执行权归 [3.4] 集中任务，本模板不单独跑；本条为消费契约**）：[common/scripts/liveness.py](../common/scripts/liveness.py) → [common/scripts/allocate.py](../common/scripts/allocate.py) → [common/scripts/physical_p.py](../common/scripts/physical_p.py) 按 §12 三步管线的产物（P_baseline、槽位映射、P 峰值、WAR 检查、下界自检）在允许额外文件时落盘 `$WORK_DIR/design/liveness/`，单文档限制下按校验契约内嵌完整证据（**禁止顺延执行；只允许单文档时使用 design_evidence.py 内存入口，将完整证据嵌入获准文档并用 --verify 只读复算，不能另找目录写文件**）；(1) 中的 P_baseline / 物理 trace / P 结论表须与脚本输出一致（按脚本输出复核誊写，P/P_baseline/L 三值并列记录且升降有解释（融合后 P 与 L / P_baseline 无普遍大小关系、禁止以不等式作门禁；同一基线动作流下 P_baseline ≥ L 恒成立））；physical_p.py 的 WAR 违规或下界自检未通过时不得进入 tiling，回退调整语义约束后重跑 allocate→physical_p
   - ⛔ Tuple Reduce 场景：UB buffer 与标准范式一致，N 次循环复用同一份，禁止乘以 N；P trace 画一条流（公共步骤一次、独有步骤按 processIdx 分支并列，分割粒度 = 归约过程、禁止按 for 展开），分支互斥取 max 不叠加，其余按存活区间判定
 
 **[5.2] Tiling UB 切分** (附源码)（empty 专用）
@@ -228,11 +230,11 @@
 
 **[6.1] UB 划分（物理存活节点 P + VF 融合 + Buffer 分类 + Double Buffer）**
 
-- **必读**：[common/vf-split-fusion-rules.md](../common/vf-split-fusion-rules.md)（VF 段编排，C1-C9）、[reduction-binary-base-dag-buffers.md](references/reduction-template-binary-base/reduction-binary-base-dag-buffers.md) §1；⛔ Tuple Reduce 场景：额外必读 [reduction-tuple-reduce.md](references/reduction-tuple-reduce.md)
-- **指引**：计算图从算子公式推导（不依赖合轴）。VF 段编排（C1-C9 定段边界）→ 段内 VF 融合分析（[reduction-vf-fusion-rules.md](references/reduction-vf-fusion-rules.md)）→ 复用映射由 [common/scripts/allocate.py](../common/scripts/allocate.py) 生成（设计侧只声明调度顺序 / pinned / 互斥分支约束）→ P 峰值与 WAR / 下界自检交 [common/scripts/physical_p.py](../common/scripts/physical_p.py) 验证，物理 trace 按脚本输出复核誊写 → 额外 buffer → Buffer 分类汇总表。Double Buffer 当前不开启。脚本调用时机、顺序与落盘要求以 [common/vf-split-fusion-rules.md](../common/vf-split-fusion-rules.md) §12 为准（三步管线：[common/scripts/liveness.py](../common/scripts/liveness.py) P_baseline 预计算 → allocate.py 槽位分配 → physical_p.py P 峰值校验），**本范式要求三步全部执行，产物见产出 (2)**
+- **必读**：[common/vf-split-fusion-rules.md](../common/vf-split-fusion-rules.md)（VF 段编排，C1–C9、C1′、C10）、[reduction-binary-base-dag-buffers.md](references/reduction-template-binary-base/reduction-binary-base-dag-buffers.md) §1；⛔ Tuple Reduce 场景：额外必读 [reduction-tuple-reduce.md](references/reduction-tuple-reduce.md)
+- **指引**：计算图从算子公式推导（不依赖合轴）。VF 段编排（C1–C9、C1′、C10 定段边界）→ 段内 VF 融合分析（[reduction-vf-fusion-rules.md](references/reduction-vf-fusion-rules.md)）→ 复用映射由 [common/scripts/allocate.py](../common/scripts/allocate.py) 生成（设计侧只声明调度顺序 / pinned / 互斥分支约束）→ P 峰值与 WAR / 下界自检交 [common/scripts/physical_p.py](../common/scripts/physical_p.py) 验证，物理 trace 按脚本输出复核誊写 → 额外 buffer → Buffer 分类汇总表。Double Buffer 当前不开启。脚本调用时机、顺序与落盘要求以 [common/vf-split-fusion-rules.md](../common/vf-split-fusion-rules.md) §12 为准（三步管线：[common/scripts/liveness.py](../common/scripts/liveness.py) P_baseline 预计算 → allocate.py 槽位分配 → physical_p.py P 峰值校验），**本范式要求三步全部执行，产物见产出 (2)**
 - **产出**：
   - (1) **Base**：计算图 + P_baseline + 下界自检 + 可用 API 能力表 + VF 融合穷举分析 + VF 融合方案 + {dtype} 物理 trace + P 结论表（P_pre/P_post）+ isReuseSource + sharedTmpBuffer + Buffer 分类汇总表 + **Double Buffer 决策结论**（当前不开启）+ **preReduceResult 校验**（完全独立 buffer，不与 preReducePhase 内任何节点复用）
-  - (2) **脚本管线产物**（**执行权归 [3.4] 集中任务，本模板不单独跑；本条为消费契约**）：[common/scripts/liveness.py](../common/scripts/liveness.py) → [common/scripts/allocate.py](../common/scripts/allocate.py) → [common/scripts/physical_p.py](../common/scripts/physical_p.py) 按 §12 三步管线的产物（P_baseline、槽位映射、P 峰值、WAR 检查、下界自检）落盘 `$WORK_DIR/design/liveness/`（**禁止以顺延声明推迟落盘——目录受限时在当前任务内落最近可用位置并在设计文档登记绝对路径**）；(1) 中的 P_baseline / 物理 trace / P 结论表须与脚本输出一致（按脚本输出复核誊写，P/P_baseline/L 三值并列记录且升降有解释（融合后 P 与 L / P_baseline 无普遍大小关系、禁止以不等式作门禁；同一基线动作流下 P_baseline ≥ L 恒成立））；physical_p.py 的 WAR 违规或下界自检未通过时不得进入 tiling，回退调整语义约束后重跑 allocate→physical_p
+  - (2) **脚本管线产物**（**执行权归 [3.4] 集中任务，本模板不单独跑；本条为消费契约**）：[common/scripts/liveness.py](../common/scripts/liveness.py) → [common/scripts/allocate.py](../common/scripts/allocate.py) → [common/scripts/physical_p.py](../common/scripts/physical_p.py) 按 §12 三步管线的产物（P_baseline、槽位映射、P 峰值、WAR 检查、下界自检）在允许额外文件时落盘 `$WORK_DIR/design/liveness/`，单文档限制下按校验契约内嵌完整证据（**禁止顺延执行；只允许单文档时使用 design_evidence.py 内存入口，将完整证据嵌入获准文档并用 --verify 只读复算，不能另找目录写文件**）；(1) 中的 P_baseline / 物理 trace / P 结论表须与脚本输出一致（按脚本输出复核誊写，P/P_baseline/L 三值并列记录且升降有解释（融合后 P 与 L / P_baseline 无普遍大小关系、禁止以不等式作门禁；同一基线动作流下 P_baseline ≥ L 恒成立））；physical_p.py 的 WAR 违规或下界自检未通过时不得进入 tiling，回退调整语义约束后重跑 allocate→physical_p
   - ⛔ Tuple Reduce 场景：UB buffer 与标准范式一致，N 次循环复用同一份，禁止乘以 N；P trace 画一条流（公共步骤一次、独有步骤按 processIdx 分支并列，分割粒度 = 归约过程、禁止按 for 展开），分支互斥取 max 不叠加，其余按存活区间判定
 
 **[6.2] Tiling UB 切分** (附源码)（base）
@@ -349,11 +351,11 @@
 
 **[7.1] UB 划分（物理存活节点 P + VF 融合 + Buffer 分类 + Double Buffer）**
 
-- **必读**：[common/vf-split-fusion-rules.md](../common/vf-split-fusion-rules.md)（VF 段编排，C1-C9）、[reduction-binary-base-dag-buffers.md](references/reduction-template-binary-base/reduction-binary-base-dag-buffers.md) §1、[reduction-binary-group-dag-buffers.md](references/reduction-template-binary-group/reduction-binary-group-dag-buffers.md) §1（Phase 2 差异）；⛔ Tuple Reduce 场景：额外必读 [reduction-tuple-reduce.md](references/reduction-tuple-reduce.md)
-- **指引**：Phase 1 preReducePhase / postReducePhase 的 VF 段编排（C1-C9；跨核场景 C9 即 Group 模板 Phase 1/Phase 2 两段结构）与段内融合分析均与 Base 完全一致；复用映射同样由 [common/scripts/allocate.py](../common/scripts/allocate.py) 生成、[common/scripts/physical_p.py](../common/scripts/physical_p.py) 验证；脚本三步管线要求同 [6.1]（liveness.py → allocate.py → physical_p.py，时机与落盘以 [common/vf-split-fusion-rules.md](../common/vf-split-fusion-rules.md) §12 为准），Phase 2 差异部分（workspace 二次归约物理流）须重跑 physical_p.py 验证。Phase 2 差异：Phase 2 CopyIn 复用 Phase 1 的 preReduceResult 物理槽 + cacheBuf 写[0] + workspace GM buffer 新增
+- **必读**：[common/vf-split-fusion-rules.md](../common/vf-split-fusion-rules.md)（VF 段编排，C1–C9、C1′、C10）、[reduction-binary-base-dag-buffers.md](references/reduction-template-binary-base/reduction-binary-base-dag-buffers.md) §1、[reduction-binary-group-dag-buffers.md](references/reduction-template-binary-group/reduction-binary-group-dag-buffers.md) §1（Phase 2 差异）；⛔ Tuple Reduce 场景：额外必读 [reduction-tuple-reduce.md](references/reduction-tuple-reduce.md)
+- **指引**：Phase 1 preReducePhase / postReducePhase 的 VF 段编排（C1–C9、C1′、C10；跨核场景 C9 即 Group 模板 Phase 1/Phase 2 两段结构）与段内融合分析均与 Base 完全一致；复用映射同样由 [common/scripts/allocate.py](../common/scripts/allocate.py) 生成、[common/scripts/physical_p.py](../common/scripts/physical_p.py) 验证；脚本三步管线要求同 [6.1]（liveness.py → allocate.py → physical_p.py，时机与落盘以 [common/vf-split-fusion-rules.md](../common/vf-split-fusion-rules.md) §12 为准），Phase 2 差异部分（workspace 二次归约）须声明 tensor 流，执行 allocate→physical_p；实际复用 Phase 1 槽位时还须核对映射与整体预算。Phase 2 差异：Phase 2 CopyIn 复用 Phase 1 的 preReduceResult 物理槽 + cacheBuf 写[0] + workspace GM buffer 新增
 - **产出**：
   - (1) 复用 [6.1] 全部产出（计算图 + P_baseline + 下界自检 + 可用 API 能力表 + VF 融合穷举分析 + VF 融合方案 + {dtype} 物理 trace + P 结论表 + Buffer 分类汇总表 + Double Buffer 决策结论 + preReduceResult 校验 + **[6.1] 产出 (2) 的脚本管线产物（[3.4] 集中执行）**）
-  - (2) **Group Phase 2 差异**（Phase 2 CopyIn 复用 Phase 1 的 preReduceResult 物理槽 + cacheBuf 写[0] + workspace GM buffer `[rGroupCnt, aTotal]` fp32 dense），见 group dag-buffers §1.1~§1.3；Phase 2 的 B 名物理流由 **[3.4] 集中任务**随基础三步一并追加进 [common/scripts/physical_p.py](../common/scripts/physical_p.py) 校验（输出同样落盘 `$WORK_DIR/design/liveness/`，分支任务不执行），Phase 1/Phase 2 各自的 P 峰值以脚本输出为准
+  - (2) **Group Phase 2 差异**（Phase 2 CopyIn 复用 Phase 1 的 preReduceResult 物理槽 + cacheBuf 写[0] + workspace GM buffer `[rGroupCnt, aTotal]` fp32 dense），见 group dag-buffers §1.1~§1.3；Phase 2 的 tensor 流由 **[3.4] 集中任务**追加配槽，生成的 B 名物理流再交 [common/scripts/physical_p.py](../common/scripts/physical_p.py) 校验（输出同样在允许额外文件时落盘 `$WORK_DIR/design/liveness/`，单文档限制下按校验契约内嵌完整证据，分支任务不执行），Phase 1/Phase 2 各自的 P 峰值以脚本输出为准
   - ⛔ Tuple Reduce 场景：UB buffer 与标准范式一致，N 次循环复用同一份，禁止乘以 N；P trace 画一条流（公共步骤一次、独有步骤按 processIdx 分支并列，分割粒度 = 归约过程、禁止按 for 展开），分支互斥取 max 不叠加，其余按存活区间判定
 
 **[7.2] Tiling UB 切分**
@@ -533,3 +535,5 @@ UB 划分预分析 + Buffer 分类详见 [6.1]（base）、[7.1]（group）、[5
 - **必读**：spec.yaml
 - **指引**：固定 aSplit/rSplit + 固定二分缓存树累加顺序 → bitwise 可复现
 - **产出**：确定性策略说明
+
+**模板适用性**：各模板的高阶 ReduceXxx、固定 scratch/cacheBuf 与独立 Phase 结构仅适用于对应既有实现。采用 C1′/C10 的行内替代实现时，按真实代码更新 API、精度、同步、分配份数和阶段覆盖，不能照搬固定三 buffer。Group Phase 2 复用 Phase 1 的结论须由实际映射与联合容量预算支持。

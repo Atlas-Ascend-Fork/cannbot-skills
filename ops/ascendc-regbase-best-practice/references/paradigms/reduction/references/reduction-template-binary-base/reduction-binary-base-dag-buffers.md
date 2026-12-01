@@ -10,10 +10,10 @@ reduction 范式的计算图按三段式划分：**preReducePhase**（reduce 前
 - **preReduceResult**：preReducePhase 的输出节点，作为 reducePhase 的输入
 - **reduceResult**：reducePhase 完成后的节点，作为 postReducePhase 的输入
 
-三段各自独立分析：
+当前高阶 API 模板按三段独立分配和分析；若采用 C1′/C10 行内替代或跨阶段复用，须重新分析阶段覆盖、生命周期和预算：
 - **独立的物理存活节点（P）分析**：preReducePhase 和 postReducePhase 各自追踪 P 峰值，两阶段独立分配 buffer，不复用
 - **独立的 buffer 空间分配**：两阶段空间大小不同——preReducePhase 的 UB buffer 含 R 轴维度，postReducePhase 不含 R 轴（reduce 后 R 轴被归约）
-- **独立的 VF 融合**：preReducePhase 和 postReducePhase 各自做 VF 融合，不跨 reducePhase 融合
+- **独立的 VF 融合**：当前高阶 API 模板中 preReducePhase 和 postReducePhase 各自做 VF 融合；行内替代方案须按 C1′/C10 评估 producer→Reduce 融合，不能仅凭阶段名称断链
 - reducePhase 内部引入的节点和 buffer 详见 §1.1.2 和 §1.3。
 
 
@@ -21,10 +21,10 @@ reduction 范式的计算图按三段式划分：**preReducePhase**（reduce 前
 1. **公共步骤**（所有过程都执行）在流中只出现一次。
 2. **过程独有步骤**写成 `if (processIdx == …) {…} else if …` 并列分支，分割粒度 = 归约过程（同一过程的多个分叉输出在该分支内合并 trace）；分支互斥——任一时刻只执行一个分支，各分支的 buffer 不可能同时存活。
 3. **分支峰值取 max**：每个分支单独 trace 其执行时的峰值，一处 if/else 的峰值 = 各分支峰值的 max，禁止相加；互斥分支共用同一份物理 UB，不按分支单独记账。
-4. **存活期照常判定**：分支的中间 buffer 在分支结束即释放，仅被后续公共步骤消费的产出继续存活；释放后的普通复用池 buffer 可被后续任意步骤复用，与它来自哪个分支无关。既有复用例外不变（§1.1 各阶段复用规则、§1.3 固定份数 buffer 照旧）。
+4. **存活期照常判定**：分支内值在最后一次消费后才可释放；无消费者的悬空产出保守持有到流程结束，真实输出须显式 CopyOut。公共写入必须在所有可达变体中均可安全复用，不能仅凭分支结束释放槽位。既有复用例外不变（§1.1 各阶段复用规则、§1.3 固定份数 buffer 照旧）。
 5. 每个阶段一条流走完，阶段峰值 = 该阶段存活节点数；UB 份数仍按 §1.5 汇总表分阶段相加。
 
-**注**：以上规则作用于 P 的物理 trace；"按代码结构"指代码结构镜像算子公式的公共/独有子图划分。（逻辑存活节点 L 已从分析流程移除；P 的理论下界**必须**由 [common/scripts/liveness.py](../../../common/scripts/liveness.py) 从计算图 JSON 算出，脚本调用时机与三步管线以 [common/vf-split-fusion-rules.md](../../../common/vf-split-fusion-rules.md) §12 为准。）
+**注**：以上规则作用于 P 的物理 trace；"按代码结构"指代码结构镜像算子公式的公共/独有子图划分。（逻辑存活节点 L 已从分析流程移除；给定调度下的未融合基线**必须**由 [common/scripts/liveness.py](../../../common/scripts/liveness.py) 从计算图 JSON 算出，脚本调用时机与三步管线以 [common/vf-split-fusion-rules.md](../../../common/vf-split-fusion-rules.md) §12 为准。）
 
 
 **从GM视角看，不考虑UB，三段式数据流概览**：
@@ -53,9 +53,9 @@ reduction 范式的计算图按三段式划分：**preReducePhase**（reduce 前
 
 ### 1.1 物理存活节点（P）分析
 
-**物理存活节点 P**：`P = physical_min(计算图, API能力, 算法策略)`。P 的计数域为 UB buffer（寄存器不计入），buffer 计入其分配阶段的 P，跨阶段复用不占复用阶段的 P；跨阶段驻留的 tensor 归属其分配阶段，不计入本阶段（如 reduceResult 驻 cacheBuf，计入 reduce 阶段）。VF 寄存器链融合可消掉中间量（不落 UB）。P 的具体值依赖 VF 融合策略，在 §1.2 中分析得出。
+**物理存活节点 P**：`P = peak(给定调度, API能力, 算法策略)`。P 的计数域为 UB buffer（寄存器不计入），跨阶段共享槽位须联合分析生命周期；仅已隔离且已扣除容量的保留区可排除；跨阶段驻留量仅在独立保留区已扣除预算且不参与当前槽位复用时才可排除，否则联合分析真实生产与消费生命周期。VF 寄存器链融合可消掉中间量（不落 UB）。P 的具体值依赖 VF 融合策略，在 §1.2 中分析得出。
 
-**下界自检（必做）**：P < 输入 tensor 数 + 输出 tensor 数时，须解释成因（该 bound 假设 GM 输入输出同时驻 UB，**非硬性同时存活下界**）——合法成因含 ① VF 寄存器链消掉中间量 ② I/O 错峰调度（串行 CopyIn→计算→CopyOut 流水下输入输出非同时驻留）等；**无法归因到任一成因时才判 trace 漏记/异常**。P 的理论下界（原 L 值）**必须**由 [common/scripts/liveness.py](../../../common/scripts/liveness.py) 从计算图 JSON 算出——本节仅转述方法论，脚本调用时机、三步管线顺序（liveness.py → allocate.py → physical_p.py）与产物落盘以 [common/vf-split-fusion-rules.md](../../../common/vf-split-fusion-rules.md) §12 为准。
+**下界自检（必做）**：P < 输入 tensor 数 + 输出 tensor 数时，须解释成因（该 bound 假设 GM 输入输出同时驻 UB，**非硬性同时存活下界**）——合法成因含 ① VF 寄存器链消掉中间量 ② I/O 错峰调度（串行 CopyIn→计算→CopyOut 流水下输入输出非同时驻留）等；**无法归因到任一成因时才判 trace 漏记/异常**。未融合基线 P_baseline **必须**由 [common/scripts/liveness.py](../../../common/scripts/liveness.py) 从计算图 JSON 算出——本节仅转述方法论，脚本调用时机、三步管线顺序（liveness.py → allocate.py → physical_p.py）与产物落盘以 [common/vf-split-fusion-rules.md](../../../common/vf-split-fusion-rules.md) §12 为准。
 
 
 #### 1.1.1 preReducePhase 物理存活节点（P）分析
@@ -72,7 +72,7 @@ reduction 范式的计算图按三段式划分：**preReducePhase**（reduce 前
 
 #### 1.1.2 reducePhase 物理存活节点（P）分析
 
-> reducePhase仅涉及reduce，不涉及计算图的分析，下面一一说明占用的节点分析
+> 当前高阶 API 模板的 reducePhase 按 API 调用分析节点和 buffer；采用行内替代实现时，必须展开实际计算图并重新分析融合与生命周期。
 
 **原则**:
 - **preReduceResult**： preReduceResult 作为 reducePhase的输入，也是 preReducePhase 的输出，是同一个buffer
@@ -128,9 +128,9 @@ isReuseSource 仍按算子特征判定（true：src 调用后失效；false：sr
 
 基于 §1.1 产出的计算图和 P_baseline，对 preReducePhase / postReducePhase 各自做 VF 融合分析，推导具体 P 值。
 
-**VF 段编排 + 融合分析方法**：段边界先按 [common/vf-split-fusion-rules.md](../../../common/vf-split-fusion-rules.md)（规则 C1-C9）判定——PreElewise → Reduce → PostElewise 的三段结构即 C8 边界（高阶 API 调用点）的实例。段内融合参考 reduction 范式的 VF 融合方法论（详见 [reduction-vf-fusion-rules.md](../reduction-vf-fusion-rules.md)）：穷举 preReducePhase / postReducePhase 计算图中所有连续 Vector 操作对，逐对判断是否可融。
+**VF 段编排 + 融合分析方法**：段边界先按 [common/vf-split-fusion-rules.md](../../../common/vf-split-fusion-rules.md)（规则 C1–C9、C1′、C10）判定——PreElewise → Reduce → PostElewise 的三段结构即 C8 边界（高阶 API 调用点）的实例。段内融合参考 reduction 范式的 VF 融合方法论（详见 [reduction-vf-fusion-rules.md](../reduction-vf-fusion-rules.md)）：穷举 preReducePhase / postReducePhase 计算图中所有连续 Vector 操作对，逐对判断是否可融。
 
-跨阶段约束：preReducePhase 与 postReducePhase 不跨 reducePhase 融合 —— reducePhase 是天然断点，preReducePhase 的 PreElewise 与 postReducePhase 的 PostElewise 必须分属独立 VF 链。
+跨阶段约束：preReducePhase 与 postReducePhase 不跨 reducePhase 融合 —— 当前高阶 API 模板按 C8 保留边界；经 C1′/C10 采用已验证的行内替代实现时须同步更新 Kernel、阶段覆盖、精度和资源预算，不能仅凭 Phase 名称断链。
 
 **VF 融合对 buffer 的影响**：融合后中间值在寄存器内不落 UB，减少存活节点数。不融的相邻操作各占一个独立 buffer。如果融合后存活节点峰值过高，需要主动拆分 VF 降压。
 
@@ -139,17 +139,19 @@ isReuseSource 仍按算子特征判定（true：src 调用后失效；false：sr
 1. **可用 API 能力** — 表格：API | 能力 | 对物理节点的意义 | 来源。必须检查 RegBase 寄存器指令集（打开 [regbase_api_whitelist.md](../../../../api/regbase_api_whitelist.md) 逐条核对存在性）、Cast 可参与 VF
 2. **VF 融合穷举分析** — 列出 preReducePhase 计算图中所有相邻 Vector 操作对，逐对判据，标明哪些可融、哪些断开
 3. **VF 融合方案** — 基于判据结果，确定哪些操作融成一条 VF 链，哪些断开成多条
-4. **{dtype} 物理 trace** — 基于 fusion 方案，每种 dtype 独立 trace，从 CopyIn S1 到 preReduceResult 每步展开，禁止写总结。每步标注执行前/中/后: 持有=[B0,B1,...] + 消费者推理，峰值标 `← P_pre=N 峰值`。Buffer 用 B0/B1/... 命名（B 名映射由 [common/scripts/allocate.py](../../../common/scripts/allocate.py) 生成，设计侧只声明调度顺序 / pinned / 互斥分支约束；P 峰值与 WAR / 下界自检交 physical_p.py 验证）。各 dtype 峰值取最大者为统一 P_pre，不产生 per-dtype 份数
+4. **{dtype} 物理 trace** — 基于 fusion 方案，每种 dtype 独立 trace，从 CopyIn S1 到 preReduceResult 每步展开，禁止写总结。每步标注执行前/中/后: 持有=[B0,B1,...] + 消费者推理，峰值标 `← P_pre=N 峰值`。Buffer 用 B0/B1/... 命名（B 名映射由 [common/scripts/allocate.py](../../../common/scripts/allocate.py) 生成，设计侧只声明调度顺序 / pinned / 互斥分支约束；P 峰值与 WAR / 下界自检交 physical_p.py 验证）。各 dtype 峰值分别记录；统一分配时 S_pre 须覆盖各路径的实际槽位映射，不能以最大峰值代替槽数
 5. **结论** — 表格：P_pre 值（**包含 preReduceResult**）/ 峰值出现步骤 / 与 P_pre_baseline 的差距 / 下界自检结论
 
-#### 1.2.2 reducePhase 不需要做VF融合分析
+#### 1.2.2 reducePhase 的融合分析范围
+
+当前高阶 API 调用内部不按自定义 VF 展开。若采用 C1′/C10 行内 Reduce，必须分析 producer→Reduce 的融合候选，并验证后继消费者所需的物化、同步、精度和资源预算。
 
 #### 1.2.3 postReducePhase 产出
 
 1. **可用 API 能力** — 表格：API | 能力 | 对物理节点的意义 | 来源
 2. **VF 融合穷举分析** — 列出 postReducePhase 计算图中所有相邻 Vector 操作对，逐对判据
 3. **VF 融合方案** — 基于判据结果，确定哪些操作融成一条 VF 链，哪些断开成多条
-4. **{dtype} 物理 trace** — 基于 fusion 方案，每种 dtype 独立 trace，从 CopyIn（如有）到 CopyOut 每步展开，禁止写总结。**reduceResult/var_sum（cacheBuf 树根）为跨阶段上下文：不写入持有集合、不进三步管线脚本输入**（与 allocate.py 约束「跨阶段驻留量不进本阶段输入」一致，trace 与脚本输出方可逐一对账）。每步标注执行前/中/后: 持有=[B0,B1,...] + 消费者推理，峰值标 `← P_post=N 峰值`。Buffer 用 B0/B1/... 命名（B 名映射由 [common/scripts/allocate.py](../../../common/scripts/allocate.py) 生成，设计侧只声明调度顺序 / pinned / 互斥分支约束；P 峰值与 WAR / 下界自检交 physical_p.py 验证）。各 dtype 峰值取最大者为统一 P_post，不产生 per-dtype 份数
+4. **{dtype} 物理 trace** — 基于 fusion 方案，每种 dtype 独立 trace，从 CopyIn（如有）到 CopyOut 每步展开，禁止写总结。**reduceResult/var_sum（cacheBuf 树根）仅在独立保留区已隔离、容量已扣除且不参与当前复用时，才作为跨阶段上下文排除**；否则纳入联合生命周期分析，trace 与三脚本输入必须一致。每步标注执行前/中/后: 持有=[B0,B1,...] + 消费者推理，峰值标 `← P_post=N 峰值`。Buffer 用 B0/B1/... 命名（B 名映射由 [common/scripts/allocate.py](../../../common/scripts/allocate.py) 生成，设计侧只声明调度顺序 / pinned / 互斥分支约束；P 峰值与 WAR / 下界自检交 physical_p.py 验证）。各 dtype 峰值分别记录；统一分配时 S_post 须覆盖各路径的实际槽位映射，不能以最大峰值代替槽数
 5. **结论** — 表格：P_post 值 / 峰值出现步骤 / 与 P_post_baseline 的差距 / 下界自检结论
 
 ### 1.3 额外buffer要求
@@ -159,7 +161,7 @@ isReuseSource 仍按算子特征判定（true：src 调用后失效；false：sr
 二分缓存树**改变**了 preReducePhase 和 reducePhase 原有的计算节点:
 1. **preReduceResultTail（额外 +1）**：Phase A 需要主块和尾块配对，preReduceResult 和 preReduceResultTail 同时存活。preReduceResult 已计入 P_pre，preReduceResultTail 是额外引入的（记为 P_pre_ext，归属于 `preReducePhase` ），未计入 P_pre，单独分配。
 
-2. **cacheBuf 兼作 tmpResult 和 reduceResult**：Reduce 直接将结果写到 cacheBuf 对应层位置（cacheBuf[levelOff]），吸收低层级时从低层位置读取、与当前层结果合并、覆写当前层。二分树的树根（reduceResult）就在 cacheBuf 的最高层，postReducePhase 读取的就是这个树根。因此 **tmpResult/reduceResult 不额外分配 buffer**，仅占用 cacheBuf 的部分——§1.5 Buffer 汇总中的 cacheBuf（1 份）即承载该树根（var_sum），**与 P_post 不重复计**（树根为跨阶段上下文，不入 post 阶段持有集与脚本输入）。
+2. **cacheBuf 兼作 tmpResult 和 reduceResult**：Reduce 直接将结果写到 cacheBuf 对应层位置（cacheBuf[levelOff]），吸收低层级时从低层位置读取、与当前层结果合并、覆写当前层。二分树的树根（reduceResult）就在 cacheBuf 的最高层，postReducePhase 读取的就是这个树根。因此 **tmpResult/reduceResult 不额外分配 buffer**，仅占用 cacheBuf 的部分——§1.5 Buffer 汇总中的 cacheBuf（1 份）即承载该树根（var_sum），**排除须满足保留区条件**（仅当 cacheBuf 使用独立保留区、容量已从可用 UB 扣除且不与 post 阶段槽位复用时，才排除 var_sum；否则须纳入联合生命周期与配槽，并按实际共享区域核算容量，禁止重复扣费）。
 
 3. **preReduceResultTail 兼作 sharedTmpBuffer**：Phase A preReduceResult 和 preReduceResultTail 合并到 preReduceResult 后，preReduceResultTail 临时空闲，兼作 Reduce API 的 sharedTmpBuffer
 
@@ -173,8 +175,8 @@ isReuseSource 仍按算子特征判定（true：src 调用后失效；false：sr
 
 **preReducePhase**（§1.1.1 + §1.2.1）：
 - [ ] 计算图（S1..Sn，标注 CopyIn/中间计算/preReduceResult/preReduceOut，标注分叉点）
-- [ ] P_pre_baseline（不考虑 VF 融合的基线，**必须用** common/scripts/liveness.py 预计算，脚本输入/输出落盘 `$WORK_DIR/design/liveness/`）
-- [ ] 下界自检（P_pre < 输入数+输出数 → 解释成因：VF 消中间量 / I/O 错峰等，无法归因才判漏记）
+- [ ] P_pre_baseline（不考虑 VF 融合的基线，**必须用** common/scripts/liveness.py 预计算，脚本输入/输出在允许额外文件时落盘 `$WORK_DIR/design/liveness/`，单文档限制下按校验契约内嵌完整证据）
+- [ ] I/O 同时驻留提示（P_pre < 输入数+输出数 时核对真实路径与错峰调度；该值不是硬下界）
 - [ ] 可用 API 能力表（API | 能力 | 对物理节点的意义 | 来源）
 - [ ] VF 融合穷举分析（所有相邻操作对判据结果）
 - [ ] VF 融合方案（哪些融成一条链，哪些断开）
@@ -190,7 +192,7 @@ isReuseSource 仍按算子特征判定（true：src 调用后失效；false：sr
 
 **postReducePhase**（§1.1.3 + §1.2.3）：
 - [ ] 计算图（S1..Sn，标注 CopyIn（可选）/PostElewise/CopyOut）
-- [ ] P_post_baseline（**必须用** common/scripts/liveness.py 预计算，脚本输入/输出落盘 `$WORK_DIR/design/liveness/`）
+- [ ] P_post_baseline（**必须用** common/scripts/liveness.py 预计算，脚本输入/输出在允许额外文件时落盘 `$WORK_DIR/design/liveness/`，单文档限制下按校验契约内嵌完整证据）
 - [ ] 下界自检（P_post < 输入数+输出数 → 解释成因：VF 消中间量 / I/O 错峰等，无法归因才判漏记）
 - [ ] 可用 API 能力表
 - [ ] VF 融合穷举分析
@@ -281,7 +283,7 @@ S12: Mul                        [mean_var_sum, count_all → mean_var_count]   /
 
 **VF 融合穷举分析**（按数据流相邻对）：
 
-| 操作对 | 融后链长 ≤ 7？ | Cast 可融？ | RegBase 指令存在？ | 结论 |
+| 操作对 | 融后链长策略是否已复核？ | Cast 可融？ | RegBase 指令存在？ | 结论 |
 |--------|----------|------------|------------------|------|
 | Cast(S2) → Div(S3) | 2 ≤ 7 ✓ | ✓ | Reg::Cast ✓, Reg::Div ✓ | 可融 |
 | Div(S3) → Square(S4) | 3 ≤ 7 ✓ | — | Reg::Div ✓, Reg::Mul(Square) ✓ | 可融 |
@@ -296,7 +298,7 @@ S12: Mul                        [mean_var_sum, count_all → mean_var_count]   /
 - VF 链 2：S8(Sub) + S9(Square) → mean_var（链长 2 ≤ 7）
 - S10(Add)、S12(Mul) 独立
 
-**{fp16} 物理 trace**（融合后，沿用最优调度：先 mean 链，再 invert_std 链。B0~B2 三块复用池覆盖 7 个逻辑 tensor，B3 独立承载 preReduceResult（共 4 块、8 个逻辑 tensor）。"执行中"取峰值瞬间=输入未释放+输出写入，输入仅在"执行后"其所有消费者完成时才移除，单步内不假设 dst 复用 src 的 in-place）：
+**{fp16} 物理 trace**（融合后，沿用本例选定调度：先 mean 链，再 invert_std 链。B0~B2 三块复用池覆盖 7 个逻辑 tensor，B3 独立承载 preReduceResult（共 4 块、8 个逻辑 tensor）。"执行中"取峰值瞬间=输入未释放+输出写入，输入仅在"执行后"其所有消费者完成时才移除，单步内不假设 dst 复用 src 的 in-place）：
 
 ```pseudocode
 // S6: CopyIn mean_all
@@ -387,9 +389,9 @@ S15: CopyOut running_var_update [running_var_update_fp16 → GM]
 
 分叉点：var_sum（reduceResult，S3 和 S8 消费）、count_sum（S3 和 S7 消费）。
 
-**调度决策**（供 P_baseline 与物理 trace 沿用）：推迟 S2 CopyIn running_var 至 invert_std 链完成并 CopyOut 之后——若提前搬入，running_var 与链上中间值叠加，峰值 3→4。"执行中"取峰值瞬间=输入未释放+输出写入，输入仅在"执行后"其所有消费者完成时才移除；持有中的 var_sum(cacheBuf) 归属 reduce 阶段，不计入 P_post。
+**调度决策**（供 P_baseline 与物理 trace 沿用）：推迟 S2 CopyIn running_var 至 invert_std 链完成并 CopyOut 之后——若提前搬入，running_var 与链上中间值叠加，峰值 3→4。"执行中"取峰值瞬间=输入未释放+输出写入，输入仅在"执行后"其所有消费者完成时才移除；仅当 cacheBuf 使用独立保留区、容量已从可用 UB 扣除且不与 post 阶段槽位复用时，才排除 var_sum；否则须纳入联合生命周期与配槽，并按实际共享区域核算容量，禁止重复扣费。
 
-**P_post_baseline**（不考虑 VF 融合）：= 3（按最优调度，各 op src/dst 各占独立 buffer，峰值在 S4 或 S12 = 3；var_sum 驻 cacheBuf 树根为跨阶段上下文——不入本阶段 trace 持有集、不进脚本输入，而非"持有但不计入"）。
+**P_post_baseline**（不考虑 VF 融合）：= 3（按本例选定调度，各 op src/dst 各占独立 buffer，峰值在 S4 或 S12 = 3；var_sum 驻 cacheBuf 树根；仅当该保留区已隔离、容量已扣除且不参与本阶段复用时，才不入本阶段 trace 持有集和配槽输入，而非"持有但不计入"）。
 
 **可用 API 能力**：
 
@@ -404,7 +406,7 @@ S15: CopyOut running_var_update [running_var_update_fp16 → GM]
 
 **VF 融合穷举分析**（按数据流相邻对；标量 ε/m/(1−m)/1 在寄存器构造，不占 UB，不影响链长判断）：
 
-| 操作对 | 融后链长 ≤ 7？ | Cast 可融？ | RegBase 指令存在？ | 结论 |
+| 操作对 | 融后链长策略是否已复核？ | Cast 可融？ | RegBase 指令存在？ | 结论 |
 |--------|----------|------------|------------------|------|
 | Div(S3) → Add(S4) | 2 ≤ 7 ✓ | — | Reg::Div ✓, Reg::Add ✓ | 可融 |
 | Add(S4) → Sqrt(S5) | 3 ≤ 7 ✓ | — | Reg::Add ✓, Reg::Sqrt ✓ | 可融 |
@@ -421,7 +423,7 @@ S15: CopyOut running_var_update [running_var_update_fp16 → GM]
 - VF 链 1：S3(Div) + S4(Add) + S5(Sqrt) + S6(Div) + S12(Cast) → invert_std_fp16（链长 5 ≤ 7）
 - VF 链 2：S7(Sub) + S8(Div) + S9(Mul) + S10(Mul) + S11(Add) + S13(Cast) → running_var_update_fp16（链长 6 ≤ 7，含并列支路在寄存器暂存后汇合）
 
-**{fp16} 物理 trace**（融合后，沿用最优调度：先 invert_std 链输出并 CopyOut，再 CopyIn running_var，再做 running_var_update 链。"执行中"取峰值瞬间=输入未释放+输出写入，输入仅在"执行后"其所有消费者完成时才移除。**var_sum（cacheBuf 树根）为跨阶段上下文：不入持有集、不进脚本输入**——本 trace 的持有集与 liveness/allocate/physical_p 输入逐一对账；S1 读 var_sum 属 reduce 阶段驻留的语义描述，不建模拟步骤）：
+**{fp16} 物理 trace**（融合后，沿用本例选定调度：先 invert_std 链输出并 CopyOut，再 CopyIn running_var，再做 running_var_update 链。"执行中"取峰值瞬间=输入未释放+输出写入，输入仅在"执行后"其所有消费者完成时才移除。**本例 cacheBuf 独立隔离、容量单独扣除且不参与当前复用，因此 var_sum 作为跨阶段上下文排除；不满足此前提时须联合分析**——本 trace 的持有集与 liveness/allocate/physical_p 输入逐一对账；S1 读 var_sum 属 reduce 阶段驻留的语义描述，不建模拟步骤）：
 
 ```pseudocode
 // S1: CopyIn count_sum
@@ -458,21 +460,21 @@ S15: CopyOut running_var_update [running_var_update_fp16 → GM]
 | B1 | invert_std_fp16 → running_var | invert_std_fp16 在 S14 CopyOut 后释放，B1 转承载 S2 CopyIn 的 running_var |
 | B2 | running_var_update_fp16 | VF 链2 产出，S15 CopyOut 后释放 |
 
-var_sum(reduceResult)：驻 cacheBuf 树根（reduce 阶段已计入），postReducePhase 不分配，不计入 P_post。
+var_sum(reduceResult)：驻 cacheBuf 树根；仅当 cacheBuf 使用独立保留区、容量已从可用 UB 扣除且不与 post 阶段槽位复用时，才排除 var_sum；否则须纳入联合生命周期与配槽，并按实际共享区域核算容量，禁止重复扣费。
 
 **P 结论**：
 
 | P_post | 峰值步骤 | 与 P_post_baseline 差距 | 下界自检 |
 |--------|---------|-------------|------|
-| 3 | S7-S11+S13(VF) | 0（count_sum + running_var + 产出 = 3 = P_post_baseline） | 3 < 输入 2 + 输出 2 = 4：var_sum 驻 cacheBuf（归属 reduce 阶段不计），S3-S6/S12 与 S7-S11/S13 的中间值均被 VF 链消掉 |
+| 3 | S7-S11+S13(VF) | 0（count_sum + running_var + 产出 = 3 = P_post_baseline） | 3 < 输入 2 + 输出 2 = 4：var_sum 驻 cacheBuf（本例保留区已隔离、容量已扣除且不参与 post 复用，故排除；否则联合分析与配槽），S3-S6/S12 与 S7-S11/S13 的中间值均被 VF 链消掉 |
 
 （4）Buffer 划分产出
 
 | 阶段 | buffer | 份数 | 来源 |
 |------|--------|------|------|
-| preReducePhase | preReducePhase buffer（含 preReduceResult） | 4（= P_pre） | §1.1.1 + §1.2.1，P_pre 包含 preReduceResult（独立分配） |
+| preReducePhase | preReducePhase buffer（含 preReduceResult） | 4（= S_pre，本例 S_pre=P_pre=4） | §1.1.1 + §1.2.1，P_pre 包含 preReduceResult（独立分配） |
 | preReducePhase | preReduceResultTail | P_pre_ext = 1 | §1.3，不计入 P_pre |
 | reducePhase | cacheBuf | 1（固定） | §1.3，兼作 Reduce 输出落点和 reduceResult |
-| postReducePhase | postReducePhase buffer | 3（= P_post） | §1.1.3 + §1.2.3 |
+| postReducePhase | postReducePhase buffer | 3（= S_post，本例 S_post=P_post=3） | §1.1.3 + §1.2.3 |
 
-**总计 = S_pre(4) + P_pre_ext(1) + 1(cacheBuf) + S_post(3) = 9 份物理 buffer**（本示例各阶段无分支/公共交错，S_pre=P_pre=4、S_post=P_post=3；一般情形按 allocate 实际槽数 S 计）。Reduce 输出落点和 reduceResult 都不额外分配，复用 cacheBuf；var_sum（reduceResult）驻 cacheBuf 树根，归属 reduce 阶段，不计入 P_post。
+**总计 = S_pre(4) + P_pre_ext(1) + 1(cacheBuf) + S_post(3) = 9 份物理 buffer**（本示例各阶段无分支/公共交错，S_pre=P_pre=4、S_post=P_post=3；一般情形按 allocate 实际槽数 S 计）。Reduce 输出落点和 reduceResult 都不额外分配，复用 cacheBuf；var_sum（reduceResult）驻 cacheBuf 树根；仅当 cacheBuf 使用独立保留区、容量已从可用 UB 扣除且不与 post 阶段槽位复用时，才排除 var_sum；否则须纳入联合生命周期与配槽，并按实际共享区域核算容量，禁止重复扣费。

@@ -64,7 +64,7 @@ agent 自行判断是否执行：
 
 ### 3.3 dtype 分路径
 
-每种 dtype 路径分别写一份计算流伪码。不同 dtype 路径可能因 Cast 插入而步骤数不同——Cast 可参与 VF 融合（`Reg::Cast` 寄存器指令，见 [cast-rules.md](../../../common/cast-rules.md) §4.3）；未参与融合的独立 Cast 操作作为链的断点，可能增加中间 buffer 和步骤。
+每种 dtype 路径分别写一份计算流伪码。不同 dtype 路径可能因 Cast 插入而步骤数不同——仅经验证的链内寄存器 Cast 可参与 VF 融合（见 [Cast 统一适用范围](../../../common/cast-rules.md)），当前独立转换模板须按其实际物化保留空间；未参与融合的独立 Cast 操作作为链的断点，可能增加中间 buffer 和步骤。
 
 ### 3.4 搬出段
 

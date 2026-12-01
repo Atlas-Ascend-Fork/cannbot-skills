@@ -1,12 +1,15 @@
 # AdamApplyOneAssign 详细设计
 
+> **历史示例适用范围**：本例保留原源码和 `PHYS_NODES/physNodes` 名称，它们表示 B0..B4 共 5 个实际分配槽，不是由物理峰值 P 推导的槽数。当前没有独立 UB 保留区，因此源码按 UB/5 计算容量。新方案必须遵循模板的 `ALLOCATED_SLOTS = allocation.slots` 契约，以 `(UB-reservedBytes)/N_slots` 对齐计算容量，并同步数组长度、初始化次数与切分。本文固定数值不能推广为 S=P，也不能证明其他实现的峰值下界或全局最优。
+
+
 ## 1. 下界自检与计算图
 
 ### 1.1 核心原则
 
 **存活节点** = 同一时刻 UB 中必须同时驻留的 tensor buffer 数量。
 
-**下界自检**（必做）：P < 输入数 + 输出数时，必须显式解释哪些中间量被 VF 寄存器链消掉——对不上即 trace 有漏记。如需 P 的理论下界做交叉校验，用 [common/scripts/liveness.py](../../../common/scripts/liveness.py) 从计算图 JSON 秒级算出，不占叙事成本。
+**I/O 同时驻留复核**（必做）：P < 输入数 + 输出数时，须核对真实物化路径与 I/O 错峰调度；该数值不是硬下界。可用 [common/scripts/liveness.py](../../../common/scripts/liveness.py) 计算相同调度与 excluded 口径下的未融合逻辑峰值 L（显式设置 `pinned: []`），仅作为交叉参考，不能当作融合后 P 的理论下界。
 
 ### 1.2 物理意义
 
@@ -15,11 +18,11 @@
 方法：
 1. 画出完整计算图（含 broadcast），来自接口分析
 2. 识别分叉结构——同一 tensor 被多处引用，产生需要跨步保留的中间量
-3. 按最优调度顺序（先集中消费分叉源，用完即放）逐步追踪
+3. 按本例选定的调度顺序（先集中消费分叉源，用完即放）逐步追踪
 4. 每步记录存活节点 = 上下文中间量 + 本轮输入 + 本轮输出
 5. 峰值即为物理存活节点 P
 
-下界自检：P 必须 ≥ 输入数 + 输出数；若 P < 该下界，必须显式解释哪些中间量被 VF 寄存器链消掉（本算子 P=5 = 输入4+输出3-2，两个中间量被 VF 链消掉，见 §2 分析）。
+I/O 同时驻留复核：输入数加输出数不是硬下界。应按真实 CopyIn/CopyOut 和物化生命周期核对峰值；不能从 I/O 总数中减去寄存器中间量来推导 P，也不能据此证明最优。
 
 ### 1.3 计算图
 
@@ -48,7 +51,7 @@ Merge (→ output2):
 
 `dataInput0` 同时被 S1 (Path1) 和 S8 (Path2) 引用，是唯一的分叉源。
 
-### 1.5 最优调度
+### 1.5 本例调度
 
 策略：先集中消费分叉源 `dataInput0`（S1→S8 背靠背），S8 完成后立即释放。剩余操作按数据依赖排布，尽早释放不再需要的中间量。
 
@@ -126,13 +129,13 @@ Step 12: 载 dataInput3
 | **物理存活节点 P（预估值）** | **5** |
 | 峰值出现步骤 | Step 3, 6, 9, 11, 12 |
 | 瓶颈 | `dataInput0` 分叉产生 `squareResult` 和 `mul1Result` 两个跨步上下文量 |
-| 下界自检 | P=5 ≥ 输入4+输出3-2（两个中间量被 VF 链消掉） |
+| I/O 驻留复核 | 按本例调度核对输入、输出及中间量的真实生命周期；P=5 为方案预估，不是全局下界 |
 
 ### 1.7 对本算子的意义
 
-- perBuffer理论上限 = 256KB / 5 ≈ 51KB > 48KB，下界本身已可接受
-- 该计算图上任何 tiling 方案的存活节点 **≥ 5**（下界自检通过）
-- 不可降：继续划分任务时，每个 step 都最少需要 5 个节点
+- 本例实际分配 5 槽且无独立保留区，perBuffer = 256KB / 5 ≈ 51KB > 48KB；不是其他实现的理论上限
+- 5 是本例方案采用的槽数；其他调度或融合实现须重新配槽与核算
+- 峰值不代表每一步都同时持有 5 个节点，也不能证明槽数不可降低
 - 简化瓶颈：如果找到减少分叉的方法，可进一步降低存活节点
 
 ---
@@ -151,7 +154,7 @@ Step 12: 载 dataInput3
 
 **计数域**：UB 上同时驻留的 buffer 数。寄存器不计入（UB→Reg→UB 过路中转）。
 
-**P 下界自检**：P < 输入数 + 输出数时，必须显式解释哪些中间量被 VF 寄存器链消掉——对不上即 trace 有漏记。物理存活节点由计算流、API 能力与算法实现共同决定，不由计算图唯一确定。
+**I/O 同时驻留复核**：P < 输入数 + 输出数时，核对 I/O 错峰与真实物化路径；不能仅凭消除了内部寄存器中间量解释 I/O 数量差异。物理存活节点由计算流、API 能力与算法实现共同决定，不由计算图唯一确定。
 
 ### 2.2 物理意义
 
@@ -281,7 +284,7 @@ Step 10:  ← 峰值 ★
 | 指标 | 值 |
 |------|-----|
 | **物理存活节点 P** | **5** |
-| 下界自检 | P=5 = 输入4+输出3-2（两个中间量被 VF 链消掉），自检通过 |
+| I/O 驻留复核 | 按下述峰值步骤核对同时持有集合，不能用 I/O 数减中间量计算 P |
 | 峰值步骤 | Step 7, 9, 10 |
 | 依赖 API | NDDMA broadcast + MulAddDst — **全部已确认** |
 | 瓶颈 | output0+output1 持久化 = 2 上下文，后续二元操作 src0+src1+dst = 3，合 5 |
@@ -290,11 +293,11 @@ MulAddDst 的复用是硬件能力（不属于软件调度假设），RegBase �
 
 ### 2.7 对本算子的意义
 
-- P = 5，perBuffer = 256KB / 5 ≈ 51KB > 48KB ✓
+- 本例实际分配槽数 S = 5、无独立保留区，perBuffer = 256KB / 5 ≈ 51KB > 48KB ✓
 - tile 长度上限 = 51KB / sizeof(dtype)
   - FP16: ~26K elements/tile
   - FP32: ~13K elements/tile
-- 下界自检通过（与 §1.6 同口径：两个中间量被 VF 链消掉，见 §2 分析），此算子 Tiling 分析完成
+- 本文为历史方案说明；新方案仍须交付三脚本证据、实际槽数和 UB 字节预算，不能凭 P=5 宣告 Tiling 验收完成
 
 ---
 
@@ -781,7 +784,7 @@ UB 切分轴选择，三处依据汇到一个决策：
 
 1. **切分对象 = maximumBroShape**。基于它切分兼容所有小 shape 场景（部分场景非最优性能，后续性能模板可替换）。
 2. **单切分模型**。被切分轴 a = ubOuter × ubFactor。ubFactor 及所有内侧轴为「UB 内轴」；ubOuter 至最外侧轴为「UB 外轴」，是 UB 外的 for 循环。
-3. **单 buffer 上限 = UB/P**。来自 §2 物理存活节点，ubFactor × inner ≤ perBufferElems。
+3. **本例单 buffer 容量 = UB/5**（5 为固定分配槽数，保留区为 0）；一般方案按 `(UB-reservedBytes)/N_slots` 对齐计算，ubFactor × inner ≤ perBufferElems。
 
 #### 5.2.3 UB 单切分
 
@@ -829,7 +832,7 @@ struct SplitResult {
 in：   maximumBroShape     有效 shape（坐标系）
 in：   dtypeSize    sizeof(dtype)
 in：   ubPerCore   UB = 256 × 1024
-in：   physNodes    物理存活节点数 P
+in：   physNodes    实际分配槽数（历史参数名，本例为 5）
 out：  out           SplitResult → TilingData
 ```
 
@@ -1561,7 +1564,7 @@ POD 约束的物理根因：`GetTilingData<T>()` 返回的指针指向 host→de
   split         SplitResult        (§5.2) UB 切分结果
   multicore     MultiCoreResult    (§5.3) 多核切分结果
   rank          int64_t            (§5.1) 实际 rank（1~8），Host 侧写入供 dump 对齐，Kernel 不读取（用 RANK 模板参数）
-  perBufBytes int64_t            (§2) UB/P 向下对齐 32B，Kernel 用此初始化 TBuf
+  perBufBytes int64_t            (§2) UB/实际槽数 向下对齐（本例无独立保留区） 32B，Kernel 用此初始化 TBuf
   maxBroShape int64_t[RANK]     (§5.1) 坐标系
   numInputs    int64_t                    实际入参数
   numOutputs   int64_t                    实际出参数
@@ -1598,7 +1601,7 @@ struct AdamTilingData {
     SplitResult     split;
     MultiCoreResult multicore;
     int64_t         rank            = 1;  // 实际 rank (1~8)，Host 侧写入供 dump 对齐，Kernel 不读取（用 RANK 模板参数）
-    int64_t         perBufBytes     = 0;  // UB / P，Kernel 用此初始化 TBuf
+    int64_t         perBufBytes     = 0;  // UB / 实际槽数（本例保留区为 0），Kernel 用此初始化 TBuf
     int64_t         maxBroShape[RANK]                  = {0};
     int64_t         numInputs                          = 0;
     int64_t         numOutputs                         = 0;
@@ -1941,7 +1944,7 @@ bash build.sh -u --ops=adam_apply_one_assign --soc=ascend950
 **2. 约束**
 
 1. 申请内存使用 `TBuf`
-2. 申请多少内存依赖存活节点分析（P 来自 §2，`perBufBytes = UB / P`，须 32B 对齐）。内存资源使用 TBuf（详见 `knowledge/coding/Tbuf.md`）
+2. 申请多少内存依赖存活节点分析（本例固定分配 5 槽且无独立保留区；新方案使用 `perBufBytes = (UB-reservedBytes)/N_slots`，须 32B 对齐）。内存资源使用 TBuf（详见 `knowledge/coding/Tbuf.md`）
 3. 业务编码遵循 §3 计算流伪码
 4. API 使用 AscendC 基础 API / RegBase API，不使用 ATVOSS
 5. 持有注释判定依据为全流程生命表（全局视角），不可局部推理。格式：`持有=N: name(buffer)→未来消费者`（无→=当前计算步消费），计算进行中增标 `执行中持有=N ← 峰值`

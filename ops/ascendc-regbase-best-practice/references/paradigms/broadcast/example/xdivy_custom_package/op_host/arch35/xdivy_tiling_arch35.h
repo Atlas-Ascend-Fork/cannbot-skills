@@ -80,7 +80,7 @@ private:
     std::vector<std::vector<int64_t>> normalInputShapes_;
     std::vector<std::vector<int64_t>> normalOutputShapes_;
     int64_t dtypeSize_ = 0;
-    int64_t physNodes_ = 3; // P: FP32=3, FP16/BF16=4
+    int64_t physNodes_ = 3; // 固定分配槽数：FP32=3, FP16/BF16=4；不是通用峰值 P
     int64_t rank_ = 0;
 };
 

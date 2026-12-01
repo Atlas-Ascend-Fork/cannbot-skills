@@ -34,7 +34,7 @@ aTotal = ∏(所有 A 轴 axisShape);   // > 0（EMPTY_R 触发前提）
 //  maxDtypeSize = max(sizeof(D_T), sizeof(float))   // fp16: 4B, fp32: 4B
 //   a) 4KB buffer 下界 → min_a_per_core = CeilDiv(4096, maxDtypeSize)
 //   b) 优先多核    → CeilDiv(aTotal, coreNum)
-//   c) UB 上限     → maxBufSize = min(ubSize / P_post, 65536); （[reduction-empty-dag-buffers.md](reduction-empty-dag-buffers.md) §2 (2)）
+//   c) UB 上限     → maxBufSize = min((ubSize - reservedBytes) / S_post, 65536); （[reduction-empty-dag-buffers.md](reduction-empty-dag-buffers.md) §2 (2)）
 //                  → max_ub_factor = maxBufSize / maxDtypeSize
 //   d) aTotal 兜底 → aTotal
 aUbFactor = min(max(min_a_per_core, CeilDiv(aTotal, coreNum)), max_ub_factor);
@@ -124,7 +124,7 @@ HandleEmptyTensor(context):
     // ⚠ coreNum/ubSize 经 GetPlatformInfo() 获取并零值拦截（OP_CHECK_IF ... return FAIL）后方可作除数
     aTotal = ∏(所有 A 轴 axisShape);
     maxDtypeSize = max(sizeof(D_T), sizeof(float));
-    maxBufSize = min(ubSize / P_post, 65536); // [reduction-empty-dag-buffers.md](reduction-empty-dag-buffers.md) §2 (2)
+    maxBufSize = min((ubSize - reservedBytes) / S_post, 65536); // [reduction-empty-dag-buffers.md](reduction-empty-dag-buffers.md) §2 (2)
     max_ub_factor = maxBufSize / maxDtypeSize;  
 
     aUbFactor = min(max(CeilDiv(4096, maxDtypeSize), CeilDiv(aTotal, coreNum)), max_ub_factor);
@@ -201,10 +201,10 @@ Empty 模板不调用 SyncAll，**不设置** ScheduleMode。
 
 ## 6 切分策略产出校验
 
-**样例：EMPTY_R，fp16，aTotal=10000，coreNum=8，ubSize=248KB，P_post=4**
+**样例：EMPTY_R，fp16，aTotal=10000，coreNum=8，ubSize=248KB，S_post=4**
 
 - maxDtypeSize = max(2, 4) = 4
-- maxBufSize = min(ubSize / P_post, 65536) = min(253952 / 4, 65536) = min(63488, 65536) = 63488
+- maxBufSize = min((ubSize - reservedBytes) / S_post, 65536) = min(253952 / 4, 65536) = min(63488, 65536) = 63488
 - max_ub_factor = maxBufSize / maxDtypeSize = 63488 / 4 = 15872
 - min_a_per_core = CeilDiv(4096, maxDtypeSize) = CeilDiv(4096, 4) = 1024
 - CeilDiv(aTotal, coreNum) = CeilDiv(10000, 8) = 1250
@@ -225,10 +225,14 @@ Empty 模板不调用 SyncAll，**不设置** ScheduleMode。
 - ws[0]=sysWorkspaceSize
 
 **校验要点**：
-1. maxBufSize = min(ubSize / P_post, 65536) = min(63488, 65536) = 63488；max_ub_factor = maxBufSize / maxDtypeSize = 63488 / 4 = 15872
+1. maxBufSize = min((ubSize - reservedBytes) / S_post, 65536) = min(63488, 65536) = 63488；max_ub_factor = maxBufSize / maxDtypeSize = 63488 / 4 = 15872
 2. aUbFactor 受 4 约束：4KB buffer 下界（1024） < 优先多核（1250），取 max=1250；UB 上限（15872） > 1250；aTotal（10000） > 1250 → aUbFactor=1250
 3. aLoopCntTotal=8 = coreNum=8 → 8 核各处理 1 块（aBigCoreCnt=0，无大小核）
 4. usedCoreNum=8（aSmallCoreLoopCnt==1>0 时 usedCoreNum=coreNum）
 5. postBufSize = CeilAlign(max(aUbFactor × maxDtypeSize, blockSize), blockSize) = CeilAlign(max(1250 × 4, 32), 32) = CeilAlign(5000, 32) = 5024
 6. workspace=sysWorkspaceSize（empty 无用户 workspace，只分配系统 workspace）
 7. SetBlockDim(8)（≥ 1，严禁 0）
+
+**资源符号约束**：S_pre/S_post 表示 allocate 输出的实际槽数，用于容量公式、数组和 InitBuffer；P_pre/P_post 仅表示物理存活峰值，不可替代槽数。固定 extras 单独计费一次；独立保留区先扣除。采用跨阶段融合/复用时须联合分析生命周期并重算预算。
+
+本例 reservedBytes=0；有独立保留区时使用实际扣除值，检查 S_post>0 与剩余容量，并按对齐要求向下取整。

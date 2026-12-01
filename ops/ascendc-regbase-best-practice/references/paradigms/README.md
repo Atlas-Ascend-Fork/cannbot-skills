@@ -188,3 +188,13 @@ python3 -m pytest test/test_spec_to_design.py -q
 2. **patterns.md 是入口**：其他文件通过 patterns.md 按需引用，不要直接暴露给 agent
 3. **路由配置集中**：所有路由在 `routes.yaml` 中管理，不要分散到各范式目录
 4. **校验契约可选**：`manifest.yaml` 用于程序化校验，初期可省略，待范式稳定后补充
+
+## RegBase 脚本回归测试
+
+从仓库根目录运行以下命令，显式发现本技能的 `test/` 目录（单数）：
+
+```bash
+python3 -B -m unittest discover -s ops/ascendc-regbase-best-practice/test -p 'test_regbase_pipeline.py' -v
+```
+
+当前应收集并执行 18 个测试方法（含参数化子用例），覆盖 DAG SSA、pinned 真实产出、互斥分支校验、合法物理槽复用及证据复算。修改这些脚本后必须运行；PR 验证记录应包含实际收集数量和结果。仅运行仓库根 `tests/` 的 discover 不能替代此命令；CI 若需执行本套测试，应显式调用上述入口，不能依赖目录名自动发现。

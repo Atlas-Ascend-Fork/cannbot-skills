@@ -14,11 +14,13 @@
 #define ADAM_APPLY_ONE_ASSIGN_TILING_STRUCT_H_
 #include <cstdint>
 
+// 历史示例按固定分配槽数预算，且没有独立 UB 保留区。
+// 新算子按 allocation.slots 分配；新增固定空间时先扣除 reservedBytes，不能以峰值 P 代替槽数。
 // === 算子特定常量 — 新算子必须修改 ===
 // 这些值随算子而变，抄代码时必须替换为你的算子的实际值
 constexpr int64_t MAX_INPUT_SLOTS = 10; // 本算子最大输入数
 constexpr int64_t MAX_OUTPUT_SLOTS = 3; // 本算子最大输出数
-constexpr int64_t PHYS_NODES = 5;       // 物理存活节点 P（= TBuf 槽位数）
+constexpr int64_t PHYS_NODES = 5;       // 本例固定分配 5 槽（历史名 PHYS_NODES，不代表通用峰值 P）
 
 // 防御性初值（NSDMI）：计数/块数类字段默认 1（单块、单核退化配置），索引默认 0，
 // 避免 Host 侧异常路径（如空 shape 导致 FindSplitAxis 未写入）时 Kernel 读到未定义值
@@ -41,7 +43,7 @@ struct AdamTilingData {
     SplitResult split;         // 初值见 SplitResult
     MultiCoreResult multicore; // 初值见 MultiCoreResult
     int64_t rank = 1;          // 实际 rank (1~8)
-    int64_t perBufBytes = 0;   // UB/P 向下对齐 32B，Kernel 用此初始化 TBuf
+    int64_t perBufBytes = 0;   // UB/实际槽数 向下对齐（本例无独立保留区） 32B，Kernel 用此初始化 TBuf
     int64_t maxBroShape[RANK] = {0};
     int64_t numInputs = 0;
     int64_t numOutputs = 0;

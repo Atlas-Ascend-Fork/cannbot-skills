@@ -87,7 +87,7 @@ for aOff in [aStart, aEnd):
 
 **实现要点**：
 - **`has_post_elewise` / `has_post_reduce_input` 是算子级编译期常量**，由算子公式决定，不同算子取值不同。产出代码前必须先判定本算子的取值，只产出对应路径的代码
-- **只分配 postReducePhase buffer**（`P_post` 份），不分配其他 buffer
+- **只分配 postReducePhase buffer**（`S_post` 份），不分配其他 buffer
 - **reduce 输出由 `DuplicateEmptyROutputVf` 写算子常量 `kEmptyROutputValue`（取值见 §5.1 表）**
 - **Duplicate 一次**：`empty_r_output_value` 是标量常数，Duplicate 填满 buffer 只需做一次。`post_reduce_input` 的 shape 与输出 y 相同（A 轴，size = aTotal），必须每轮 CopyIn
 - **Duplicate 目标由 `has_post_elewise` 决定**：有 PostElewise → fp32 tmpBuf；无 → D_T outBuf
@@ -160,7 +160,7 @@ private:
     int32_t aBigCoreCnt_;       // 大核个数
     int64_t aBigCoreLoopCnt_;   // 每大核 chunk 数
     int64_t aSmallCoreLoopCnt_; // 每小核 chunk 数
-    // TBuf：postReducePhase buffer（P_post 份，含 Duplicate / postIn / out 各路）
+    // TBuf：postReducePhase buffer（S_post 份，含 Duplicate / postIn / out 各路）
 };
 ```
 

@@ -236,3 +236,5 @@ struct ReduceEmptyTilingData {
 | 1 | `isGroup=1` 与 `isEmptyTensor=1` 互斥 | group 不与 empty 组合 |
 | 2 | dtype 不进 TilingKey | 走 `DTYPE_<INPUT_NAME>` 编译期实例化 |
 | 3 | Empty 使用独立 `ReduceEmptyTilingData` | 不复用 Base/Group struct |
+
+**峰值与分配参数分离**：分析结果 P_pre/P_post 表示峰值；buffer 份数、数组及预算参数统一使用实际槽数 S_pre/S_post（来自 allocate），不能直接填峰值。Host 与 Kernel 使用同一映射和分配份数，文档必须分别列出两者；历史数值示例仅在 S=P 经核实成立时可沿用。固定 cacheBuf/tail 空间独立隔离并扣除，否则联合分析生命周期，禁止按阶段名称自动排除。

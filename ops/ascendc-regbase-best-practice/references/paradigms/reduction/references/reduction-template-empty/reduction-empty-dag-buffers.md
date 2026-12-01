@@ -28,18 +28,18 @@ EMPTY_R:
 
 ### 1.1 物理存活节点（P）分析
 
-**物理存活节点 P**：`P = physical_min(计算图, API能力, 算法策略)`。P 的计数域为 UB buffer（寄存器不计入）；VF 寄存器链融合可消掉中间量（不落 UB）。P 的具体值依赖 VF 融合策略，在 §1.2 中分析得出。
+**物理存活节点 P**：`P = peak(给定调度, API能力, 算法策略)`。P 的计数域为 UB buffer（寄存器不计入）；VF 寄存器链融合可消掉中间量（不落 UB）。P 的具体值依赖 VF 融合策略，在 §1.2 中分析得出。
 
-**下界自检（必做）**：P < 输入 tensor 数 + 输出 tensor 数时，须解释成因（该 bound 假设 GM 输入输出同时驻 UB，**非硬性同时存活下界**）——合法成因含 ① VF 寄存器链消掉中间量 ② I/O 错峰调度（串行 CopyIn→计算→CopyOut 流水下输入输出非同时驻留）等；**无法归因到任一成因时才判 trace 漏记/异常**。P 的理论下界（原 L 值）**必须**由 [common/scripts/liveness.py](../../../common/scripts/liveness.py) 从计算图 JSON 算出——本节仅转述方法论，脚本调用时机、三步管线顺序（liveness.py → allocate.py → physical_p.py）与产物落盘以 [common/vf-split-fusion-rules.md](../../../common/vf-split-fusion-rules.md) §12 为准。
+**下界自检（必做）**：P < 输入 tensor 数 + 输出 tensor 数时，须解释成因（该 bound 假设 GM 输入输出同时驻 UB，**非硬性同时存活下界**）——合法成因含 ① VF 寄存器链消掉中间量 ② I/O 错峰调度（串行 CopyIn→计算→CopyOut 流水下输入输出非同时驻留）等；**无法归因到任一成因时才判 trace 漏记/异常**。未融合基线 P_baseline **必须**由 [common/scripts/liveness.py](../../../common/scripts/liveness.py) 从计算图 JSON 算出——本节仅转述方法论，脚本调用时机、三步管线顺序（liveness.py → allocate.py → physical_p.py）与产物落盘以 [common/vf-split-fusion-rules.md](../../../common/vf-split-fusion-rules.md) §12 为准。
 
 ⛔ Tuple Reduce 场景（N 次独立归约、`Process`/`ProcessGroup` 按 `processIdx` 分发）：P 物理 trace **分阶段**（pre/reduce/post，Group 为 Phase 1/Phase 2）各自画**一条流**，禁止按 for 循环展开成多轮：
 1. **公共步骤**（所有过程都执行）在流中只出现一次。
 2. **过程独有步骤**写成 `if (processIdx == …) {…} else if …` 并列分支，分割粒度 = 归约过程（同一过程的多个分叉输出在该分支内合并 trace）；分支互斥——任一时刻只执行一个分支，各分支的 buffer 不可能同时存活。
 3. **分支峰值取 max**：每个分支单独 trace 其执行时的峰值，一处 if/else 的峰值 = 各分支峰值的 max，禁止相加；互斥分支共用同一份物理 UB，不按分支单独记账。
-4. **存活期照常判定**：分支的中间 buffer 在分支结束即释放，仅被后续公共步骤消费的产出继续存活；释放后的普通复用池 buffer 可被后续任意步骤复用，与它来自哪个分支无关。既有复用例外不变（§1.1 各阶段复用规则、§1.3 固定份数 buffer 照旧）。
+4. **存活期照常判定**：分支内值在最后一次消费后才可释放；无消费者的悬空产出保守持有到流程结束，真实输出须显式 CopyOut。公共写入必须在所有可达变体中均可安全复用，不能仅凭分支结束释放槽位。既有复用例外不变（§1.1 各阶段复用规则、§1.3 固定份数 buffer 照旧）。
 5. 每个阶段一条流走完，阶段峰值 = 该阶段 P 值；UB 份数仍按 §1.5 汇总表分阶段相加。
 
-**注**：以上规则作用于 P 的物理 trace；"按代码结构"指代码结构镜像算子公式的公共/独有子图划分。（逻辑存活节点 L 已从分析流程移除；P 的理论下界**必须**由 [common/scripts/liveness.py](../../../common/scripts/liveness.py) 从计算图 JSON 算出，脚本调用时机与三步管线以 [common/vf-split-fusion-rules.md](../../../common/vf-split-fusion-rules.md) §12 为准。）
+**注**：以上规则作用于 P 的物理 trace；"按代码结构"指代码结构镜像算子公式的公共/独有子图划分。（逻辑存活节点 L 已从分析流程移除；给定调度下的未融合基线**必须**由 [common/scripts/liveness.py](../../../common/scripts/liveness.py) 从计算图 JSON 算出，脚本调用时机与三步管线以 [common/vf-split-fusion-rules.md](../../../common/vf-split-fusion-rules.md) §12 为准。）
 
 **buffer 复用规则**：
 - **reduced_value**：Duplicate 写入后作为 PostElewise 的输入，PostElewise 消费后可释放
@@ -59,7 +59,7 @@ EMPTY_R:
 
 **EMPTY_R**：R 轴有 0 → reduce 沿空集合 → 每个 output entry 取算子常量 `kEmptyROutputValue`。Kernel 直接 `Duplicate(kEmptyROutputValue)` 写目标 buf。
 
-段边界先按 [common/vf-split-fusion-rules.md](../../../common/vf-split-fusion-rules.md)（规则 C1-C9）判定；段内融合方法参考 [reduction-vf-fusion-rules.md](../reduction-vf-fusion-rules.md)。
+段边界先按 [common/vf-split-fusion-rules.md](../../../common/vf-split-fusion-rules.md)（规则 C1–C9、C1′、C10）判定；段内融合方法参考 [reduction-vf-fusion-rules.md](../reduction-vf-fusion-rules.md)。
 
 **VF 融合对 buffer 的影响**：融合后中间值在寄存器内不落 UB，减少存活节点数。不融的相邻操作各占一个独立 buffer。如果融合后存活节点峰值过高，需要主动拆分 VF 降压。
 
@@ -67,7 +67,7 @@ EMPTY_R:
 1. **可用 API 能力** — 表格：API | 能力 | 对物理节点的意义 | 来源
 2. **VF 融合穷举分析** — 所有相邻操作对判据结果
 3. **VF 融合方案** — 哪些融成一条链，哪些断开
-4. **{dtype} 物理 trace** — 每步展开，标 P_post 峰值。各 dtype 峰值取最大者为统一 P_post，不产生 per-dtype 份数（B 名映射由 [common/scripts/allocate.py](../../../common/scripts/allocate.py) 生成，设计侧只声明调度顺序 / pinned / 互斥分支约束；P 峰值与 WAR / 下界自检交 physical_p.py 验证）
+4. **{dtype} 物理 trace** — 每步展开，标 P_post 峰值。各 dtype 峰值分别记录；统一分配时 S_post 须覆盖各路径的实际槽位映射，不能以最大峰值代替槽数（B 名映射由 [common/scripts/allocate.py](../../../common/scripts/allocate.py) 生成，设计侧只声明调度顺序 / pinned / 互斥分支约束；P 峰值与 WAR / 下界自检交 physical_p.py 验证）
 5. **结论** — P_post 值 / 峰值步骤 / 与 P_post_baseline 的差距 / 下界自检结论
 
 ### 1.3 额外buffer要求
@@ -94,7 +94,7 @@ Empty 模板只分配 postReducePhase buffer（**`S_post` 份 = allocate.py 实�
 
 **EMPTY_R**（§1.1 + §1.2）：
 - [ ] 计算图（DuplicateEmptyROutputVf + 可选 CopyIn_post + PostElewise + CopyOut）
-- [ ] P_post_baseline（**必须用** common/scripts/liveness.py 预计算，脚本输入/输出落盘 `$WORK_DIR/design/liveness/`）
+- [ ] P_post_baseline（**必须用** common/scripts/liveness.py 预计算，脚本输入/输出在允许额外文件时落盘 `$WORK_DIR/design/liveness/`，单文档限制下按校验契约内嵌完整证据）
 - [ ] 下界自检（P_post < 输入数+输出数 → 解释成因：VF 消中间量 / I/O 错峰等，无法归因才判漏记）
 - [ ] 可用 API 能力表
 - [ ] VF 融合穷举分析
@@ -110,9 +110,9 @@ Empty 模板只分配 postReducePhase buffer（**`S_post` 份 = allocate.py 实�
 
 | buffer | 份数 | 来源 |
 |--------|------|------|
-| postReducePhase buffer | `P_post` | §1.1 + §1.2 |
+| postReducePhase buffer | `S_post`（allocate.py 实际分配槽数） | §1.1 + §1.2 |
 
-- [ ] UB 总计 = `P_post`
+- [ ] UB buffer 份数总计 = `S_post`；字节预算按实际槽数乘以单槽大小核算，独立保留区另计，不以峰值 `P_post` 替代槽数
 
 ## 2 Buffer 划分产出校验
 
@@ -131,7 +131,7 @@ Empty 模板只分配 postReducePhase buffer（**`S_post` 份 = allocate.py 实�
 ```text
 reduced_value (fp32) = Duplicate(empty_r_output_value)
 count_sum   (fp16)   = CopyIn_post(postIn[1])
-running_var (fp16)   = CopyIn_post(postIn[2])                 # 推迟至链1 CopyOut 之后（最优调度）
+running_var (fp16)   = CopyIn_post(postIn[2])                 # 推迟至链1 CopyOut 之后（本例选定调度）
 # 链1（长 5）：Load(reduced_value, count_sum) → Div+Add+Sqrt+Div+Cast → Store(invert_std)
 # 链2（长 6）：Load(reduced_value, count_sum, running_var) → Sub+Div+Mul+Mul+Add+Cast → Store(running_var_update)
 invert_std         (fp16) = PostElewise链1(...)
@@ -142,7 +142,7 @@ running_var_update (fp16) = PostElewise链2(...)
 
 **调度决策**（供 P_baseline 与物理 trace 沿用）：推迟 CopyIn_post running_var 至链1 完成并 CopyOut invert_std 之后——若提前搬入，running_var 与链1 中间值叠加，峰值 4→5。"执行中"取峰值瞬间=输入未释放+输出写入，输入仅在"执行后"其所有消费者完成时才移除。
 
-**P_post_baseline**（不考虑 VF 融合）：= 4（按最优调度，各 op src/dst 各占独立 buffer，峰值在链1 中间步骤 = 4）。
+**P_post_baseline**（不考虑 VF 融合）：= 4（按本例选定调度，各 op src/dst 各占独立 buffer，峰值在链1 中间步骤 = 4）。
 
 **可用 API 能力**：
 
@@ -152,7 +152,7 @@ running_var_update (fp16) = PostElewise链2(...)
 | Reg::Cast | b16↔fp32 寄存器转换 | Cast 可参与 VF | [regbase_api_whitelist.md](../../../../api/regbase_api_whitelist.md) |
 | Reg::Div / Reg::Sqrt / Reg::Mul / Reg::Add / Reg::Sub | 寄存器内算术 | 可与其他 VF 操作串链 | [regbase_api_whitelist.md](../../../../api/regbase_api_whitelist.md) |
 
-**VF 融合方案**：PostElewise 拆两条 VF 链：链1 S3-S6+S12（长 5，cast 融链尾）→ invert_std_fp16；链2 S7-S11+S13（长 6，cast 融链尾）→ running_var_update_fp16。拆链原因：两路合计 11 条操作超过链长 ≤ 7 硬约束（[reduction-vf-fusion-rules.md](../reduction-vf-fusion-rules.md) §1.1），且两路在 S3/S7 处分叉、无数据流直连。两条链无跨 VF 中间值。
+**VF 融合方案**：PostElewise 拆两条 VF 链：链1 S3-S6+S12（长 5，cast 融链尾）→ invert_std_fp16；链2 S7-S11+S13（长 6，cast 融链尾）→ running_var_update_fp16。拆链原因：两路合计 11 条操作超过项目链长复核阈值 7（非硬件上限）（[reduction-vf-fusion-rules.md](../reduction-vf-fusion-rules.md) §1.1），且两路在 S3/S7 处分叉、无数据流直连。两条链无跨 VF 中间值。
 
 **{fp16} 物理 trace**（融合后，4 块物理 UB 覆盖 5 个逻辑 tensor：B0/B1 输入 + B2 输出兼复用 + B3 输出，单步内不假设 in-place）：
 
@@ -204,15 +204,19 @@ running_var_update (fp16) = PostElewise链2(...)
 
 | buffer | 份数 | 来源 |
 |--------|------|------|
-| postReducePhase buffer | 4（= P_post） | (1) |
+| postReducePhase buffer | 4（= S_post，本例固定槽数） | (1) |
 
-**UB 总计 = P_post(4) = 4 份物理 buffer**。
+**UB 总计 = S_post(4) = 4 份物理 buffer**（本例 S_post=P_post=4；一般情形须按 allocate 实际槽数计费）。
 
-**按 P_post 平分 UB**：
+**按实际 S_post 与保留区计算容量**：
 
 ```
-maxBufSize = min(ubSize / P_post, 65536)        // 每个 buffer 不超过 64KB
+maxBufSize = min((ubSize - reservedBytes) / S_post, 65536)        // 每个 buffer 不超过 64KB
 maxDtypeSize = max(sizeof(D_T), sizeof(float))   // fp16: 4B, fp32: 4B
 ```
 
 > `maxBufSize` 是每个 buffer 的上限。实际 `aUbFactor` 由 [reduction-empty-tiling.md](reduction-empty-tiling.md) §1.2 综合 4KB 下界/优先多核/上限/aTotal 兜底算出。
+
+**峰值与分配参数分离**：分析结果 P_pre/P_post 表示峰值；buffer 份数、数组及预算参数统一使用实际槽数 S_pre/S_post（来自 allocate），不能直接填峰值。Host 与 Kernel 使用同一映射和分配份数，文档必须分别列出两者；历史数值示例仅在 S=P 经核实成立时可沿用。固定 cacheBuf/tail 空间独立隔离并扣除，否则联合分析生命周期，禁止按阶段名称自动排除。
+
+本例 reservedBytes=0；新增独立保留区时先扣除容量，检查 S_post>0、剩余容量及对齐要求。

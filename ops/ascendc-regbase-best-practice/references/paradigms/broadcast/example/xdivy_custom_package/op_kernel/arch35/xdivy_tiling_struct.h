@@ -15,6 +15,8 @@
 
 #include <cstdint>
 
+// 历史示例按固定分配槽数预算，且没有独立 UB 保留区。
+// 新算子按 allocation.slots 分配；新增固定空间时先扣除 reservedBytes，不能以峰值 P 代替槽数。
 // === 算子特定常量 — 新算子必须修改 ===
 constexpr int64_t MAX_INPUT_SLOTS = 2;  // Xdivy 输入: x1, x2
 constexpr int64_t MAX_OUTPUT_SLOTS = 1; // Xdivy 输出: y
@@ -44,7 +46,7 @@ struct XdivyTilingData {
     SplitResult split;         // 初值见 SplitResult
     MultiCoreResult multicore; // 初值见 MultiCoreResult
     int64_t rank = 1;          // 实际 rank (1~8)
-    int64_t perBufBytes = 0;   // UB/P 向下对齐 32B，kernel 用此初始化 TBuf
+    int64_t perBufBytes = 0;   // UB/实际槽数 向下对齐（本例无独立保留区） 32B，kernel 用此初始化 TBuf
     int64_t maxBroShape[RANK] = {0};
     int64_t numInputs = 0;
     int64_t numOutputs = 0;

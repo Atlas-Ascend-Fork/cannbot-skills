@@ -266,6 +266,8 @@ void BroadcastMergeAxis(std::vector<int64_t>& maximumBroShape, std::vector<std::
 
 // FindSplitAxis: UB 单切分——从最内轴向外累积 inner，首个装不进 perBufElems 的轴即为切分轴，
 // 算出 ubFactor（单次进 UB 的元素数）/ ubOuter（分段循环数）/ ubTail（尾块）；全量装得下则不切分。
+// physNodes 是实际分配槽数的历史参数名；本例 ubPerCore 无独立保留区。
+// 新方案以 (UB-reservedBytes)/allocation.slots 预算，Host 切分与 Kernel 分配必须一致。
 void FindSplitAxis(const std::vector<int64_t>& maxBroShape, int64_t dtypeSize, int64_t ubPerCore, int64_t physNodes,
                    int64_t ubBlockSize, SplitResult& out)
 {
