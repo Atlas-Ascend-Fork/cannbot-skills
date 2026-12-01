@@ -1,17 +1,20 @@
 # 工作流索引
 
-`ops-opmodel-toolkit` 提供以下七项工作流。根据任务选择对应指引，也可以在同一任务中
-衔接建模、评估、寻优、分析与文档生成。
+先确定用户交付的是公式、模型、trace 还是候选，以及希望得到的结果。实际任务从用户输入开始；学习如何运行和复评一个 case 时，可参考[最小 MatMul 示例](quickstart.md)。
 
-| 工作流 | 使用时机 | 主要产物 |
+| 用户输入与目标 | 工作流 | 交付 |
 | --- | --- | --- |
-| [新算子建模](new-operator.md) | 从公式/实现新建模型或扩展 stage | 可运行模型、完整 case、建模规格与验证记录 |
-| [性能评估](perf-eval.md) | 评估固定 case 或比较配置 | 同口径周期、瓶颈与配置差异 |
-| [DAG 方案寻优](agent-dag-opt.md) | 固定 DAG 配置搜索或探索结构、映射和实现族 | 候选模型、搜索覆盖与复评结果 |
-| [联合寻优](joint-optimization/guide.md) | 结合模型、实现与设备实测迭代 | 算子实现、实测收益与模型反馈 |
-| [空泡分析与优化](dag-bubble-opt.md) | 定位 trace 等待并验证原因 | 时间线观察、待验证原因与对照实验 |
-| [数据流图](dag-dataflow-graph.md) | 查看数据通路、核对声明连接 | Mermaid/ASCII 图与连接诊断 |
-| [设计文档生成](opmodel-design-gen.md) | 整理已有模型与评估结果 | 设计正文；多模板时含总览、各模板设计与 case 映射 |
+| shape、精度与驻留边界，可附公式，求下界或有限批次时间 | [公式下界](perf-eval/lower-bound.md) | 默认给分组 Roofline 与必经首尾；可选双侧梯形参考，详细模式给候选提交时间 |
+| 公共模型 ID 或模型目录，固定方案求耗时 | [性能评估](perf-eval.md) · [运行入口](python-api.md) | 同一完整 case 的耗时、范围、瓶颈 |
+| 固定实现只调 tile、分核或缓冲；或明确允许比较不同实现结构 | [DAG 寻优](agent-dag-opt.md) | 分别按 `tune` 或 `explore` 评价，记录实际覆盖并复评 |
+| 从公式或实现新建模型 | [新算子建模](new-operator.md) | 完整语义、case 分派、固定定义和验证结果 |
+| 新建或修改 VF，或改变其分片 | [VF 成本](framework/vf-costs.md) · [Vec 计划](framework/vec-plans.md) | 逐调用记录编译预测或公式估算的来源，初筛可用指令流搜索 |
+| 已有 trace 查空泡、或要求看 stage 连接 | [空泡分析](dag-bubble-opt.md) · [数据流图](dag-dataflow-graph.md) | 观察窗、等待依据或静态连接；要求验证假设时再安排对照实验 |
+| 完整 case 的计算或 HBM 带宽利用率 | [MFU 与 MBU](analysis.md#完整-case-的-mfu-与-mbu) | 工作量、整机峰值、有效周期与指标 |
+| 实现与模型联合优化，或搬运参数需要复校 | [联合寻优](joint-optimization/guide.md) · [搬运契约](framework/transfer-contracts.md) | 正确性、实测和模型反馈；按覆盖与偏差决定复校 |
+| 将已有候选交给开发实现 | [设计交接](opmodel-design-gen.md) | 每个实现模板的设计、调用点、VF 函数体、回放和验收 |
+
+公式下界、固定方案、参数搜索和结构探索各自的完成条件见[性能评估](perf-eval.md)。接续任务保留已冻结的输入、硬件、成本和有效观察。
 
 ## 调用示例
 

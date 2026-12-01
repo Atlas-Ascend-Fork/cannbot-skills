@@ -1,5 +1,5 @@
 name: tutorial_matmul
-hardware: matmul/ascend_950DT_streaming
+hardware: ascend_950DT
 run:
   split_strategy:
     rule: greedy

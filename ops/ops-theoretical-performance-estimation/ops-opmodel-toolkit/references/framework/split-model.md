@@ -72,3 +72,15 @@ python -m accel_model.app.cli.split_run MODEL --config EXPERIMENT.yaml --out OUT
 `refine_engine` 可选择 `replay/simpy_independent/simpy_shared`；旧 `simpy` 名称不再接受。
 独立逐核结果和共享全核结果的范围不同，不直接混排。
 缓存命中是假设或模型结果，不能仅凭 `hit_policy` 宣称设备命中。
+
+## 独立输出与跨核规约
+
+先回答“同一输出有哪些生产者”。按行分核时各核独立写各自的行，行内的 sum、cast 和写回属于常规收尾。沿 K 分片时多个核为同一输出产生 partial，要在[物理执行](physical-execution.md)中绑定贡献、合并与提交。
+
+| 任务形态 | 在模型中声明 | 验证要点 |
+| --- | --- | --- |
+| 固定跨核归约 | `physical_reduction`、许可 owner、workspace 和真实归约程序 | 同一输出的所有贡献恰好覆盖规约域，核对参与者和版本 |
+| 整轮 DP 加尾部 Split-K | `hybrid_split_k` 定义可加性 K、对齐、输出几何和归约程序 | 满轮 tile 完成完整 K；剩余 tile 才分 K。`k_splits=1` 或整除时没有额外 workspace 读写 |
+| 多任务域接力 | `task_domains`、`domain_reductions` 与生产／消费区域 | 每条读取绑定已发布版本，检查贡献计数、一对多读取及各域独立尾块 |
+
+在许可核组中分配实际任务，核对容量、原子性、顺序和 owner 约束。报告每条 pipe 的活动／可用实例数、最重 AIC 或 AIV、贡献数、workspace 读写量及最终提交；不同 pipe 的最重实例可以不同。

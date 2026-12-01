@@ -6,6 +6,8 @@ OpModel 用模型描述算子的计算、搬运、任务分配和资源约束，
 
 ## 第一次使用
 
+有公共模型 ID 可直接[按名运行](python-api.md)；给定 shape 或公式求下界时从[分组 Roofline 与有限批次评估](perf-eval/lower-bound.md)开始。学习自建模型可按下列顺序操作。
+
 1. [安装与环境](install.md)：从 PyPI 安装，准备文档、示例和工作目录。
 2. [快速入门](quickstart.md)：复制一个模型，运行完整 case 并查看结果。
 3. [编写自己的模型](modeling.md)：理解六份定义文件，修改形状、分块和 Python hooks。
@@ -13,8 +15,7 @@ OpModel 用模型描述算子的计算、搬运、任务分配和资源约束，
 5. [分析结果](analysis.md)：解读周期、流水线、搬运量与 trace。
 6. [参数寻优](optimization.md)：运行搜索、读取候选、应用方案并重新仿真。
 
-主线采用同一个可编辑的[矩阵乘示例](../assets/examples/matmul/README.md)。教程中的命令
-均从用户项目目录运行，并通过 `OPMODEL_SKILL_DIR` 定位本 skill，使用 `work/` 保存结果。
+教程中的命令以同一个可编辑的[矩阵乘示例](../assets/examples/matmul/README.md)演示。请从用户项目目录运行示例命令，并通过 `OPMODEL_SKILL_DIR` 定位本 skill，使用 `work/` 保存结果。
 重复运行时选择新的输出目录。
 
 ## 按问题查阅
@@ -24,12 +25,13 @@ OpModel 用模型描述算子的计算、搬运、任务分配和资源约束，
 | 模型文件、存储/控制字段、搜索调用和验证范围 | [框架参考](framework/index.md) |
 | 模型每个文件负责什么、表达式怎么写 | [模型配置参考](model-reference.md) |
 | 如何确认目标、来源和配置 | [硬件准备](hardware-preparation.md)、[硬件配置](hardware.md) |
-| 如何表达 Vec 计划、预测 VF 或搜索融合拆分 | [Vec 计划](framework/vec-plans.md) |
+| 新建或改变的 VF 如何按实际分片计时 | [逐调用成本选择](framework/vf-costs.md) |
+| 如何表达 Vec 计划、做解析对照或搜索融合拆分 | [Vec 计划](framework/vec-plans.md) |
 | 如何核对变换搬运、实际读写和释放边界 | [搬运契约](framework/transfer-contracts.md) |
 | 如何交接编译结果和设备版本 | [编译反馈](framework/compile-feedback.md) |
 | Python 怎样运行自定义模型或内置模型 | [Python API](python-api.md) |
 | 命令参数和输出位置是什么 | [CLI 参考](cli.md) |
-| 如何让代理组织模型、实现与实测的联合寻优 | [七项工作流](workflows.md) |
+| 如何让代理组织模型、实现与实测的联合寻优 | [工作流索引](workflows.md) |
 | 多 case、多实现模板怎样组织设计交接文档 | [设计文档生成](opmodel-design-gen.md) |
 | 导入、形状、容量或搜索报错怎么办 | [常见问题](troubleshooting.md) |
 | 哪些能力和环境受支持 | [能力矩阵](capabilities.md) |

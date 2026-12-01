@@ -55,7 +55,7 @@ my_operator/
 - `costs.yaml` 定义成本来源、单位、校准状态及命名绑定。
 - `optimize/search.yaml` 定义参数空间及模型支持的改写、映射和分核选择。
 
-用 `opmodel-assets export` 导出可编辑资源后复制模型目录，或使用本 skill 随附的示例。
+已有目录直接采用用户模型；自建示例复用[最小 MatMul](../quickstart.md)的工作副本。
 仅修改名称不改变数学语义。case、实验和输出保存在用户项目，固定执行不应依赖搜索记录。
 复杂派生或约束确有需要时再添加 `workload.py`、`split_hooks.py`、`ms_hooks.py`。
 存在 `ms_hooks.py` 时应提供 `SEARCH_DIMS`；不能假定还自动采用 YAML 搜索维度。
@@ -107,7 +107,6 @@ buffer 复用分析若出现 `tuple ... has no attribute 'name'` 错误，
 
 ## Vec 与构建结果
 
-显式程序的单次预测用 `estimate_vf`，有限计划比较用 `search_vec_plans`，
-字段、产物和当前限制见[Vec 接口](../framework/vec-plans.md)。这两个入口无需外部 VFModel。
+新建或修改 VF 时按[逐调用计时](../framework/vf-costs.md)绑定编译预测或公式估算。显式解析对照用 `estimate_vf`，图级分区和有限计划比较用 [Vec 计划搜索](../framework/vec-plans.md)（`search_vec_plans`）。
 真实实现的编译仍由项目工具链完成，结果按[编译反馈](../framework/compile-feedback.md)接入；
 只请求方案时不因该接口存在而启动编译。

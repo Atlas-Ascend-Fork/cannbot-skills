@@ -10,7 +10,7 @@ wheel 可通过华为云 PyPI 镜像或离线 wheelhouse 安装；设备实现�
 - 实际版本：通过 `importlib.metadata.version("opmodel")` 读取，随本次验证结果保存。
 - 环境复现：验证后在用户项目中保存实际依赖记录和 wheelhouse，见[安装说明](install.md)。
 
-[框架参考](framework/index.md)及七项工作流说明公开接口的使用方式。
+[框架参考](framework/index.md)和[工作流索引](workflows.md)说明公开接口的使用方式。
 验证记录只覆盖当次安装的包、输入和执行环境。升级 OpModel 后，核对实际接口、
 模型配置及[使用限制](capabilities.md)，重新验证项目使用的工作流。
 

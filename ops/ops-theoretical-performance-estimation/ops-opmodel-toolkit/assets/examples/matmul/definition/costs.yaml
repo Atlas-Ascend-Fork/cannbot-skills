@@ -1,4 +1,4 @@
-source: matmul/ascend_950DT_streaming
+source: ascend_950DT
 coefficients: {}
 native: {}
 vf: {}

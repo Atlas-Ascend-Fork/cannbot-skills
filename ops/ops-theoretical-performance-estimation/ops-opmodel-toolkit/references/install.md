@@ -53,8 +53,7 @@ pip 根据环境兼容性与依赖约束选择版本，说明见 [pip 安装文�
 运行依赖由 pip 按包声明安装。保存命令输出中的实际版本，便于复现和排查问题。
 
 教程使用随 skill 提供的 `assets/examples/matmul/`，见[快速入门](quickstart.md)。
-也可以用 `opmodel-assets export --output models` 向尚不存在的目录导出模型、
-hooks 和硬件资源。仅编辑用户副本，安装包和 skill 目录均可只读。
+`opmodel-assets list` 列出可独立导出的模型目录，`opmodel-assets export --output models` 将清单中的模型与硬件资源写入新目录。内置模型的 ID 另用 [Python API](python-api.md) 查询。仅编辑用户副本，安装包和 skill 目录均可只读。
 可用资源以本次 `opmodel-assets list` 和实际导出结果为准，不依赖包中未提供的批量
 回归清单或历史产物。项目 case 和验证集在用户目录维护，升级后重新核对资源与接口。
 
@@ -96,4 +95,4 @@ python -c "from importlib.metadata import version; print(version('opmodel'))"
 ```
 
 环境记录只对应本次验证；后续升级后重新运行项目检查并保存新的记录。
-安装后进入[快速入门](quickstart.md)。
+安装后可直接运行目标模型；需要演示时参阅[最小 MatMul 示例](quickstart.md)。

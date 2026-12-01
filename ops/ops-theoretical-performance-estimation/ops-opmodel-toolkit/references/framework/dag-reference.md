@@ -79,8 +79,8 @@ K 分块首块初始化，后续块按数学语义声明累加。最终结果须
 
 `cycles` 是用户提供的服务周期，可以是常量或有来源的公式。
 本例假设 rows/cols 已属于单 AIV；未预切分模型按其工作量接口声明分摊。
-声明成本不表示已经给出数学实现。外部预测用 `vfmodel/vf_workload`，与 `cycles`
-互斥，完整配置见[VF 成本接口](vf-costs.md)。
+新建指令流计时的节点在 `vec.vfmodel` 映射中写 `model: vfmodel_stream`、程序和实际张量视图，省略 `cycles`。
+按实际分片绑定及回放，见[VF 成本接口](vf-costs.md)。
 
 ## 循环与条件
 

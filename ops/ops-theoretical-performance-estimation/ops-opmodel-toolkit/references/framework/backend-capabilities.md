@@ -29,7 +29,8 @@
 
 | 入口 | 支持及限制 |
 | --- | --- |
-| `estimate_vf` | 显式有限程序的单 VF 分区预测，须有全部操作参数；不依赖编译产物 |
+| `evaluate_program` | 实际分片和 UB 视图上的单 VF 指令流搜索与回放，见[VF 成本](vf-costs.md) |
+| `estimate_vf` | 显式有限程序的单 VF 解析对照，须有全部操作参数；不依赖编译产物 |
 | `search_vec_plans` | 一次一个 Vec 区域的有限计划，基线／轴／存储限制见[Vec 接口](vec-plans.md) |
 | 变换与跨步搬运 | 有限 ND/NZ、Load3D、显式动态 GM 读取；具体路径和数值限制见[搬运契约](transfer-contracts.md) |
 | 编译反馈 | 校验用户实现的构建证据与身份；不启动编译或授予设备资格，见[编译反馈](compile-feedback.md) |

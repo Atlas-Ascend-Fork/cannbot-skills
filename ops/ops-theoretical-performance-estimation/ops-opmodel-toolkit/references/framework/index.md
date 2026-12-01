@@ -1,7 +1,7 @@
 # 框架使用参考
 
 本参考说明 OpModel 的模型输入、调用方式、输出含义和使用限制。
-先按[快速入门](../quickstart.md)运行完整 case，再按需要选择接口。
+根据已有输入选择接口。初次学习自建模型可从[快速入门](../quickstart.md)运行完整 case。
 
 | 任务 | 参考 |
 | --- | --- |
@@ -19,6 +19,7 @@
 | 选择运行方式和理解时间线 | [运行与 trace](runtime-and-trace.md)、[支持范围](backend-capabilities.md) |
 | 声明参数搜索或候选比较 | [DAG 搜索接口](dag-search.md)、[图搜索与会话](graph-search.md) |
 | 定义任务目标、复用评价与多输入规则 | [外部目标](objectives.md)、[统一规则](policies.md) |
+| 从公式求下界与提交时间 | [公式评估](../perf-eval/lower-bound.md) |
 | 从公式生成模型 | [公式输入](formula-schedule-user-guide.md) |
 | 检查结果和比较实测 | [性能产物](performance-manifest.md)、[数值验收](numeric-execution-validation.md)、[实测比较](sim-vs-measurement.md) |
 

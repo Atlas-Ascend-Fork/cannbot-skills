@@ -14,12 +14,12 @@ description: 从算子设计或计算流估算性能、分析瓶颈并比较方�
 | Ascend950 / DAV_3510 RegBase 纯 Vector 的理论上限与目标时延 | 本文下方的 Roofline 流程，使用内置标定数据，无需安装 OpModel |
 | 明确使用 OpModel，或需要模型支持的 Cube / Vector / 混合计算、DAG 方案评估与搜索 | 读取 [OpModel 工作流入口](ops-opmodel-toolkit/SKILL.md)，按实际 wheel、模型、硬件配置与成本依据确认支持范围 |
 
-OpModel 子目录整体随本 skill 安装，保留七项工作流、示例、模板、脚本和独立评测。
+OpModel 子目录整体随本 skill 安装，包含工作流、示例、模板、脚本和独立评测。
 进入该路径时直接读取子目录的 `SKILL.md`，无需客户端将它单独发现为技能；将
 `OPMODEL_SKILL_DIR` 设置为该子目录的绝对路径。安装、建模与运行约束均按子入口执行，
 模型和结果保存在用户工作区。已有模型或指定方法的任务沿用其路径。
 
-Roofline 结果是其建模假设下的时延下界；OpModel 结果是声明硬件、成本与调度下的模型耗时。
+Roofline 结果是其建模假设下的时延下界。OpModel 可估算公式下界，也可给出声明硬件、成本与调度下的模型耗时。
 报告注明所用路径、完整 case 或局部范围及验证状态，不直接混用两者的排名或验收阈值。
 模型软件运行无需 NPU；设备收益需要同口径实测。设备采集使用 `ops-profiling`，
 CANN Simulator 仿真使用 `ops-simulator`，实现优化策略使用 `ascendc-perf-optimize`。
@@ -43,10 +43,12 @@ CANN Simulator 仿真使用 `ops-simulator`，实现优化策略使用 `ascendc-
 
 ## 工作流（推荐：flow + 模版）
 
+只给接入方案时，也按[模版编写规则](references/builder_template.md)逐个写出模版的 `select`、读入、各遍 VF 的计算、写回及 `live` 或 `tiling`，并列出第 4 步的两条验证命令。
+
 1. 读算子设计，落成 `references/examples/<op>_flow.json`——一个或多个**模版**（每个：`name`、`select` 谓词、一条 copy_in / vf / copy_out 的 `flow`）。不同 shape/attr/驻留 → 不同模版（每个 pass = 一个 `vf`；非驻留 = 一个会重新 `copy_in` 数据的行切分模版）。`vf` 列出它的 `live` UB 张量（`extent: row|scalar`）→ UB footprint 自动推 tiling（chunk 切分则给显式 `tiling`）。`op` 步骤带 `on`（full=N / reduced=rows）；`compute_dtype:"fp32_for_lowp"` 对低精度输入按 fp32 算，`Cast` 显式写成 `when:"lowp"` 步骤（输入 dtype 用 `@in`）——注意每个 VF 各 cast 一次，所以 2-VF 的低精度流会对输入 cast 两次。
 2. 写一份测试用例 JSON，由 `scripts/perf_testcase.py`（`validate()`，零依赖，唯一生效的契约）校验——shape/dtype/attr（同 TTK/ST 的点）；支持多输入/可选输入、动态个数（`repeat`）、`attrs`、`default_attrs`，以及可选的 `"template"` 强制指定模版。
 3. 不加任何 Python——通用 CLI 按名字处理任何算子。
-4. 跑 `python3 scripts/perf.py --op <op> --cases <op>_cases.json --show-case`（表格会显示路由到的模版），再跑 `python3 tests/offline/test_design_conformance.py` 确认解释出的 flow 与设计一致。
+4. 跑 `python3 scripts/perf.py --op <op> --cases references/examples/<op>_cases.json --show-case`（表格会显示路由到的模版），再跑 `python3 tests/offline/test_design_conformance.py` 确认解释出的 flow 与设计一致。
 5. 把上板实测（TTK / profiling 的 Task Duration）与引擎输出的理论时延对照；若实测与理论对不上，只调白名单旋钮（`perf_testcase.TUNING_WHITELIST`）并记 `tuning_reason`，禁止改引擎标定常量。
 
 样例：softmax/rms_norm/layer_norm/add/gelu/cast 的 `references/examples/<op>_flow.json` + `<op>_cases.json`（三个 norm 算子带 驻留 + 行切分 两种模版）。

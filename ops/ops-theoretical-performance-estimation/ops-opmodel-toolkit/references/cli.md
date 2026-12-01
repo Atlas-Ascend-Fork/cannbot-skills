@@ -4,8 +4,8 @@
 
 | 入口 | 主要参数 | 用途 |
 | --- | --- | --- |
-| `opmodel-assets list` | 无 | 查看资源 |
-| `opmodel-assets export` | `--output DIR` | 向新目录导出模型和配置 |
+| `opmodel-assets list` | 无 | 列出可独立导出的模型目录；公共模型 ID 用 `list_models()` 查询 |
+| `opmodel-assets export` | `--output DIR` | 向新目录导出硬件与清单中可独立导出的模型 |
 | `opmodel MODEL` | `--output DIR`、`--hardware NAME_OR_YAML`、`--trace-slots` | 普通模型的固定配置仿真 |
 | `python "$OPMODEL_SKILL_DIR/scripts/run_case.py" MODEL` | `--case FILE --output DIR [--plan FILE]` | 本 skill 教程提供的普通完整 case 调用脚本 |
 | `python -m accel_model.app.case.native_case MODEL` | `--case FILE --set K=V --output DIR --trace` | 完整 case CLI，额外选项取决于执行模式 |
@@ -45,9 +45,13 @@ python -m accel_model.app.cli.agent_search --help
 `AttributeError: 'tuple' object has no attribute 'name'`，保留版本、输入和报错。
 分析本例请使用[周期统计和 trace](analysis.md)。
 
-## Python 专用入口
+## VF 编译预测、指令流与图计划
 
-显式 Vec 的单次预测与有限计划搜索使用[Python API](python-api.md)的
+`python -m accel_model.app.cli.vf_predict prepare` 读取 `--input` 指定的源码或 ELF 请求、`--hardware` 指定的硬件 YAML，将编译预测制品写入 `--output`。正式计费前按[VF 成本选择](framework/vf-costs.md)核对调用绑定及接受状态。
+
+指令流的 `vf_stream_search search` 接收 `program` 与 `binding` 的 JSON，`replay` 读取冻结赢家或搜索报告。可运行的请求生成与命令见[VF 逐调用计时](framework/vf-costs.md)。
+
+显式 Vec 的解析对照与有限计划搜索使用[Python API](python-api.md)的
 `estimate_vf/search_vec_plans`，不要推测存在同名 CLI 或把 `vf_plans` 交给原生
 `search_bundle`。用户实现的编译反馈通过[反馈接口](framework/compile-feedback.md)接入，
 本工具集不提供通用编译命令。

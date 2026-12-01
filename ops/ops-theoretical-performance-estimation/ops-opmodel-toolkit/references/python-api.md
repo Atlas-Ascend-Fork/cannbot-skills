@@ -1,5 +1,19 @@
 # Python API
 
+## 按 ID 运行公共模型
+
+`list_models()` 列出注册的 ID，`describe_model()` 返回对应的输入与硬件约束。下面运行一组完整输入；需要保存结果时给 `simulate_case` 传入 `artifacts_dir`。
+
+```python
+from accel_model.app.api import describe_model, list_models, simulate_case
+
+model = "mla_prolog_v3_noquant"
+assert model in list_models()
+print(describe_model(model))
+result = simulate_case(model, {"B": 1, "S": 8}, hardware="ascend_950PR")
+print(result.cycles, result.duration_us, result.scope)
+```
+
 ## 自定义模型：完整 case
 
 ```python
@@ -15,7 +29,7 @@ report = run_native_case(
 print(report['total_cycles'])
 ```
 
-调用前应完成[快速入门](quickstart.md)的模型复制步骤，输出目录应为新目录。
+复现上例时，按[快速入门](quickstart.md)准备 `work/my_matmul`。调用自己的模型时，传入其目录和 case，输出写入新目录。
 完整调用签名为：
 
 ```text
@@ -59,8 +73,9 @@ run_native_case(operator_dir, shape=None, *, output_dir=None,
 
 ## Vec 与构建反馈
 
+- `accel_model.model.vf.stream_binding.bind_invocation` 和 `accel_model.model.vf.workflow.evaluate_program` 绑定单次调用并搜索排程。回放示例见[逐调用计时](framework/vf-costs.md)。
 - `accel_model.model.vf.estimate_vf(program, invocation, plan, hardware_cost)`：
-  单 VF 调用预测；完整合成示例及返回字段见[Vec 接口](framework/vec-plans.md)。
+  单 VF 解析对照；完整合成示例及返回字段见[Vec 接口](framework/vec-plans.md)。
 - `accel_model.optimize.graph.global_search.search_runner.search_vec_plans(root, *,
   mapped=None, address_keys=None, numeric_cases=(), vector_costs=(), workload_overrides=None,
   max_evaluations=None, control=None)`：有限计划搜索，结果包含实际候选状态、评分及覆盖；

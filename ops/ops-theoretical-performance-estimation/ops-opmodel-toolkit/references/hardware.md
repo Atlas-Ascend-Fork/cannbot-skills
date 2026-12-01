@@ -3,7 +3,7 @@
 硬件 YAML 描述可用内存、流水线、搬运路由、数据类型、时钟和核数。模型必须使用
 与目标硬件相符的配置，不能只修改设备名称来切换硬件行为。
 
-教程的 `operator.yaml` 默认选择安装包内的 `matmul/ascend_950DT_streaming` profile。
+[最小示例](quickstart.md)声明 `ascend_950DT`，基线、分核与复评共用该配置。
 另附[可编辑硬件示例](../assets/examples/matmul/hardware.yaml)，用于演示显式覆盖。
 其中的共享服务参数为假设，不是设备实测标定。
 
@@ -34,6 +34,7 @@ print(hardware_path)
 ```
 
 该函数解析算子保存的 `hardware` 引用，显式 `hardware=名称或路径` 覆盖优先。
+950 公共配置位于包内 `hardware/950/`。简称 `ascend_950DT` 和 `ascend_950PR` 分别解析到 `ascend_950DT_9581.yaml` 和 `ascend_950PR_9589.yaml`。已知目标 SKU 时使用完整型号，需要详细搬运模型时显式选同 SKU 的 `_detailed` 配置。按名称读取 YAML 时，用 `resolve_cli_hardware` 取得实际路径。
 配置缺失时报告问题，不按本机设备、芯片前缀或名称改选普通／细化变体。
 `theoretical` 不是可接受的硬件选择值；使用明确的名称或路径。
 
@@ -48,6 +49,8 @@ print(hardware_path)
 逐路由记录实际配置、物理绑定、来源和未覆盖范围。选择 `detailed` 不表示所有
 路由均已细化或校准；配置错误、绑定缺失或后端不支持也不是静默降级的理由。
 成本变更后重新评估所有参评模型，成本变化本身不计作实现收益。
+
+950 系列的四条搬运 profile、旧字段迁移和激活条件见[硬件绑定](framework/hardware-binding.md#950-系列的流水配置迁移)。
 
 ## 计算 dtype
 

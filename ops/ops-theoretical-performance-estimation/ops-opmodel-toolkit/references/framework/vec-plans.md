@@ -1,14 +1,13 @@
 # Vec 方案与独立 VF 预测
 
-用于显式描述向量计算步骤、比较 VF 融合／拆分和流水计划，或预测一次 VF 调用。
-输入是用户程序、实际调用、计划和有来源的成本参数；无需编译产物或外部 VFModel。
-原有固定周期、affine 成本及 VFModel 各有入口，见[VF 成本](vf-costs.md)。
+从显式向量步骤构造融合／拆分、UB 存储和流水计划。有实际调用时，按[VF 成本](vf-costs.md)选择编译预测或公式估算。下面的解析计划用于核对单次调用的成本参数。
 
 ## 选择任务与准备输入
 
 | 任务 | 输入与调用 | 交付 |
 | --- | --- | --- |
-| 预测一次 VF | `estimate_vf(program, invocation, plan, hardware_cost)` | 单次周期、身份、诊断和假设 |
+| 初筛或对照单次调用的指令排程 | `bind_invocation`、`evaluate_program` | 实际分片、搜索账本及回放赢家，见[逐调用示例](vf-costs.md) |
+| 单 VF 解析对照 | `estimate_vf(program, invocation, plan, hardware_cost)` | 单次周期、身份、诊断和假设 |
 | 比较 Vec 的多个计划 | 完整模型、有限计划及 `search_vec_plans` | 实际候选、图评分、搜索覆盖与验证状态 |
 | 交接方案 | 选定候选的声明和实际构造状态 | VF 边界、调用域、存储和流水安排；按[设计工作流](../opmodel-design-gen.md)成文 |
 
@@ -158,9 +157,10 @@ report = search_vec_plans(
   全部非法但枚举结束时可有 `complete=True` 和空排名；预算耗尽或中断为
   `complete=False`。公共契约加载失败或其他异常仍可退出，须依据实际记录判断
   后续候选是否评估，不能从计划列表或单次失败推断搜索覆盖。
-- `analytic_ranking`／`analytic_rankable` 与 VFModel 的 `prediction_rankable` 分开。
-  保留条件假设和 `recommendation=false`，数值通过不授予编译或设备资格。
-- 无数值输入或回放超预算时分别记录未验证／不支持；小规模通过只覆盖该用例。
+- 对已评分的候选，按 `score.analytic_rankable` 核对解析排名资格，从 `analytic_ranking` 读取实际次序。
+  VFModel 指令流与编译预测各有对应的资格和排名（`stream_rankable`／`stream_ranking`、`compiled_rankable`／`compiled_ranking`）。报告保留成本来源、实现假设（如 `hypothetical`）和 `recommendation=false`。
+- 列出数值回放实际检查的输入、shape、dtype 和结果。无输入时记为未验证，超出回放预算时记为不支持。
+  通过结论只覆盖已检查的用例，编译和设备验证分别需要对应证据。
 - checkpoint 可保存实际构造状态；bundle 导出保留区域与计划声明，重载后仍需构造。
   原生 `search_bundle` 不接收 `vf_plans`，使用本页入口。
 

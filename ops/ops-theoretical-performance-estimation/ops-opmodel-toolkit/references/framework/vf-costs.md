@@ -1,7 +1,83 @@
-# VF 成本与可选预测接口
+# VF 逐调用计时与成本绑定
 
-VF 成本可以来自实测、Agent 有依据的未实测估算、系数/公式或显式配置的外部预测器。
-记录实现、shape/dtype、硬件、单位、来源及适用域；预测值不当作实测样本。
+新建 VF、改变实现或改变 tile 时，以单个 AIV 的一次实际调用为单位。核对目标硬件、实现、dtype、满块与尾块的有效形状、UB 字节视图和控制输入。按以下顺序为每种实际调用选择成本来源。
+
+1. 有匹配的冻结编译预测时，在原生 DAG 的 `vec.vfmodel` 或公共图的 `costs.vf` 变体中选 `vfmodel_compiled`，通过 `artifact` 绑定完整制品并离线回放。核对函数体、工具链、硬件签名、调用绑定及预测状态是否符合本次接受条件。
+2. 有设备 ELF 和预测环境时，通过 `vf_predict prepare` 提交 ELF 及真实入口绑定。需要编译时使用实际 VF 源码；只有公式时，先按其精度、舍入和访问范围准备等价源码。保存制品与单次周期，回到完整 case 核对调用次数和总耗时。
+3. 缺少所需的编译或预测环境且没有匹配制品时，使用有来源的周期公式或解析计划。记录系数、单位、时钟、各分片代入值和适用域。源码错误、符号歧义、制品或调用绑定不匹配时，保留诊断并修正后重评。
+
+指令流搜索用于候选初筛或显式对照，记录搜索预算、最低已评周期与独立回放结果。切换成本来源后，用同一口径重评基线与候选。图级融合与拆分见[Vec 计划](vec-plans.md)。
+
+## 单次调用的生成与回放
+
+以下示例演示指令流初筛，在 `ascend_950DT` 上给 65 个 FP32 元素做加法。两个输入及输出各占 260 字节，基址按 32 字节对齐。65 个元素含一个完整向量包和一个尾元素。运行目录使用用户项目中新建的目录。
+
+```python
+import json
+from pathlib import Path
+import yaml
+from accel_model.model.case import resolve_cli_hardware
+from accel_model.model.vf.stream_binding import bind_invocation
+from accel_model.model.vf.workflow import evaluate_program, replay_frozen
+
+hw = yaml.safe_load(Path(resolve_cli_hardware(".", "ascend_950DT")).read_text())
+views = {name: {"shape": [65], "dtype": "fp32"} for name in ("a", "b", "out")}
+offsets = {"a": 0, "b": 288, "out": 576}
+program = {
+    "inputs": ["a", "b"], "outputs": {"out": "v"},
+    "steps": [{"id": "v", "op": "add", "inputs": ["a", "b"], "dtype": "fp32"}],
+}
+binding = bind_invocation(hw, [65], views, offsets)
+prediction = evaluate_program(program, binding, hw, policy={"max_candidates": 4})
+proof = prediction.provenance
+search = proof["search"]
+winner = proof["winner"]
+print(search["baseline_cycles"], search["best_cycles"], search["coverage"], search["budget"])
+print(search["stop_reason"], proof["proxies"])
+assert replay_frozen(winner, refresh=True).require_cycles() == prediction.cycles
+out = Path("work/vf_add")
+out.mkdir(parents=True, exist_ok=False)
+(out / "winner.json").write_text(json.dumps(winner))
+(out / "request.json").write_text(json.dumps({
+    "program": program, "binding": binding, "max_candidates": 4, "accept_estimated": True,
+}))
+```
+
+也可以在独立进程搜索并回放上述请求：
+
+```bash
+python -m accel_model.optimize.graph.global_search.vf_stream_search search work/vf_add/request.json > work/vf_add/search.json
+python -m accel_model.optimize.graph.global_search.vf_stream_search replay work/vf_add/winner.json > work/vf_add/replay.json
+```
+
+`allow_proxy` 控制时序替代，`accept_estimated` 控制是否接受预测器返回的估计状态。预测采用替代序列时保留原数值程序、替代依据和适用条件。950、960 由硬件的 `compute.vec.target_family` 选择；记录返回的实际时序模型和适用范围。单次 `rv_full_cycles` 使用 RV 时钟，换算目标设备周期时注明两侧频率。整图另外计入实际调用次数、外部搬运和等待。
+
+例如，显式 `offsets` 漏掉 `out` 会在绑定阶段报错。保存该调用的分片和缺失视图，周期留空；其余已覆盖调用仍可分别记录。搜索报告的 `records`（逐候选）、`coverage` 和终止原因说明实际评了多少方案；数值与设备精度分别验收。
+
+## 放入模型
+
+原生 DAG 中，下列片段放在执行阶段的指令序列内。这里的 65 个元素已经属于单个 AIV。将同一次调用的视图与程序写入 `vec.vfmodel` 后，无需另填 `cycles`。
+
+```yaml
+- vec:
+    name: add65
+    aiv_presplit: true
+    vfmodel:
+      model: vfmodel_stream
+      shape: [65]
+      tensors:
+        a: {shape: [65], dtype: fp32}
+        b: {shape: [65], dtype: fp32}
+        out: {shape: [65], dtype: fp32}
+      ub_offsets: {a: 0, b: 288, out: 576}
+      program:
+        inputs: [a, b]
+        outputs: {out: v}
+        steps: [{id: v, op: add, inputs: [a, b], dtype: fp32}]
+      search: {max_candidates: 4}
+```
+
+公共图在 `implementation_blocks` 声明 `numeric_program`，对应的 `costs.vf` 变体可声明 `{model: vfmodel_stream}`。改变控制输入、视图或目标系列后重新绑定和评分。
 
 ## 常量和公式
 
@@ -15,22 +91,9 @@ VF 成本可以来自实测、Agent 有依据的未实测估算、系数/公式�
 `costs.yaml` 使用 `source/coefficients/native/vf/sensitivity`，系数说明单位和来源。
 公共 VF 成本的 `model: affine` 使用用户声明的系数；未给成本不等于零成本。
 
-## 未实测估算与探索性排序
+## 解析对照与历史成本
 
-没有适用实测时，可依据用户 VF 的计算步骤、每次调用工作量、dtype、分块与可用硬件
-吞吐／延迟资料估算 `cycles` 常量／公式或 affine 系数，继续初步仿真与搜索。
-无需先补测或安装预测插件；确实无法形成可解释成本时，才保留为未知项。
-
-- 记录值／公式、单位、时钟、推导和假设、实现或拟实现步骤、shape/dtype、分块及调用次数。
-- 标记“Agent 未实测估算”和未校准状态，说明不确定性；敏感性范围不冒充实测误差。
-- 单 AIV 与完整调用的分摊按模型声明处理，不重复计入已建模的外部搬运与等待。
-- 保留探索性排序及入口实际返回的资格，不手填 `calibrated`、`prediction_rankable`
-  或生产推荐标记。缺源码的设计仍是结构假设，估算不能替代语义、数值或资源检查。
-- 不确定性足以反转关键选择时保留候选，优先安排有授权的最小判别实验；无设备时
-  交付排序限制。匹配实测到位后只更新对应实现的成本，并重评受影响的基线和候选。
-
-实现 A 的测量只支持 A，不能直接用于新实现 B。估算、预测与实测分别报告；
-更新成本不修改硬件带宽或物理队列深度，整算子残差也不能唯一拆出 VF 成本。
+需要公式回退或显式解析对照时，用 [estimate_vf 示例](vec-plans.md#单次预测示例)提供完整程序、实际调用、计划与有来源的操作参数。复现已有模型时沿用当次使用的固定周期、affine 或实测记录，注明时钟、计费边界和适用域。改变成本后，同口径重评受影响的基线与候选。
 
 ## 实现绑定与适用域
 
@@ -79,71 +142,4 @@ hardware_signature = cost_hardware_signature(hardware)
 分别表示声明和绑定状态，任一字段都不能证明硬件已校准。内联 `vec.cycles` 数字
 仍是估计／历史预算，不会自动获得源码绑定。
 
-候选导出会核对 native／affine／VFmodel 实际声明的绑定源码，并保留相对路径。
-来源应位于用户算子目录内；来源变更、丢失、绝对或越界路径、与生成定义冲突时拒绝
-有效导出。明确的未校准设计假设无需伪造源码。导出后用新目录独立重载、复评；
-VFmodel 的外部配置、预测器和工件仍须满足其交付要求，复制源码不等于依赖已齐全。
-
-## 外部预测输入
-
-使用 VFmodel 时提供独立发行目录、绑定与运行环境。配置示例：
-
-```yaml
-root: /absolute/path/to/predictor-version
-command: [python3, "{root}/predict.py", fast]
-bindings: /absolute/path/project/work/vfmodel/bindings.yaml
-work_dir: /absolute/path/project/work/.tmp/vfmodel
-hardware_names: [ascend_950PR]
-target: dav-c310-vec
-prediction_mode: strict
-timeout_seconds: 120
-```
-
-`work_dir` 位于预测器目录外，包含 `.tmp` 路径段，且不在系统 `/tmp` 下。
-配置内路径相对配置文件解析；汇编/ELF 路径相对绑定文件解析。
-每个绑定选择 assembly 或 elf，可附加 abi_assembly；文件、符号和 implementation
-身份须与实际 VF 一致。数据影响控制流时使用真实输入或经确认的输入假设。
-`workload` 的 scalar_registers、arguments、parameters、memory_regions 等按预测器接口填写。
-
-在用户模型中启用：
-
-```yaml
-plugins:
-  vfmodel: /absolute/path/project/work/vfmodel/config.local.yaml
-```
-
-原生 vec 的调用声明为：
-
-```yaml
-- vec:
-    name: add
-    vfmodel: add_u1
-    vf_workload:
-      elements: {expr: N}
-    aiv_presplit: true
-```
-
-`cycles` 与 `vfmodel` 互斥。`aiv_presplit` 表示单 AIV 工作量；未预切分时提供该模型要求的
-`vec_split_dim`。公共图成本可在 `costs.yaml:vf` 给出 `{model: vfmodel, binding: 绑定名}`。
-
-## 输出和错误
-
-预测周期口径为单 AIV 单次调用的 `rv_full_cycles`；核对时钟、target 和硬件匹配。
-`strict` 接受合格的 `conditional_prediction`，显式 estimate 模式才接受相应估计结果。
-`needs_input/unsupported/budget_exceeded/functional_only/error` 不作为有效性能值。
-显式启用后失败不会自动改用零周期或另一成本来源。
-
-结果中的预测身份、假设、缺口和 calibrated 状态随实验保留。
-`prediction_rankable` 不表示已校准或可以直接推荐设备实现。
-切换版本、绑定、实现或成本来源后，重新运行基线与候选；不混用旧结果。
-关闭预测时先恢复合法 cycles/affine 声明，再移除配置。
-
-## 显式程序的独立预测
-
-有步骤、实际调用和执行计划时，可使用[Vec 计划与独立 VF 预测](vec-plans.md)。
-YAML 成本使用 `{model: analytic, profile: <名称>}` 并声明 `analytic_profiles`；
-Python 用 `estimate_vf`，多计划用 `search_vec_plans`。所有实际操作须有来源参数。
-它不需要编译产物或外部 VFModel，不自动替代原生 `vec.cycles` 或已有 affine。
-
-保留程序、调用、计划及 profile 身份和假设，区分 `analytic_ranking` 与外部预测资格。
-预测的资源服务量、活跃字节与内部时间线是诊断产物，不等于设备实测或编译资源报告。
+导出采用实现绑定成本的候选时，保留来源文件相对路径、实现与硬件摘要，在新目录独立重载并复评。涉及指令流时一并保存实际绑定和冻结赢家。

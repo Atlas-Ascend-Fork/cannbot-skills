@@ -1,7 +1,7 @@
 # 模型文件接口
 
 新模型使用 `definition/` 保存固定定义，`optimize/` 保存搜索输入，结果写入用户项目的新目录。
-完整可编辑模板见[矩阵乘示例](../../assets/examples/matmul/README.md)。
+定义文件的组织方式见[矩阵乘示例](../../assets/examples/matmul/README.md)。
 
 ## 输入文件
 
@@ -32,7 +32,7 @@
 
 `costs.yaml` 可为空系数表，但不能将它理解为所有操作免费。使用 `native` 成本绑定时，
 不要在 `operator.params` 重复声明同名成本。可选的显式引用只使用 `costs: costs.yaml`。
-VF 成本的常量、公式和外部预测配置见[VF 接口](vf-costs.md)。
+逐调用 VF 编译制品、指令流和公式的绑定见[VF 接口](vf-costs.md)。
 
 ## 调用与输出
 

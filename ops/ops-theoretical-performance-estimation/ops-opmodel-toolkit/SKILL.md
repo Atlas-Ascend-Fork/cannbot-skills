@@ -1,11 +1,11 @@
 ---
 name: ops-opmodel-toolkit
-description: 使用 OpModel wheel 创建算子模型、评估性能、搜索 DAG 与流水方案、分析空泡和数据流，并生成设计文档。适用于用户要求 OpModel 建模、仿真、寻优或模型与实现联合优化。
+description: 适用于基于 shape 或公式评估算子性能下界与有限批次耗时。用 OpModel 计算分组 Roofline，运行公共或自建模型的完整 case，评估和优化分核、DAG 与 VF 指令流，分析 trace 并生成实现设计。
 ---
 
 # OpModel 算子建模与优化工具集
 
-用已安装的 `opmodel` wheel 和用户项目完成任务。此目录提供使用文档、七项工作流、
+用已安装的 `opmodel` wheel 和用户项目完成任务。此目录提供使用文档、工作流、
 可编辑模型、调用示例及接口验证脚本；仿真、模型执行和搜索算法由 wheel 提供。
 框架说明以模型输入、调用方式、输出含义和使用限制为范围。编写模型使用公开的
 YAML 与 hooks 接口，解释结果以用户模型和本次运行产物为依据。
@@ -34,15 +34,18 @@ YAML 与 hooks 接口，解释结果以用户模型和本次运行产物为依�
 Vec 搜索将超容或非法构造记为失败后继续后续计划，失败候选也消耗评估预算。
 若实际提前退出，先核对当前包版本、异常、预算及已有 `ledger/complete`，再决定是否重跑；
 声明了计划不等于已评估，更多 slots 不保证更快。
+交付 Vec 搜索结果或解释中断时，按实际记录分别说明解析排名（`analytic_rankable`、`analytic_ranking`）
+和 VFModel 预测排名，保留 `recommendation=false`，列出成本与实现假设、数值检查覆盖的输入及未验证项。缺少报告时将实际排名与验证结果列为待核对。
 需要实现收益时再衔接编译、设备正确性和计时，各项资格分别报告。
 
-## 七项工作流
+## 按任务选择工作流
 
 | 用户需求 | 读取 | 主要交付 |
 | --- | --- | --- |
 | 从公式、实现或已有模型创建/扩展算子 | [新算子建模](references/new-operator.md) | 固定定义、case、语义契约、建模规格及适用验证 |
-| 评估理论耗时、分核和 tiling | [性能评估](references/perf-eval.md) | 同口径基线/候选耗时、覆盖与瓶颈 |
-| 搜索固定 DAG 配置或不同结构、映射方案 | [DAG 方案寻优](references/agent-dag-opt.md) | 方案族、实际搜索、候选及复评证据 |
+| 给定 shape 或公式，求理论下界或有限批次耗时 | [公式下界](references/perf-eval/lower-bound.md) | 分组 Roofline 下界（µs 和周期）；按需给双侧梯形参考或候选排程的提交时间 |
+| 固定模型求耗时或指标（`evaluate`） | [性能评估](references/perf-eval.md) | 完整 case 耗时、作用范围和瓶颈；按需给 MFU/MBU |
+| 实现内调分核或 tiling（`tune`），或允许改变结构（`explore`） | [DAG 方案寻优](references/agent-dag-opt.md) | 各实现族的合法搜索空间、候选和同口径复评 |
 | 联合模型、DSL/AscendC 实现和实测 | [联合寻优](references/joint-optimization/guide.md) | 实现收益、模型反馈与可复现记录 |
 | 定位 trace 中的流水空泡和等待 | [空泡分析与优化](references/dag-bubble-opt.md) | 时间线观察、待验证原因及对照实验 |
 | 画计算流程、检查 stage 数据连接 | [数据流图](references/dag-dataflow-graph.md) | Mermaid/ASCII 图与声明连接核对 |
@@ -54,9 +57,18 @@ Vec 搜索将超容或非法构造记为失败后继续后续计划，失败候�
 
 ## 首次运行与参考路由
 
-先按[快速入门](references/quickstart.md)复制矩阵乘示例，运行完整 case，检查
-`result.json`，再搜索分核并复评。该教程无需设备；模型成本不代表实测性能。
+已有公共模型 ID，按[公共 Python 接口](references/python-api.md)查询输入并运行。已有模型目录，直接用用户的 case 和模型保存的硬件。给定 shape 或公式求下界时进入[公式评估](references/perf-eval/lower-bound.md)。
 
+分析 trace 或审查[空泡归因方法](references/dag-bubble-opt.md)时，先在答复中说明 trace 对应的 case、
+模型内容与版本、实际生效参数、硬件配置及成本版本，再说明覆盖的核、阶段和观察窗起止。
+OpModel trace 的时间戳和时长以模型周期（cycle）计。只有现象描述时，列出仍需核对的信息，再给出验证方法。
+
+[最小 MatMul 示例](references/quickstart.md)仅作教学参考，演示如何运行完整 case 并复评分核。实际建模和评估以目标算子的语义、输入 shape、数据类型和硬件配置为准。
+
+- 新建或修改 VF 时，按[逐调用计时](references/framework/vf-costs.md)绑定真实分片、尾块和 UB 视图。优先复用匹配的编译制品，或从设备 ELF／实际源码取得预测。
+  只有算子公式、没有与当前调用匹配的制品，且编译和预测环境均可用时，由 Agent 先生成与公式语义等价的 VF 源码，再编译该源码并预测本次调用的周期。
+  缺少所需环境且无可用制品时，使用有依据的周期公式。指令流搜索用于初筛或显式对照。融合／拆分属于图级方案搜索。
+- 查完整 case 的 MFU/MBU，使用[结果分析](references/analysis.md#完整-case-的-mfu-与-mbu)中的全核口径。搬运参数复校的触发条件见[搬运契约](references/framework/transfer-contracts.md#从普通搬运到细化计费)。
 - 查模型输入、调用接口或支持域：按需读[框架参考](references/framework/index.md)。
 - 表达 Vec/VF 方案、预测单次调用或搜索显式计划：读[Vec 计划与预测](references/framework/vec-plans.md)。
 - 声明变换搬运、核对读写量和释放边界：读[搬运契约](references/framework/transfer-contracts.md)。
@@ -89,9 +101,7 @@ Vec 搜索将超容或非法构造记为失败后继续后续计划，失败候�
   复用有效观察。完整方案排名／并列、逐 case 耗时诊断与资格分别呈现。
 - 记录真实搜索空间、固定维度、淘汰和预算未覆盖项。固定点、会话登记或 Top-K
   列表本身不能证明完成搜索，也不能证明全局最优。
-- 模型数值检查、后端一致性、成本资格和设备正确性分别报告。VF 实测、系数/公式和
-  可选预测须注明来源与适用域；缺 VF 实测可先估算并作探索性搜索，保留未校准状态
-  与不确定性。确实未知的成本不补零值，探索性排名不等于设备收益。
+- 分别报告模型数值、后端一致性、成本来源和设备正确性。VF 计时保留调用绑定、预测状态和已评范围，生成或评分失败时记录缺口。用户要求解析对照或复现历史成本时标明对应身份。
 - 运行结果使用新目录，完整 case 工作区避开系统 `/tmp`；检查失败保留原因，
   不通过删掉依赖、容量或正确性约束来获得周期数。
 - 交付有效模型/候选路径、复现命令、实际完成的验证及未解决限制。仅做模型工作时，

@@ -218,7 +218,8 @@ def numeric_contract():
 def hardware_selection():
     model = "work/my_matmul"
     selected = Path(resolve_eval_hardware(model))
-    assert selected.name == "ascend_950DT_streaming.yaml" and selected.is_file()
+    expected = Path(resolve_cli_hardware(model, "ascend_950DT_9581"))
+    assert selected == expected and selected.is_file()
     explicit = Path(model, "hardware.yaml").resolve()
     assert Path(resolve_eval_hardware(model, str(explicit))) == explicit
     try:

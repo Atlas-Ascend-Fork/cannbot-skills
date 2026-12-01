@@ -72,7 +72,8 @@ perf.py --op <name>  (通用 CLI: 单一入口, 无算子专属代码)
 
 - case 写 `"template":"<name>"` → 强制走该模版（用于对比不同模版性能）。
 - 否则按 `templates` 顺序，选第一个：`select` 谓词全命中 **且** tiling UB 可行（`ub_bytes_per_unit*double_buffer ≤ ub`）。
-- **全载/非全载自动落出**：resident 模版列前；一行放不下 UB（不可行）→ fall 到行切分模版（其 flow 显式重读 x）。
+- 若两条路径只按 UB 可行性区分，两者都写 `select: []`，整行驻留模版在前。驻留路径写明一次 `copy_in`、在驻留数据上完成的各个 `vf` 及最终 `copy_out`，用各 VF 的 `live` 推导整行工作集。
+- 整行放不下时再匹配行切分模版。对设计要求的两遍读取，按执行顺序写明首遍 `copy_in` 和 VF 产生的归约中间量、第二遍 `copy_in` 和使用该中间量的 VF，以及最终 `copy_out` 的输出。按列分块的大小由该模版的显式 `tiling` 描述，重读量由第二次读入产生。
 - 谓词类型：`{"attr":"<名>","eq":<值>}` / `{"attr":"<名>","in":[...]}` / `{"dtype":[...]}`。**attr 也能驱动模版**（不同 attr → 不同计算流）。
 
 ## 编写契约

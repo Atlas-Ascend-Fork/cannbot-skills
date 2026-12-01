@@ -9,7 +9,7 @@
 ```bash
 cp -R "$OPMODEL_SKILL_DIR/assets/examples/physical" work/my_physical
 opmodel work/my_physical --case work/my_physical/case.yaml \
-  --hardware work/my_physical/hardware.yaml --output work/physical \
+  --output work/physical \
   --backend both --trace --gates capacity,assignment_coverage,region_coverage,quantity,runtime
 ```
 
@@ -17,3 +17,5 @@ opmodel work/my_physical --case work/my_physical/case.yaml \
 `result.json` 给出周期、后端比较和各项校验状态，`assignment.json` 应有 9 个任务，
 trace 和统计文件展示执行。检查状态应为 `passed`，不能用进程成功代替检查结果。
 `both` 只证明本例支持域内的 SimPy/Replay 一致性，不能代替数值或设备验收。
+
+上面的 YAML 基线沿用模型保存的 `ascend_950DT`，与读取同一模型的 Python Stage 对照。需要研究随例提供的合成硬件时，可在物理命令中添加 `--hardware work/my_physical/hardware.yaml` 并选择新的输出目录；对照的 Python 调用也传入该文件的 `hardware_path`。

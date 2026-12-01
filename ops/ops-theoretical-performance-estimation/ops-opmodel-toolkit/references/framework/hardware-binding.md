@@ -30,3 +30,16 @@
 实现搜索固定硬件服务率、物理容量与队列深度；软件 buffer、分块、phase 和合法
 发射选择属于用户实现维度。`joint_search` 拒绝候选构造器改变硬件内容。排队等待
 不作为带宽、硬件延迟或统一惩罚回填；模型不能区分的机制保留限制并按需复核。
+
+## 950 系列的流水配置迁移
+
+硬件 YAML 用四个顶层字段分别选择搬运流水的执行合同。各字段均可写 `{family: ascend_950}`。按模型实际使用的路由和后端选择。
+
+| 字段 | 路由与作用 | 迁移时核对 |
+| --- | --- | --- |
+| `mte1_profile` | L1 → L0A/L0B，描述接收、载荷及完成 | 对应的本地执行合同 |
+| `mte2_profile` | GM → L1/UB，选择读取供给 | 原读侧 `read_profile` 的层级和激活上下文 |
+| `mte3_profile` | UB → L1/GM，选择本地执行与写供给 | 原 `write_profile` 中属于 UB 路径的设置，分别核对 `local_execution`、`activation` |
+| `fixpipe_profile` | L0C → L1/UB/GM，选择 FIX 执行及适用的写供给 | L0C 写出及类型转换的计费 |
+
+旧的 `read_profile`、`write_profile` 和 `pipeline_execution.profile` 出现时加载器会报错。迁移旧的组合预设时按每条路由恢复原先启用的合同。MTE2 与 MTE3 的 `activation` 可取 `default/physical/explicit`；MTE1 和 FIX 声明即启用。逐路径保存实际生效设置和供给来源。

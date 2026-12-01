@@ -5,7 +5,7 @@
 `optimize/` 提供小规模分核和 DAG 搜索实验。
 
 从用户项目目录按[快速入门](../../../references/quickstart.md)复制为 `work/my_matmul` 后运行。
-模型默认使用 wheel 内的硬件 profile，附带的 `hardware.yaml` 可用于支持覆盖的入口。
+模型声明 `ascend_950DT`，基线和复评共用该公共配置。附带的 `hardware.yaml` 可用于支持覆盖的入口。
 这些配置是建模示例，不能当作设备性能保证。
 
 阅读顺序：[编写模型](../../../references/modeling.md) → [分析结果](../../../references/analysis.md)
