@@ -26,14 +26,14 @@ import argparse
 import json
 import re
 import sys
+from urllib.parse import urlsplit
 from _logging import init_output_logger, init_error_logger
 
 ALLOWED_DOMAIN = "gitcode.com"
+ALLOWED_SCHEMES = {"http", "https"}
 
-URL_PATTERN = re.compile(
-    r"https?://"
-    r"(?P<domain>[^/]+)/"
-    r"(?P<owner>[^/]+)/"
+PATH_PATTERN = re.compile(
+    r"/(?P<owner>[^/]+)/"
     r"(?P<repo>[^/]+)/"
     r"(?P<type>pull|pulls|merge_requests|issues)/(?P<number>\d+)",
     re.IGNORECASE,
@@ -59,19 +59,25 @@ def parse_url(url: str) -> dict:
     Raises:
         ValueError: URL format invalid or domain mismatch.
     """
-    url = url.strip().rstrip("/")
+    url = url.strip()
+    try:
+        parsed = urlsplit(url)
+        port = parsed.port
+    except ValueError as e:
+        raise ValueError(f"Cannot parse URL: '{url}'. {e}") from e
 
-    match = URL_PATTERN.search(url)
+    if parsed.scheme.lower() not in ALLOWED_SCHEMES:
+        raise ValueError(f"Unsupported URL scheme: {parsed.scheme}. Only http/https are supported.")
+    if (parsed.hostname != ALLOWED_DOMAIN or parsed.username is not None
+            or parsed.password is not None or port is not None):
+        raise ValueError(f"Unsupported URL authority. Only {ALLOWED_DOMAIN} is supported.")
+
+    # Query and fragment do not identify the issue/PR and are deliberately ignored.
+    match = PATH_PATTERN.fullmatch(parsed.path.rstrip("/"))
     if not match:
         raise ValueError(
             f"Cannot parse URL: '{url}'. "
             f"Expected format: https://{ALLOWED_DOMAIN}/<owner>/<repo>/<pulls|issues>/<n>"
-        )
-
-    domain = match.group("domain")
-    if domain != ALLOWED_DOMAIN:
-        raise ValueError(
-            f"Unsupported domain: {domain}. Only {ALLOWED_DOMAIN} is supported."
         )
 
     return {
