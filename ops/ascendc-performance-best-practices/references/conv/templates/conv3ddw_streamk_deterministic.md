@@ -57,6 +57,8 @@ int32_t status=launch_conv3ddw_sk(x,dy,dw,workspace,c,stream);
 // 检查 status；异步提交后，让所有 tensor/workspace 保持存活直到 stream 完成。
 ```
 
+运行时、stream 和 GM 缓冲由接入方统一持有并释放。使用框架 Tensor 或 RAII 管理资源，覆盖分配、拷贝和 launch 失败的返回路径；释放缓冲前须确认异步任务已结束。
+
 此处调用形式与 Conv3DDX KS 一致，但 launch 内部必须使用 `aclrtLaunchKernelWithHostArgs` 配置 **schedule mode 1**。全核 Mode0 barrier 依赖该调度；不要替换成不带调度配置的 `<<<>>>`。Case 按值传入，无 tiling H2D copy、tiling key 或系统 workspace 前缀。用户 workspace 为 `2×usedCoreNum×256 KiB`，独立于输入输出，各并发调用分别分配。
 
 CANN 9.2 的最小构建分工如下（`DW_SK_CANN` 指实际 SDK 根，`DW_SK_DIR` 指物化目录）：
@@ -81,14 +83,3 @@ g++ -std=c++17 -O2 -fPIC -I"$DW_SK_DIR/op_kernel" \
 Device 将 arch35 的计算依赖合并到一个头文件，`SOURCE:` 分节保存原路径、类名和函数名；最外层 `conv3ddw_sk` 隔离符号。原框架格式映射改为固定 CubeFormat，tiling 数据别名绑定 Case，Load3D 明确选择 CANN 9.2 WithStride 接口。Cube 数据流、尾轮同步、奇数 R 和单缓冲额外分片沿用源实现。
 
 Host 重写为无 SDK/框架依赖的容量求解器，保留尾轮准入、BD/Ho 启发式、L1 回退、workspace 契约；不复刻 KB、Winograd、groupEnlarge 或原仓的所有基本块调优。因此数学语义与确定性机制可复用，不能宣称与原仓所有 shape 使用同一 tiling 或同等性能。
-
-## 6. 验证
-
-验证程序保留在：
-
-- [conv3ddw_streamk_host_check.cpp](../../../tests/conv3ddw_streamk_host_check.cpp)：2,000 个 Host case，检查分核覆盖、容量和非法输入拒绝。
-- [conv3ddw_streamk_npu_check.cpp](../../../tests/conv3ddw_streamk_npu_check.cpp)：146 个设备组合，对比 CPU golden，并检查三次运行逐位一致。
-
-将五文件按 §2 写入工程后，Host 验证程序与 `conv3ddw_stream_k_tiling.cpp` 用 g++ 编译链接即可。设备验证程序按 §4 的构建方式链接 `kernel.o`、`tiling.o` 和 CANN 运行库，运行时以首个参数指定设备编号（默认 0）；需 Ascend950 且至少 8 AIC + 16 AIV。
-
-归约控制、调度、设备精度、重复性和构建的验收要求见[流程文档 §9](../conv3ddw_streamk_tuning_guide.md#9-性能判断与验收要求)。性能需按目标 shape 测量。

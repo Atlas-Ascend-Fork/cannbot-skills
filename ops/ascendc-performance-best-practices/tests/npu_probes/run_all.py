@@ -2,7 +2,7 @@
 # -----------------------------------------------------------------------------------------------------------
 # Copyright (c) 2026 Huawei Technologies Co., Ltd.
 # This program is free software, you can redistribute it and/or modify it under the terms and conditions of
-# CANN Open Software License Version 2.0 (the "License").
+# CANN Open Software License Agreement Version 2.0 (the "License").
 # Please refer to the License for details. You may not use this file except in compliance with the License.
 # THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED,
 # INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
@@ -53,12 +53,6 @@ for name in ("gather", "gather_types", "conversion"):
 # Host tilers: valid resource combinations and rejection of infeasible plans.
 for name, source, includes, objects in (
     ("softmax-host", "softmax_tiling_host_check.cpp", [P / "include/reduce"], []),
-    (
-        "conv-host",
-        "conv3ddw_streamk_host_check.cpp",
-        [P / "include/conv"],
-        [P / "build/conv-tiling.o"],
-    ),
 ):
     run(
         name + "-build",

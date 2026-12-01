@@ -28,7 +28,6 @@ dW[co,ci,kd,kh,kw] = Σ(b,do,ho,wo)
 | `op_kernel/arch35/conv3d_backprop/` | 注册宏、context、Cube 调用接口 | 连接高层 `dw_` 与函数实现 |
 | `.../conv3d_backprop/impl/` | GM/L1/L0 搬运、Mmad、Fixpipe、确定性归约 | 算子内 Device 依赖合并到一个 Kernel 头 |
 | `op_kernel/arch22/` | A2/A3 的独立实现与确定性开关 | 仅作差异说明，不能混用 |
-| `tests/`、`examples/` | Host/Kernel UT、ST cases、aclnn 示例 | 上板验证入口线索；本次未运行原 NPU 用例 |
 
 ```mermaid
 flowchart TD
@@ -142,9 +141,9 @@ VecSlot(core,sub) = P*CUBE_WORKSPACE
 4. `GetLoopEndFlag` 决定当前数据片提前退出还是继续；提前退出写中间区，最后一层通过 `UBRearrange2Gm` 重排写输出并关闭 atomic。
 5. 所有 AIV 每层执行 `BarrierVector`，已经退出数据计算的核仍跟进层数。
 
-奇数 R 且 L0C 单缓冲时，最后一个 AIC 的另两片通过 `GetIsLastPieceOut` 和 `DeterministicUb2GmNoPingPong` 转存给后续树层。省略该处理会漏掉部分输出片。CPU 校验执行原源码伙伴/退出控制函数，用 contributor 序列验证 R=2..64、单双缓冲下每片恰好包含所有 partial，且模拟不同核到达顺序时表达式顺序不变。
+奇数 R 且 L0C 单缓冲时，最后一个 AIC 的另两片通过 `GetIsLastPieceOut` 和 `DeterministicUb2GmNoPingPong` 转存给后续树层。省略该处理会漏掉部分输出片。
 
-确定性范围是**相同硬件/精度模式/tiling/核数下重复执行**。改变 R、分段长度、HF32、迭代顺序会改变浮点加法树；结果仍须做误差校验，不能要求不同计划逐位一致。
+确定性范围是**相同硬件/精度模式/tiling/核数下重复执行**。改变 R、分段长度、HF32、迭代顺序会改变浮点加法树，不同计划之间不保证逐位一致。
 
 ## 6. 同步协议与空核
 
@@ -170,7 +169,7 @@ sequenceDiagram
 - `isNoDeter=true`：尾轮多启动的核，无输出归约职责，仍需发送/等待全局同步。
 - `isCurIter=false`：该核当前 M/N 子迭代无数据，仍推进公共迭代节奏和 pingpong 状态。
 - 全空 AIC 路径每 14 次触发 `PipeBarrier<PIPE_ALL>`，避免通知过快；不能因“没有计算”移除。
-- 源码在 `__CCE_KT_TEST__` 下屏蔽部分跨核事件；CPU 模型不能替代真实同步检查。模板设备验证不定义该宏。
+- 源码在 `__CCE_KT_TEST__` 下屏蔽部分跨核事件；设备执行依赖这些事件，不能启用该测试宏。
 
 初始输出清零另用 `Conv3dDwInitOutput::SyncAllCores`（AIV Mode0，随后 Mode2 flag 9 通知 AIC）。不能与每块 workspace 清零混为一项。
 
@@ -210,16 +209,6 @@ End
 
 arch22 的 `UpdateStreamK/AdjustSingleNForStreamK/AdjustBaseNForStreamK` 另有基本块调整策略，不能将 arch35 的尾轮阈值或 workspace 公式当作 arch22 契约。
 
-## 9. 性能判断与验收要求
+## 9. 性能取舍
 
 收益来源是减少尾轮拖尾；新增成本包括 workspace 清零、Fixpipe/DMA、树层 `ceil(log2 R)` 次同步和输出重排。优先观察尾轮比例、每核有效 K、MTE2 次数、AIV 归约时间与 barrier 等待。不能只增加 R；小 K 时可能被同步和归约成本抵消。
-
-接入目标工程时分别检查：
-
-- Host 求解器：MN/BD/Ho 的实际分配，输出块与累加轴恰好覆盖一次，容量限制及非法输入拒绝。
-- 归约调度：奇数及非 2 次幂 contributor、L0C 单/双缓冲、空核、Ho 整行边界；每个输出片包含全部 contributor 且顺序固定。
-- 设备精度：各 dtype、禁用/BD/Ho、主轮与尾轮组合、M/N/Cin 尾块、padding 空贡献、stride/dilation、HF32 和长 K 分段，与 CPU 卷积参考比较。
-- 重复性：同一输入多次运行并逐位比较，复用且污染 workspace/dW 后再次检查。
-- 构建契约：运行 `vf_preflight.py --strict --expect-vf`，保持目标 SDK 和源 ops-nn 完整。
-
-验收程序与构建方式见[模板验证说明](templates/conv3ddw_streamk_deterministic.md#6-验证)。实际性能应对同 shape 使用 `streamkMode=DISABLED` 与 AUTO 做 A/B，保持输入、资源、计时方式一致；不要将核利用率公式当作实测收益。

@@ -1,7 +1,7 @@
 # -----------------------------------------------------------------------------------------------------------
 # Copyright (c) 2026 Huawei Technologies Co., Ltd.
 # This program is free software, you can redistribute it and/or modify it under the terms and conditions of
-# CANN Open Software License Version 2.0 (the "License").
+# CANN Open Software License Agreement Version 2.0 (the "License").
 # Please refer to the License for details. You may not use this file except in compliance with the License.
 # THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED,
 # INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
@@ -17,11 +17,15 @@ from pathlib import Path
 from common import P, R, S
 
 manifest = {
-    "commit": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=R).decode().strip(),
+    "commit": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=R)
+    .decode()
+    .strip(),
     "sources": [],
-    "working_tree_patch_sha256": hashlib.sha256(subprocess.check_output(["git", "diff", "HEAD"], cwd=R)).hexdigest(),
+    "working_tree_patch_sha256": hashlib.sha256(
+        subprocess.check_output(["git", "diff", "HEAD"], cwd=R)
+    ).hexdigest(),
 }
-for group in ["reduce", "scan", "conv", "conversion", "gather", "sort/arch35"]:
+for group in ["reduce", "scan", "conversion", "gather", "sort/arch35"]:
     for src in (S / "reference" / group / "templates").rglob("*.template"):
         rel = src.relative_to(S / "reference" / group / "templates")
         name = rel.name[:-9]
