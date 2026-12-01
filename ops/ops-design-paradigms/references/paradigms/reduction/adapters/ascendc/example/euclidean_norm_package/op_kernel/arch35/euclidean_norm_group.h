@@ -31,7 +31,7 @@ public:
 
     __aicore__ inline EuclideanNormGroupKernel() {}
 
-    // Group 初始化：复用 Base::Init（GM/Buffer/event，rGroupCnt 经 Base::td_ 直读），
+    // Group 初始化：复用 Base::Init（GM/Buffer，rGroupCnt 经 Base::td_ 直读），
     // 再绑定 workspace 与派生量 aTotal（A 轴总乘积 = 输出元素数 = workspace 列数）。
     __aicore__ inline void InitGroup(GM_ADDR x, GM_ADDR y, GM_ADDR workspace, const EuclideanNormTilingData* td,
                                      TPipe* pipe)
@@ -47,9 +47,11 @@ public:
     // Group 主流程：Phase1 各核算 A×R 部分平方和写 workspace → SyncAll 全核同步 → Phase2 跨行 RA 归约输出。
     __aicore__ inline void ProcessGroup()
     {
+        Base::mutexId_ = AscendC::AllocMutexID();
         Phase1Process();
         SyncAll();
         Phase2Process();
+        AscendC::ReleaseMutexID(Base::mutexId_);
     }
 
 private:
@@ -138,10 +140,6 @@ __aicore__ inline void EuclideanNormGroupKernel<DType>::DoOneAChunkGroup(int64_t
     int64_t bisectionTail = rCount - bisectionPos;
 
     for (int64_t rIdx = 0; rIdx < bisectionPos; ++rIdx) {
-        if (rIdx != 0) {
-            WaitFlag<HardEvent::V_MTE2>(Base::evVtoMTE2_);
-        }
-
         int64_t rOuterIdx[MAX_PATTERN_RANK] = {0};
         int64_t rChunkMain = 0;
         int64_t rLenMain = 0;
@@ -151,11 +149,11 @@ __aicore__ inline void EuclideanNormGroupKernel<DType>::DoOneAChunkGroup(int64_t
         __ubuf__ float* preRes =
             reinterpret_cast<__ubuf__ float*>(Base::preReduceResult_.template Get<float>().GetPhyAddr());
 
+        AscendC::Mutex::Lock<PIPE_MTE2>(Base::mutexId_);
         Base::DoCopyInTile(outerGmOff + rOffMain, aLen, rLenMain, preIn);
+        AscendC::Mutex::Unlock<PIPE_MTE2>(Base::mutexId_);
 
-        SetFlag<HardEvent::MTE2_V>(Base::evMTE2toV_);
-        WaitFlag<HardEvent::MTE2_V>(Base::evMTE2toV_);
-
+        AscendC::Mutex::Lock<PIPE_V>(Base::mutexId_);
         Base::CastSquareVf(preIn, preRes);
         if (rLenMain < Base::td_->rUbFactor) {
             Base::ClearChunkExtensionVf(preRes, rLenMain);
@@ -163,6 +161,7 @@ __aicore__ inline void EuclideanNormGroupKernel<DType>::DoOneAChunkGroup(int64_t
         if (Base::isTailR_) {
             Base::ClearInnerBurstTailPadVf(preRes, rLenMain);
         }
+        AscendC::Mutex::Unlock<PIPE_V>(Base::mutexId_);
 
         if (rIdx < bisectionTail) {
             int64_t rOuterIdxTail[MAX_PATTERN_RANK] = {0};
@@ -174,14 +173,11 @@ __aicore__ inline void EuclideanNormGroupKernel<DType>::DoOneAChunkGroup(int64_t
             __ubuf__ float* preResTail =
                 reinterpret_cast<__ubuf__ float*>(Base::preReduceResultTail_.template Get<float>().GetPhyAddr());
 
-            SetFlag<HardEvent::V_MTE2>(Base::evVtoMTE2_);
-            WaitFlag<HardEvent::V_MTE2>(Base::evVtoMTE2_);
-
+            AscendC::Mutex::Lock<PIPE_MTE2>(Base::mutexId_);
             Base::DoCopyInTile(outerGmOff + rOffTail, aLen, rLenTail, preIn);
+            AscendC::Mutex::Unlock<PIPE_MTE2>(Base::mutexId_);
 
-            SetFlag<HardEvent::MTE2_V>(Base::evMTE2toV_);
-            WaitFlag<HardEvent::MTE2_V>(Base::evMTE2toV_);
-
+            AscendC::Mutex::Lock<PIPE_V>(Base::mutexId_);
             Base::CastSquareVf(preIn, preResTail);
             if (rLenTail < Base::td_->rUbFactor) {
                 Base::ClearChunkExtensionVf(preResTail, rLenTail);
@@ -190,6 +186,7 @@ __aicore__ inline void EuclideanNormGroupKernel<DType>::DoOneAChunkGroup(int64_t
                 Base::ClearInnerBurstTailPadVf(preResTail, rLenTail);
             }
             Base::MergeTmpBufVf(preRes, preResTail);
+            AscendC::Mutex::Unlock<PIPE_V>(Base::mutexId_);
         }
 
         const uint16_t cacheID = Base::GetCacheID(rIdx);
@@ -197,6 +194,7 @@ __aicore__ inline void EuclideanNormGroupKernel<DType>::DoOneAChunkGroup(int64_t
         const uint32_t levelStride = Ops::Base::CeilAlign(laneA, UB_BLOCK_F32);
         const int32_t levelOff = static_cast<int32_t>(cacheID) * static_cast<int32_t>(levelStride);
 
+        AscendC::Mutex::Lock<PIPE_V>(Base::mutexId_);
         if (Base::isTailR_) {
             uint32_t srcShape[REDUCE_SHAPE_DIM] = {
                 laneA, static_cast<uint32_t>(Base::td_->rUbFactorAlign * Base::td_->innerRProdAlign)};
@@ -211,10 +209,7 @@ __aicore__ inline void EuclideanNormGroupKernel<DType>::DoOneAChunkGroup(int64_t
                 Base::preReduceResultTail_.template Get<uint8_t>(), srcShape, true);
         }
         Base::DoCachingVf(cacheID);
-
-        if (rIdx != bisectionPos - 1) {
-            SetFlag<HardEvent::V_MTE2>(Base::evVtoMTE2_);
-        }
+        AscendC::Mutex::Unlock<PIPE_V>(Base::mutexId_);
     }
 }
 
@@ -231,9 +226,6 @@ __aicore__ inline void EuclideanNormGroupKernel<DType>::Phase1OutputToWorkspace(
     int64_t rootOff = (cacheCount - 1) * levelStride;
 
     auto cacheLocal = Base::cacheBuf_.template Get<float>();
-
-    SetFlag<HardEvent::V_MTE3>(Base::evVtoMTE3_);
-    WaitFlag<HardEvent::V_MTE3>(Base::evVtoMTE3_);
 
     DataCopyExtParams ext;
     if (Base::isTailR_) {
@@ -266,7 +258,9 @@ __aicore__ inline void EuclideanNormGroupKernel<DType>::Phase1OutputToWorkspace(
     ext.dstStride = 0;
 
     int64_t wsOff = rChunkIdx * aTotal_ + wsColOff;
+    AscendC::Mutex::Lock<PIPE_MTE3>(Base::mutexId_);
     DataCopyPad(wsGm_[wsOff], cacheLocal[rootOff], ext);
+    AscendC::Mutex::Unlock<PIPE_MTE3>(Base::mutexId_);
 }
 
 // Phase2：workspace（rGroupCnt 行 × aTotal 列）按行方向 RA 归约得完整 Σx²，Sqrt+Cast 后写 GM y。
@@ -325,14 +319,8 @@ __aicore__ inline void EuclideanNormGroupKernel<DType>::Phase2Process()
         }
         int64_t aLenUb = Ops::Base::CeilAlign(aLen, bsFp32);
 
-        // ── 跨迭代反向：上轮 ReduceSum(V) 读 preReduceResult → 本轮 CopyIn(MTE2) 覆写同一 buffer（V→MTE2 WAR）
-        // 首轮跳过 WaitFlag（没有上一轮）
-        if (aLoopIdx != aLoopStart) {
-            WaitFlag<HardEvent::V_MTE2>(Base::evVtoMTE2_);
-            WaitFlag<HardEvent::MTE3_V>(Base::evMte3toV_); // 上轮 CopyOut(MTE3) 读完 outBuf，V 才可写
-        }
-
         auto preReduceLocal = Base::preReduceResult_.template Get<float>();
+        AscendC::Mutex::Lock<PIPE_MTE2>(Base::mutexId_);
         {
             DataCopyExtParams ext;
             ext.blockLen = static_cast<uint32_t>(aLen * static_cast<int64_t>(sizeof(float)));
@@ -342,11 +330,10 @@ __aicore__ inline void EuclideanNormGroupKernel<DType>::Phase2Process()
             DataCopyPadExtParams<float> padParams{false, 0, 0, 0.0f};
             DataCopyPad(preReduceLocal, wsGm_[aOff], ext, padParams);
         }
+        AscendC::Mutex::Unlock<PIPE_MTE2>(Base::mutexId_);
 
+        AscendC::Mutex::Lock<PIPE_V>(Base::mutexId_);
         {
-            SetFlag<HardEvent::MTE2_V>(Base::evMTE2toV_);
-            WaitFlag<HardEvent::MTE2_V>(Base::evMTE2toV_);
-
             auto cacheLocal = Base::cacheBuf_.template Get<float>();
             uint32_t srcShape[REDUCE_SHAPE_DIM] = {static_cast<uint32_t>(Base::td_->rGroupCnt),
                                                    static_cast<uint32_t>(aLenUb)};
@@ -358,11 +345,10 @@ __aicore__ inline void EuclideanNormGroupKernel<DType>::Phase2Process()
             const uint16_t repeatTime = static_cast<uint16_t>(
                 Ops::Base::CeilDiv(static_cast<uint32_t>(aLen), static_cast<uint32_t>(REP_F32_U16)));
             asc_vf_call<PostElewiseVfImpl<DT>>(srcPtr, dstPtr, static_cast<uint32_t>(aLen), repeatTime);
-
-            SetFlag<HardEvent::V_MTE3>(Base::evVtoMTE3_);
-            WaitFlag<HardEvent::V_MTE3>(Base::evVtoMTE3_);
         }
+        AscendC::Mutex::Unlock<PIPE_V>(Base::mutexId_);
 
+        AscendC::Mutex::Lock<PIPE_MTE3>(Base::mutexId_);
         {
             auto outLocal = Base::outBuf_.template Get<DT>();
             DataCopyExtParams outParams;
@@ -372,13 +358,7 @@ __aicore__ inline void EuclideanNormGroupKernel<DType>::Phase2Process()
             outParams.dstStride = 0;
             DataCopyPad(Base::yGm_[aOff], outLocal, outParams);
         }
-
-        // ── 跨迭代反向：本轮 V 读 preReduceResult → 下轮 CopyIn(MTE2) 覆写同一 buffer（V→MTE2 WAR）
-        // 末轮跳过 SetFlag（没有下一轮）
-        if (aLoopIdx != aLoopEnd - 1) {
-            SetFlag<HardEvent::V_MTE2>(Base::evVtoMTE2_);
-            SetFlag<HardEvent::MTE3_V>(Base::evMte3toV_); // MTE3 流标记读完 outBuf
-        }
+        AscendC::Mutex::Unlock<PIPE_MTE3>(Base::mutexId_);
     }
 }
 

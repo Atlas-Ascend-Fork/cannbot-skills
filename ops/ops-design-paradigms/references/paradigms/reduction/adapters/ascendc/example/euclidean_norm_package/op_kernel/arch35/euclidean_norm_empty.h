@@ -63,7 +63,6 @@ public:
         yGm_.SetGlobalBuffer(reinterpret_cast<__gm__ DT*>(y));
         pipe_ = pipe;
         pipe_->InitBuffer(outBuf_, td_->postBufSize);
-        evVtoMTE3_ = static_cast<event_t>(GetTPipePtr()->FetchEventID(HardEvent::V_MTE3));
     }
 
     // Empty 主流程：EMPTY_A 时 usedCoreNum=0 全核直接返回；EMPTY_R 时按大小核均分输出区间，
@@ -92,16 +91,24 @@ public:
             return;
         }
 
-        DuplicateEmptyROutputVf();
+        mutexId_ = AscendC::AllocMutexID();
 
+        AscendC::Mutex::Lock<PIPE_V>(mutexId_);
+        DuplicateEmptyROutputVf();
+        AscendC::Mutex::Unlock<PIPE_V>(mutexId_);
+
+        AscendC::Mutex::Lock<PIPE_MTE3>(mutexId_);
         for (int64_t aOff = aStart; aOff < aEnd; aOff += td_->aUbFactor) {
             const int64_t aLen = (aOff + td_->aUbFactor > aEnd) ? (aEnd - aOff) : td_->aUbFactor;
             CopyOut(aOff, aLen);
         }
+        AscendC::Mutex::Unlock<PIPE_MTE3>(mutexId_);
+
+        AscendC::ReleaseMutexID(mutexId_);
     }
 
 private:
-    // 调 DuplicateEmptyROutputVfImpl 按 td_->aUbFactor 填 outBuf 并做 V→MTE3 事件交接（V 写完才允许 MTE3 搬出）。
+    // 调 DuplicateEmptyROutputVfImpl 按 td_->aUbFactor 填 outBuf；V→MTE3 由同 id Mutex 段交接（V 写完才允许 MTE3 搬出）。
     __aicore__ inline void DuplicateEmptyROutputVf()
     {
         __ubuf__ DT* outPtr = reinterpret_cast<__ubuf__ DT*>(outBuf_.Get<DT>().GetPhyAddr());
@@ -111,9 +118,6 @@ private:
 
         asc_vf_call<DuplicateEmptyROutputVfImpl<DT>>(outPtr, static_cast<DT>(EMPTY_R_OUTPUT_VALUE), totalElems,
                                                      repeatTime);
-
-        SetFlag<HardEvent::V_MTE3>(evVtoMTE3_);
-        WaitFlag<HardEvent::V_MTE3>(evVtoMTE3_);
     }
 
     __aicore__ inline void CopyOut(int64_t outOff, int64_t aLen)
@@ -133,7 +137,7 @@ private:
     GlobalTensor<DT> yGm_;
     TPipe* pipe_ = nullptr;
     TBuf<QuePosition::VECCALC> outBuf_;
-    event_t evVtoMTE3_{};
+    uint8_t mutexId_ = 0; // 核内同步 MutexID（Process 内申请/释放）
 };
 
 } // namespace NsEuclideanNorm

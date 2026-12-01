@@ -8,7 +8,7 @@
 
 **范式 kernel 约束**:
 - 统一使用 TBuf，不使用 TQue，TQue 隐藏的同步操作增加模型理解复杂度
-- 同步必须配套使用，一个 SetFlag 就必须有一个 WaitFlag -- HardEvent
+- 同步必须配套使用，一个 Lock 就必须有一个 Unlock（pipe 与 MutexID 完全一致）-- AscendC::Mutex
 - VF 统一使用 `asc_vf_call` 调用, 不使用 `__VEC_SCOPE__`
 
 **Kernel 代码规则**：
@@ -52,7 +52,7 @@ EMPTY_R:
 
 本节以IR的形式描述 Empty 模板的算法逻辑。
 
-**注意**：以下只是IR简述，未考虑`UB内对齐/SetFlag/WaitFlag同步`等等，细节会在后续展开讨论。
+**注意**：以下只是IR简述，未考虑`UB内对齐/同步`等等，细节会在后续展开讨论。
 
 ```pseudocode
 # EMPTY_A: usedCoreNum=0 → 所有核早退
@@ -304,43 +304,41 @@ DataCopyPad(yGm[aOff], outDeq,
 **约束**：
 - CopyOut 全部用 `srcStride=0, dstStride=0`（UB 侧 gap=0 + GM 侧 dense）
 - CopyOut 不需要 `DataCopyPadExtParams`（UB→GM 方向不支持也不需 padParams）
-- V→MTE3 同步通过 SetFlag/WaitFlag（HardEvent::V_MTE3）实现
+- 跨流水同步通过 Mutex Lock/Unlock 段实现，具体段划分由持有法则 trace 确定
 
 ## 7 流水同步
 
 ### 7.1 Sync 知识
 
-引用公共知识 [common/sync-and-consistency.md](../../../../../common/sync-and-consistency.md) §2.2（SetFlag/WaitFlag + 持有法则）。
+引用公共知识 [common/sync-and-consistency.md](../../../../../common/sync-and-consistency.md) §2.2.2（持有法则）与 §2.2.3（Mutex Lock/Unlock）；本范式将推导出的同步点以 Mutex 段实现。
 
-**TBuf 模型**：手动 SetFlag/WaitFlag 实现跨流水同步。单流水内：Ascend950 上不同的 VF 间硬件保证串行，不需要 PipeBarrier。使用规则见公共知识。
+**TBuf 模型**：Mutex Lock/Unlock 段式流水同步（`AscendC::Mutex::Lock/Unlock`）。无 postIn 时为 V 计算段（Duplicate/PostElewise）→ MTE3 搬出段（CopyOut）；有 postIn 时为 MTE2 搬入段（CopyIn_post）→ V 计算段 → MTE3 搬出段。各段以同一 MutexID 的 Lock/Unlock 段链式串行；MutexID 经 `AllocMutexID/ReleaseMutexID` 申请释放，同 id 不得嵌套。单流水内：Ascend950 上不同的 VF 间硬件保证串行，不需要 PipeBarrier。
 
 **同步点推导方法**：同 [kernel-template.md](../binary-base/kernel-template.md) §7.1 的持有法则驱动方法。取 Empty Process 无同步版代码，逐行标注三态 → 推导同步点。
 
-> ⚠ **禁止凭直觉预设同步点**。需哪些 eventID、是否存在反向同步，完全取决于持有法则 trace 的结果。
+> ⚠ **禁止凭直觉预设同步点**。需要几段 Mutex、是否存在跨流水依赖，完全取决于持有法则 trace 的结果。
 
 **Buffer 复用约束**（持有法则 trace 的设计输入）：
 - Empty 模板分配的 buffer 取决于算子的 PostElewise 路径：无 PostElewise 时仅 1 个 postReduceBuf；有 PostElewise 且有 post_reduce_input 时可能有多个 buffer（postReduceBuf + postInputBuf 等）
 - 跨 aLoopIdx 迭代是否构成 WAR，取决于上轮消费者读的 buffer 与下轮生产者写的 buffer 是否为同一物理 buffer——**由持有法则 trace 逐行确认，不预设**
 - EMPTY_A：无 buffer 分配，无同步
 
-**Event ID 获取**（Init 中统一获取，按实际 trace 结果需要的事件类型取）：
+**MutexID 获取**（Process 入口统一申请、末尾释放，与 Lock/Unlock 严格配对）：
 
 ```cpp
-// 按持有法则 trace 推导出的事件类型获取，不需要的不取
-int32_t evMTE2toV  = static_cast<int32_t>(GetTPipePtr()->FetchEventID(HardEvent::MTE2_V));
-int32_t evVtoMTE3  = static_cast<int32_t>(GetTPipePtr()->FetchEventID(HardEvent::V_MTE3));
-int32_t evVtoMTE2  = static_cast<int32_t>(GetTPipePtr()->FetchEventID(HardEvent::V_MTE2));
-// MTE3_V：跨迭代 MTE3 读→V 写 WAR，按 trace 结果确认
-int32_t evMte3toV  = static_cast<int32_t>(GetTPipePtr()->FetchEventID(HardEvent::MTE3_V));
-// MTE3_MTE2 按 trace 结果确认
-int32_t evMTE3toMTE2 = static_cast<int32_t>(GetTPipePtr()->FetchEventID(HardEvent::MTE3_MTE2));
+// 类成员：uint8_t mutexId_ = 0;
+mutexId_ = AscendC::AllocMutexID();
+// ……按 trace 划分段，同一 mutexId_ 链式串行……
+AscendC::ReleaseMutexID(mutexId_);   // 末尾释放
 ```
+
+> Tuple Reduce 变体例外：MutexID 在 N 次 Process 调用外申请/释放，Process 内复用成员 ID，保证跨过程段链连续。
 
 ### 7.2 范式特殊的同步
 
 **EMPTY_A**：无同步（所有核早退）。
 
-**EMPTY_R**：按持有法则 trace 推导同步点。典型路径为 CopyIn_post（MTE2）→ PostElewise（V）→ CopyOut（MTE3）或 DuplicateEmptyROutputVf（V）→ CopyOut（MTE3），具体同步点由 trace 确定。
+**EMPTY_R**：按持有法则 trace 推导 Mutex 段。典型路径为 CopyIn_post（MTE2）→ PostElewise（V）→ CopyOut（MTE3）或 DuplicateEmptyROutputVf（V）→ CopyOut（MTE3），具体段划分由 trace 确定。
 
 - **无跨核同步**（Empty 模板不调用 SyncAll）
 

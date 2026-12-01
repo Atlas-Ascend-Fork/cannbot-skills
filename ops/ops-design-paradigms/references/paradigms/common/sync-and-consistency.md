@@ -46,7 +46,8 @@ Vector 核内部有 4 个异步并行执行的单元，共享同一片 UB（Loca
 4 条流水异步并行执行，当访问同一片 UB 时可能存在数据依赖，需通过同步机制协调时序。典型数据流：MTE2 搬入 → V 计算 → MTE3 搬出。
 
 **同步分两类**：
-- **多流水同步**：不同类型流水间的数据依赖。使用 SetFlag/WaitFlag 接口。
+
+- **多流水同步**：不同类型流水间的数据依赖。`SetFlag/WaitFlag` 接口见 §2.2.1；`Mutex Lock/Unlock` 接口见 §2.2.3。
 - **单流水同步**：同一类型流水内的数据依赖。使用 PipeBarrier 接口，保证前序指令所有读写完成后后续指令才开始。Ascend950 上不同的 VF 间硬件保证串行，不需要 PipeBarrier。注意 PipeBarrier 不支持 PIPE_S。
 
 **TBuf 需手动同步**：TBuf 不像 TQue 那样通过 EnQue/DeQue 隐式插入 fence。使用 TBuf 时，所有跨流水同步必须开发者手动插入。
@@ -172,6 +173,8 @@ for (int64_t rIdx = 0; rIdx < rEnd; ++rIdx) {
 
 > SetFlag/WaitFlag 的配套分析工具。通过逐行标注 buffer 持有三态，推导每个 buffer 的跨流水 RAW/WAR 依赖，精准定位同步点。
 
+> 持有法则与同步原语无关；本节示例使用 `SetFlag/WaitFlag`，Mutex 落地见 §2.2.3。
+
 **执行动作与读写**：
 
 | 动作 | 流水线 | 对 UB 的行为 |
@@ -230,6 +233,29 @@ CopyOneInput(coord, IN2, UB0);
 **验证**：
 - 任意执行中持有数不超过该算子分配的 buffer 总数
 - 执行后持有与释放时机一致
+
+#### 2.2.3 Mutex Lock / Unlock
+
+Mutex 用同一 MutexID 的 Lock/Unlock 段串行化跨流水访问：Lock 等待此前同 ID 段释放，Unlock 在指定流水前序指令完成后释放。
+
+- Lock/Unlock 必须严格成对，pipe 与 id 一致；同 id 无论流水是否相同均不得嵌套。
+- MutexID 经 `AllocMutexID/ReleaseMutexID` 申请归还，禁止硬编码；使用结束后及时归还。
+- 同一资源复用对应同一 ID，可同时表达正向 RAW 与反向 WAR，无需首末轮特殊处理。
+- Mutex 不替代核间 `SyncAll`、单流水 `PipeBarrier` 或 VF 内 `LocalMemBar`。
+- 官方产品表列明 Ascend 950PR/950DT 支持，不能外推到 A2/A3 等不支持的产品。
+
+```cpp
+uint8_t mutexId = AscendC::AllocMutexID();
+AscendC::Mutex::Lock<PIPE_MTE2>(mutexId);
+DataCopy(inBuf, gm, count);          // 搬入段
+AscendC::Mutex::Unlock<PIPE_MTE2>(mutexId);
+AscendC::Mutex::Lock<PIPE_V>(mutexId);
+Compute(inBuf, outBuf);              // 计算段
+AscendC::Mutex::Unlock<PIPE_V>(mutexId);
+AscendC::ReleaseMutexID(mutexId);
+```
+
+出处：[Lock](https://asc.gitcode.com/api/SIMD-API/basic_api/sync_control/intra_core_sync/Lock.html)、[Unlock](https://asc.gitcode.com/api/SIMD-API/basic_api/sync_control/intra_core_sync/Unlock.html)、[基于 Mutex 实现多流水同步](https://asc.gitcode.com/guide/programming_guide/advanced_programming/advanced_kernel_programming/intra_core_sync/mutex_multi_pipeline_sync.html)。落码须核对目标 CANN 版本。
 
 ### 2.3 单流水同步 PipeBarrier
 
@@ -313,3 +339,5 @@ __simd_vf__ inline void InPlaceAddVF(__ubuf__ T* addr, ..., uint16_t repeatTimes
 | V 写 UB → MTE3 读同一 UB | **需要 SetFlag/WaitFlag** | 跨流水线 RAW，插 `V_MTE3` |
 | V 读 UB → MTE2 覆写同一 UB | **需要 SetFlag/WaitFlag** | 跨流水线 WAR（反向），插 `V_MTE2` |
 | MTE3 读 UB → MTE2 覆写同一 UB | **需要 SetFlag/WaitFlag** | 跨流水线 WAR（反向，跨迭代），插 `MTE3_MTE2` |
+
+上述跨流水依赖可用同一 MutexID 的 Lock/Unlock 段实现，见 §2.2.3。

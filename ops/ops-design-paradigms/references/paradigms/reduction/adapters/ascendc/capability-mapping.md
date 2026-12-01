@@ -18,8 +18,8 @@
 | `FUSED_ARITH` | `Reg::MulAddDst`（VF-safe，`dst = src0*src1 + dst`，dst 就地覆写）。MemBase 的 `FusedMulAdd` / `AddRelu` / `SubRelu` / `Axpy` VF=No，待核验 dst 覆写语义后再纳入 | [API 白名单](../../../../knowledge/api/regbase_api_whitelist.md) “Binary reg compute” / “Binary compute” |
 | `REG_CHAIN_FUSION` | **true**（`asc_vf_call` + RegBase 寄存器链，中间值不落 UB，P < L 合法） | [common/vf-programming-rules.md](../../../common/vf-programming-rules.md) |
 | `BUFFER_MODEL` | **TBuf 显式单缓冲**（禁 TQue）；Double Buffer 当前**不开启** | [templates/binary-base/dag-buffers.md](templates/binary-base/dag-buffers.md) §1.4 |
-| `SYNC_PRIMITIVE` | `SetFlag<HardEvent::XXX>` / `WaitFlag<HardEvent::XXX>` 成对使用；eventID 经 `GetTPipePtr()->FetchEventID()` 获取，不可硬编码；同类型事件可共用编号 | [common/sync-and-consistency.md](../../../common/sync-and-consistency.md) §2.2 |
-| `EXEC_UNITS` | MTE2（搬入）/ V（计算）/ MTE3（搬出）；事件命名 `源_目标`（`MTE2_V` / `V_MTE3` / `V_MTE2` / `MTE3_V` / `MTE3_MTE2`） | [common/sync-and-consistency.md](../../../common/sync-and-consistency.md) |
+| `SYNC_PRIMITIVE` | `AscendC::Mutex::Lock<pipe>(id)` / `Unlock<pipe>(id)` 成对使用，pipe 与 id 一致；MutexID 经 `AllocMutexID/ReleaseMutexID` 申请释放，不可硬编码；同 id 不得嵌套 | [common/sync-and-consistency.md](../../../common/sync-and-consistency.md) §2.2.3 |
+| `EXEC_UNITS` | MTE2（搬入）/ V（计算）/ MTE3（搬出）；跨单元依赖用同一 MutexID 的 Lock/Unlock 段串行 | [common/sync-and-consistency.md](../../../common/sync-and-consistency.md) §2.2.3 |
 | `CROSS_CORE_FENCE` | `SyncAll()`（Group Phase 1→2 全核同步）；host 侧必须 `SetScheduleMode(1)`，否则挂死 | [templates/binary-group/tiling.md](templates/binary-group/tiling.md) §5.5 |
 | `WORKSPACE_MODEL` | `ws[0] = GetLibApiWorkSpaceSize() + 用户部分`（Group：`usrWorkspaceBytes = rGroupCnt × aTotal × sizeof(fp32)`，`[rGroupCnt, aTotal]` fp32 dense 行优先） | [templates/binary-base/tiling.md](templates/binary-base/tiling.md) §5.2 |
 | `MULTICORE_BALANCE` | 大小核式：前 `aBigCoreCnt` 核多担 1 份，最大负载差 ≤ 1；`usedCoreNum = (aSmallCoreLoopCnt > 0) ? coreNum : aBigCoreCnt` | [templates/binary-base/tiling.md](templates/binary-base/tiling.md) §2.2 |

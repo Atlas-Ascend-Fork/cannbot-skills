@@ -6,13 +6,13 @@
 
 **核心约束**：
 1. **共享归约轴**：所有归约过程的归约轴完全相同（共享 TilingData 的前提）
-2. **跨过程同步**：按全局（跨 processIdx）判定是否存在 WAR——全局首轮 = `processIdx == 0`，跳 WaitFlag、全局末轮 = `processIdx == N_REDUCES - 1`，跳 SetFlag，中间轮次正常 Set/Wait；base/empty 入口 for 循环不插入同步语句，跨过程 WAR 的 flag 在 Process 内部流水同步中插入。Group 分支循环末尾的 SyncAll 同时兜住 workspace WAR 与 UB 侧跨过程 WAR
+2. **跨过程同步**：Base/Empty 分支的 MutexID 在入口循环外申请/释放，N 个过程共用同一 ID，跨过程 WAR 由 Mutex Lock/Unlock 段链按序覆盖（全局各轮的段依次串接）；入口 for 循环不插入同步语句，段序在 Process 内部流水同步中保证。Group 分支在 ProcessGroup 内申请/释放 MutexID，跨过程 WAR 由循环末尾的 SyncAll 兜住
 
 > `N_REDUCES` = 独立归约过程数。一次归约过程内部可产出多个分叉输出，分叉输出不增加 `N_REDUCES`——过程数与输出张量数解耦。`N_REDUCES` 为算子级常量（归约过程数由算子本身固定），不进 TilingKey/TilingData。
 
 **总体策略**：（与标准范式的差异）
 - 模板参数不变，不新增模板参数
-- 差异仅在 Process 内部：Process 按 `processIdx` 分发，CopyOut 写到不同输出指针
+- 差异仅在归约编排内部：Process 按 `processIdx` 分发，CopyOut 写到不同输出指针；Base/Empty 的 MutexID 在 Init 内申请并保存为成员，入口循环结束后释放，Process 内只复用成员 ID
 - 合轴、TilingKey、TilingData、多核切分、UB 切分、二分缓存树算法等全部不变
 
 **Kernel 入口结构**：
@@ -29,10 +29,11 @@ __global__ __aicore__ void reduce_generic(
     if constexpr (isEmptyTensor) {
         GET_TILING_DATA_WITH_STRUCT(ReduceEmptyTilingData, tilingData, tiling);
         ReduceOp<DTYPE_X> op;
-        op.Init(/*...*/, &tilingData, &pipe);
+        op.Init(/*...*/, &tilingData, &pipe);  // Tuple Reduce: Init 内申请 MutexID（成员）
         for (int processIdx = 0; processIdx < N_REDUCES; processIdx++) {
-            op.Process(/*...*/, processIdx); // ⛔ 跨过程 WAR：首末轮跳 WaitFlag/SetFlag 按全局判定（核心约束 2）
+            op.Process(/*...*/, processIdx); // ⛔ 跨过程 WAR：全局 Mutex 段链按序覆盖（核心约束 2）
         }
+        op.ReleaseMutexID();  // Tuple Reduce: 循环结束后归还 Init 申请的 MutexID
     } else if constexpr (isGroup) {
         GET_TILING_DATA_WITH_STRUCT(ReduceTilingData, tilingData, tiling);
         ReduceOp<DTYPE_X> op;
@@ -44,10 +45,11 @@ __global__ __aicore__ void reduce_generic(
     } else {
         GET_TILING_DATA_WITH_STRUCT(ReduceTilingData, tilingData, tiling);
         ReduceOp<DTYPE_X> op;
-        op.Init(/*...*/, &tilingData, &pipe);
+        op.Init(/*...*/, &tilingData, &pipe);  // Tuple Reduce: Init 内申请 MutexID（成员）
         for (int processIdx = 0; processIdx < N_REDUCES; processIdx++) {
-            op.Process(/*...*/, processIdx); // ⛔ 跨过程 WAR：首末轮跳 WaitFlag/SetFlag 按全局判定（核心约束 2）
+            op.Process(/*...*/, processIdx); // ⛔ 跨过程 WAR：全局 Mutex 段链按序覆盖（核心约束 2）
         }
+        op.ReleaseMutexID();  // Tuple Reduce: 循环结束后归还 Init 申请的 MutexID
     }
 }
 ```

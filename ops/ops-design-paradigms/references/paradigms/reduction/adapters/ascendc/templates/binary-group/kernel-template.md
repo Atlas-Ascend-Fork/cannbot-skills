@@ -9,7 +9,7 @@
 
 **范式 kernel 约束**:
 - 统一使用 TBuf，不使用 TQue，TQue 隐藏的同步操作增加模型理解复杂度
-- 同步必须配套使用，一个 SetFlag 就必须有一个 WaitFlag -- HardEvent
+- 同步必须配套使用，一个 Lock 就必须有一个 Unlock（pipe 与 MutexID 完全一致）-- AscendC::Mutex
 - VF 统一使用 `asc_vf_call` 调用, 不使用 `__VEC_SCOPE__`
 
 **Kernel 代码规则**（所有 reduce 算子遵守）：
@@ -527,7 +527,7 @@ workspace 布局为 `[rGroupCnt, aTotal]`，`rChunkIdx * aTotal_` 定位到对�
 **Phase 1 CopyOut 必须直接从 cacheBuf_ DataCopyPad，不要中转**：
 - ✅ 正确：`DataCopyPad(wsGm_[wsOff], cacheLocal[rootOff], ext);`
 - ❌ 错误：中转（fp16 时越界风险：中转 buf 的大小可能比 `cacheBuf_` 小）
-- V→MTE3 同步通过 SetFlag/WaitFlag（HardEvent::V_MTE3）实现
+- V→MTE3 同步通过 Mutex Lock/Unlock 段（V 段 → MTE3 段，同 id 链式串行）实现
 
 **Phase 2 CopyOut**：postReducePhase buffer → GM y。
 
@@ -540,46 +540,43 @@ DataCopyPad(yGm[a_off], postReduceBuf,
 
 ### 7.1 Sync 知识
 
-引用公共知识 [common/sync-and-consistency.md](../../../../../common/sync-and-consistency.md) §2.2（SetFlag/WaitFlag + 持有法则）。
+引用公共知识 [common/sync-and-consistency.md](../../../../../common/sync-and-consistency.md) §2.2.2（持有法则）与 §2.2.3（Mutex Lock/Unlock）；本范式将推导出的同步点以 Mutex 段实现。
 
-**TBuf 模型**：手动 SetFlag/WaitFlag 实现跨流水同步。单流水内：Ascend950 上不同的 VF 间硬件保证串行，不需要 PipeBarrier。使用规则见公共知识。
+**TBuf 模型**：Mutex Lock/Unlock 段式流水同步（`AscendC::Mutex::Lock/Unlock`）。三段流水——MTE2 搬入段 → V 计算段 → MTE3 搬出段——以同一 MutexID 的 Lock/Unlock 段链式串行，跨迭代 WAR 由段链顺序天然覆盖；MutexID 经 `AllocMutexID/ReleaseMutexID` 申请释放，同 id 不得嵌套。单流水内：Ascend950 上不同的 VF 间硬件保证串行，不需要 PipeBarrier。
 
 **同步点推导方法**：同 [kernel-template.md](../binary-base/kernel-template.md) §7.1 的持有法则驱动方法。Phase 1 和 Phase 2 各自独立做持有法则 trace：
 - **Phase 1**：取 Phase1Process 无同步版代码，逐行标注三态 → 推导同步点。buffer 生命周期与 BinaryBase 一致，差异仅 CopyOut 目标改为 workspace fp32
 - **Phase 2**：取 Phase2Process 无同步版代码（§2.1），逐行标注三态 → 推导同步点
 
-> ⚠ **禁止凭直觉预设同步点**。Phase 1/Phase 2 各需哪些 eventID、是否存在反向同步，完全取决于各自持有法则 trace 的结果。
+> ⚠ **禁止凭直觉预设同步点**。Phase 1/Phase 2 各需哪些 Mutex 段、是否存在反向依赖，完全取决于各自持有法则 trace 的结果。
 
 **Buffer 非复用约束**（持有法则 trace 的设计输入）：
-- **Phase 1**：与 BinaryBase 相同——CopyOut 直接从 cacheBuf 读（无 PostElewise），与 `preInBuf` 不复用，不需要 `MTE3_MTE2`
-- **Phase 2**：`outBuf`（postReducePhase buffer）与 `preReduceResult`（复用 Phase 1 槽，workspace 搬入）是独立物理 buffer，跨 aLoopIdx 迭代不复用，不需要 `MTE3_MTE2`
-- **Phase 2 跨迭代 WAR**：`preReduceResult` 每轮被 MTE2 CopyIn 覆写、上一轮被 ReduceSum（V）读——跨 aLoopIdx 迭代的 V→MTE2 WAR，必须插 `V_MTE2`。Phase 1→Phase 2 边界无需额外同步（SyncAll 含 fence 语义）
-- **Phase 2 outBuf 跨迭代 WAR**：`outBuf` 每轮被 Phase2PostElewise（V）写、上一轮被 CopyOut（MTE3）读——跨 aLoopIdx 迭代的 MTE3→V WAR，必须插 `MTE3_V`（PostElewise 前 WaitFlag 首轮跳、CopyOut 后 SetFlag 末轮跳）
+
+- **Phase 1**：与 BinaryBase 相同——CopyOut 直接从 cacheBuf 读（无 PostElewise），与 `preInBuf` 不复用，不存在 MTE3→MTE2 段
+- **Phase 2**：`outBuf`（postReducePhase buffer）与 `preReduceResult`（复用 Phase 1 槽，workspace 搬入）是独立物理 buffer，跨 aLoopIdx 迭代不复用，不存在 MTE3→MTE2 段
+- **Phase 2 跨迭代 WAR**：`preReduceResult` 每轮被 MTE2 CopyIn 覆写、上一轮被 ReduceSum（V）读——跨 aLoopIdx 迭代的 V→MTE2 WAR，下轮 MTE2 段排在本轮 V 段之后即被同 id 段链覆盖。Phase 1→Phase 2 边界无需额外同步（SyncAll 含 fence 语义）
+- **Phase 2 outBuf 跨迭代 WAR**：`outBuf` 每轮被 Phase2PostElewise（V）写、上一轮被 CopyOut（MTE3）读——跨 aLoopIdx 迭代的 MTE3→V WAR，下轮 V 段排在本轮 MTE3 段之后即被同 id 段链覆盖
 
 **持有法则 trace 必查项**：
 - Phase 1 R chunk 循环内：同 BinaryBase §7.1 的必查项（循环内 WAR + 跨迭代 WAR）
-- Phase 2 aLoopIdx 循环内：逐行标注三态，检查是否存在跨迭代 WAR（preReduceResult 的 V→MTE2 WAR、outBuf 的 MTE3→V WAR，其他根据持有法则 trace）
+- Phase 2 aLoopIdx 循环内：逐行标注三态，检查是否存在跨迭代 WAR（preReduceResult 的 V→MTE2 WAR、outBuf 的 MTE3→V WAR），并按段链顺序覆盖
 
-**Event ID 获取**（Init 中统一获取，Phase 1/Phase 2 共用）：
+**MutexID 获取**（ProcessGroup 入口统一申请、末尾释放，Phase 1/Phase 2 共用）：
 
 ```cpp
-// 按 trace 结果获取需要的事件类型，不需要的不取
-int32_t evMTE2toV  = static_cast<int32_t>(GetTPipePtr()->FetchEventID(HardEvent::MTE2_V));
-int32_t evVtoMTE3  = static_cast<int32_t>(GetTPipePtr()->FetchEventID(HardEvent::V_MTE3));
-int32_t evVtoMTE2  = static_cast<int32_t>(GetTPipePtr()->FetchEventID(HardEvent::V_MTE2));
-// MTE3_V：Phase 2 outBuf 跨迭代 MTE3 读→V 写 WAR
-int32_t evMte3toV  = static_cast<int32_t>(GetTPipePtr()->FetchEventID(HardEvent::MTE3_V));
-// MTE3_MTE2 按 trace 结果确认
-int32_t evMTE3toMTE2 = static_cast<int32_t>(GetTPipePtr()->FetchEventID(HardEvent::MTE3_MTE2));
+// 类成员：uint8_t mutexId_ = 0;
+mutexId_ = AscendC::AllocMutexID();   // Phase 1/Phase 2 共用
+// ……Phase 1/Phase 2 各段以同一 mutexId_ 链式串行……
+AscendC::ReleaseMutexID(mutexId_);   // 末尾释放
 ```
 
-> Phase 1 的 SetFlag/WaitFlag 在 Phase 1 结束时全部清零（WaitFlag 已消费），Phase 2 开始时池中无残留。若 Phase 1 末尾有未消费的 SetFlag，需在 SyncAll 前补齐 WaitFlag。
+> Group 的跨过程 WAR 由每轮末 `SyncAll()` 兜住，不依赖跨 ProcessGroup 的同一 MutexID；Phase 1 与 Phase 2 共用 ProcessGroup 内申请的 ID。
 
 ### 7.2 范式特殊的同步
 
-**Phase 1 → Phase 2 跨核同步**：Phase 1 CopyOut 后调用 `SyncAll()`，确保所有核的 workspace 写完成后再进入 Phase 2。AscendC `SyncAll()` 自身包含 fence 语义，无需额外的跨核同步原语。
+**Phase 1 → Phase 2 跨核同步**：Phase 1 CopyOut 后调用 `SyncAll()`，确保所有核的 workspace 写完成后再进入 Phase 2。`SyncAll()` 含 fence 语义；Phase 1 末段 Unlock 后 Phase 2 首段 Lock 由同一 MutexID 自然衔接。
 
-**Phase 2 outBuf 跨迭代 MTE3→V WAR**：Phase2PostElewise（V 写 outBuf）前 `WaitFlag<MTE3_V>`（首轮跳）、CopyOut（MTE3 读 outBuf）后 `SetFlag<MTE3_V>`（末轮跳）。
+**Phase 2 outBuf 跨迭代 MTE3→V WAR**：Phase2PostElewise（V 写 outBuf）划入 V 段、CopyOut（MTE3 读 outBuf）划入 MTE3 段——同 id 段链保证上轮 MTE3 段完成后才进入下轮 V 段。
 
 ## 8 kernel 产出校验
 

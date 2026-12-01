@@ -15,7 +15,7 @@
  * 数学：y = sqrt( sum( x^2 ) along axes )
  *
  * 新范式架构（reduction 二分归约范式）：
- *   - 统一使用 TBuf + SetFlag/WaitFlag（不使用 TQue）
+ *   - 统一使用 TBuf + Mutex Lock/Unlock 段式流水同步（不使用 TQue；Ascend950）
  *   - Reduce 直写 cacheBuf[cacheID × levelStride]，消除 tmpBuf 中转
  *   - DoCaching 在 cacheBuf 内部吸收低层后覆写
  *   - 不需要 ClearCacheTree（DoCaching 覆盖写保证正确性）
@@ -244,10 +244,10 @@ public:
     __aicore__ inline EuclideanNormBaseKernel() {}
 
     // Base 初始化：缓存 TilingData 指针、现算二分树/输出步长派生量、绑定 GM、
-    // 分配 5 个 UB buffer（preIn/preRes/preResTail/cache/out）、取 4 类 eventID。
+    // 分配 5 个 UB buffer（preIn/preRes/preResTail/cache/out）；MutexID 在 Process 中申请/释放。
     __aicore__ inline void Init(GM_ADDR x, GM_ADDR y, const EuclideanNormTilingData* td, TPipe* pipe);
-    // Base 主流程：多核均分 A 迭代（大核+1 轮），每轮 DoOneAChunk→PostElewise→CopyOut，
-    // 跨迭代靠 V_MTE2/MTE3_V 事件反向配对实现流水重叠。
+    // Base 主流程：多核均分 A 迭代（大核+1 轮），每轮 DoOneAChunk→PostElewise→CopyOut；
+    // 三段流水（MTE2 搬入 → V 计算 → MTE3 搬出）以同 id 的 Mutex Lock/Unlock 段链式串行。
     __aicore__ inline void Process();
 
 protected:
@@ -295,10 +295,8 @@ protected:
     TBuf<QuePosition::VECCALC> preReduceResultTail_;
     TBuf<QuePosition::VECCALC> cacheBuf_;
     TBuf<QuePosition::VECCALC> outBuf_;
-    event_t evMTE2toV_{};
-    event_t evVtoMTE2_{};
-    event_t evVtoMTE3_{};
-    event_t evMte3toV_{};
+    // 核内同步 MutexID（Process 内 AllocMutexID 申请 / 末尾释放，禁止硬编码）
+    uint8_t mutexId_ = 0;
 };
 
 template <typename DType>
@@ -394,11 +392,6 @@ __aicore__ inline void EuclideanNormBaseKernel<DType>::Init(GM_ADDR x, GM_ADDR y
     pipe_->InitBuffer(preReduceResultTail_, td->preBufSize);
     pipe_->InitBuffer(cacheBuf_, td->cacheBufUbSize);
     pipe_->InitBuffer(outBuf_, td->postBufSize);
-
-    evMTE2toV_ = static_cast<event_t>(GetTPipePtr()->FetchEventID(HardEvent::MTE2_V));
-    evVtoMTE2_ = static_cast<event_t>(GetTPipePtr()->FetchEventID(HardEvent::V_MTE2));
-    evVtoMTE3_ = static_cast<event_t>(GetTPipePtr()->FetchEventID(HardEvent::V_MTE3));
-    evMte3toV_ = static_cast<event_t>(GetTPipePtr()->FetchEventID(HardEvent::MTE3_V));
 }
 
 template <typename DType>
@@ -460,6 +453,8 @@ __aicore__ inline void EuclideanNormBaseKernel<DType>::Process()
     const int64_t aSplitStride = td_->axisStride[td_->aSplitIdx];
     const int64_t aSplitOutStr = outStride_[td_->aSplitIdx];
 
+    mutexId_ = AscendC::AllocMutexID();
+
     for (int64_t aLoopIdx = aLoopStart; aLoopIdx < aLoopEnd; ++aLoopIdx) {
         int64_t aIdx[MAX_PATTERN_RANK] = {0};
         int64_t aSplitChunkIdx = 0;
@@ -476,35 +471,29 @@ __aicore__ inline void EuclideanNormBaseKernel<DType>::Process()
         const int64_t aEnd = aChunkStart + td_->aUbFactor;
         const int64_t aLen = (aEnd > aSplitAxisSize) ? (aSplitAxisSize - aChunkStart) : td_->aUbFactor;
 
-        if (aLoopIdx != aLoopStart) {
-            WaitFlag<HardEvent::V_MTE2>(evVtoMTE2_);
-            WaitFlag<HardEvent::MTE3_V>(evMte3toV_); // 上轮 CopyOut(MTE3) 读完 outBuf，V 才可写
-        }
-
         chunkGmOff += aChunkStart * aSplitStride;
         chunkOutOff += aChunkStart * aSplitOutStr;
 
         DoOneAChunk(chunkGmOff, aLen);
-        PostElewise(aLen);
-        CopyOut(chunkOutOff, aLen);
 
-        if (aLoopIdx != aLoopEnd - 1) {
-            SetFlag<HardEvent::V_MTE2>(evVtoMTE2_);
-            SetFlag<HardEvent::MTE3_V>(evMte3toV_); // MTE3 流标记读完 outBuf
-        }
+        AscendC::Mutex::Lock<PIPE_V>(mutexId_);
+        PostElewise(aLen);
+        AscendC::Mutex::Unlock<PIPE_V>(mutexId_);
+
+        AscendC::Mutex::Lock<PIPE_MTE3>(mutexId_);
+        CopyOut(chunkOutOff, aLen);
+        AscendC::Mutex::Unlock<PIPE_MTE3>(mutexId_);
     }
+
+    AscendC::ReleaseMutexID(mutexId_);
 }
 
 // 单个 A chunk 的完整 R 二分归约：主段 tile 装载→Cast+Square→（tail 配对 Merge）→ReduceSum 直写
-// cacheBuf[cacheID×levelStride]→DoCaching 就地吸收低层。跨 rIdx 迭代以 V_MTE2 事件防 preIn/preRes WAR。
+// cacheBuf[cacheID×levelStride]→DoCaching 就地吸收低层。跨 rIdx 迭代的 preIn/preRes WAR 由同 id 的 Mutex 段链覆盖。
 template <typename DType>
 __aicore__ inline void EuclideanNormBaseKernel<DType>::DoOneAChunk(int64_t outerGmOff, int64_t aLen)
 {
     for (int64_t rIdx = 0; rIdx < bisectionPos_; ++rIdx) {
-        if (rIdx != 0) {
-            WaitFlag<HardEvent::V_MTE2>(evVtoMTE2_);
-        }
-
         int64_t rOuterIdx[MAX_PATTERN_RANK] = {0};
         int64_t rChunkIdxMain = 0;
         int64_t rLenMain = 0;
@@ -513,11 +502,11 @@ __aicore__ inline void EuclideanNormBaseKernel<DType>::DoOneAChunk(int64_t outer
         __ubuf__ DT* preIn = reinterpret_cast<__ubuf__ DT*>(preInBuf_.Get<DT>().GetPhyAddr());
         __ubuf__ float* preRes = reinterpret_cast<__ubuf__ float*>(preReduceResult_.Get<float>().GetPhyAddr());
 
+        AscendC::Mutex::Lock<PIPE_MTE2>(mutexId_);
         DoCopyInTile(outerGmOff + rOffMain, aLen, rLenMain, preIn);
+        AscendC::Mutex::Unlock<PIPE_MTE2>(mutexId_);
 
-        SetFlag<HardEvent::MTE2_V>(evMTE2toV_);
-        WaitFlag<HardEvent::MTE2_V>(evMTE2toV_);
-
+        AscendC::Mutex::Lock<PIPE_V>(mutexId_);
         CastSquareVf(preIn, preRes);
         if (rLenMain < td_->rUbFactor) {
             ClearChunkExtensionVf(preRes, rLenMain);
@@ -525,6 +514,7 @@ __aicore__ inline void EuclideanNormBaseKernel<DType>::DoOneAChunk(int64_t outer
         if (isTailR_) {
             ClearInnerBurstTailPadVf(preRes, rLenMain);
         }
+        AscendC::Mutex::Unlock<PIPE_V>(mutexId_);
 
         if (rIdx < bisectionTail_) {
             int64_t rOuterIdxTail[MAX_PATTERN_RANK] = {0};
@@ -535,14 +525,11 @@ __aicore__ inline void EuclideanNormBaseKernel<DType>::DoOneAChunk(int64_t outer
             __ubuf__ float* preResTail =
                 reinterpret_cast<__ubuf__ float*>(preReduceResultTail_.Get<float>().GetPhyAddr());
 
-            SetFlag<HardEvent::V_MTE2>(evVtoMTE2_);
-            WaitFlag<HardEvent::V_MTE2>(evVtoMTE2_);
-
+            AscendC::Mutex::Lock<PIPE_MTE2>(mutexId_);
             DoCopyInTile(outerGmOff + rOffTail, aLen, rLenTail, preIn);
+            AscendC::Mutex::Unlock<PIPE_MTE2>(mutexId_);
 
-            SetFlag<HardEvent::MTE2_V>(evMTE2toV_);
-            WaitFlag<HardEvent::MTE2_V>(evMTE2toV_);
-
+            AscendC::Mutex::Lock<PIPE_V>(mutexId_);
             CastSquareVf(preIn, preResTail);
             if (rLenTail < td_->rUbFactor) {
                 ClearChunkExtensionVf(preResTail, rLenTail);
@@ -551,6 +538,7 @@ __aicore__ inline void EuclideanNormBaseKernel<DType>::DoOneAChunk(int64_t outer
                 ClearInnerBurstTailPadVf(preResTail, rLenTail);
             }
             MergeTmpBufVf(preRes, preResTail);
+            AscendC::Mutex::Unlock<PIPE_V>(mutexId_);
         }
 
         const uint16_t cacheID = GetCacheID(rIdx);
@@ -558,6 +546,7 @@ __aicore__ inline void EuclideanNormBaseKernel<DType>::DoOneAChunk(int64_t outer
         const uint32_t levelStride = Ops::Base::CeilAlign(laneA, UB_BLOCK_F32);
         const int32_t levelOff = static_cast<int32_t>(cacheID) * static_cast<int32_t>(levelStride);
 
+        AscendC::Mutex::Lock<PIPE_V>(mutexId_);
         if (isTailR_) {
             uint32_t srcShape[REDUCE_SHAPE_DIM] = {laneA,
                                                    static_cast<uint32_t>(td_->rUbFactorAlign * td_->innerRProdAlign)};
@@ -572,10 +561,7 @@ __aicore__ inline void EuclideanNormBaseKernel<DType>::DoOneAChunk(int64_t outer
                 srcShape, /*srcInnerPad=*/true);
         }
         DoCachingVf(cacheID);
-
-        if (rIdx != bisectionPos_ - 1) {
-            SetFlag<HardEvent::V_MTE2>(evVtoMTE2_);
-        }
+        AscendC::Mutex::Unlock<PIPE_V>(mutexId_);
     }
 }
 
@@ -868,9 +854,6 @@ __aicore__ inline void EuclideanNormBaseKernel<DType>::PostElewise(int64_t aLen)
     const uint16_t repeatTime = static_cast<uint16_t>(Ops::Base::CeilDiv(laneN, static_cast<uint32_t>(REP_F32_U16)));
 
     asc_vf_call<PostElewiseVfImpl<DT>>(rootPtr, outPtr, laneN, repeatTime);
-
-    SetFlag<HardEvent::V_MTE3>(evVtoMTE3_);
-    WaitFlag<HardEvent::V_MTE3>(evVtoMTE3_);
 }
 
 template <typename DType>

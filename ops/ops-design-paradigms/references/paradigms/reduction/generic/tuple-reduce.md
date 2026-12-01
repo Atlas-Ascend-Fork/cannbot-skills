@@ -13,7 +13,7 @@
 ## 2 核心约束
 
 1. **共享归约轴**：所有归约过程的归约轴完全相同（共享切分结果的前提）
-2. **跨过程同步按全局判定**：全局首轮 = 第 0 个过程（跳过等待），全局末轮 = 第 N−1 个过程（跳过置位），中间轮次正常置位/等待——见 [sync-model.md](sync-model.md) §3.2
+2. **跨过程同步**：Base/Empty 由入口持有的同一同步资源 ID 段链覆盖——同步资源 ID 在 N 次过程调用外申请/释放，入口循环不插入同步语句，段序在过程内部流水同步中保证；Group 在分组入口申请/释放同步资源 ID，轮末跨核栅栏兜住 workspace 与 UB 侧跨过程 WAR——见 [sync-model.md](sync-model.md) §3.2
 
 ## 3 总体策略（与标准范式的差异）
 
@@ -42,12 +42,12 @@ N 次归约**复用同一份**片上 buffer 与 workspace：
 
 ### 3.4 Group 轮末栅栏
 
-Group 分支每轮归约过程末尾需**跨核栅栏**：下一轮 Phase 1 写 workspace/片上前，本轮 Phase 2 必须读完——栅栏同时兜住 workspace 的跨过程 WAR 与片上侧跨过程 WAR（见 [sync-model.md](sync-model.md) §5）。Base/Empty 入口循环不插入额外跨核同步，跨过程 WAR 由核内流水同步按全局首末轮规则覆盖。
+Group 分支每轮归约过程末尾需**跨核栅栏**：下一轮 Phase 1 写 workspace/片上前，本轮 Phase 2 必须读完——栅栏同时兜住 workspace 的跨过程 WAR 与片上侧跨过程 WAR（见 [sync-model.md](sync-model.md) §5）。Base/Empty 入口循环不插入额外跨核同步，跨过程 WAR 由入口持有的同一同步资源 ID 段链按序覆盖。
 
 ## 4 设计产出要求
 
 1. **场景判定结论**：本算子是否 Tuple Reduce、`N_REDUCES` 取值（由算子公式决定）
 2. **分发结构**：过程独有的归约前/后 elementwise 按 `processIdx` 的分支表；搬出到各输出指针的映射
 3. **复用声明**：片上 buffer 与 workspace 与标准范式一致、N 次复用、禁止乘 N（显式写出）
-4. **同步全局首末轮**：跨过程 WAR 的等待/置位跳过规则按全局 processIdx 判定（显式写出）
+4. **同步段链**：Base/Empty 跨过程 WAR 由入口持有的同一同步资源 ID 段链覆盖；Group 跨过程 WAR 由轮末跨核栅栏覆盖（显式写出）
 5. **Group 轮末栅栏**：若使用 Group 模板，每轮末尾栅栏及其兜住的 WAR 范围（显式写出）

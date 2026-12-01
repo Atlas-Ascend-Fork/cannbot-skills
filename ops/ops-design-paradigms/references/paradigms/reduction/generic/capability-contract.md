@@ -8,7 +8,7 @@
 
 1. **通用层**：算法描述中遇到能力依赖点时，引用本文档中的谓词名，不写具体数值或 API 名
 2. **适配层**：`adapters/<lang>/capability-mapping.md` 逐项填写谓词真值与对应的 API 实体
-3. **可填性检验**：新语言适配层必须能对每个谓词给出真值。填不出真值说明通用层抽象有缺陷，应修订抽象而非绕过
+3. **可填性检验**：新语言适配层必须能对每个谓词给出真值。填不出真值时，相关谓词保留待验证并列出缺失的 API/设备证据；不得引用其他语言适配层的真值，也不得据此得出平台兼容性结论
 4. **冲突处理**：同一能力点若适配层真值与通用层假设冲突（如某语言归约指令不支持 src 复用），以适配层真值为准，并在该能力点标注设计影响（如 buffer 份数增加、需显式清零策略）
 
 ## 2 谓词定义表
@@ -27,8 +27,8 @@
 | `FUSED_ARITH` | list | 硬件融合指令集合（一条指令完成两步运算、目的操作数就地覆写） | liveness-fusion 融合决策候选集 |
 | `REG_CHAIN_FUSION` | bool | 计算单元是否支持寄存器链融合（链式中间值留在寄存器不落片上） | liveness-fusion 中 P < L 的合法性 |
 | `BUFFER_MODEL` | enum | 片上 buffer 管理模型（显式单缓冲 / 队列式管理）与 double buffer 支持情况 | sync-model 手动同步需求；splitting UB 预算倍数 |
-| `SYNC_PRIMITIVE` | desc | 跨执行单元同步原语及其事件管理规则（事件对、事件编号获取方式） | sync-model 同步点落地方式 |
-| `EXEC_UNITS` | desc | 执行单元划分（搬入单元 / 计算单元 / 搬出单元） | sync-model RAW/WAR 事件对 |
+| `SYNC_PRIMITIVE` | desc | 跨执行单元同步原语及其临界区管理规则（段链、同步资源 ID 申请/释放） | sync-model 同步点落地方式 |
+| `EXEC_UNITS` | desc | 执行单元划分（搬入单元 / 计算单元 / 搬出单元） | sync-model RAW/WAR 段链 |
 | `CROSS_CORE_FENCE` | desc | 跨核栅栏原语（全部核到齐才放行）及其调度模式要求 | scene Group 两阶段衔接；sync-model §5；tuple-reduce Group 轮末栅栏 |
 | `WORKSPACE_MODEL` | desc | 跨核中间存储（workspace）的申请约定（系统部分 + 用户部分）与布局 | splitting Group workspace 分配 |
 | `MULTICORE_BALANCE` | desc | 多核负载均衡模型（大小核式：前 k 核多担 1 份，最大负载差 ≤ 1） | splitting A 方向分核与 Empty 切分 |

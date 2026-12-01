@@ -47,7 +47,7 @@
 | [generic/tree-reduction.md](generic/tree-reduction.md) | 二分缓存树：精度动机、非 2 幂主尾配对、多级缓存写入层级与吸收规则 |
 | [generic/liveness-fusion.md](generic/liveness-fusion.md) | L/P 存活节点模型、公平基线、互斥分支流规则、融合决策方法论 |
 | [generic/splitting.md](generic/splitting.md) | UB 双切分三步算法、多核均衡切分、Group 2D 分核、Empty 切分约束、UB 预算不等式 |
-| [generic/sync-model.md](generic/sync-model.md) | RAW/WAR 依赖识别、三层 WAR、循环间反向同步、跨核栅栏模型 |
+| [generic/sync-model.md](generic/sync-model.md) | RAW/WAR 依赖识别、三层 WAR、循环间段链覆盖、跨核栅栏模型 |
 | [generic/tuple-reduce.md](generic/tuple-reduce.md) | Tuple Reduce 场景模型：N 次独立归约的循环复用、存活节点一条流规则 |
 
 ---
@@ -56,7 +56,7 @@
 
 1. **按需加载**：Ascend C 先读适配层 index；DSL 读取通用层与 `general-methodology-dsl.md`。仅展开当前问题需要的叶子文档。
 2. **叶子文档限额**：单个子问题最多展开 5 个叶子文档，仍未闭环则拆分为更小的子问题
-3. **能力真值**：Ascend C 读取 [capability-mapping.md](adapters/ascendc/capability-mapping.md)；DSL 没有专用映射时，能力谓词必须从调用方提供的 DSL API 与设备证据确认，未知项保留待验证。
+3. **能力真值**：先读取命中语言的 `capability-mapping.md`；该语言没有对应映射时，不得引用其他语言适配层，相关能力谓词保留待验证，并列出缺失的 API、设备或运行证据。
 4. **编码前检视参考实现**：Ascend C 可从 `adapters/ascendc/example/` 选择；DSL 从调用方提供的 CANNBotDSL 样例中选择。样例仅用于核实语言用法，不提供当前算子的算法或资源默认值。
-5. **设计依据**：根据规格读取通用算法与对应语言约束，给出分支、数据结构、资源预算、同步和验证结论；输出格式由调用方指定。Ascend C 设计检查见 [design-spec.md](adapters/ascendc/design-spec.md)，DSL 使用 `references/paradigms/general-methodology-dsl.md`。
+5. **设计依据**：根据规格读取通用算法与对应语言约束，给出分支、数据结构、资源预算、同步和验证结论；设计输出必须可追溯到规格、参考资料或实测证据，缺少 API、资源或运行证据时报告具体缺口，不据此下平台兼容性结论。Ascend C 设计检查见 [design-spec.md](adapters/ascendc/design-spec.md)，DSL 使用 `references/paradigms/general-methodology-dsl.md`。
 6. **范式优先级**：本范式的专用知识优先于 agent 通用知识；同一设计点结论冲突时，以本范式指向的必读文件为准
