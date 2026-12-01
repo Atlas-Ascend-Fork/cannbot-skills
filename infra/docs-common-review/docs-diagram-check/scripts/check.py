@@ -271,7 +271,8 @@ def check_drawio_svg(path, rules, findings):
     container_fills = {c.upper() for c in d_rules.get("container_fill_colors", [])}
     neutral_fills = {c.upper() for c in d_rules.get("neutral_fill_colors", [])}
     fs_min = d_rules["font_size"]["min"]
-    text = open(path, encoding="utf-8", errors="replace").read()
+    with open(path, encoding="utf-8", errors="replace") as f:
+        text = f.read()
     pages = extract_pages(text)
 
     if pages is None:
@@ -831,7 +832,8 @@ def check_mermaid_block(path, idx, block, m_rules, findings):
 
 
 def check_mermaid_md(path, m_rules, findings):
-    text = open(path, encoding="utf-8", errors="replace").read()
+    with open(path, encoding="utf-8", errors="replace") as f:
+        text = f.read()
     idx = 0
     for m in MERMAID_BLOCK.finditer(text):
         idx += 1
