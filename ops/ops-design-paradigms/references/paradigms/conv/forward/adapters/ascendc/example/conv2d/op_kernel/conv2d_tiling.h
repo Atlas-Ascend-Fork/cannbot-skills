@@ -119,6 +119,10 @@ inline int CalcConv2DTiling(const Conv2DSpec& inSpec, Conv2DTilingData& td)
     // ── ② 多核切分：batch × dout × M 三维绑核（tiling.md §2.1）──
     //     简化实现：do → batch → M 逐维贪心绑定剩余核数，CeilDiv 兜底；
     //     范式完整三步法（绑满 → 因子整除 → 代价模型）见 tiling.md §2.3
+    // [性能版] 本实现不切 N（Co）轴，且 singleCoreM 不保证 16 对齐，小规模 M 下
+    //     存在 MMAD 空转与每核重复装载全量 weight。因子搜索（mDim|mTiles、
+    //     nDim|n1Total）+ 四笔账代价模型 + 真实 footprint 校验的写法见
+    //     example/perf/conv2d/op_kernel/conv2d_tiling.h。
     td.doDim = (td.dout < AIC_CORE_NUM) ? td.dout : AIC_CORE_NUM;
     uint32_t restCores = AIC_CORE_NUM / td.doDim;
     td.batchDim = (inSpec.n < restCores) ? inSpec.n : restCores;
@@ -169,6 +173,10 @@ inline int CalcConv2DTiling(const Conv2DSpec& inSpec, Conv2DTilingData& td)
 
     // ── ④ L1 切分 + ⑤ fullLoad 判定（tiling.md §3.3）──
     //     迭代收缩直到 A+B ≤ L1 预算
+    // [性能版] 本实现是单一路径（先缩 N、再缩 K 的分级退化）；性能版改为候选枚举
+    //     + 真实 footprint 校验（L0A/L0B/L0C/L1/指令位宽）+ 时间模型选优，
+    //     并支持 fullW（权重全量驻留）/ groupG（双 chunk 共享权重）/ L0C 大 tile，
+    //     见 example/perf/conv2d/op_kernel/conv2d_tiling.h。
     td.hiLoadL1 = CalcHiLoadWorst(td.mBlk, td.wo, inSpec.sh, dkH, inSpec.hi);
     const uint32_t biasL1 = AlignB(inSpec.co, FRACTAL_N) * sizeof(uint16_t);
     const uint32_t budget = L1_SIZE_BYTE - L1_MARGIN_BYTE - biasL1;
@@ -212,6 +220,9 @@ inline int CalcConv2DTiling(const Conv2DSpec& inSpec, Conv2DTilingData& td)
     // （仅 2D/1D；3D 须按 kd 切片逐片装载，见 compute-flow.md §2.2。
     //   coAlign 受 BT 段容量约束：驻留态 nBlk=coAlign 须 ≤ BT_MAX_NBLK，
     //   否则保持 NONE 流式（nBlk 循环分段），功能不变仅少一次驻留收益）
+    // [性能版] 本实现把驻留判据绑在"全量 Co 权重"上（因不切 N 轴），中大 Co 形状
+    //   命中率低；性能版按每核 Co/nDim 切片判定，并把驻留与迭代序（M-first /
+    //   N-first，compute-flow.md §6.8）联动，见 example/perf/conv2d/op_kernel/。
     if (inSpec.kd == 1 && td.coAlign <= BT_MAX_NBLK &&
         bFullL1 + td.ciAlign * td.hiLoadL1 * inSpec.wi * sizeof(uint16_t) <= budget) {
         td.bResident = 1;

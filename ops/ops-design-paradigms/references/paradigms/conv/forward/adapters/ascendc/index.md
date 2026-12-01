@@ -22,9 +22,10 @@
   ▼                                                           │
 逐条指令编码              ──►  instruction-mapping.md       ├──  example/conv2d/
   │                            (指令↔API 对照/位域填充)        │    (tiling + kernel
-  ▼                                                           │     参考实现)
-同步插入                  ──►  sync-implementation.md       │
-  │                            (事件对/unitFlag/双缓冲)        │
+  ▼                                                           │     教学实现)
+同步插入                  ──►  sync-implementation.md       ├──  example/perf/
+  │                            (事件对/unitFlag/双缓冲)        │    (conv2d/conv3d
+  ▼                                                           │     性能实现)
   ▼                                                           │
 bias 功能                 ──►  bias-bt-path.md              │
   │                            (BT 装载序列/Mmad 初值)         │
@@ -43,6 +44,7 @@ bias 功能                 ──►  bias-bt-path.md              │
 | [bias-bt-path.md](bias-bt-path.md) | BT 装载序列（6 步表）、Mmad 初值参数、越界适配、BT 容量约束 | bias 功能 |
 | [tilingkey-templates.md](tilingkey-templates.md) | key 生成三步、模板组织三件套、维度集最小化 | 多路径模板组织 |
 | [example/conv2d/](example/conv2d/) | conv2d 推理算子参考实现（tiling 分核/单核切分 + kernel 七层迭代） | 编码前核对 |
+| [example/perf/](example/perf/) | conv2d / conv3d 性能实现（绑核代价模型、M/HW 双模式、多级乒乓、权重驻留、L0C 大 tile、3D 的 D 轴归约） | 性能优化阶段 |
 
 ## 4 公共知识依赖
 
@@ -60,7 +62,7 @@ bias 功能                 ──►  bias-bt-path.md              │
 |---|------|
 | 1 | 语言路由命中本适配层后，**只读本适配层 + 通用层**，不加载其他语言适配层 |
 | 2 | 单个子问题最多展开 5 个叶子文档；仍未闭环则拆分子问题 |
-| 3 | 编码前必须检视参考实现 [example/conv2d/](example/conv2d/)（tiling + kernel 主体），并按当前算子规格重新核定算法与参数 |
+| 3 | 编码前必须检视参考实现 [example/conv2d/](example/conv2d/)（tiling + kernel 教学实现，结构逐条对应范式章节），并按当前算子规格重新核定算法与参数；**进入性能优化阶段后改看 [example/perf/](example/perf/)** |
 | 4 | **拉起接入不是本范式的内容**：`<<<>>>` 内核直调与 aclnn 注册两段式是拉起算子的两种接入形态，分别由上层工作流技能保证——本仓 `ops/ascendc-direct-invoke-template`（直调）、`ops/ascendc-registry-invoke-template`（注册，含 Cube kernel 核类型声明 `ASCENDC_TPL_KERNEL_TYPE_DECL(KT, ASCENDC_TPL_AIC_ONLY)`；漏声明会按 VectorCore 编译、`if ASCEND_IS_AIC` 守卫被剔除、算子空跑输出全 0，故障特征见 [verification.md](../../generic/verification.md) §7.2） |
 | 5 | 通用层引用的能力真值（容量、指令限制）以所用头文件树实际定义为准；出现版本差异按 [buffer-and-types.md](buffer-and-types.md) §1.2 处理并声明假设 |
 

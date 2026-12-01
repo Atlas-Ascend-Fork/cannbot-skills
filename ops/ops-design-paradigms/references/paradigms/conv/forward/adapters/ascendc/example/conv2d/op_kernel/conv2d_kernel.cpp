@@ -91,6 +91,9 @@ __aicore__ inline void MmadStep(const Conv2DTilingData& td, LocalTensor<half>& a
                                 uint32_t curM, uint32_t posM, uint32_t curN, uint32_t mAlign, uint32_t nAlign,
                                 bool isFirst, bool isLast)
 {
+    // [性能版] 全流程共用单个事件，MTE1→MAD 严格串行。上一级装载与本次 MMAD 重叠
+    // 的事件对写法（L1/L0 多级流水）见 example/perf/conv2d/op_kernel/、
+    // sync-implementation.md §3。
     constexpr event_t EV_L0 = static_cast<event_t>(0);
     const uint32_t nStep2 = CeilDivLocal(curN, FRACTAL_N);
 
@@ -189,6 +192,9 @@ __aicore__ inline void Conv2dImpl(const Conv2DTilingData& td, const GlobalTensor
     const uint32_t kChunkLoop = CeilDivLocal(td.k, td.kChunk);
 
     // ── TPipe 与缓冲声明 ──
+    // [性能版] 本实现全部按单份缓冲分配（L1 的 al1/bl1、L0A/L0B 的 al0/bl0、
+    // L0C 的 cl0 各 1 份），装载与计算因此串行。L1/L0A/L0B 双缓冲与 L0C 两槽
+    // ping-pong 的空间换重叠写法见 example/perf/conv2d/op_kernel/conv2d_kernel.cpp。
     TPipe pipe;
     TQue<TPosition::A1, 1> queAl1;
     pipe.InitBuffer(queAl1, 1, td.al1Size);
@@ -256,6 +262,10 @@ __aicore__ inline void Conv2dImpl(const Conv2DTilingData& td, const GlobalTensor
                 hiLoad = (hiLoad < hiAvail) ? hiLoad : hiAvail;
 
                 // N 块迭代（nBlk 恒 = coAlign 时退化为单次）
+                // [性能版] 本实现在核内按 nBlk 分段，每段重新装载本段的 fmap 行带，
+                // 且每核承担全部 Co。按 N 轴切核（nDim）消除该重复搬运的做法见
+                // example/perf/conv2d/op_kernel/conv2d_tiling.h 的因子绑核与
+                // 代价模型（tiling.md §2.3）。
                 const uint32_t nLoop = CeilDivLocal(td.coAlign, td.nBlk);
                 for (uint32_t nI = 0; nI < nLoop; ++nI) {
                     const uint32_t coStart = nI * td.nBlk;
