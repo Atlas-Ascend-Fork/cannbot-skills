@@ -207,6 +207,22 @@ list_tests() {
     echo ""
 }
 
+require_option_value() {
+    if [[ $# -lt 2 || -z "$2" || "$2" == --* || "$2" == -[a-zA-Z]* ]]; then
+        echo "Error: option $1 requires a non-empty value" >&2
+        exit 1
+    fi
+}
+
+validate_positive_int() {
+    local opt_name="$1"
+    local val="$2"
+    if [[ ! "$val" =~ ^[0-9]+$ ]] || [[ ${#val} -gt 10 ]] || (( 10#$val < 1 || 10#$val > 2147483647 )); then
+        echo "Error: option $opt_name requires a positive integer, got: $val" >&2
+        exit 1
+    fi
+}
+
 parse_args() {
     local has_mode_flag=false
 
@@ -236,29 +252,36 @@ parse_args() {
                 shift
                 ;;
             --platform)
+                require_option_value "$@"
                 PLATFORM="$2"
                 shift 2
                 ;;
             --test|-t)
+                require_option_value "$@"
                 SPECIFIC_TEST="$2"
                 has_mode_flag=true
                 shift 2
                 ;;
             --category|-c)
+                require_option_value "$@"
                 CATEGORY="$2"
                 has_mode_flag=true
                 shift 2
                 ;;
             --output)
+                require_option_value "$@"
                 OUTPUT_FORMAT="$2"
                 shift 2
                 ;;
             --output-path)
+                require_option_value "$@"
                 HTML_OUTPUT_PATH="$2"
                 shift 2
                 ;;
             --timeout)
-                TIMEOUT="$2"
+                require_option_value "$@"
+                validate_positive_int "$1" "$2"
+                TIMEOUT="$((10#$2))"
                 shift 2
                 ;;
             --verbose|-v)
@@ -270,14 +293,17 @@ parse_args() {
                 exit 0
                 ;;
             --workspace)
+                require_option_value "$@"
                 EVAL_WORKSPACE="$2"
                 shift 2
                 ;;
             --iteration)
+                require_option_value "$@"
                 EVAL_ITERATION="$2"
                 shift 2
                 ;;
             --threshold)
+                require_option_value "$@"
                 EVAL_THRESHOLD="$2"
                 shift 2
                 ;;
@@ -292,6 +318,7 @@ parse_args() {
                 shift
                 ;;
             --base-branch)
+                require_option_value "$@"
                 EVAL_BASE_BRANCH="$2"
                 BASE_BRANCH="$2"
                 shift 2
@@ -310,7 +337,9 @@ parse_args() {
                 shift
                 ;;
             --parallel)
-                PARALLEL_JOBS="$2"
+                require_option_value "$@"
+                validate_positive_int "$1" "$2"
+                PARALLEL_JOBS="$((10#$2))"
                 shift 2
                 ;;
             *)
