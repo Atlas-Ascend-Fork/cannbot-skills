@@ -15,7 +15,7 @@ import chalk from "chalk";
 import Table from "cli-table3";
 import type { AITool, InstallLevel } from "../types/index.js";
 import { getConfigRoot, getSkillsRoot } from "../utils/paths.js";
-import { isSymlink, removePath } from "../utils/fs-helpers.js";
+import { isSymlink, removePath, resolvePathWithin } from "../utils/fs-helpers.js";
 import { BACK, CANCEL } from "../utils/constants.js";
 import { logger, printBoxTitle, showOperationHints } from "../utils/logger.js";
 import { t } from "../utils/i18n.js";
@@ -62,8 +62,13 @@ export async function installSkills(
       continue;
     }
 
+    const targetPath = resolvePathWithin(skillsDir, skillId);
+    if (!targetPath) {
+      results.push({ skillId, success: false, error: t("error_invalid_skill_id").replace("{name}", skillId) });
+      continue;
+    }
+
     const sourcePath = resolveSkillSourcePath(skill, repoPath);
-    const targetPath = join(skillsDir, skillId);
 
     if (!existsSync(sourcePath)) {
       results.push({ skillId, success: false, error: t("error_source_not_found").replace("{path}", sourcePath) });
@@ -136,7 +141,13 @@ export async function uninstallSkills(
   const removedIds: string[] = [];
 
   for (const skillId of skillIds) {
-    const targetPath = join(skillsDir, skillId);
+    const targetPath = resolvePathWithin(skillsDir, skillId);
+    if (!targetPath) {
+      const error = t("error_invalid_skill_id").replace("{name}", skillId);
+      results.push({ skillId, success: false, error });
+      logger.warn(error);
+      continue;
+    }
 
     try {
       if (existsSync(targetPath) || isSymlink(targetPath)) {

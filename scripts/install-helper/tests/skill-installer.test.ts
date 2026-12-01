@@ -393,6 +393,32 @@ describe("skill-installer", () => {
     });
   });
 
+  describe("path containment", () => {
+    it("rejects out-of-root uninstall ids while removing valid entries", async () => {
+      const { uninstallSkills } = await import("../src/core/skill-installer.js");
+      const configRoot = join(testDir, ".opencode");
+      const skillsDir = join(configRoot, "skills");
+      const safeSkill = join(skillsDir, "safe-skill");
+      mkdirSync(safeSkill, { recursive: true });
+      writeFileSync(join(safeSkill, "SKILL.md"), "# Safe");
+      const outsideFile = join(configRoot, "outside");
+      writeFileSync(outsideFile, "keep", "utf-8");
+
+      const origCwd = process.cwd();
+      process.chdir(testDir);
+      try {
+        const results = await uninstallSkills(["../outside", "safe-skill"], "opencode", "project");
+        expect(results).toHaveLength(2);
+        expect(results[0].success).toBe(false);
+        expect(results[1].success).toBe(true);
+        expect(readFileSync(outsideFile, "utf-8")).toBe("keep");
+        expect(existsSync(safeSkill)).toBe(false);
+      } finally {
+        process.chdir(origCwd);
+      }
+    });
+  });
+
   describe("EPERM copy fallback", () => {
     it("source code includes cpSync EPERM fallback for Windows compatibility", async () => {
       const { readFileSync } = await import("fs");

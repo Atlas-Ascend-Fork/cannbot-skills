@@ -12,7 +12,7 @@ import { join, basename } from "path";
 import { execa } from "execa";
 import type { AITool, InstallLevel, PluginEntry, PluginManifestExternalRepo, CannbotManifest } from "../types/index.js";
 import { getConfigRoot, getAgentsFileName, getSkillsRoot } from "../utils/paths.js";
-import { isSymlink, removePath } from "../utils/fs-helpers.js";
+import { isSymlink, removePath, resolvePathWithin } from "../utils/fs-helpers.js";
 import { logger } from "../utils/logger.js";
 import { t } from "../utils/i18n.js";
 
@@ -396,13 +396,18 @@ export async function installViaManifest(
       for (const skillEntry of source.skills) {
         const skillName = typeof skillEntry === "string" ? skillEntry : skillEntry.name;
         const skillAlias = typeof skillEntry === "string" ? skillName : (skillEntry.as || skillName);
-        const skillPath = join(sourceDir, skillName);
+        const skillPath = resolvePathWithin(sourceDir, skillName);
+        const targetPath = resolvePathWithin(skillsDir, skillAlias);
+        if (!skillPath || !targetPath) {
+          const invalidName = !skillPath ? skillName : skillAlias;
+          logger.warn(t("error_invalid_skill_id").replace("{name}", invalidName));
+          continue;
+        }
         if (!existsSync(skillPath)) {
           logger.warn(t("install_skill_not_found").replace("{name}", skillName).replace("{dir}", source.dir));
           continue;
         }
 
-        const targetPath = join(skillsDir, skillAlias);
         const result = installLink(skillPath, targetPath);
         if (result !== "failed") {
           installedSkills.push(skillAlias);

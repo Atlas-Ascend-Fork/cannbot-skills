@@ -9,6 +9,7 @@
 // ----------------------------------------------------------------------------------------------------------
 
 import { lstatSync, statSync, unlinkSync, rmSync, realpathSync } from "fs";
+import { isAbsolute, relative, resolve, sep } from "path";
 
 export function isSameDirectory(left: string, right: string): boolean {
   try {
@@ -32,6 +33,21 @@ export function isDirectory(path: string): boolean {
   } catch {
     return false;
   }
+}
+
+export function resolvePathWithin(root: string, name: string): string | null {
+  // Skill names and aliases are single path segments, never paths.
+  if (typeof name !== "string" || !name || name.trim() !== name || name === "." || name === ".."
+      || name.includes("/") || name.includes("\\") || name.includes("\0")) {
+    return null;
+  }
+  const resolvedRoot = resolve(root);
+  const resolvedTarget = resolve(resolvedRoot, name);
+  const rel = relative(resolvedRoot, resolvedTarget);
+  if (!rel || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+    return null;
+  }
+  return resolvedTarget;
 }
 
 export function removePath(p: string): void {

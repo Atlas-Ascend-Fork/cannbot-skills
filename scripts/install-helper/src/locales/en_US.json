@@ -56,6 +56,7 @@
   "error_invalid_tool": "Unsupported AI tool: {tool}\nSupported tools: {tools}",
   "error_invalid_level": "Unsupported install level: {level}\nSupported levels: {levels}",
   "error_skill_not_found": "Skill not found in registry",
+  "error_invalid_skill_id": "Invalid Skill name or alias: {name}",
   "error_source_not_found": "Source not found: {path}",
   "error_script_not_found": "Script not found: {path}",
   "error_cannbot_requires_delegation": "Plugin {plugin} is a cannbot-source entry and must be installed via installPluginRouted delegation (internal routing error — please report an issue)",
