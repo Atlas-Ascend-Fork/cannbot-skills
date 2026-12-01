@@ -407,10 +407,11 @@ describe("skill-installer", () => {
       const origCwd = process.cwd();
       process.chdir(testDir);
       try {
-        const results = await uninstallSkills(["../outside", "safe-skill"], "opencode", "project");
-        expect(results).toHaveLength(2);
+        const results = await uninstallSkills(["../outside", "...", "safe-skill"], "opencode", "project");
+        expect(results).toHaveLength(3);
         expect(results[0].success).toBe(false);
-        expect(results[1].success).toBe(true);
+        expect(results[1].success).toBe(false);
+        expect(results[2].success).toBe(true);
         expect(readFileSync(outsideFile, "utf-8")).toBe("keep");
         expect(existsSync(safeSkill)).toBe(false);
       } finally {

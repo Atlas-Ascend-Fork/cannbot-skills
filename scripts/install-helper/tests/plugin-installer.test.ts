@@ -283,6 +283,7 @@ describe("plugin-installer", () => {
           skills: [
             { name: "safe-skill", as: "safe-alias" },
             { name: "other-skill", as: "../outside" },
+            { name: "other-skill", as: "..." },
             { name: "../invalid-source" },
           ],
         }],

@@ -102,7 +102,7 @@ describe("fs-helpers", () => {
     const { resolvePathWithin } = await import("../src/utils/fs-helpers.js");
     const root = join(testDir, "skills");
     expect(resolvePathWithin(root, "safe-skill")).toBe(resolve(root, "safe-skill"));
-    for (const name of ["", ".", "..", "../outside", "nested/name", "nested\\name", " bad", "bad "]) {
+    for (const name of ["", ".", "..", "../outside", "nested/name", "nested\\name", " bad", "bad ", "...", "foo."]) {
       expect(resolvePathWithin(root, name)).toBeNull();
     }
   });

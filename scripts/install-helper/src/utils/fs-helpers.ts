@@ -38,7 +38,7 @@ export function isDirectory(path: string): boolean {
 export function resolvePathWithin(root: string, name: string): string | null {
   // Skill names and aliases are single path segments, never paths.
   if (typeof name !== "string" || !name || name.trim() !== name || name === "." || name === ".."
-      || name.includes("/") || name.includes("\\") || name.includes("\0")) {
+      || name.includes("/") || name.includes("\\") || name.includes("\0") || /[. ]$/.test(name)) {
     return null;
   }
   const resolvedRoot = resolve(root);
