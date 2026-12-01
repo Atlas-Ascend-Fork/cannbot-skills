@@ -111,7 +111,7 @@ aclnnStatus aclnn{Op}(
   >    - 表格固定有8个字段：参数名、输入/输出、描述、使用说明、数据类型、数据格式、维度(shape)、非连续Tensor
   > 2. 参数表 > 参数名（必选）：按具体API接口入参声明的顺序，采用“参数名（C/C++类型）”，保留参数原名、类型中的const及指针层级，并与函数原型一致。
   > 3. 参数表 > 输入/输出（必选）：只允许填写“输入、输出、输入/输出、输入|输出、可选输出、可选输入、输入和输出”其中一种。
-  > 4. 参数表 > 描述（必选）：指明参数含义+与公式变量的映射关系，不要写约束。
+  > 4. 参数表 > 描述（必选）：指明参数含义及与公式变量的映射关系，按[参数语义完整性](source-extraction-guide.md#参数语义完整性)保留计量对象、单位、方向或必要比较范围；取值限制及当前行为放使用说明列，不以“控制”“提示”等泛称替代定义。
   > 5. 参数表 > 使用说明（必选）：
   >    - 填写单参数的简单约束：①是否支持空Tensor；②可选指针参数的nullptr含义、条件必需性及实际可选性的例外，以该接口校验逻辑为准；③基础类型参数的取值范围或枚举值范围以及含义。普通输入/输出的常规非空要求由参数分类表达，不逐行重复。
   >    - 按[参数使用说明写法](source-extraction-guide.md#13-参数使用说明写法)表达调用要求。“输入/输出”列已表达常规必选性时，不再重复“必传”“必须配置”“显式传入”。保留空Tensor、正维度及参数间匹配等实际约束，不把空指针与空Tensor混为一谈。
@@ -244,7 +244,7 @@ aclnnStatus aclnn{Op}(
   >    - 表格字段名固定，要求给出返回码/状态码、码值、描述（指出异常可能的原因，例如空指针、dtype、shape、format、取值异常等）。
   >    - 写大颗粒原因，不要写细节，提供定位方向即可。描述列里不要区分产品
   >    - 注意异常描述需与软件实现一致。
-  >    - 同一返回码类型和错误码数值只占一行，各失败原因合并在描述中；不用rowspan拆行。
+  >    - 同一返回码类型和错误码数值组成一组，各异常原因在“描述”列独立一行；“返回码/状态码”和“码值”用HTML rowspan合并，仅显示一次。不要将多种原因拼成长句，也不要把后续原因错放到前两列。
 
   aclnnStatus：返回状态码，具体参见[aclnn返回码](https://gitcode.com/cann/ops-math/blob/master/docs/zh/context/aclnn_return_code.md)。
 
@@ -265,7 +265,10 @@ aclnnStatus aclnn{Op}(
   </thead>
   <tbody>
     <tr><td>ACLNN_ERR_PARAM_NULLPTR</td><td>161001</td><td>self、other、alpha、out存在空指针。</td></tr>
-    <tr><td>ACLNN_ERR_PARAM_INVALID</td><td>161002</td><td>self、other或alpha的数据类型不在支持的范围之内；self、other或alpha的数据类型不匹配；self或other的shape维度不在支持的范围之内；self、other的shape不满足broadcast规则。</td></tr>
+    <tr><td rowspan="4">ACLNN_ERR_PARAM_INVALID</td><td rowspan="4">161002</td><td>self、other或alpha的数据类型不在支持的范围之内。</td></tr>
+    <tr><td>self、other或alpha的数据类型不匹配。</td></tr>
+    <tr><td>self或other的shape维度不在支持的范围之内。</td></tr>
+    <tr><td>self、other的shape不满足broadcast规则。</td></tr>
   </tbody>
   </table>
 
@@ -573,7 +576,7 @@ sparseBlockIdx、sparseBlockCount的shape由layoutSparsePattern决定，当前la
   - [ ] 输入/输出/属性是否与`op_host/{op}_def.cpp`定义一致
   - [ ] 数据类型是否为大写
   - [ ] 使用说明是否给出明确的条件、传入内容和已核验的nullptr含义，未重复常规“必传”或以孤立缩写代替调用要求
-  - [ ] 各阶段返回值表是否覆盖实际显式异常分支及全部已核验原因，同码合并为一行，未按通用码前缀过滤或推测框架透传码
+  - [ ] 各阶段返回值表是否覆盖实际显式异常分支及全部已核验原因，同码原因在描述列分行、前两列按实际行数rowspan合并，未拼成长句、错列、按通用码前缀过滤或推测框架透传码
 - [ ] 约束说明：
   - [ ] 选用layout表时是否沿用实际参数原名和已定义维度名；枚举、支持集合、batch维、共享方向、容量和平台差异是否有依据，未把示例表作为必填项
 

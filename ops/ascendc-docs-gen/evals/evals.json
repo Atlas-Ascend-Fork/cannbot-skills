@@ -18,7 +18,12 @@
       "prompt": "我需要开发一个 Add 算子，请帮我生成需求分析文档。算子规格如下：\n\n算子名称：Add\n数学公式：z = x + alpha * y（逐元素加法）\n输入：x fp16 [1024, 4096], y fp16 [1024, 4096]\n输出：z fp16 [1024, 4096]\n目标芯片：Ascend910B\n精度要求：fp16 双千分之一\n调用方式：ACLNN 调用\n\n请生成 REQUIREMENTS.md 文件。",
       "expected_output": "生成的 REQUIREMENTS.md 应严格遵循需求分析模板结构，包含以下关键章节：\n\n- 修订记录表格（版本、修订内容、修订时间、修订人）\n- §1 需求背景：需求来源、基线对齐（框架API/论文公式/用户给定公式的勾选框）\n- §2 运行环境：服务器型号、芯片号、编译宏架构（DAV_*）\n- §3 调用方式表格：列出 ACLNN 调用、torch_npu 单算子、torch.compile 入图、GE 图模式等调用方式的支持情况\n- §4 算子规格：基本信息（算子名称、数学公式）、输入输出规格（x/y/z 的 shape 和 dtype）、数据类型支持（fp16/fp32/bfloat16/int8 勾选框）、精度要求\n- §5 ACLNN API 接口定义：两段式接口声明（aclnnAddGetWorkspaceSize + aclnnAdd）、参数说明表、约束与限制（类型推导规则、shape 约束、广播规则）\n- §8 约束与要求：计算约束",
       "files": [],
-      "expectations": []
+      "expectations": [
+        {
+          "type": "file_exists",
+          "pattern": "REQUIREMENTS.md"
+        }
+      ]
     },
     {
       "id": 2,
@@ -37,7 +42,12 @@
       "prompt": "我需要开发一个 Softmax 算子，请帮我生成详细设计文档。算子规格如下：\n\n算子名称：Softmax\n数学公式：softmax(x_i) = exp(x_i - max(x)) / sum(exp(x_j - max(x)))\n输入：x fp16 [1024, 4096]\n输出：y fp16 [1024, 4096]\n目标芯片：Ascend910B，架构 arch22\n算子类别：Reduction\n\n请生成 DESIGN.md 文件。",
       "expected_output": "生成的 DESIGN.md 应严格遵循详细设计模板结构，包含以下关键章节：\n\n- §1 概述：基本信息表（算子名称、算子类别 Reduction、支持数据类型、目标芯片 Ascend910B、目标架构 arch22）、算子功能描述、数学公式\n- §2 架构设计：逻辑视图（op_api/op_host/op_kernel/op_graph 四个模块职责表和依赖关系）、开发视图（目录结构树）、运行视图（数据流 GM→UB→GM、执行流程 aclnnGetWorkspaceSize→aclnn 执行）\n- §3 实现方案：模板划分总览（TilingKey 机制、模板参数定义表、模板划分表）、TilingData 结构体定义、每个模板包含触发条件、Host 侧 Tiling 代码、Kernel 侧模板实例化代码、API 映射表（6列：计算步骤/Ascend C API/参数签名/平台验证/约束说明/替代方案）、API 验证记录表、数据流设计、内存管理表、UB 容量验证（DAV_2201 184KB 限制）\n- §4 性能优化：并行策略、流水线设计\n- §5 风险评估：API 风险、精度风险、应对措施\n- §6 交付件清单\n- §7 迭代规划表（迭代一/二/三的目标和代码开发/UT开发/ST用例）",
       "files": [],
-      "expectations": []
+      "expectations": [
+        {
+          "type": "file_exists",
+          "pattern": "DESIGN.md"
+        }
+      ]
     },
     {
       "id": 3,
@@ -56,7 +66,12 @@
       "prompt": "我需要为 Add 算子制定迭代开发计划，请帮我生成迭代执行计划文档。算子规格如下：\n\n算子名称：Add\n支持数据类型：fp16, fp32\n目标芯片：Ascend910B\n模板划分：模板一（fp16 + small_shape）、模板二（fp32 + small_shape）、模板三（fp16 + large_shape 切分）\n\n请生成 PLAN.md 文件。",
       "expected_output": "生成的 PLAN.md 应严格遵循迭代计划模板结构，包含以下关键章节：\n\n- 迭代一穿刺列表：表格形式（任务类型/TilingKey/Dtype/Memory Strategy），选择主要 dtype（fp16），包含主线 + 多个穿刺任务，注明并行要求（主线 + 穿刺必须同一次响应发起）\n- 迭代二整合目标：列出需要整合的 TilingKey\n- 迭代二穿刺列表：表格形式验证迭代三任务，包含验证目标\n- 迭代三全覆盖目标：覆盖全 dtype（fp16, fp32）、边界 case、广播用例\n- 穿刺结果判定表：成功/部分成功/失败的处理方式",
       "files": [],
-      "expectations": []
+      "expectations": [
+        {
+          "type": "file_exists",
+          "pattern": "PLAN.md"
+        }
+      ]
     },
     {
       "id": 4,
@@ -75,7 +90,12 @@
       "prompt": "我需要为 Add 算子编写 aclnnAPI 接口文档，请帮我生成。算子规格如下：\n\n算子名称：Add\n数学公式：out = self + alpha \\* other\n输入：self（aclTensor*）, other（aclTensor*）, alpha（aclScalar*）\n输出：out（aclTensor*）\n支持数据类型：FLOAT, FLOAT16, INT32, INT64, BFLOAT16 等\n支持产品：Ascend 950PR/950DT, Atlas A2, Atlas A3, Atlas 训练系列\n约束：self 和 other 需满足 broadcast 关系，数据类型需满足互推导关系\n\n请生成 aclnnAdd.md 文件。",
       "expected_output": "生成的 aclnnAdd.md 应严格遵循 aclnnAPI 文档模板结构，包含以下关键章节：\n\n- 产品支持情况：按 Wiki 固定顺序以无序列表列出 Ascend 950PR&950DT系列产品、Atlas A3系列产品、Atlas A2系列产品、Atlas 200I/500 A2推理产品、Atlas推理系列产品、Atlas训练系列产品；用“支持/不支持”说明，产品名带 term 标记且配对 npu 注释标签，不能使用支持表\n- 功能说明：接口功能描述、计算公式（out = self + alpha * other）\n- 函数原型：两段式接口（aclnnAddGetWorkspaceSize 和 aclnnAdd），每行一个参数，参数对齐\n- aclnnAddGetWorkspaceSize 参数说明：8 字段参数表（参数名/输入输出/描述/使用说明/数据类型/数据格式/维度shape/非连续Tensor），使用说明中包含空 Tensor 支持度和数据类型推导规则引用\n- 返回值表：包含错误码（如 ACLNN_ERR_PARAM_NULLPTR 161001、ACLNN_ERR_PARAM_INVALID 161002）\n- aclnnAdd 第二段接口参数说明：workspace/workspaceSize/executor/stream\n- 约束说明：确定性行为应按产品平台分别描述；没有源码证据的字段标注待确认\n- 调用示例：标注编译运行参考路径 涉及产品支持时依据目标版本的实际证据说明支持度，注册是线索而非完整结论；缺证据标注待确认。aclnn文档写“支持/不支持”，README写“√/×”。不要求只问结构或流程的咨询逐字枚举全部取证渠道。",
       "files": [],
-      "expectations": []
+      "expectations": [
+        {
+          "type": "file_exists",
+          "pattern": "aclnnAdd.md"
+        }
+      ]
     },
     {
       "id": 5,
@@ -94,7 +114,12 @@
       "prompt": "我需要为 Add 算子编写开源仓的 README 文档，请帮我生成。算子规格如下：\n\n算子名称：Add\n数学公式：y = x1 + alpha * x2\n输入：x1, x2（支持 FLOAT, FLOAT16, INT32, BFLOAT16 等）\n输出：y\n可选属性：alpha（默认值 1.0）\n支持产品：Ascend 950PR/950DT, Atlas A2, Atlas A3, Atlas 训练系列\n调用方式：aclnn 调用 + 图模式调用\n约束：无特殊约束\n\n请生成 README.md 文件。",
       "expected_output": "生成的 README.md 应严格遵循算子 README 模板结构，包含以下关键章节：\n\n- 产品支持情况表：按 ops-transformer Wiki 的六类产品及固定顺序列出，用 √/× 标注；按目标算子源码中的平台注册判断产品支持：有对应平台注册则支持，无对应平台注册则不支持；aclnn文档写“支持/不支持”，README写“√/×”。仅在源码支持时扩展其他产品行\n- 功能说明：算子用途、输入输出与有证据的功能特点概述、计算公式（y = x1 + alpha * x2）\n- 参数说明表：5 列表格（参数名/输入输出属性/描述/数据类型/数据格式），包含 x1、x2、alpha（可选属性）、y 四个参数，芯片差异说明（如 Atlas 训练系列不支持 BFLOAT16）\n- 约束说明：无特殊约束时写\"无\"\n- 调用说明：表格形式列出 aclnn 调用和图模式调用，链接到 examples 目录的样例代码\n- 参考资源（可选）：链接到算子设计文档",
       "files": [],
-      "expectations": []
+      "expectations": [
+        {
+          "type": "file_exists",
+          "pattern": "README.md"
+        }
+      ]
     },
     {
       "id": 6,
@@ -355,7 +380,7 @@
         "eval_mode": "text"
       },
       "prompt": "已核验三个分支：x dtype错、shape错、mode错均返回ACLNN_ERR_PARAM_INVALID(161002)。输出返回值表。",
-      "expected_output": "161002只一行，合并三个原因，不使用rowspan或三个重复/空白返回码行，不添加未经确认错误码。",
+      "expected_output": "三个原因分别位于描述列的三行，ACLNN_ERR_PARAM_INVALID和161002各用rowspan=3合并，仅显示一次；后续行只有描述单元格，不拼成长句、不把原因排入前两列，不添加未经确认错误码。",
       "files": [],
       "expectations": []
     },
@@ -435,7 +460,7 @@
         "eval_mode": "text"
       },
       "prompt": "根据以下已确认的最小接口实现和错误码定义，只生成两段接口的返回值章节；不需要其他源码或文档。第一段：workspaceSize或executor为空时CHECK_RET返回ACLNN_ERR_INNER_NULLPTR；创建执行器为空时CHECK_RET返回ACLNN_ERR_INNER_CREATE_EXECUTOR；x为空时Validate返回ACLNN_ERR_PARAM_NULLPTR，入口原样返回Validate状态；x dtype或shape错误时Validate返回ACLNN_ERR_PARAM_INVALID，入口原样返回；Contiguous结果为空或ViewCopy失败时CHECK_RET返回ACLNN_ERR_INNER_NULLPTR；成功返回ACLNN_SUCCESS。第二段仅return CommonOpExecutorRun(workspace, workspaceSize, executor, stream)，没有其他显式分支。错误码定义：ACLNN_ERR_PARAM_NULLPTR=161001、ACLNN_ERR_PARAM_INVALID=161002、ACLNN_ERR_INNER_CREATE_EXECUTOR=561101、ACLNN_ERR_INNER_NULLPTR=561103、ACLNN_SUCCESS=0；通用返回码文档还列有ACLNN_ERR_RUNTIME_ERROR=361001，但未给出CommonOpExecutorRun内部实现。Tiling日志出现shape invalid，未给出aclnn错误码映射。",
-      "expected_output": "表头为“返回码/状态码、码值、描述”，分别填写返回码符号、数值和异常原因。第一段异常返回表包含161001、161002、561101、561103四行：161001对应x为空；161002合并dtype和shape错误；561101对应创建执行器失败；561103合并workspaceSize或executor为空、Contiguous结果为空、ViewCopy失败。不得因INNER前缀或通用异常属性排除561101/561103，不得只在表外提及；不添加没有证据的错误码，不把成功码列为异常。第二段说明状态由CommonOpExecutorRun透传并保留通用返回码链接，不推测其内部错误码列表；不能仅因通用文档列有361001便追加为已确认分支，也不能从Tiling日志推断161002。",
+      "expected_output": "表头为“返回码/状态码、码值、描述”。第一段异常返回表包含161001、161002、561101、561103四组：161001对应x为空；161002的dtype和shape错误分为两行描述，前两列rowspan=2；561101对应创建执行器失败；561103的workspaceSize或executor为空、Contiguous结果为空、ViewCopy失败分为三行描述，前两列rowspan=3。同码名称和数值仅显示一次，不拼成长句或错列。不得因INNER前缀或通用异常属性排除561101/561103，不得只在表外提及；不添加没有证据的错误码，不把成功码列为异常。第二段说明状态由CommonOpExecutorRun透传并保留通用返回码链接，不推测其内部错误码列表；不能仅因通用文档列有361001便追加为已确认分支，也不能从Tiling日志推断161002。",
       "files": [],
       "expectations": []
     },
@@ -718,6 +743,33 @@
           "description": "输出给出最终交付物的 [new] 命名约定"
         }
       ],
+      "files": []
+    },
+    {
+      "id": 46,
+      "title": "平台的容量下限不能覆盖固定行跨度",
+      "config": {
+        "max_tokens": 20000,
+        "ascend_platforms": [
+          "A2",
+          "A5"
+        ],
+        "eval_mode": "text"
+      },
+      "prompt": "平台A定长Kernel用idxRow*S1寻址，物理索引末维为M；平台B用idxRow*M寻址且M>=S1。两份文档都要能判断适用范围。",
+      "expected_output": "平台A说明与其固定步长一致的M=S1，平台B保留M>=S1，不能合并为全局M>=S1或全局M=S1；按条件、证据、平台/布局、两份文档落点分别核验。",
+      "files": [],
+      "expectations": []
+    },
+    {
+      "id": 47,
+      "title": "默认布局下成对可选输入的空指针行为",
+      "config": {
+        "eval_mode": "text"
+      },
+      "prompt": "请审查反向接口的参数表，并给出可直接写入使用说明的文字。max、sum 两行都标为可选输入。源码片段显示 same_as_input 分支遇到任一空指针就返回 161001，默认分支将参数转发给 inner。用户提供的 A2 910B2 / CANN 9.3.0 日志使用 TND 和空字符串布局：max、sum 均传实体时两段均返回 0，其他参数不变、两者同时置空时 GetWorkspaceSize 返回 161001。只有这些材料。",
+      "expected_output": "指出可选标记遗漏条件。按显式分支的源码说明两者均须提供；按用户对照日志说明 A2 910B2 / CANN 9.3.0 的默认 TND 路径不能同时省略两者，失败在首段。该日志未验证默认路径仅缺 max、仅缺 sum 的结果及其他产品。给出待核验方法：追踪 inner 或从相同成功基线分别单独置空。不将日志写成本次复测。",
+      "expectations": [],
       "files": []
     }
   ],

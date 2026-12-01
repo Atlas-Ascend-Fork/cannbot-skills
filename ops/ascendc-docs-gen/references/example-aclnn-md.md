@@ -227,7 +227,13 @@ aclnnStatus aclnnUpsampleBicubic2dAAGrad(
   </thead>
   <tbody>
     <tr><td>ACLNN_ERR_PARAM_NULLPTR</td><td>161001</td><td>传入的gradOutput、inputSize或out是空指针。</td></tr>
-    <tr><td>ACLNN_ERR_PARAM_INVALID</td><td>161002</td><td>gradOutput或out的数据类型不在支持的范围之内；gradOutput与out的数据类型不一致；gradOutput的shape不是4维；inputSize的H维或W维的取值小于1；inputSize的size不为4；outputSize的size不为2；scalesH或scalesW的值为负数。</td></tr>
+    <tr><td rowspan="7">ACLNN_ERR_PARAM_INVALID</td><td rowspan="7">161002</td><td>gradOutput或out的数据类型不在支持的范围之内。</td></tr>
+    <tr><td>gradOutput与out的数据类型不一致。</td></tr>
+    <tr><td>gradOutput的shape不是4维。</td></tr>
+    <tr><td>inputSize的H维或W维的取值小于1。</td></tr>
+    <tr><td>inputSize的size不为4。</td></tr>
+    <tr><td>outputSize的size不为2。</td></tr>
+    <tr><td>scalesH或scalesW的值为负数。</td></tr>
   </tbody></table>
 
 ## aclnnUpsampleBicubic2dAAGrad
