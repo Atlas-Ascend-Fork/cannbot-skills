@@ -24,9 +24,7 @@ using namespace ge;
 using namespace x_all_gather_matmul_tiling_key;
 
 namespace {
-const std::map<uint32_t, std::vector<uint32_t>> VALID_RANK = {
-    {0, {2, 4, 8}}
-    };
+const std::map<uint32_t, std::vector<uint32_t>> VALID_RANK = {{0, {2, 4, 8}}};
 
 constexpr size_t OUTPUT_IDX = 0;
 constexpr size_t GATHEROUT_IDX = 1;
@@ -38,11 +36,11 @@ constexpr size_t DIM1_IDX = 1;
 constexpr size_t GATHER_IDX = 3;
 constexpr size_t GROUP_IDX = 0;
 constexpr size_t IS_TRANS_A_IDX = 1;
-}
+} // namespace
 
 namespace optiling {
 static ge::graphStatus CalcMatmulTiling(mc2tiling::TilingArgs& args, ::TCubeTiling& cubeTiling,
-                                        Mc2Tiling::TileL2Tiling &l2Tiling);
+                                        Mc2Tiling::TileL2Tiling& l2Tiling);
 
 static ge::graphStatus MC2SetWorkspace(gert::TilingContext* context, Mc2Tiling::XAllGatherMatmulTilingData& tilingData,
                                        mc2tiling::TilingArgs& args);
@@ -56,12 +54,12 @@ static uint32_t MC2_Splite(mc2tiling::TilingArgs& args, uint32_t maxTileCnt = 64
 
     uint64_t tileLen = 1;
     if (args.mValue > args.commTurn) {
-        tileLen = args.mValue/ args.commTurn;
+        tileLen = args.mValue / args.commTurn;
     }
 
-    if (args.inputDtypeSize == 2) { // 数据长度为2, 则向 2*64 = 128，则向128对齐
+    if (args.inputDtypeSize == 2) {                          // 数据长度为2, 则向 2*64 = 128，则向128对齐
         tileLen = mc2tiling::AlignUp<uint64_t>(tileLen, 64); // align size
-    } else if (args.inputDtypeSize == 4) { // 4 is float32 type size
+    } else if (args.inputDtypeSize == 4) {                   // 4 is float32 type size
         tileLen = mc2tiling::AlignUp<uint64_t>(tileLen, 32); // align size
     }
     if (args.mValue > tileLen) {
@@ -76,53 +74,83 @@ static bool CheckOutputParamDim0(const gert::TilingContext* context)
     uint64_t outputDim0 = outputShape->GetStorageShape().GetDim(DIM0_IDX);
     const gert::StorageShape* x1Shape = context->GetInputShape(INPUT_X1_IDX);
     uint64_t x1Dim0 = x1Shape->GetStorageShape().GetDim(DIM0_IDX);
-    auto group = context->GetAttrs()->GetAttrPointer<char>(GROUP_IDX);
+    // GetAttrs() 可能为空，逐属性判空后再使用，避免空指针解引用
+    auto attrs = context->GetAttrs();
+    if (attrs == nullptr) {
+        return false;
+    }
+    auto group = attrs->GetAttrPointer<char>(GROUP_IDX);
+    if (group == nullptr) {
+        return false;
+    }
     auto rankSize = mc2tiling::MatmulFormulaicTiling::GetRankSize(group);
     uint64_t mValue = x1Dim0 * static_cast<uint64_t>(rankSize);
-
-    if (outputDim0 != mValue) { return false; }
+    if (outputDim0 != mValue) {
+        return false;
+    }
 
     return true;
 }
 
 static ge::graphStatus XAllGatherParamsCheck(const gert::TilingContext* context)
 {
-    if (mc2tiling::Mc2TilingUtils::CommonParamCheck(context) != ge::GRAPH_SUCCESS) { return ge::GRAPH_FAILED; }
+    if (mc2tiling::Mc2TilingUtils::CommonParamCheck(context) != ge::GRAPH_SUCCESS) {
+        return ge::GRAPH_FAILED;
+    }
 
     const gert::StorageShape* aShape = context->GetInputShape(INPUT_X1_IDX);
     uint64_t valueOne = aShape->GetStorageShape().GetDim(DIM0_IDX);
     uint64_t valueTwo = aShape->GetStorageShape().GetDim(DIM1_IDX);
+    if (valueOne == 0 || valueTwo == 0) {
+        return ge::GRAPH_FAILED;
+    }
 
-    if (valueOne == 0 || valueTwo == 0) { return ge::GRAPH_FAILED; }
+    // 属性容器判空前移：CheckOutputParamDim0 内部也会取属性，须在其调用之前收敛空指针
+    auto attrs = context->GetAttrs();
+    if (attrs == nullptr) {
+        return ge::GRAPH_FAILED;
+    }
 
     if (!CheckOutputParamDim0(context)) {
         return ge::GRAPH_FAILED;
     }
 
-    if (context->GetAttrs() == nullptr) {
-    } else {
-        auto gatherIndex = context->GetAttrs()->GetAttrPointer<int64_t>(GATHER_IDX);
-        if (*gatherIndex != 0) { return ge::GRAPH_FAILED; }
-
-        auto isTransA = context->GetAttrs()->GetAttrPointer<bool>(IS_TRANS_A_IDX);
-        if (*isTransA != false) { return ge::GRAPH_FAILED; }
-        if ((valueTwo < KVALUE_MIN || valueTwo >= KVALUE_MAX)) { return ge::GRAPH_FAILED; }
+    auto gatherIndex = attrs->GetAttrPointer<int64_t>(GATHER_IDX);
+    if (gatherIndex == nullptr) {
+        return ge::GRAPH_FAILED;
     }
-    auto group = context->GetAttrs()->GetAttrPointer<char>(static_cast<int>(GROUP_IDX));
-    if (group == nullptr) { return ge::GRAPH_FAILED; }
+    if (*gatherIndex != 0) {
+        return ge::GRAPH_FAILED;
+    }
+
+    auto isTransA = attrs->GetAttrPointer<bool>(IS_TRANS_A_IDX);
+    if (isTransA == nullptr) {
+        return ge::GRAPH_FAILED;
+    }
+    if (*isTransA != false) {
+        return ge::GRAPH_FAILED;
+    }
+    if ((valueTwo < KVALUE_MIN || valueTwo >= KVALUE_MAX)) {
+        return ge::GRAPH_FAILED;
+    }
+
+    auto group = attrs->GetAttrPointer<char>(static_cast<int>(GROUP_IDX));
+    if (group == nullptr) {
+        return ge::GRAPH_FAILED;
+    }
 
     return ge::GRAPH_SUCCESS;
 }
 
-static ge::graphStatus SetCommAlg(Mc2Tiling::XAllGatherMatmulTilingData &tilingData)
+static ge::graphStatus SetCommAlg(Mc2Tiling::XAllGatherMatmulTilingData& tilingData)
 {
     tilingData.socParam.commAlg = COMM_ALG_FULL_MESH;
 
     return ge::GRAPH_SUCCESS;
 }
 
-ge::graphStatus XAllGatherMatmulTilingBase::GetXAllGatherFormulateTileCnt(const gert::TilingContext* ctx,
-    Mc2Tiling::XAllGatherMatmulTilingData& tilingData, mc2tiling::TilingArgs& args)
+ge::graphStatus XAllGatherMatmulTilingBase::GetXAllGatherFormulateTileCnt(
+    const gert::TilingContext* ctx, Mc2Tiling::XAllGatherMatmulTilingData& tilingData, mc2tiling::TilingArgs& args)
 {
     if (ctx->GetAttrs() == nullptr) {
         return ge::GRAPH_FAILED;
@@ -150,8 +178,8 @@ ge::graphStatus XAllGatherMatmulTilingBase::GetXAllGatherFormulateTileCnt(const 
 
 // 第一个参数m
 ge::graphStatus XAllGatherMatmulTilingBase::MCSpliteM(gert::TilingContext* ctx,
-    Mc2Tiling::XAllGatherMatmulTilingData& tilingData,
-    mc2tiling::TilingArgs& args)
+                                                      Mc2Tiling::XAllGatherMatmulTilingData& tilingData,
+                                                      mc2tiling::TilingArgs& args)
 {
     args.rankTileNum = args.rankDim - 1;
     // cmdType = HCCL_CMD_ALLGATHER, 是允许切K
@@ -165,7 +193,7 @@ ge::graphStatus XAllGatherMatmulTilingBase::MCSpliteM(gert::TilingContext* ctx,
         uint64_t splite = MC2_Splite(args);
 
         // 现在找到1个合适的切分
-        auto tileCnt = args.mValue / splite; // 切的份数
+        auto tileCnt = args.mValue / splite;  // 切的份数
         auto tileTail = args.mValue % splite; // 尾巴
 
         tilingData.param.tileCnt = tileCnt;
@@ -214,23 +242,22 @@ static void UpdateTilingKey(uint64_t& tilingKey, const Mc2Tiling::XAllGatherMatm
     // x_ops: numeric tiling key (same bit encoding the source used with GET_TPL_TILING_KEY:
     // bit0=fullmesh(1) | bit1=nd2nz(2) | bit2=bias(4)). Set via context->SetTilingKey below and
     // selected in the kernel by TILING_KEY_IS(...).
-    (void)allGatherMatmulFullMesh;  // fullmesh is the only path on A2; bit0 stays set
+    (void)allGatherMatmulFullMesh; // fullmesh is the only path on A2; bit0 stays set
     if (allGatherMatmulNd2nzOpt && allGatherMatmulBiasCast) {
-        tilingKey = X_AGM_TK_FULLMESH_ND2NZ_BIAS;  // 7
+        tilingKey = X_AGM_TK_FULLMESH_ND2NZ_BIAS; // 7
     } else if (allGatherMatmulNd2nzOpt) {
-        tilingKey = X_AGM_TK_FULLMESH_ND2NZ;       // 3
+        tilingKey = X_AGM_TK_FULLMESH_ND2NZ; // 3
     } else if (allGatherMatmulBiasCast) {
-        tilingKey = X_AGM_TK_FULLMESH_BIAS;         // 5
+        tilingKey = X_AGM_TK_FULLMESH_BIAS; // 5
     } else {
-        tilingKey = X_AGM_TK_FULLMESH;             // 1
+        tilingKey = X_AGM_TK_FULLMESH; // 1
     }
 }
 
-ge::graphStatus XAllGatherMatmulTilingBase::SetMatmulTilingXAllGatherMatmul(gert::TilingContext* context,
-    Mc2Tiling::XAllGatherMatmulTilingData& tilingData,
-    mc2tiling::TilingArgs& args)
+ge::graphStatus XAllGatherMatmulTilingBase::SetMatmulTilingXAllGatherMatmul(
+    gert::TilingContext* context, Mc2Tiling::XAllGatherMatmulTilingData& tilingData, mc2tiling::TilingArgs& args)
 {
-    ge::DataType  biasType;
+    ge::DataType biasType;
     bool isBias = true;
     auto ascendcPlatform = platform_ascendc::PlatformAscendC(context->GetPlatformInfo());
     auto coreNum = ascendcPlatform.GetCoreNumAic();
@@ -250,7 +277,6 @@ ge::graphStatus XAllGatherMatmulTilingBase::SetMatmulTilingXAllGatherMatmul(gert
     uint64_t mValue = aShape->GetStorageShape().GetDim(DIM0_IDX);
     uint64_t kValue = aShape->GetStorageShape().GetDim(DIM1_IDX);
     uint64_t nValue = bShape->GetStorageShape().GetDim(DIM1_IDX);
-
     if (aShape->GetStorageShape().GetDim(DIM1_IDX) != bShape->GetStorageShape().GetDim(DIM0_IDX)) {
         nValue = bShape->GetStorageShape().GetDim(DIM0_IDX);
     }
@@ -308,7 +334,7 @@ ge::graphStatus XAllGatherMatmulTilingBase::SetMatmulTilingXAllGatherMatmul(gert
 }
 
 static ge::graphStatus CalcMatmulTiling(mc2tiling::TilingArgs& args, ::TCubeTiling& cubeTiling,
-    Mc2Tiling::TileL2Tiling &l2Tiling)
+                                        Mc2Tiling::TileL2Tiling& l2Tiling)
 {
     uint64_t mValue = args.mValue;
     uint64_t nValue = args.nValue;
@@ -355,7 +381,7 @@ static uint64_t GetStorage_a(Mc2Tiling::XAllGatherMatmulTilingData& tilingData, 
     // step1: ND2NZ
     if (gatherIndex == 0) { // 转置B
         // 计算ND2NZ需使用空间方法保持与MMV3 tiling计算逻辑一致
-        uint64_t alignByte = 256 / args.inputDtypeSize;  // 256B 对齐shape
+        uint64_t alignByte = 256 / args.inputDtypeSize; // 256B 对齐shape
         uint64_t kALign = OpsUtils::CeilAlign(static_cast<uint64_t>(cfg.rankK), alignByte);
         uint64_t nALign = OpsUtils::CeilAlign(static_cast<uint64_t>(cfg.rankN), alignByte);
         nd2nzLen = kALign * nALign * args.inputDtypeSize;
@@ -405,7 +431,9 @@ static ge::graphStatus MC2SetWorkspace(gert::TilingContext* context, Mc2Tiling::
                                        mc2tiling::TilingArgs& args)
 {
     size_t* workspaces = context->GetWorkspaceSizes(1);
-    if (workspaces == nullptr) { return ge::GRAPH_FAILED; }
+    if (workspaces == nullptr) {
+        return ge::GRAPH_FAILED;
+    }
     uint64_t storageA = GetStorage_a(tilingData, args);
 
     int biasLen = 0;
@@ -437,39 +465,49 @@ static bool NeedGatherOut(const gert::TilingContext* context)
     }
 }
 
-ge::graphStatus XAllGatherMatmulTilingBase::InitHcclParam(const gert::TilingContext *context,
-    Mc2Tiling::XAllGatherMatmulTilingData* tilingData, const char* group)
+ge::graphStatus XAllGatherMatmulTilingBase::InitHcclParam(const gert::TilingContext* context,
+                                                          Mc2Tiling::XAllGatherMatmulTilingData* tilingData,
+                                                          const char* group)
 {
     std::string algConfig = GetAlgConfig(tilingData);
     Mc2CcTilingConfig mc2CcTilingConfig(group, tilingData->param.commtype, algConfig);
     uint8_t skipBufferWindowCopy = (tilingData->param.gatherLen == 0) ?
-                                   static_cast<uint8_t>(mc2tiling::MC2_BUFFER_TYPE::MC2_BUFFER_TYPE_DEFAULT) :
-                                   static_cast<uint8_t>(mc2tiling::MC2_BUFFER_TYPE::MC2_BUFFER_TYPE_OUTPUT);
+                                       static_cast<uint8_t>(mc2tiling::MC2_BUFFER_TYPE::MC2_BUFFER_TYPE_DEFAULT) :
+                                       static_cast<uint8_t>(mc2tiling::MC2_BUFFER_TYPE::MC2_BUFFER_TYPE_OUTPUT);
     mc2CcTilingConfig.SetSkipBufferWindowCopy(skipBufferWindowCopy);
-    if (mc2CcTilingConfig.GetTiling(tilingData->mc2InitTiling) != 0) { return ge::GRAPH_FAILED; }
-    if (mc2CcTilingConfig.GetTiling(tilingData->mc2CcTiling) != 0) { return ge::GRAPH_FAILED; }
+    if (mc2CcTilingConfig.GetTiling(tilingData->mc2InitTiling) != 0) {
+        return ge::GRAPH_FAILED;
+    }
+    if (mc2CcTilingConfig.GetTiling(tilingData->mc2CcTiling) != 0) {
+        return ge::GRAPH_FAILED;
+    }
     return ge::GRAPH_SUCCESS;
 }
 
-ge::graphStatus XAllGatherMatmulTilingBase::XAllGatherMatmulTilingFunc(gert::TilingContext *context)
+ge::graphStatus XAllGatherMatmulTilingBase::XAllGatherMatmulTilingFunc(gert::TilingContext* context)
 {
-    // 对参数进行校验
+    // 对参数进行校验（内部含 GetAttrs() 判空），校验通过后再按位置序号取属性
     int index = 0;
-    Mc2Tiling::XAllGatherMatmulTilingData* tilingData =
-        context->GetTilingData<Mc2Tiling::XAllGatherMatmulTilingData>();
+    Mc2Tiling::XAllGatherMatmulTilingData* tilingData = context->GetTilingData<Mc2Tiling::XAllGatherMatmulTilingData>();
     mc2tiling::TilingArgs args;
-    auto group = context->GetAttrs()->GetAttrPointer<char>(index++);
     if (XAllGatherParamsCheck(context) != ge::GRAPH_SUCCESS) {
         return ge::GRAPH_FAILED;
     }
 
-    auto isTransA = context->GetAttrs()->GetAttrPointer<bool>(index++);
-    auto isTransB = context->GetAttrs()->GetAttrPointer<bool>(index++);
-    auto gatherIndex = context->GetAttrs()->GetAttrPointer<int64_t>(index++);
-    auto commTurn = *context->GetAttrs()->GetAttrPointer<int64_t>(index++);
+    auto attrs = context->GetAttrs();
+    auto group = attrs->GetAttrPointer<char>(index++);
+    auto isTransA = attrs->GetAttrPointer<bool>(index++);
+    auto isTransB = attrs->GetAttrPointer<bool>(index++);
+    auto gatherIndex = attrs->GetAttrPointer<int64_t>(index++);
+    // comm_turn 在算子 def 中为 OPTIONAL（默认 0），属性缺省时按默认值处理，与下方 isTransA/isTransB/gatherIndex
+    // 的兜底风格一致
+    const int64_t* commTurnPtr = attrs->GetAttrPointer<int64_t>(index++);
+    int64_t commTurn = commTurnPtr ? *commTurnPtr : 0;
 
     auto rankSize = mc2tiling::MatmulFormulaicTiling::GetRankSize(group);
-    if (commTurn != 0) { return ge::GRAPH_FAILED; }
+    if (commTurn != 0) {
+        return ge::GRAPH_FAILED;
+    }
 
     tilingData->param.rankDim = rankSize;
     tilingData->param.isTransposeA = isTransA ? *isTransA : 0;
@@ -481,7 +519,9 @@ ge::graphStatus XAllGatherMatmulTilingBase::XAllGatherMatmulTilingFunc(gert::Til
 
     SetSocParam(tilingData, group);
 
-    if (SetCommAlg(*tilingData) != ge::GRAPH_SUCCESS) { return ge::GRAPH_FAILED; }
+    if (SetCommAlg(*tilingData) != ge::GRAPH_SUCCESS) {
+        return ge::GRAPH_FAILED;
+    }
 
     if (CheckValidRank(tilingData, VALID_RANK, context, rankSize) == ge::GRAPH_FAILED) {
         return ge::GRAPH_FAILED;
@@ -502,7 +542,9 @@ ge::graphStatus XAllGatherMatmulTilingBase::XAllGatherMatmulTilingFunc(gert::Til
     }
 
     SetMatmulTilingXAllGatherMatmul(context, *tilingData, args);
-    if (InitHcclParam(context, tilingData, group) != ge::GRAPH_SUCCESS) { return ge::GRAPH_FAILED; }
+    if (InitHcclParam(context, tilingData, group) != ge::GRAPH_SUCCESS) {
+        return ge::GRAPH_FAILED;
+    }
     return ge::GRAPH_SUCCESS;
 }
-}  // namespace optiling
+} // namespace optiling
