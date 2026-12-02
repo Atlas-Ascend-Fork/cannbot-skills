@@ -55,7 +55,7 @@ AllGather Sole/Parallel 直接加载[接入卡](references/allgather-integration
 | HCCL 仓 | `${HCCL_ROOT}`；由已确认的上游输入或 `hccl-env-setup` 生成的环境文件提供，不猜路径、不扫盘 |
 | HCOMM 仓 | HCCL 底层通信库，与 HCCL 独立编译 |
 | 架构真源 | `${HCCL_ROOT}/AGENTS.md` 第 3 节、`docs/zh/architecture/architecture-brief.md`、目标版本真实源码 |
-| 环境入口 | `source <CANN路径>/set_env.sh`；准备和检查分别使用环境专项 Skill |
+| 环境入口 | `source <CANN 路径>/set_env.sh`；准备和检查分别使用环境专项 Skill |
 
 2026-09 重构后的标准结构：
 
@@ -106,8 +106,8 @@ TopoMatch 默认优先复用并在已有实现中适配，尽量不新增文件�
 开始处理目标代码前，确认 HCCL 仓、分支、HEAD、工作区差异和任务持久目录。使用：
 
 ```bash
-python3 <本skill路径>/scripts/workflow.py preflight \
-  --repo <HCCL源码根> --op <算子> --output <新预检.json> \
+python3 <本 skill 路径>/scripts/workflow.py preflight \
+  --repo <HCCL 源码根> --op <算子> --output <新预检.json> \
   --task-dir <任务目录> [--previous <旧预检.json>] [--environment-file <环境文件>]
 ```
 

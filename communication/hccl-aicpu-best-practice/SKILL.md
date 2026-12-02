@@ -69,7 +69,7 @@ ls "$HCCL_REPO/src/ops" "$HCCL_REPO/build.sh" && (cd "$HCCL_REPO" && git status 
 ### 1.1 新算法默认路径（含 Ring / Tree / 用户自定义调度）
 
 1. 消费已确认的算法设计和 Spec，再读[实现入口与来源校验](references/10-implementation-entry.md)及[executor 接线卡](references/11-operator-contracts.md)的目标条目。
-2. 用 `scripts/check_sources.py --repo "$HCCL_REPO" --op <算子> [--hcomm-repo <HCOMM仓>]`
+2. 用 `scripts/check_sources.py --repo "$HCCL_REPO" --op <算子> [--hcomm-repo <HCOMM 仓>]`
    校验卡片来源；匹配时复用，变化或超出范围时只调查对应 executor/接口/分支。
    AllGather Parallel 另读[四阶段契约](references/12-allgather-parallel.md)，校验时加 `--contract all-gather-parallel`。
    AllGather 的注册/选路/初始化查[接入卡](references/allgather-integration.md)，按需加 `--contract all-gather-integration`。

@@ -157,10 +157,10 @@ selector 内多个分支按**书写顺序**短路返回（MATCH 即止）。新�
 ```bash
 export HWLOC_COMPONENTS=-gl,-opencl
 export HCCL_DFS_CONFIG=cluster_heartbeat:off  # 本次 CheckerL2 环境要求
-bash <hccl-test-tool-hvm路径>/run.sh --role directed -m AI_CPU -o allgather -d int32 -s 64 -t 112 \
+bash <hccl-test-tool-hvm 路径>/run.sh --role directed -m AI_CPU -o allgather -d int32 -s 64 -t 112 \
   --env HCCL_USE_NEW_SELECTOR=1 --env 'HCCL_ALGO=allgather:sole{ring}' \
   --expect-algo AicpuAllGatherSoleRing --timeout 180
-bash <hccl-test-tool-hvm路径>/run.sh --role directed -m AI_CPU -o allgather -d int32 -s 64 -t 122 \
+bash <hccl-test-tool-hvm 路径>/run.sh --role directed -m AI_CPU -o allgather -d int32 -s 64 -t 122 \
   --env HCCL_USE_NEW_SELECTOR=1 --env 'HCCL_ALGO=allgather:parallel{ring,ring}' \
   --expect-algo AicpuAllGatherParallelRingRing --timeout 180
 ```

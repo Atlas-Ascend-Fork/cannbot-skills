@@ -5,7 +5,7 @@
 路径均相对已确认的 HCCL 仓。本文描述基准源码，不声称其中已有 Ring 注册或支持全部模式。
 
 ```bash
-python3 <template子skill路径>/scripts/check_sources.py --repo "$HCCL_REPO" \
+python3 <template 子 skill 路径>/scripts/check_sources.py --repo "$HCCL_REPO" \
   --hcomm-repo "$HCOMM_REPO" --op all_gather --contract all-gather-integration
 ```
 
@@ -92,9 +92,9 @@ topoInfo 仅在模板消费拓扑时要求；不为凑齐字段机械改动所�
 确认需要通信域配置和拓扑后，可运行：
 
 ```bash
-python3 <父skill路径>/scripts/check_cost_forwarding.py \
-  --executor <所选executor.cc> --cost-header "$HCCL_REPO/src/ops/op_common/selector/cost_model.h" \
-  --expected-calls <Sole为1或Parallel为4> \
+python3 <父 skill 路径>/scripts/check_cost_forwarding.py \
+  --executor <所选 executor.cc> --cost-header "$HCCL_REPO/src/ops/op_common/selector/cost_model.h" \
+  --expected-calls <Sole 为 1 或 Parallel 为 4> \
   --require-field algName=algName --require-field comm=comm --require-field topoInfo=topoInfo
 ```
 

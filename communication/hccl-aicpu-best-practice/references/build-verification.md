@@ -7,9 +7,9 @@
 ## 1. 环境与唯一完整构建入口
 
 ```bash
-source <CANN路径>/set_env.sh
+source <CANN 路径>/set_env.sh
 export HCCL_CODE_HOME="${HCCL_ROOT}"
-export HCOMM_CODE_HOME="<已确认的HCOMM源码根>"
+export HCOMM_CODE_HOME="<已确认的 HCOMM 源码根>"
 export HCCL_VM_PATH="${HCOMM_CODE_HOME}/test/hccl_vm"
 cd "$HCCL_VM_PATH"
 bash build_pkg.sh --install hccl
@@ -59,14 +59,14 @@ printf '%s\n' "$build_rc" > "$build_rc_file"
 `workflow.py preflight` 记录源码、环境和相关入口指纹；`--previous` 只比较调查输入是否变化，不证明环境完整或算法正确。
 
 ```bash
-python3 <本skill路径>/scripts/workflow.py preflight \
-  --repo <HCCL源码根> --op reducescatter --output <新预检.json> \
+python3 <本 skill 路径>/scripts/workflow.py preflight \
+  --repo <HCCL 源码根> --op reducescatter --output <新预检.json> \
   --previous <旧预检.json> --task-dir <任务持久目录> --environment-file <集群配置文件>
 
-python3 <本skill路径>/scripts/workflow.py build \
-  --repo <HCCL源码根> --hcomm <HCOMM源码根> --artifact <旧包归档>/artifact.json \
-  --baseline <旧selector基线目录> --baseline <新selector无配置基线目录> \
-  --require-new-selector --cann <CANN目录或set_env.sh> \
+python3 <本 skill 路径>/scripts/workflow.py build \
+  --repo <HCCL 源码根> --hcomm <HCOMM 源码根> --artifact <旧包归档>/artifact.json \
+  --baseline <旧 selector 基线目录> --baseline <新 selector 无配置基线目录> \
+  --require-new-selector --cann <CANN 目录或 set_env.sh> \
   --output <源码仓外的新候选输出目录> --check-only
 ```
 
@@ -77,22 +77,22 @@ python3 <本skill路径>/scripts/workflow.py build \
 可选单文件冒烟：
 
 ```bash
-python3 <本skill路径>/scripts/workflow.py build ... \
-  --compile-smoke <仓内新cc路径> --compile-database <既有compile_commands.json>
+python3 <本 skill 路径>/scripts/workflow.py build ... \
+  --compile-smoke <仓内新 cc 路径> --compile-database <既有 compile_commands.json>
 ```
 
-缺少唯一编译条目、缓存或 CANN 来源不匹配时，该项记为 SKIP，并保留完整构建要求。独立 `compile_smoke.py --repo ... --target ... --cann ... --database ... --reference <同目录蓝本cc>` 只有在 include 和编译定义已核实时才有意义；缓存来源相同也不能证明新 CMake 接线已进入完整构建。
+缺少唯一编译条目、缓存或 CANN 来源不匹配时，该项记为 SKIP，并保留完整构建要求。独立 `compile_smoke.py --repo ... --target ... --cann ... --database ... --reference <同目录蓝本 cc>` 只有在 include 和编译定义已核实时才有意义；缓存来源相同也不能证明新 CMake 接线已进入完整构建。
 
 ### 2.4 可恢复源码快照与安装身份
 
 `workflow.py build` 在构建前保存 `source-snapshot/`：基准 commit、已跟踪文件二进制 diff、所有现存常规跟踪文件及未跟踪源码的完整 Unix 权限（包括仅权限变化），以及未跟踪源码内容。统一构建安装部署成功后使用 `archive_package.py --source-snapshot <本次输出/source-snapshot>` 随包归档。手工构建时先执行：
 
 ```bash
-python3 <本skill路径>/scripts/source_snapshot.py capture \
+python3 <本 skill 路径>/scripts/source_snapshot.py capture \
   --repo <源码仓> --output <新快照目录>
 
-python3 <本skill路径>/scripts/source_snapshot.py restore <归档/source-snapshot> \
-  --repository <仍包含基准commit的仓> --output <不存在的恢复目录>
+python3 <本 skill 路径>/scripts/source_snapshot.py restore <归档/source-snapshot> \
+  --repository <仍包含基准 commit 的仓> --output <不存在的恢复目录>
 ```
 
 恢复只写入新目录，并依赖基准 commit 仍可访问；忽略文件不属于源码快照。旧包没有快照时仍可作为已验证二进制用于基线，但不能据此宣称源码可恢复。
@@ -117,8 +117,8 @@ python3 <本skill路径>/scripts/source_snapshot.py restore <归档/source-snaps
 旧命令默认只要求 `algName=algName`：
 
 ```bash
-python3 <本skill路径>/scripts/check_cost_forwarding.py \
-  --executor <目标executor.cc> --cost-header <目标cost_model.h> --expected-calls <契约中的调用数>
+python3 <本 skill 路径>/scripts/check_cost_forwarding.py \
+  --executor <目标 executor.cc> --cost-header <目标 cost_model.h> --expected-calls <契约中的调用数>
 ```
 
 需要读取通信域配置时用 `--require-field algName=algName --require-field comm=comm`；
@@ -245,7 +245,7 @@ bash run.sh -m AI_CPU -o allreduce -d int32 -s 64-4M -t 118 --timeout 180
 按实际任务填写 source/spec/test/report，不机械复制上述路径；待生成报告可在最终交付时加入。
 
 ```bash
-python3 <本skill路径>/scripts/check_deliverables.py --repo <HCCL仓> \
+python3 <本 skill 路径>/scripts/check_deliverables.py --repo <HCCL 仓> \
   --manifest <交付清单.json> --output <新的交付核对.json>
 ```
 
