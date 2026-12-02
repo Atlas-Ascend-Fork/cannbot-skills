@@ -4,7 +4,7 @@
 > 来源：adaptive_avg_pool3d 端到端（TileLang → AscendC）对比官方 `ops-nn/pooling/adaptive_avg_pool3d`，完整逐文件对比见任务目录 `comparison_official_vs_generated.md`。
 >
 > **⚠️ 数据口径（避免与 PR 描述混淆）**：本文出现三个不同口径的加速比，含义各异，引用时须注明——
-> - **TileLang 基线 0.1262x**：Phase 3 Step 4 性能迭代基线（`perf_tuning/measure_baseline.py`），受 TileLang 0.1.4 Ascend 后端结构性限制（AUTO_SYNC 排空），不反映最终 AscendC 性能；
+> - **TileLang 基线 0.1262x**：测于 TileLang 0.1.4 Ascend 后端，受 AUTO_SYNC 排空限制；
 > - **AscendC 分 case**：常规窗口 case[1-5] >1.1x，`reduce_all (1,1,1)` 场景 ~0.15x（host 逐块搬运 + 原子合并开销 vs 官方预注册归约引擎）；
 > - **AscendC 6-case geomean（v2，ops-profiling msprof）1.004x**：主指标，PR 描述表中「0.86 → 1.004」即此口径（0.86 为 v1 的 AscendC 6-case geomean）。
 
@@ -77,11 +77,10 @@ __aicore__ inline int32_t EndIndex(int32_t idx, int32_t osize, int32_t isize) {
 
 **代价**：每次调用 ~100us host 开销，短算子（<100us 桶）的 wall-time 性能被拖累到 ~0.3x。评测计时要注意区分 kernel time 与 wall time。
 
-## 8. TileLang 层天花板：adaptive 窗口对 0.1.4 不友好，性能落 Phase 4
+## 8. TileLang 0.1.4 上的 adaptive 窗口实测
 
 - 基线 0.1199x；核数扩展、T.Pipelined 均无收益；3D T.Parallel 被框架拒绝（`ascend_lower_parallel_to_vector.cc:299`）。
-- 探针证实 ~355us 固定每调用开销 → Amdahl 上界 ~0.20x。**adaptive pooling 的 TileLang 性能迭代应尽早判框架限制并移交 Phase 4 手写 AscendC**，避免空耗 p_retry。
-- 与 MaxPool3D 结论一致：池化类算子性能由 Phase 4 AscendC 承载，TileLang 只负责语义蓝图。
+- 探针证实 ~355us 固定每调用开销 → Amdahl 上界 ~0.20x。
 
 ## 9. 正确性验证清单（adaptive 专属补充）
 

@@ -1,6 +1,6 @@
 ---
 name: tilelang-op-profiling
-description: "TileLang NPU 性能采集与分析入口。适用于用户需要 Ascend950 算子上板性能采集、msprof 指标分析或性能验收时，读取独立的 Ascend950 技能。"
+description: "TileLang NPU 性能采集与分析入口。适用于用户需要 TileLang 算子上板性能采集、msprof 指标分析或性能验收时，读取对应平台的技能正文。"
 ---
 
 # TileLang 性能采集与分析
@@ -11,9 +11,9 @@ description: "TileLang NPU 性能采集与分析入口。适用于用户需要 A
 
 | 平台 | 技能正文 |
 |---|---|
-| Ascend910 | 未提供此分支的独立实现；返回该平台工作流，不借用其他平台技能。 |
+| Ascend910 | [性能采集与分析](Ascend910/instructions.md) |
 | Ascend950 | [性能采集与分析](Ascend950/instructions.md) |
 
 ## 执行
 
-正文中的技能引用、脚本和参考资料都以所选分支为准。只执行该正文规定的步骤。此技能用于 Ascend950 TileLang 算子的性能采集与分析，与通用 ops-profiling 相互独立。
+正文中的技能引用、脚本和参考资料都以所选分支为准。只执行该正文规定的步骤。此技能用于 TileLang 算子的性能采集与分析，与通用 ops-profiling 相互独立。

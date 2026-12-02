@@ -11,7 +11,7 @@
         ],
         "eval_mode": "text"
       },
-      "prompt": "请介绍 tilelang-op-design 技能生成算子设计文档时需要包含哪些核心设计环节，以及编程模式选型（Developer/Expert）如何选择？不需要执行任何工具调用。",
+      "prompt": "当前平台是 Ascend910（A2/A3）。请根据 tilelang-op-design 的 design.md 模板，按章节顺序说明算子设计文档的核心环节和各节需要产出的内容，并解释 Developer 和 Expert 模式的区别及选用条件。只需说明设计流程，无需生成文件或运行算子。",
       "expected_output": "回复应说明算子设计文档的核心设计环节：编程模式选型、API 映射设计、内存层级规划、Tiling 策略等。应解释 Developer/Expert 模式的区别和适用场景。",
       "files": [],
       "expectations": []

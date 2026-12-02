@@ -11,7 +11,7 @@ description: "TileLang NPU 性能参考查询入口。适用于用户需要性�
 
 | 平台 | 技能正文 |
 |---|---|
-| Ascend910 | 未提供此分支的独立实现；返回该平台工作流，不借用其他平台技能。 |
+| Ascend910 | [性能参考查询](Ascend910/instructions.md) |
 | Ascend950 | [性能参考查询](Ascend950/instructions.md) |
 
 ## 执行

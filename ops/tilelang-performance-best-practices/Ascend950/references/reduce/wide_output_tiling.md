@@ -14,3 +14,5 @@
 ## 验证门禁
 
 保持低精度归约的 fp32 状态和单输出 owner。覆盖归约规模、tile±1、非整尾块、极小/极大输出轴及 forward/backward；GM 只访问 valid。比较 task/DMA 数、平均搬运粒度、Scalar/MTE/Vector 时间、核利用率、UB 占用和同口径 latency。
+
+A/B 前记录上一组已接受的 tile、核数和 stage 配置，首轮记录基线。候选导致并行度不足、尾块浪费增加、UB 超预算或同口径 latency 退化时，拒绝该候选并回退到记录中的整组配置，再继续验证其他候选。

@@ -88,9 +88,6 @@
 │   │   reduce-d-fastpath.md（KH==1&&KW==1 快路径）
 │   ├─ adaptive 窗口（AdaptiveAvg/MaxPool）: adaptive-avg-pool3d-lessons.md
 │   └─ 反向 grad: backward-patterns.md（窗口闭式公式、scatter-add、divisor 共享、block 语义对调）
-│   转译/实现篇（设计完成后）: tilelang2ascend-translator Pooling 类别
-│   （references/pooling-patterns/，含 tilelang-translation/ub-management/alignment-guards/
-│   precision-patterns/backward-implementation/grad-v2-lessons/pooling-anti-patterns）
 │
 └─ 其他复杂算子
     强制步骤: 先搜索本项目 examples/

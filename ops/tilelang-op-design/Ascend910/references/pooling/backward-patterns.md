@@ -134,7 +134,7 @@ def avg_pool3d_grad(Grad: T.Buffer((N,C,Dout,Hout,Wout), dtype),
         Gx[n, c, id, ih, iw] = acc
 ```
 
-TileLang 0.1.4 Ascend 后端对动态闭式窗口区间支持有限（见 tilelang2ascend-translator Pooling 类别 `references/pooling-patterns/references/tilelang-translation.md`），此蓝图用于指导 AscendC 实现，实际落地仍以手写 AscendC 为主。
+TileLang 0.1.4 Ascend 后端对动态闭式窗口区间支持有限（见 tilelang2ascend-translator Pooling 类别 `references/pooling-patterns/references/tilelang-translation.md`）。
 
 ## 9. 与 forward 经验的可复用对照表
 

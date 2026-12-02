@@ -116,7 +116,7 @@ def kernel(block_M, block_N, K, dtype="float16"):
             # ... silu(x0) * x1 ...
 ```
 
-Host 适配层：dim=-1 时仅 reshape（零拷贝）；dim≠-1 时 permute+contiguous（1 次拷贝）。完整模式与检查清单见 [tilelang-perf-optimization optimization-guide.md §2.12 子模式](../../../tilelang-perf-optimization/Ascend910/references/optimization-guide.md)。
+Host 适配层：dim=-1 时仅 reshape（零拷贝）；dim≠-1 时 permute+contiguous（1 次拷贝）。实际拷贝次数的验证见 [Host 与设备数据流](../../../tilelang-performance-best-practices/Ascend910/references/common/host_device_dataflow.md)。
 
 ## 3. 同步
 

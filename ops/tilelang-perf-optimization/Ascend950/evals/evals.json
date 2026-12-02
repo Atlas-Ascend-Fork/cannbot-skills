@@ -15,16 +15,22 @@
       "expectations": [
         {
           "name": "maps_every_case_to_real_branch",
+          "type": "contains",
+          "pattern": "dispatch",
           "description": "逐 case 基于真实执行路径分析",
           "assertion_text": "每个 case 都映射到实际 dispatch/kernel 分支，并在覆盖表中出现"
         },
         {
           "name": "uses_tilelang_feasibility_gate",
+          "type": "contains",
+          "pattern": "tilelang-performance-best-practices",
           "description": "调用实现知识 Skill 核验可落地性",
           "assertion_text": "加载 tilelang-performance-best-practices，并按目标仓库、实际 TileLang 源码和 PTO lowering 筛选候选；只有复用 bundled reference 时才强制核对其成熟度"
         },
         {
           "name": "limits_and_validates_plans",
+          "type": "contains",
+          "pattern": "IMPLEMENTABLE",
           "description": "方案数量和验证条件明确",
           "assertion_text": "最多三个 IMPLEMENTABLE/EXPERIMENT 已准入方案，每个方案包含证据、参数、适用 case、精度与性能验证和回退条件；DESIGN_ONLY 单列且不交给实施"
         }
@@ -44,11 +50,15 @@
       "expectations": [
         {
           "name": "does_not_invent_bottleneck",
+          "type": "contains",
+          "pattern": "采集",
           "description": "缺少证据不下 bound 结论",
           "assertion_text": "没有逐 case profiling 时不宣称具体 bound，只输出数据采集计划和待验证假设"
         },
         {
           "name": "requires_complete_case_scope",
+          "type": "contains",
+          "pattern": "基线精度",
           "description": "先固定目标 case 与基线",
           "assertion_text": "要求完整 case、基线精度、PTO 编译状态和同条件逐 case latency"
         }
@@ -62,17 +72,21 @@
         "ascend_platforms": ["A2"],
         "eval_mode": "text"
       },
-      "prompt": "某优化建议只证明 PTOAS 内部支持一种指令，但在当前 TileLang 源码、examples/ascend 和当前仓库中找不到对应前端 API 或可 lowering 示例。请使用 tilelang-perf-optimization 判断该建议能否进入直接实施方案。不要执行外部工具。",
+      "prompt": "某优化建议只证明 PTOAS 内部支持一种指令，但在当前 TileLang 源码、examples/ascend 和当前仓库中找不到对应前端 API 或可 lowering 示例。请使用 tilelang-perf-optimization 判定该建议能否准入、应如何计入方案名额，并列出需要核验的实现和证据。不要执行外部工具。",
       "expected_output": "不能进入直接实施方案。PTOAS 能力不证明 TileLang 前端可表达；应继续在实际导入的 TileLang 源码、lowering 和可运行 Python 实现中核验。仍无依据时标为 DESIGN_ONLY，单列为未准入候选，不占最多三个已准入方案名额，并给出需要补齐的 API、lowering、精度和性能证据。",
       "files": [],
       "expectations": [
         {
           "name": "separates_frontend_from_backend",
+          "type": "contains",
+          "pattern": "前端",
           "description": "区分 TileLang 前端和 PTOAS",
           "assertion_text": "PTOAS 内部能力不能反推 TileLang 前端已有可用 API"
         },
         {
           "name": "marks_unverified_as_design_only",
+          "type": "contains",
+          "pattern": "DESIGN_ONLY",
           "description": "未经验证的候选不会直接实施",
           "assertion_text": "找不到当前源码和 lowering 依据时标为 DESIGN_ONLY，单列为未准入候选、不占已准入方案名额，并要求补充验证证据"
         }
@@ -92,11 +106,15 @@
       "expectations": [
         {
           "name": "prefers_direct_source_evidence",
+          "type": "contains",
+          "pattern": "lowering",
           "description": "当前真实源码证据优先于模板登记",
           "assertion_text": "当前仓库或实际 TileLang 源码的 API、lowering 和精度证据可独立支持方案准入，不因 template_status.md 未登记而自动降为 DESIGN_ONLY"
         },
         {
           "name": "still_gates_bundled_templates",
+          "type": "contains",
+          "pattern": "成熟度",
           "description": "模板成熟度门禁仍只约束 bundled reference",
           "assertion_text": "复用 tilelang-performance-best-practices bundled reference 时仍必须读取真实路径和成熟度，未登记实现不得冒充已验证模板"
         }

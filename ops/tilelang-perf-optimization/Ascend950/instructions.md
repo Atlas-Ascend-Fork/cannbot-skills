@@ -122,4 +122,4 @@
 
 - 已有全部 case 的编译、精度和 profiling 数据：完成分支映射、瓶颈分组并输出最多三个已准入方案；`DESIGN_ONLY` 另列为未准入候选。
 - 只有源码或少量 latency：输出缺失证据和采集计划，不猜测 bound、具体 tile 或加速比。
-- 只有底层编译能力说明、没有当前 TileLang 表达与 lowering 依据：保留为 `DESIGN_ONLY`，不交给直接实施。
+- 只有底层编译能力说明、没有当前 TileLang 表达与 lowering 依据：将候选标为 `DESIGN_ONLY`，单列在未准入候选中，不占最多三个已准入方案名额，不交给直接实施。重新评审时核验实际导入的 TileLang 源码、可运行的 Python 实现及其 lowering，逐项列出仍缺的前端 API、lowering、精度和同口径性能证据。

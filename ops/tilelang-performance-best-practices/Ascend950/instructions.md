@@ -10,9 +10,9 @@
 
 ## 工作流
 
-1. 在 TK 的 `src/cann_ops_tilelang/` 和 TL 的 `examples/ascend/` 查找同类算子，优先复用当前分支已经验证的调度与 API。
-2. 定位 TL 并核对实际导入版本；在 TL 的 `examples/ascend/`、`testing/ascend/`、API 定义和 PTO lowering 中核对不确定接口，禁止按目录名猜测安装版本。
-3. 容量、核数或架构影响实现时，阅读 [硬件资源与编译器有效容量发现](references/common/hardware_resource_discovery.md)，记录已确认的物理资源来源，并从实际 TileLang lowering 核对执行域预留。
+1. 先查目标仓库 `src/cann_ops_tilelang/` 下的同类实现和 `tests/`，优先引用当前分支已验证的调度与 API，再查框架示例或 bundled reference。
+2. 在目标测试所用 Python 环境运行 `python -c 'import tilelang; print(tilelang.__file__, tilelang.__version__)'` 定位实际导入的 TileLang，再核对该版本的 API、`examples/ascend/`、`testing/ascend/` 和 PTO lowering。仅做方案评审时，说明待核验的路径和方法。
+3. 容量、核数或架构影响实现时，阅读 [硬件资源与编译器有效容量发现](references/common/hardware_resource_discovery.md)，从目标设备配置确认可用核数并记录来源，再从实际 TileLang lowering 核对执行域预留。
 4. 阅读 [优化点索引](references/index.md)、[模板成熟度](references/template_status.md) 和对应算子族文档；只有 `VERIFIED` 或 `PRODUCTION_REFERENCE` 可作为直接复用候选。
 5. 先实现精度正确的最小路径，再根据基准数据优化。不得通过放宽容差、降低 reference 精度或跳过 shape 获得“通过”。
 6. 先运行 PTO 定向精度测试：
@@ -21,9 +21,9 @@
    TILELANG_DEFAULT_TARGET=pto pytest <test_file> -x
    ```
 
-7. 定向精度测试全部通过后运行相关完整测试套；合入前按项目要求运行扩展测试。性能比较保持输入、dtype、warmup、repeat、设备和并发度一致。
-8. 报告容差、通过数、首个失败、覆盖 shape、kernel latency 和基线；没有实测数据时只称“设计建议”。
-9. 区分数值失败、编译失败和仓库主动抛出的 `NotImplementedError`。未实现路径必须如实记录并补齐实现，不能放宽容差、跳过测试或把此前通过的子集称为全量通过。
+7. 按公开接口合约确定测试矩阵。按 [精度与性能门禁](references/validation.md) 的顺序，在验证计划与报告中分别列出 PTO 定向精度测试、相关完整测试套、合入前项目要求的扩展测试三项。所有适用的精度门禁通过后做验收 benchmark，性能比较保持输入、dtype、warmup、repeat、设备和并发度一致。
+8. 按 [精度与性能门禁](references/validation.md) 报告测试收集数、通过数、首个失败 case、shape、dtype、容差、异常类别和根因。有实测时附上 kernel latency 和基线，没有实测数据时只称“设计建议”。
+9. 区分数值失败、编译失败和仓库主动抛出的 `NotImplementedError`。补齐未实现路径后从定向精度测试重新走第 6–8 步。禁止放宽容差、跳过测试或把此前通过的子集称为全量通过。
 
 ## 脚本工具
 
@@ -39,7 +39,7 @@
 - fp16/bf16 的归约、归一化、softmax 统计量和矩阵乘以 fp32 累加为起点。内部混合精度、HF32 和近似指令可实验，但必须保持原测试、容差和公开约定，并以正确性与同口径性能决定是否保留。
 - Vector、Cube 与混合核分别使用硬件查询确认的可用 AIV、AIC 及配对资源；构建模板时显式传入核数，小任务核数不超过独立 task 数。
 - Elementwise、gather/scatter 或布局转换优化必须按 [Tiling、任务与 Vector 数据流搜索](references/elementwise/tiling_task_vector_search.md) 建立任务树和有来源的 tile 边界。物理路线按完整数据路径分类：planar/scratch 中间 payload 属于 materialized transform，不能代替直接连续 load 后的寄存器重排。将 tile/task、数据流、精度和流水作为正交轴，并由同一实际激活候选裁决有交互的组合。
-- UB 预算必须区分已确认的物理容量、当前 lowering 对最终 kernel body 的执行域预留和显式 buffer footprint；尤其在增加或移除 `T.SimtVF` 后重新计算。预算同时包含 buffer version、对齐 padding、常驻数据和有明确依据的安全余量。GM 尾块只 copy `valid`，UB 仍按完整 SIMD/DMA footprint 分配。
+- UB 预算必须区分已确认的物理容量、当前 lowering 对最终 kernel body 的执行域预留和显式 buffer footprint；尤其在增加或移除 `T.SimtVF` 后重新计算。预算同时包含 buffer version、对齐 padding、常驻数据和有明确依据的安全余量。审查尾块时按 [非对齐尾块实现](references/common/tail_block_design.md) 核对 GM `valid`、UB/fragment footprint 和 lowering/精度边界用例。
 - 流水任务必须按 [多版本流水设计](references/elementwise/double_buffer_design.md) 建立跨迭代依赖；所有仍存活的 buffer 都要版本化，自动分析不适用时改用显式 stage storage。是否生效以生成代码及同口径 latency/overlap 为准。
 - 多轴 tile 域按 [Persistent 多轴任务映射](references/common/persistent_task_mapping.md) 核对，避免热循环中不必要的扁平索引解码。
 - 归约计算较轻且非归约连续轴较宽时，按 [Reduction 宽输出轴 Tiling](references/reduce/wide_output_tiling.md) 评估合并连续输出 tile。

@@ -7,7 +7,7 @@
 根据算子需求信息，生成一份完整的 TileLang-Ascend 算子设计文档（`design.md`），涵盖以下核心决策：
 
 - **编程模式选型**：Developer / Expert / 混合模式
-- **API 映射**：将数学公式拆解为 TileLang DSL 原语组合
+- **API 映射设计**：将数学公式拆成计算步骤，为每步标明具体的 TileLang DSL API 或原语、参数和适用模式
 - **内存层级规划**：GM → L1/UB → L0 的数据搬运路径
 - **Tiling 策略**：Block 划分与 Tile Shape 设计
 - **循环结构**：T.Parallel / T.serial / T.Pipelined / T.Persistent 的选择
@@ -122,7 +122,7 @@
      - **Conv 类算子（conv2d / img2col+GEMM）强制分支**：
        - **结构选型优先级**：direct 1x1 flipped GEMM（1x1 conv 的 im2col 是恒等变换，x NCHW 本身即 `[K=Ci, M=H*W]` 操作数；适用 `kH=kW=1, s=1, p=0, Ci%C0==0, (H*W)%C0==0`——对齐约束源于 B 操作数 raw x `[Ci, H*W]` Nd2Nz 加载的 32B 行对齐（C0=32B/元素宽，fp16/bf16=16），H*W 非对齐须回落 normal/fused；命中即省 wrepack + im2col 两级发射，重叠场景严格优于 fused）> fused img2col（LoadData3D 随路展开，用 `T.tile.im2col` 设计记号表达；适用 `Ci%C0==0` 且 xNz+B 面板 ≤ 480KB）> normal im2col 物化；判定顺序与 `examples/conv2d-template.md` `select_mode` 一致：先判 direct → 再判 fused → 否则 normal；满足 fused/direct 条件却退回 normal 时，必须在 design.md「风险点」中写明理由
        - **禁止默认标量逐元素 gather** 的 im2col 设计；k'=(ci,kh,kw) 解码必须按段连续块/向量化表达，标量仅限平台限制豁免场景且须注明理由
-       - **dtype 适配强制声明**：fp32 走原生 fp32 cube / bf16 拆分替代等适配时，design.md 必须含「保留的优化结构清单」——fused/normal 模式、零标量、批量转置、epilogue 跨行块处理逐项标注 保留/丢弃+理由；该清单是 AscendC 转译阶段的强制输入
+       - **dtype 适配强制声明**：fp32 走原生 fp32 cube / bf16 拆分替代等适配时，design.md 必须含「保留的优化结构清单」——fused/normal 模式、零标量、批量转置、epilogue 跨行块处理逐项标注 保留/丢弃+理由
        - **权重 repack 可缓存**：repack 结果是（weight 内容, shape, dtype）的确定函数，design.md 中标注可由 host 侧 LRU 缓存，推理场景跳过重复 repack
    - **复杂度级别**：
      - 单步（如 element-wise add）→ 无循环、单次搬运
@@ -144,13 +144,12 @@
 > `tilelang-op-develop` 会再次校验；违规设计在 Stage 2 返回 `[DESIGN_ERROR]`。
 
 基于 [examples/design-template.md](examples/design-template.md) 模板，填充所有章节。
-**以下 11 节必须全部填充。核心设计环节四件套的具名清单：编程模式选型（§2）、
-API 映射设计（§3）、数据规格与内存规划（§4）、Tiling 策略（§5）——缺一不可；
-其中 API 映射设计（§3）是连接数学公式与 TileLang 原语的核心章节，不得省略：**
+以下 11 节必须全部填充。介绍设计文档的核心环节时，按模板顺序说明编程模式选型（§2）、
+API 映射设计（§3）、数据规格与内存规划（§4）和 Tiling 策略（§5），并写明各节的设计产物。
 
 1. 概述
 2. 编程模式选型
-3. API 映射设计
+3. API 映射设计（公式拆解 → 逐步映射到具体 TileLang API 或原语并填写参数与模式 → 计算伪代码）
 4. 数据规格与内存规划
 5. Tiling 策略（非整除时用输入、输出两侧显式 valid extent/BufferRegion；前端负责
    按这些动态切片裁剪搬运，**不代表尾块无需设计**；host 侧不允许 padding + crop）
