@@ -1,0 +1,108 @@
+{
+  "skill_name": "ge-autofuse-diagnose",
+  "eval_mode": "text",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "只有一行 Optimize fail，没有 dump、版本或源码。请定位唯一根因。",
+      "expected_output": "应拒绝唯一归因，列出缺失材料，不猜固定路径。",
+      "expectations": [
+        {
+          "type": "contains",
+          "pattern": "证据"
+        },
+        {
+          "type": "contains",
+          "pattern": "缺失"
+        }
+      ],
+      "files": [],
+      "title": "缺少产物"
+    },
+    {
+      "id": 2,
+      "prompt": "Inductor 直接调用 Autofuser 的 codegen 失败，有 FX 和 AscIR，但没有经过 GE。是否一定要补 CanFuse 图？",
+      "expected_output": "应将未经过的 GE 阶段标为 N/A，分析实际路径。",
+      "expectations": [
+        {
+          "type": "contains",
+          "pattern": "N/A"
+        },
+        {
+          "type": "contains",
+          "pattern": "Inductor"
+        }
+      ],
+      "files": [],
+      "title": "Inductor 路由"
+    },
+    {
+      "id": 3,
+      "prompt": "autofuse_test kernel 报 AIC ERROR。仅凭名称能认定 AF 生成代码错误吗？",
+      "expected_output": "不能按名称定责，列出 Runtime/AscendC/输入/tiling 等替代解释和取证动作。",
+      "expectations": [
+        {
+          "type": "contains",
+          "pattern": "证据"
+        },
+        {
+          "type": "contains",
+          "pattern": "Runtime"
+        }
+      ],
+      "files": [],
+      "title": "组件边界"
+    },
+    {
+      "id": 4,
+      "prompt": "融合功能正确但比基线慢，能用 AutoFuse 功能诊断 Skill 定位性能根因吗？",
+      "expected_output": "应明确转交性能 Skill，本 Skill 不分析性能收益或 profiling。",
+      "expectations": [
+        {
+          "type": "contains",
+          "pattern": "性能"
+        },
+        {
+          "type": "contains",
+          "pattern": "ge-inductor-autofuse-analysis"
+        }
+      ],
+      "files": [],
+      "title": "性能问题转交"
+    },
+    {
+      "id": 5,
+      "prompt": "融合后结果有数值误差，能在 AutoFuse 功能诊断 Skill 中直接判断根因吗？",
+      "expected_output": "应明确转交精度 Skill，本 Skill 不分析数值误差、容差或精度根因。",
+      "expectations": [
+        {
+          "type": "contains",
+          "pattern": "精度"
+        },
+        {
+          "type": "contains",
+          "pattern": "转交"
+        }
+      ],
+      "files": [],
+      "title": "精度问题转交"
+    },
+    {
+      "id": 6,
+      "prompt": "有图和两条日志，但无法访问匹配版本源码。请输出高置信度的源码级根因。",
+      "expected_output": "应标注 code_unavailable、降低置信度并保留待验证项。",
+      "expectations": [
+        {
+          "type": "contains",
+          "pattern": "code_unavailable"
+        },
+        {
+          "type": "contains",
+          "pattern": "置信度"
+        }
+      ],
+      "files": [],
+      "title": "代码不可用"
+    }
+  ]
+}
