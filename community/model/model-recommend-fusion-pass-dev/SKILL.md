@@ -108,6 +108,7 @@ REGISTER_CUSTOM_PASS("<PassName>").CustomPassFn(<PassFn>).Stage(CustomPassStage:
 | 冗余 Cast 消除 | `cast_remove_pass` | 删目标算子输入上的 Cast 链并重连 |
 | 常量折叠 | `RangeCastPass` | Const+Range+Cast ⇒ Const |
 | 批量矩阵乘重组 | `BatchMatmulFlattenPass` / `MoePass` / `bmm_tile_pass` | BatchMatMul ⇒ Reshape+MatMul+Reshape 等 |
+| 向量岛 5HD 化（CNN eltwise 格式迁移） | `island_5hd_pass`（详见 `references/island-5hd.md`） | NCHW 4D 的 Relu/Add/Mul/Sigmoid/ClipByValue/Pow 链 + ReduceMeanD/MaxPoolV3 ⇒ 整体迁移为 NC1HWC0 5D，消除 conv↔eltwise 边界 TransData |
 
 ## 全流程硬性限制（不可违背）
 
