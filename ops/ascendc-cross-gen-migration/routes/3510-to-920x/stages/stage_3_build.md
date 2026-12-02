@@ -22,14 +22,20 @@
 
 ## Step 3.2：明确安装包与目标路径后安装
 
-1. 从本轮构建输出选择确切 `.run` 包，核对生成时间、SHA256 以及 `build_target.txt` 中的 SOC/架构；多个包时按构建记录消歧，不取目录中的第一个旧包，不将 9201 包记作 9202 产物。
+1. 从本轮构建输出选择确切 `.run` 包，核对生成时间、SHA256 以及 `build_target.txt` 中的 SOC/架构；`manifest` 记录本轮产物清单与目标身份，和包 hash 一起纳入证据链。多个包时按构建记录消歧，不取目录中的第一个旧包，不将 9201 包记作 9202 产物。
 2. 读该包的安装帮助，在 Stage 0 已授权范围内选本轮尚不存在的 vendor 目录，确认安装参数、vendor 实际目录及对应的 `OPAPI_LIB`、`TILING_LIB` 绝对路径。包内 vendor 名由构建时确定的，应在构建前选择本轮名称；不删除旧目录来绕过检查。
 3. 设置 `VENDOR_DIR`、`OPAPI_LIB`、`TILING_LIB`、`ACLNN_SYMBOL`（执行入口完整名，如 `aclnnFoo`），执行 `bash "${EVIDENCE_DIR}/build_and_install.sh" install "${RUN_PKG}"`，其后传已核实的安装参数。
 4. 核对本次安装在新目录内生成的库、完整执行符号及配套的 `GetWorkspaceSize` 符号和动态依赖；解析符号链接后仍须位于该目录。安装到别处、缺库或校验失败均不能发布成功清单；修改时间或 hash 变化不能单独证明包与库的对应关系。缺库时查实际依赖与打包规则，不能固定复制 `libopapi_math.so`。
 
 ## Step 3.3：记录加载约定
 
-记录自定义环境的激活方式、库路径、kernel/tiling 标识及 hash。文件存在、`nm` 或 `strings` 命中只能证明安装/符号事实；实际调度到自定义实现还需 Stage 4 的真实调用及 Stage 5 的 trace/profiler 关联证据。若存在回退内置实现的迹象，先排查注册、环境和搜索顺序，不能继续宣称迁移已验证。
+记录自定义环境的激活方式、库路径、kernel/tiling 标识、`manifest` 与目标身份及 hash。文件存在、`nm` 或 `strings` 命中只能证明安装/符号事实；实际调度到自定义实现还需 Stage 4 的真实调用及 Stage 5 的 trace/profiler 关联证据。若存在回退内置实现的迹象，先排查注册、环境和搜索顺序，不能继续宣称迁移已验证。
+
+## CV11 分支构建验证（`CV11_BRANCH=ACTIVE` 时必做）
+
+1. 双目标构建后用 `-E` 预编译抽查核型宏展开：ascend960dt/pr 产物为 `MIX_AIC_1_1`；ascend950 回归产物仍为 `MIX_AIC_1_2`（3510 零回归）。
+2. Pattern B：host tilingKey 数值与 3510 一致（dump 或 UT 比对）；Pattern C：SOC 维度新增后 tiling key 总位宽不溢出。
+3. host 侧 960 专属 tiling/checker（如 `qbmm_streamk_tiling_960.cpp`、`*_checker_arch_9201.cpp`）按 NpuArch 注册生效；`AddConfigByArch` 复用 950 配置时核对注册结果覆盖所选目标。
 
 ## Gate
 

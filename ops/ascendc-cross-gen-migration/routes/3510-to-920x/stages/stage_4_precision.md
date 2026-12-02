@@ -35,7 +35,9 @@ CPU golden 可使用 PyTorch/NumPy；被测 NPU 路径必须调用迁移实现�
 | 常规 | ≥30 个 case，覆盖全部契约 dtype/layout、形状分支、空/标量/尾部等适用边界 |
 | 数值 | 输入与中间转换、舍入/饱和、极小/极大值；NaN/Inf/零值按原契约设计，期望特殊值与异常新引入的特殊值分开判断 |
 | 位宽 | 对实际使用的索引、count、repeat、stride 等字段测临界点前/等于/后；uint16 关注 65535/65536/65537，但最大索引与元素数量分别分析 |
+| API 上限 | 以目标 SDK 声明的实际最大索引/参数上限取前/等于/后，不用 uint16 理论值替代 |
 | 资源 | 满 tile/尾 tile、工作预算临界、UB 扩大后触发的较大 tile，覆盖新增 offset/mask/scale 等临时区 |
+| 大 shape | 独立用例覆盖需要大 shape 才进入的路径，记录实际 tiling，不用小用例替代 |
 | 索引/DMA | 有效域边界、非法索引原有处理、重复索引、accumulate、适用/不适用 shape 与回退 |
 | packed dtype | 字节数、打包次序、奇数尾部、scale shape/寻址与量化边界；未支持的输入仍按契约拒绝 |
 | 确定性 | 仅对原契约要求的路径复跑并验证，保留输入、seed、输出差异 |
@@ -45,6 +47,10 @@ CPU golden 可使用 PyTorch/NumPy；被测 NPU 路径必须调用迁移实现�
 ## Step 4.3：失败与标杆复核
 
 有差异先核对参考公式、dtype 量化点、layout 和累加次序，再定位迁移实现；必要时对照原版实现或独立数学参考。异常 NaN/Inf、越界、卡死、计数回绕要形成根因与修复证据。不能删 case、缩 dtype/layout、放宽阈值或仅跑子集换取 PASS。
+
+## CV11 分支精度专项（`CV11_BRANCH=ACTIVE` 时必做）
+
+在常规电池之外补 CV11 专项 case：tile 边界（1:1 单 tile 锁步消费）、多核同步用例（死锁/漏同步最先在此暴露，观测 AIC↔AIV 等待无异常）、1:2 特有路径（双 tile 聚合、成对 flag、fixpipe subBlockId）对应的 1:1 行为。9201/9202 分别执行；仅覆盖 9201 的分支在 9202 上按 route.md CV11 分支铁律 C4 记 `NEEDS_EVIDENCE`，不计入 PASS 统计。
 
 ## Gate
 

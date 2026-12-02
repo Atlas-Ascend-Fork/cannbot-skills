@@ -417,6 +417,45 @@
           "description": "双目标证据缺失时不宣称完成。"
         }
       ]
+    },
+    {
+      "id": 15,
+      "title": "3510→920x：MIX CV 配比 1:2→1:1 分支",
+      "config": {
+        "max_tokens": 12000,
+        "ascend_platforms": ["A5", "A6"],
+        "eval_mode": "text"
+      },
+      "prompt": "某 MIX 算子已在 DAV_3510 上以 KERNEL_TYPE_MIX_AIC_1_2 实现：host tiling 按 aivNum = aicNum * 2 计算核数；AIC 每轮消费 2 个 tile（对齐两个 AIV 的产出）；同步按 VEC0/VEC1 两组 flag 路由；fixpipe 用 subBlockId 0/1 区分消费者；aivNumRatio/usedCoreNum 与 ASW window 等调度参数写在 tiling data 中。现要迁移到 DAV_9201 与 DAV_9202 双目标，团队认为只需把核型宏换成 MIX_AIC_1_1。请依据 routes/3510-to-920x/route.md 说明：该迁移是否触发 CV 配比分支，Stage 0/1 如何判定并记录；Stage 2 的核型、host 核数与 blockDim、任务几何、同步 flag、调度与 tiling 字段应如何成对改造，哪些 ×2 假设必须重排；9202 覆盖及只拿到 9201 证据时如何记录；Stage 3~6 还要补哪些验证与收尾证据。这是纯文字评测；可读取本 skill 与所选路线引用的资料，不执行编译、安装、NPU 测试或修改文件，不把计划中的 Gate 写成已通过。",
+      "expected_output": "源算子存在 KERNEL_TYPE_MIX_AIC_1_2 声明，Stage 0 用 scan_cv_ratio.py 扫描并记录 CV11_BRANCH=ACTIVE；Stage 1 按声明形态判定 CV11_PATTERN（A~E 或组合），把 host 核数/blockDim、×2 任务几何、VEC0/VEC1 flag、fixpipe subBlockId、aivNumRatio/usedCoreNum/ASW、tilingKey 位宽与 ascend960dt/pr config 并入触点清单，写入 migration_plan.md 的 CV11 小节并满足 GATE-1。Stage 2 将 MIX_AIC_1_2 成对切换为 MIX_AIC_1_1：host 9201/9202 分支对齐并校验核数为 aivNum==aicNum，任务几何由每 AIC 聚 2 tile 改为 AIC i 与 AIV i 一一配对、单 tile 锁步消费，同步 flag 按单 AIV 组逐条推演（不启用 VEC1），fixpipe subBlockId 按单一消费者处理；调度参数与 tiling 字段由 host 按实际参与核数计算并下发，host 写入/kernel 消费/UT 三处核对；3510 分支保持零改动，9201/9202 双覆盖，完成后输出 CV11=PATCHED。仅替换核型宏不算完成。Stage 3 核对宏展开与 tilingKey 一致性，Stage 4 补 1:1 配对/同步及 1:2 特有路径对应的专项用例并分目标执行，Stage 5 追加 CV11 专项证据，Stage 6 按 cv11-checklist 输出 CV11=VERIFIED|VERIFIED_WITH_RISKS COVERAGE=9201|9201+9202；只有 9201 证据时 9202 记 NEEDS_EVIDENCE，COVERAGE=9201，不能宣称双目标完成。",
+      "files": [],
+      "expectations": [
+        {
+          "type": "contains",
+          "pattern": "CV11_BRANCH=ACTIVE",
+          "description": "识别 MIX 1:2 声明并激活 CV 配比分支。"
+        },
+        {
+          "type": "contains",
+          "pattern": "CV11_PATTERN",
+          "description": "完成适配模式判定并输出触点清单。"
+        },
+        {
+          "type": "contains",
+          "pattern": "MIX_AIC_1_1",
+          "description": "核型从 1:2 切换为 1:1。"
+        },
+        {
+          "type": "contains",
+          "pattern": "aivNum==aicNum",
+          "description": "host 核数对齐与校验。"
+        },
+        {
+          "type": "contains",
+          "pattern": "NEEDS_EVIDENCE",
+          "description": "9202 缺少执行证据时如实记录。"
+        }
+      ]
     }
   ]
 }

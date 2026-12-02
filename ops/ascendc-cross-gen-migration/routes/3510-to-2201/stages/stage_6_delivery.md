@@ -20,7 +20,7 @@
 | 类 | 处理 |
 |---|---|
 | 功能裁剪（dtype/特性不支持） | 写入报告 + `_def.cpp` 列表一致 + 用户已知 |
-| 条件接受 | `CONDITIONAL` + `USER_ACCEPTED` + 豁免明细 |
+| 条件接受 | 仅限已归因的非缺陷差异；`CONDITIONAL` + `USER_ACCEPTED` + 豁免明细；不得替代缺失的 A2 实测证据 |
 | 性能未达标 | 瓶颈证据 + 上限估算 + 整改建议 |
 | `verify` 未查证项 | 标 `UNVERIFIED`，给出查证方法 |
 | `advisory` 未复核项 | 列成 TODO，注明影响 |

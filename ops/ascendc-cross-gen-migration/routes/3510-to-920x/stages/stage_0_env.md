@@ -8,7 +8,7 @@
 
 ## Step 0.1：记录实际执行环境
 
-优先复用用户已提供的环境和当前环境变量。CANN 路径从 `ASCEND_HOME_PATH` 或用户明确配置读取；无有效路径时询问，不能扫描文件系统猜测。记录：
+优先复用用户已提供的配置与有效环境变量（CANN_PATH/set_env.sh、PYTHON_PATH、DEVKIT_PATH 等），不重复索取已提供且有效的项，仅对缺失项询问。CANN 路径从 `ASCEND_HOME_PATH` 或用户明确配置读取；无有效路径时询问，不能扫描文件系统猜测。记录：
 
 | 变量/事实 | 取得与核实方式 |
 |---|---|
@@ -31,6 +31,10 @@
 4. 按 `route.md` 创建包含所选 `${SOC}` 的独立 `${EVIDENCE_DIR}`，将本节事实写入 `env_info.md`；9201/9202 分别记录，不覆盖其他迁移记录或在日志中写凭证。
 
 所有执行命令使用本阶段记录的 `${CANN_SET_ENV}`、`${PYTHON_PATH}`、`${OP_DIR}` 等变量。预设的构建和安装动作须符合当前任务授权，涉及共享环境时沿用用户已给定的目标。
+
+## CV11 分支判定（MIX CV 1:2→1:1）
+
+扫描源算子核型声明：运行 [scan_cv_ratio.py](../scripts/scan_cv_ratio.py)（入参 `${OP_DIR}`）或 `rg "KERNEL_TYPE_MIX_AIC_1_2|ASCENDC_TPL_MIX_AIC_1_2" "${OP_DIR}/op_kernel"`。源算子以 `KERNEL_TYPE_MIX_AIC_1_2` 实现时，`env_info.md` 记录 `CV11_BRANCH=ACTIVE` 与核型声明触点摘要；无命中时记录 `CV11_BRANCH=SKIPPED` 及扫描证据，CV11 分支不激活，按本路线通用流程继续。
 
 ## 产物与 Gate
 

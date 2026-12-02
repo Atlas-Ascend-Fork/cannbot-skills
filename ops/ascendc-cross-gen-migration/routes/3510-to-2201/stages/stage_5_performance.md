@@ -60,7 +60,7 @@ python3 <ops-profiling>/scripts/msprof_perf_summary.py ./msprof_a2/PROF_GROUP_* 
 
 ## Step 5.6 证据齐备
 
-对照 `performance-tuning-a2.md` §3 的 10 项清单逐项打勾；缺项即 BLOCKED。
+对照 `performance-tuning-a2.md` §3 的 10 项清单逐项打勾；其中必须包含 `msprof` 原始采集数据与瓶颈归因（主 Bound、耗时分解）。缺任一项即 BLOCKED，不能用 A5 数据或口头描述替代。
 
 ## 完成判据
 

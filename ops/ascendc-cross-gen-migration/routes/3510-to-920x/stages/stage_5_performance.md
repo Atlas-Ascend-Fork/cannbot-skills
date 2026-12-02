@@ -24,6 +24,16 @@
 
 报告列出每个 case 的 shape/dtype/layout、目标调用/子 kernel、device 耗时、运行核数或可取得的调度信息、瓶颈与不确定项。跨芯片 3510 数据仅在输入和口径可比时另列；Stage 6 的基准始终是本次目标设备上的兼容实现，9201/9202 基线及报告分别保存。
 
+## CV11 分支附加证据（`CV11_BRANCH=ACTIVE` 时必做）
+
+CV11 分支激活时，`[GATE-5] PERF=COLLECTED` 除下方十项基础证据外，还须同时满足（缺任一项输出 `[GATE-5] PERF=NOT_COLLECTED BLOCKED`；#11 在无 950 源设备时按降级记录处理，不算缺失）：
+
+| 序号 | 必要证据 |
+|---|---|
+| 11 | A/B 同口径声明：ascend950（MIX_AIC_1_2 基线）与所选目标（MIX_AIC_1_1）同 case、同输入/seed、同采集配置；无 950 源设备时记录 `950_BASELINE=UNAVAILABLE` 及原因，仍以 960 同目标兼容实现作为 Stage 6 基线 |
+| 12 | AIV 忙闲比与核间等待占比（1:1 下 vector 算力减半，原第二个 AIV 承担工作的归属合理性；工具不支持时给出证据并记 N/A） |
+| 13 | 调度参数实际值与预期一致性核对（ASW window / usedCoreNum / `aivNumRatio`） |
+
 ## Gate：十项证据
 
 | 序号 | 必要证据 |

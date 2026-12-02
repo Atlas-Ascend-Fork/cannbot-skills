@@ -169,7 +169,7 @@ API 用法知识（参数语义/签名/模式表）沉淀于 `ascendc-api-best-p
 
 1. 未完成阶段 0 环境验证前，禁止执行任何编译或测试操作
 2. 所有 Shell 命令 MUST 使用阶段 0 记录的变量（`${CANN_SET_ENV}`、`${PYTHON_PATH}`）
-3. 禁止自行探测 CANN 路径——检测不到时 MUST 向用户询问
+3. 环境确认先复用用户已提供的配置与有效环境变量（如 CANN_PATH/set_env.sh、PYTHON_PATH、DEVKIT_PATH）；仅对缺失项询问，不重复索取已提供且有效的项。禁止自行探测 CANN 路径——检测不到时 MUST 向用户询问
 4. 精度测试 MUST 通过 `torch.ops.npu.算子名(...)` 调用（EXEC_NPU_CMD 标准方式）
 5. 禁止使用 PyTorch 原生同名接口替代被测迁移实现；CPU 参考可按契约使用 PyTorch
 6. 禁止手动写 aclnn C API 调用（`aclnnXxxGetWorkspaceSize` + `aclnnXxx`）
@@ -190,7 +190,7 @@ API 用法知识（参数语义/签名/模式表）沉淀于 `ascendc-api-best-p
 | 跳过阶段 0 环境验证 | 执行路线包内 `routes/<路线>/stages/stage_0_env.md` 完整流程，输出 GATE-0 |
 | 跳过 Step R 直接开迁，或对表外架构对套用既有路线 | 按 Step R 判定路线并读取路线包 `route.md`；表外组合向用户说明并停止 |
 | 跨路线套用 API 差异清单或实现约束 | 只使用所选路线包内的路线专属内容；公共资产按路线声明引用 |
-| 自行探测 CANN 路径（`find`/`locate`/扫描 `/home`） | 检测不到时向用户询问，不得猜测 |
+| 自行探测 CANN 路径（`find`/`locate`/扫描 `/home`），或重复索取用户已提供且有效的环境配置 | 先复用已有配置与有效环境变量，仅对缺失项询问；检测不到时向用户询问，不得猜测 |
 | 在 Shell 命令中写死路径 | 使用阶段 0 记录的 `${CANN_SET_ENV}`、`${PYTHON_PATH}` 变量 |
 | 用 `torch.gather`/`torch.acosh` 做精度测试 | 用 `torch.ops.npu.算子名(...)`（EXEC_NPU_CMD 绑定） |
 | 用 `import ascend_kernel` 或 `torch.ops.aclnn.*` | 用 `torch.ops.npu.算子名(...)`（注册到 npu 命名空间） |

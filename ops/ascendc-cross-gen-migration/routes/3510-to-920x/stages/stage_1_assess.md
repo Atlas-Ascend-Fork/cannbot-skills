@@ -30,7 +30,7 @@
 |---|---|
 | 平台接入 | 注册目标覆盖范围、build compute unit、binary 配置、kernel 源选择、API/图/tiling 守卫 |
 | API | 实际 SDK 的声明与目标实现、dtype/mask/参数单位、是否依赖内部 intrinsic |
-| 资源与位宽 | 容量与核数的接口来源、传递链及硬编码处置；UB 预留与逐 buffer 账本；host→tiling→kernel→API 各字段的最大值、类型、单位和限界 |
+| 资源与位宽 | 容量与核数的接口来源（`context->GetPlatformInfo()` → `platform_ascendc::PlatformAscendC` → `GetCoreMemSize`/`GetCoreNumAiv`）、传递链及硬编码处置；UB 预留与逐 buffer 账本，模板预留单独核算且平台返回值已扣除的预留不得二次扣除；源数据块预算按访问宽度、对齐和缓冲份数核算；host→tiling→kernel→API 各字段的最大值、类型、单位和限界 |
 | Cube/MIX | 参与核、block/subblock、Fixpipe 输出布局、workspace 分片、Set/Wait 的生产消费关系 |
 | 量化 | 数据/scale 的 shape、布局、打包、寻址、舍入、特殊值和支持组合 |
 
@@ -40,9 +40,11 @@
 
 依据候选能力目录，对每项填写以下内容；同一算子不同 dtype/shape 可有不同结论：
 
-| 能力与目标 | 代码信号、dtype/shape 条件 | 源/目标 API 与版本证据 | 适用性 | 实现方式与文件 | 实施状态与理由 | 验证/回退 |
+| 能力与目标 | 代码信号、dtype/shape 条件 | 源/目标 API、实际 SDK 与官方文档版本证据 | 适用性 | 实现方式与文件 | 实施状态与理由 | 验证/回退 |
 |---|---|---|---|---|---|---|
-| 实际候选名；DAV_9201 或 DAV_9202 | 指向具体函数/分支 | 实际文件与版本 | `APPLICABLE / NOT_APPLICABLE / NEEDS_EVIDENCE` | 复用已有 / 改造原路径 / 新增专用模板；kernel、tiling、分发与构建位置 | `REUSED / PLANNED / DEFERRED` | 对应 case 和回退边界 |
+| 实际候选名；DAV_9201 或 DAV_9202 | 指向具体函数/分支 | 实际文件、SDK 版本与官方文档章节 | `APPLICABLE / NOT_APPLICABLE / NEEDS_EVIDENCE` | 复用已有 / 改造原路径 / 新增专用模板；kernel、tiling、分发与构建位置 | `REUSED / PLANNED / DEFERRED` | 对应 case 和回退边界 |
+
+每个候选必须记录实际 SDK 版本与所查官方文档版本/章节；版本未取证时记 `NEEDS_EVIDENCE`，不能只写 API 名称。
 
 同时交付 9201/9202 时，同一能力按两个目标分别填行；共同编程基础不等于每个 API、dtype 或模板均共用准入。9201 案例未覆盖 9202 时需继续核对目标证据，不能停止整个 9202 迁移，也不能直接扩展案例的架构守卫。
 
@@ -54,11 +56,21 @@
 
 将差异清单与能力矩阵落实为逐项实施方案，列出必改文件、修改依据、保留路径、依赖关系和验证用例。验证计划至少包含：
 
-1. ≥30 个常规精度 case，并覆盖全部契约 dtype/layout 及边界。
+1. ≥30 个常规精度 case，并覆盖全部契约 dtype/layout 及边界；另设独立的大 shape 触发用例，不用小用例替代。
 2. 命中路径专项：uint16/其他实际字段临界点前后、满 tile/尾 tile、DMA offset/重复索引，以及 UB 扩容后才进入的分支；不适用项写理由。
-3. 源路径回归，特别是共用 arch35 文件中的 3510 分支；明确是否具备源平台执行条件。
+3. 源路径回归，特别是共用 arch35 文件中的 3510 分支；明确是否具备源平台执行条件。缺少源设备或无法执行时记录未执行范围与原因，不得默认通过或计入 PASS。
 4. Stage 5 所选目标的兼容基线与 Stage 6 每项 A/B 的相同输入、采集口径、目标和停止条件；9201/9202 分开留存，不能交叉对比替代验收。
+
+## CV11 分支评估（`CV11_BRANCH=ACTIVE` 时必做）
+
+读取 [cv11-adaptation-patterns.md](../references/cv11-adaptation-patterns.md)，记录 `[LOADED] 3510-to-920x/cv11-adaptation-patterns`：
+
+1. 按 Pattern 判定流程确定 `CV11_PATTERN=<A|B|C|D|E|组合>`，写入 `migration_plan.md` 的 CV11 小节并给出判定依据（算子现有声明形态）。
+2. 以 [scan_cv_ratio.py](../scripts/scan_cv_ratio.py) 生成触点清单（[decl]/[preproc]/[comment]/[other_arch] 逐条归类），并将下列 CV11 检查轴并入 Step 1.2 差异清单的 Cube/MIX 行：host 核数与 blockDim 校验、任务几何 ×2 假设、同步 flag 组（VEC0/VEC1）、fixpipe subBlockId、调度器与 tiling 字段（`aivNumRatio`/`usedCoreNum`/ASW window）、tiling key 位宽、config 目录（ascend960dt/pr）。
+3. 每触点给出目标模式内 recipe、预期 diff 形态与 9202 覆盖说明；非 CV 配比差异（API/资源/量化/通信面）留在主路线清单，不混入 CV11 触点。
+
+Gate 追加：CV11 分支激活时，`[GATE-1] PLAN=READY` 还须包含 `CV11_PATTERN` 与完整触点清单；缺任一项输出 `[GATE-1] PLAN=NOT_VERIFIED BLOCKED`。
 
 ## Gate
 
-仅当契约、差异处置、位宽/资源证明、完整能力矩阵、逐适用项实现方案和验证计划均落盘，且阻碍正确性实现的未知项已解决，输出 `[GATE-1] PLAN=READY`。新特性未知项可保留到后续补证但不得使能或计作完成；必要 API 或同步语义未明则输出 `[GATE-1] PLAN=NOT_VERIFIED BLOCKED`。
+仅当契约、差异处置、位宽/资源证明、完整能力矩阵、逐适用项实现方案和验证计划均落盘，且阻碍正确性实现的未知项已解决，输出 `[GATE-1] PLAN=READY`。新特性未知项可保留到后续补证但不得使能或计作完成；必要 API 或同步语义未明则输出 `[GATE-1] PLAN=NOT_VERIFIED BLOCKED`。若 `OP_DIR`、源码、实际 SDK/工具链或目标设备等必要依赖缺失，无法形成方案，则同样必须输出 `[GATE-1] PLAN=NOT_VERIFIED BLOCKED`；不得以“Gate 未执行/既非通过也非 BLOCKED”描述。

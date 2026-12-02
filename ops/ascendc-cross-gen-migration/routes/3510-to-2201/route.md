@@ -182,6 +182,8 @@ bash build.sh --pkg --ops=<op> --soc=ascend910b 2>&1 | tee build_910b.log
 
 阶段 4/5 是**交付门槛**，不是可选项："可运行"= GATE-3 + GATE-4，"高性能"= GATE-5 达标或给出硬件受限的证据与整改项。用户明确只要"能跑"时，MUST 在报告中标注 `PERF=NOT_REQUIRED_BY_USER` 并保留阶段 5 的基线数据，不得悄悄跳过。
 
+无 A2 设备时 GATE-4/5 保持 `BLOCKED`，记录缺失证据（A2 真机编译安装、全量精度输出、`msprof` 采集与瓶颈归因）；A5 耗时或跨架构数据不能替代 A2 基线。条件接受仅限已归因的非缺陷差异，必须用户明确确认并记录 `CONDITIONAL` + `USER_ACCEPTED` + 豁免明细，不得用它替代缺失的 GATE-4/5 实测证据。
+
 ## Gate 协议
 
 1. **先读 stage，再干活**：每阶段开始 MUST 读取对应 `stages/stage_*.md`。
