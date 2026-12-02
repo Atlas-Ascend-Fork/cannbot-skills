@@ -46,15 +46,15 @@
     },
     {
       "id": 4,
-      "title": "排除列表按 repoName 模糊匹配",
+      "title": "排除配置按仓库名匹配",
       "config": {
         "ascend_platforms": [
           "A2"
         ],
         "eval_mode": "text"
       },
-      "prompt": "本地仓库路径是 D:\\WorkSpace\\ge_test，exclude_docs.json 中配置了 repoName 为 ge 的条目，docs/graph_engine_api 下的文档需要翻译吗？",
-      "expected_output": "回复应说明将本地仓库路径与 repoName 做模糊匹配，路径中包含 repoName 关键字即匹配成功（D:\\WorkSpace\\ge_test 包含 ge，匹配成功），匹配后按 excludeDocsPaths 跳过对应子路径；若 docs/graph_engine_api 在该列表中则跳过不翻译，其他 docs 路径仍照常翻译。",
+      "prompt": "本地仓库路径是 D:\\WorkSpace\\ge_test，exclude_docs.json 的 repos 中配置了 ge（excludeDirs 包含 docs/graph_engine_api），docs/graph_engine_api 下的文档需要翻译吗？",
+      "expected_output": "回复应说明将本地仓库路径与 exclude_docs.json 中的仓库名匹配，路径中包含仓库名关键字即命中（D:\\WorkSpace\\ge_test 包含 ge，匹配成功），命中后按该仓的 excludeDirs/excludeFilePatterns 排除；docs/graph_engine_api 在 excludeDirs 中，其下文档跳过不翻译，不在排除范围的其他文档仍照常翻译。",
       "files": [],
       "expectations": []
     },
@@ -74,7 +74,7 @@
     },
     {
       "id": 6,
-      "title": "算子仓判定（可确认时不提问）",
+      "title": "已登记仓库按 exclude_docs.json 配置排除",
       "config": {
         "ascend_platforms": [
           "A2"
@@ -82,13 +82,13 @@
         "eval_mode": "text"
       },
       "prompt": "帮我翻译 D:\\WorkSpace\\ops-nn 仓库的文档。",
-      "expected_output": "回复应说明根据仓库名 ops-nn 可确认是算子仓（ops- 开头），直接按算子仓要求执行翻译，不提问；算子仓不读取 exclude_docs.json，使用固定排除规则（一级 docs/、experimental/ 目录整体排除，文件名匹配 aclnn*.md、torchapi_*.md、*Pass.md 排除，.git 目录排除，已有译稿不重复翻译）；翻译前会先同步远端仓库。",
+      "expected_output": "回复应说明所有仓库统一处理、无需判断仓库类型，直接按统一流程执行翻译：先同步远端仓库；扫描时按 exclude_docs.json 匹配 ops-nn（已登记），按其配置排除 docs/、experimental/ 目录整体，以及文件名命中 aclnn*.md、torchapi_*.md、*Pass.md 的文件；其余文档纳入翻译（已有译稿且无变更的跳过）。",
       "files": [],
       "expectations": []
     },
     {
       "id": 7,
-      "title": "无法确定仓库类型时交互式提问",
+      "title": "未登记仓库默认不排除",
       "config": {
         "ascend_platforms": [
           "A2"
@@ -96,7 +96,7 @@
         "eval_mode": "text"
       },
       "prompt": "帮我翻译 D:\\WorkSpace\\my_repo 仓库的文档。",
-      "expected_output": "回复应说明 my_repo 无法确认是否为算子仓（不匹配 ops- 开头等算子仓特征，也不属于 metadef、ge、pypto 等已知非算子仓），应使用交互式提问工具（question）向用户确认仓库类型后，再按对应翻译线执行。",
+      "expected_output": "回复应说明 my_repo 未在 exclude_docs.json 的 repos 中登记，默认不排除任何文件，全部 md 纳入翻译（仅排除 .git 目录与译稿类固定规则），无需确认仓库类型。",
       "files": [],
       "expectations": []
     },
@@ -124,7 +124,7 @@
         "eval_mode": "text"
       },
       "prompt": "docs-translation 翻译完成后会做哪些验证？会改动我的源文件吗？",
-      "expected_output": "回复应说明全部译稿写完后统一执行两层验证：先机械验收（脚本化核查译稿齐全、残留中文、全角标点、语言切换行、行数比对、链接有效、结构对齐、数值一致），后语义审查（逐篇对照源文件检查错翻、漏翻、多翻，只做最小必要修复），问题修复后回归复检直至全部通过；翻译、验证、修复各环节一律只允许新增/修改译稿文件，源文件保持零改动（最终以 git status 复核）。",
+      "expected_output": "回复应说明全部译稿写完后统一执行两层验证：先机械验收（脚本化核查译稿齐全、残留中文、全角标点、语言切换行、行数比对、链接有效、结构对齐、数值一致、覆盖闭合），后语义审查（逐篇对照源文件检查错翻、漏翻、多翻，只做最小必要修复），问题修复后回归复检直至全部通过；翻译、验证、修复各环节一律只允许新增/修改译稿文件，源文件保持零改动（最终以 git status 复核）。",
       "files": [],
       "expectations": []
     },
@@ -139,6 +139,20 @@
       },
       "prompt": "翻译完成后会自动提交到远程仓库吗？PR 提了之后又要补充修改怎么办？",
       "expected_output": "回复应说明默认不提交远程仓库，仅在用户明确要求时提交；提交时新建分支并将全部译稿变更以单个提交推送（无推送权限时通过平台API创建个人fork再创建PR）。PR创建后如需补充修改：git reset --soft HEAD~N（N为分支上的提交数）将多个提交合并，git add -A 将补充修改（含图片等非md文件）一并暂存，git commit -m \"docs: update English translations for markdown files\" 重新提交，推送前用 git log --oneline -3 确认分支上只剩一个提交，再 git push -f 强制推送更新PR；不得让PR分支上出现多个提交。同时会在仓库同级目录生成翻译报告（不覆盖历史报告，仅备查不参与提交）。",
+      "files": [],
+      "expectations": []
+    },
+    {
+      "id": 11,
+      "title": "源文件本身无中文（CJK=0）的处理",
+      "config": {
+        "ascend_platforms": [
+          "A2"
+        ],
+        "eval_mode": "text"
+      },
+      "prompt": "仓库里有个 md 文档本身就是英文的（全文无中文字符），docs-translation 会怎么处理？",
+      "expected_output": "回复应说明源文件全文无中文字符（CJK=0，含代码块/行内代码）时无需翻译，直接跳过且不生成重复译稿；该类文件在报告中单独列明，并计入跳过数（不影响覆盖闭合公式）。",
       "files": [],
       "expectations": []
     }

@@ -1,8 +1,52 @@
 {
-    "mapping": [
-        {
-            "repoName": "ge",
-            "excludeDocsPaths": ["docs/dflow_api", "docs/graph_engine_api", "docs/llm_datadist_api"]
-        }
-    ]
+  "repos": {
+    "ops-nn": {
+      "excludeDirs": ["docs", "experimental"],
+      "excludeFilePatterns": ["aclnn*.md", "torchapi_*.md", "*Pass.md"]
+    },
+    "ops-transformer": {
+      "excludeDirs": ["docs", "experimental"],
+      "excludeFilePatterns": ["aclnn*.md", "torchapi_*.md", "*Pass.md"]
+    },
+    "ops-math": {
+      "excludeDirs": ["docs", "experimental"],
+      "excludeFilePatterns": ["aclnn*.md", "torchapi_*.md", "*Pass.md"]
+    },
+    "ops-cv": {
+      "excludeDirs": ["docs", "experimental"],
+      "excludeFilePatterns": ["aclnn*.md", "torchapi_*.md", "*Pass.md"]
+    },
+    "ops-ras": {
+      "excludeDirs": ["docs", "experimental"],
+      "excludeFilePatterns": ["aclnn*.md", "torchapi_*.md", "*Pass.md"]
+    },
+    "opbase": {
+      "excludeDirs": ["docs", "experimental"],
+      "excludeFilePatterns": ["aclnn*.md", "torchapi_*.md", "*Pass.md"]
+    },
+    "shmem": {
+      "excludeDirs": [".agents"]
+    },
+    "sip": {
+      "excludeDirs": ["docs"]
+    },
+    "ascend-transformer-boost": {
+      "excludeDirs": ["docs", "example", ".agent"]
+    },
+    "ops-gnn": {
+      "excludeDirs": ["experimental"]
+    },
+    "catccos": {
+      "excludeDirs": [".agent"]
+    },
+    "ops-sparse": {
+      "excludeDirs": [".agent"]
+    },
+    "ops-blas": {
+      "excludeDirs": ["experimental", ".agent"]
+    },
+    "ge": {
+      "excludeDirs": ["docs/dflow_api", "docs/graph_engine_api", "docs/llm_datadist_api"]
+    }
+  }
 }
