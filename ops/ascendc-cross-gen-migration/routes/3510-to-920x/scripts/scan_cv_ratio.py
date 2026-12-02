@@ -47,25 +47,63 @@ SIGNALS = {
 DECL_PAT = re.compile(
     r"KERNEL_TASK_TYPE(_DEFAULT)?\s*\([^)]*KERNEL_TYPE_MIX_AIC_[0-9_]+\s*\)"
 )
-CPP_COMMENT = re.compile(
-    r"^\s*(//|\*\s|\*$)"
-)  # 仅 C/C++ 注释；'#' 是预处理指令，不得当注释
 PREPROC = re.compile(r"^\s*#")
 
 
-def classify(name: str, line: str) -> str:
+def strip_comments(line: str, in_block: bool) -> tuple[str, bool]:
+    """剥离 // 与 /* */ 注释，返回 (代码部分, 行尾是否仍在块注释中)。
+
+    跳过字符串/字符字面量（含反斜杠转义），避免字面量内的 // 或 /* 被误认。
+    """
+    out = []
+    quote = ""
+    i = 0
+    while i < len(line):
+        ch = line[i]
+        if in_block:
+            end = line.find("*/", i)
+            if end < 0:
+                return "".join(out), True
+            i = end + 2
+            in_block = False
+            continue
+        if quote:
+            out.append(ch)
+            if ch == "\\" and i + 1 < len(line):
+                out.append(line[i + 1])
+                i += 2
+                continue
+            if ch == quote:
+                quote = ""
+            i += 1
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+            out.append(ch)
+            i += 1
+            continue
+        if line.startswith("//", i):
+            return "".join(out), False
+        if line.startswith("/*", i):
+            in_block = True
+            i += 2
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out), in_block
+
+
+def classify(name: str, code: str) -> str:
     if name in ("a220_guard", "a310_guard"):
         return "other_arch"
-    if CPP_COMMENT.match(line):
-        return "comment"  # 注释行永不为 decl，即使正文提到 ASCENDC_TPL 常量
-    if DECL_PAT.search(line):
+    if DECL_PAT.search(code):
         return "decl"
     if (
         name in ("kernel_type_12", "kernel_type_11", "auto_macro")
-        and "ASCENDC_TPL" in line
+        and "ASCENDC_TPL" in code
     ):
         return "decl"
-    if PREPROC.match(line):
+    if PREPROC.match(code):
         return "preproc"
     return "ref"
 
@@ -73,10 +111,14 @@ def classify(name: str, line: str) -> str:
 def scan_file(path: Path):
     hits = []
     try:
+        in_block = False
         for i, line in enumerate(path.read_text(errors="ignore").splitlines(), 1):
+            code, in_block = strip_comments(line, in_block)
             for name, pat in SIGNALS.items():
                 if pat.search(line):
-                    hits.append((i, name, classify(name, line), line.strip()[:150]))
+                    # 命中的信号不在代码部分 => 只在注释中，统一标 comment
+                    kind = classify(name, code) if pat.search(code) else "comment"
+                    hits.append((i, name, kind, line.strip()[:150]))
     except OSError:
         pass
     return hits

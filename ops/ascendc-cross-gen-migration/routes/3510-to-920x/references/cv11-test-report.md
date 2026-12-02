@@ -19,11 +19,11 @@
 |---|---|
 | Stage 0 判定 | 24/24 输出 `CV11_BRANCH=ACTIVE`（扫描器在 24 个算子均命中 1_2 声明） |
 | 触点完整性（扫描器 decl vs 实际声明） | 首轮 23/24 → 发现扫描器 1 个新缺陷 → 修复后 **24/24** |
-| Pattern 判定 | 24/24 与实际实现形态一致（A×10、B×6、C×2、D×3、D+A×2、E×1） |
+| Pattern 判定 | 24/24 与实际实现形态一致（按逐算子表统计；A变体/A(apt) 计入 A 家族，D+A变体 计入 D+A 家族）：A 家族×12（A×10、A变体×1、A(apt)×1）、B×7、C×0、D 家族×4（D×1、D+A×2、D+A变体×1）、E×1 |
 | 9202 覆盖（铁律 C4） | 实测 7 个算子守卫仅判 9201（quant_compressor、mc2 系 5 个、mhc_pre）→ skill 判定 `COVERAGE=9201`；其余 17 个 `COVERAGE=9201+9202`；与实际代码逐算子一致 |
 | host 配套预测 | 校准后的条件规则（存在 1:2 假设才改）与实际一致：rotate_quant/mhc_pre host 有核数校验，qbmm_v3 有 960 tiling/checker/GetAswWindowLen，mc2 系 host 仅平台门控（无核数假设、无需改） |
 
-**第二轮回测发现并修复的缺陷**（scan_cv_ratio.py）：`classify()` 中 ASCENDC_TPL 快捷判 decl 分支未先查注释，导致注释行提到 `ASCENDC_TPL_MIX_AIC_1_1`（transpose_quant_batch_mat_mul_w8a8_tiling_key.h:39,42）被误标 `[decl]`。修复为注释优先：注释行永不为 decl。修复后全量 24/24 对齐。
+**第二轮回测发现并修复的缺陷**（scan_cv_ratio.py）：`classify()` 中 ASCENDC_TPL 快捷判 decl 分支未先查注释，导致注释行提到 `ASCENDC_TPL_MIX_AIC_1_1`（transpose_quant_batch_mat_mul_w8a8_tiling_key.h:39,42）被误标 `[decl]`。修复为注释优先：注释行永不为 decl。注释识别覆盖 `//` 整行/行尾、`/* ... */` 单行与跨行块注释；注释内信号统一标 `[comment]`，不参与 decl 判定。修复后全量 24/24 对齐。回归测试见 `scripts/tests/test_scan_cv_ratio.py`，覆盖字符串/字符字面量中的 `//`/`/*`、跨行块注释、行尾注释、`#define` 注释信号与 310/3003 守卫分类。
 
 ## 二、逐算子验证
 

@@ -52,7 +52,7 @@ DMA 专用模板必须覆盖以上环节；仅在原代码中替换 API、建立
 
 ## CV11 分支收尾（`CV11_BRANCH=ACTIVE` 时必做）
 
-按 [cv11-checklist.md](../references/cv11-checklist.md) 全清单核对（判定与声明、核数与配对、调度与 tiling、架构守卫与覆盖、验证五组），记录 `[LOADED] 3510-to-920x/cv11-checklist`。全部满足且验证证据齐备输出 `CV11=VERIFIED`；存在"部分满足"项（如仅 9201 覆盖、性能未达基线）输出 `CV11=VERIFIED_WITH_RISKS` 并列明风险与 `COVERAGE=9201|9201+9202`。9201 本身受阻（第三方/CANN/编译器/PyPTO 缺口）时输出 `CV11=BLOCKED COVERAGE=NONE BLOCK_REASON=NEEDS_THIRD_PARTY|NEEDS_PYPTO|NEEDS_CANN|NEEDS_COMPILER`，不得标成 `COVERAGE=9201`。核对结果写入 `feature_trials.md` 的 CV11 小节，随 Gate 6 交付。
+按 [cv11-checklist.md](../references/cv11-checklist.md) 全部章节（一～七）逐条核对，记录 `[LOADED] 3510-to-920x/cv11-checklist`。全部满足且验证证据齐备输出 `CV11=VERIFIED`；存在"部分满足"项（如仅 9201 覆盖、性能未达基线）输出 `CV11=VERIFIED_WITH_RISKS` 并列明风险与 `COVERAGE=9201|9201+9202`。9201 本身受阻（第三方/CANN/编译器/PyPTO 缺口）时输出 `CV11=BLOCKED COVERAGE=NONE BLOCK_REASON=NEEDS_THIRD_PARTY|NEEDS_PYPTO|NEEDS_CANN|NEEDS_COMPILER`，不得标成 `COVERAGE=9201`。核对结果写入 `feature_trials.md` 的 CV11 小节，随 Gate 6 交付。
 
 ## Gate
 
