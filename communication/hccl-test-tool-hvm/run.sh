@@ -122,31 +122,38 @@ PASS_WITH_ERR=0
 PASS_ERR_LIST=()
 
 # ==================== 参数解析 ====================
+require_option_value() {
+    if [[ $# -lt 2 || -z "$2" || "$2" == --* || "$2" == -[a-zA-Z]* ]]; then
+        echo -e "${RED}选项 $1 缺少有效参数值${NC}" >&2
+        exit 1
+    fi
+}
+
 parse_args() {
     while [[ $# -gt 0 ]]; do
         case $1 in
-            --log-dir)        LOG_DIR="$2"; shift 2 ;;
-            --phase)          PHASE="$2"; shift 2 ;;
-            --role)           ROLE="$2"; shift 2 ;;
-            --source-id)      SOURCE_ID="$2"; shift 2 ;;
-            --artifact)       ARTIFACT="$2"; shift 2 ;;
-            --test-bin-dir)   TEST_BIN_DIR="$2"; shift 2 ;;
-            --cann)           CANN_SET_ENV="$2"; shift 2 ;;
-            --install-dir)    INSTALL_DIR="$2"; shift 2 ;;
-            -m|--mode)        MODES="$2"; shift 2 ;;
-            -c|--cluster)     CLUSTER="$2"; shift 2 ;;
-            -o|--operator)    OPERATORS="$2"; shift 2 ;;
-            -d|--dtype)       DTYPES="$2"; shift 2 ;;
-            -s|--size)        SIZE_RANGE="$2"; shift 2 ;;
-            -t|--comm-domain) COMM_DOMAINS="$2"; shift 2 ;;
-            --env)            ENV_VARS+=("$2"); shift 2 ;;
-            --expect-algo)    EXPECT_ALGO="$2"; shift 2 ;;
-            -n|--iter)        ITER_NUM="$2"; shift 2 ;;
-            -w|--warmup)      WARMUP_NUM="$2"; shift 2 ;;
+            --log-dir)        require_option_value "$@"; LOG_DIR="$2"; shift 2 ;;
+            --phase)          require_option_value "$@"; PHASE="$2"; shift 2 ;;
+            --role)           require_option_value "$@"; ROLE="$2"; shift 2 ;;
+            --source-id)      require_option_value "$@"; SOURCE_ID="$2"; shift 2 ;;
+            --artifact)       require_option_value "$@"; ARTIFACT="$2"; shift 2 ;;
+            --test-bin-dir)   require_option_value "$@"; TEST_BIN_DIR="$2"; shift 2 ;;
+            --cann)           require_option_value "$@"; CANN_SET_ENV="$2"; shift 2 ;;
+            --install-dir)    require_option_value "$@"; INSTALL_DIR="$2"; shift 2 ;;
+            -m|--mode)        require_option_value "$@"; MODES="$2"; shift 2 ;;
+            -c|--cluster)     require_option_value "$@"; CLUSTER="$2"; shift 2 ;;
+            -o|--operator)    require_option_value "$@"; OPERATORS="$2"; shift 2 ;;
+            -d|--dtype)       require_option_value "$@"; DTYPES="$2"; shift 2 ;;
+            -s|--size)        require_option_value "$@"; SIZE_RANGE="$2"; shift 2 ;;
+            -t|--comm-domain) require_option_value "$@"; COMM_DOMAINS="$2"; shift 2 ;;
+            --env)            require_option_value "$@"; ENV_VARS+=("$2"); shift 2 ;;
+            --expect-algo)    require_option_value "$@"; EXPECT_ALGO="$2"; shift 2 ;;
+            -n|--iter)        require_option_value "$@"; ITER_NUM="$2"; shift 2 ;;
+            -w|--warmup)      require_option_value "$@"; WARMUP_NUM="$2"; shift 2 ;;
             --runner)         ENABLE_RUNNER=1; shift ;;
             --no-checker)     ENABLE_CHECKER=0; shift ;;
-            --timeout)        TIMEOUT="$2"; shift 2 ;;
-            --plugin-wait)    PLUGIN_WAIT="$2"; shift 2 ;;
+            --timeout)        require_option_value "$@"; TIMEOUT="$2"; shift 2 ;;
+            --plugin-wait)    require_option_value "$@"; PLUGIN_WAIT="$2"; shift 2 ;;
             --dry-run)        DRY_RUN=1; shift ;;
             -h|--help)        usage; exit 0 ;;
             *) echo -e "${RED}未知参数: $1${NC}"; usage; exit 1 ;;
