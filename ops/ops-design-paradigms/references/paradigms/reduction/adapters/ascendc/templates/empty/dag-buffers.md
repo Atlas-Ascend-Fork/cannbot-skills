@@ -1,5 +1,7 @@
 # reduction 范式 empty DAG 分析和 Buffer 划分
 
+> **执行口径**：具体 RegBase 设计按 [三脚本校验契约](../../../../../common/regbase-design-validation.md) 执行；下文 L/trace 示例用于解释概念，不要求手工重写。调度由设计者声明，L 不是脚本搜索出的全局最优值；映射与 P 取实际脚本结果，示例数值不能替代当前算子证据。
+
 > UB buffer 的划分方案，包括 DAG 图分析（主要是VF融合）、存活节点分析、buffer 分类表。
 
 依赖输入：[overview.md](../../overview.md)
@@ -30,15 +32,15 @@ EMPTY_R:
 
 分两层：
 
-**逻辑存活节点 L**：纯拓扑分析，不考虑 VF、融合、寄存器。画出计算流程的完整计算图，按最优调度逐步追踪存活 tensor 数，取峰值。L 对给定计算图是固定的，不随硬件/API/实现改变。
+**逻辑存活节点 L**：纯拓扑分析，不考虑 VF、融合、寄存器。画出计算流程的完整计算图，按本例选定调度逐步追踪存活 tensor 数，取峰值。L 依赖给定计算图的调度顺序；脚本计算声明的调度，不证明全局最优。
 
-**物理存活节点 P**：`P = physical_min(L, API能力, 算法策略)`。P 的计数域为 UB buffer（寄存器不计入）。P ≥ L 一般成立，VF 寄存器链融合可打破（中间值不落 UB，P < L 合法）。P 的具体值依赖 VF 融合策略，在 §1.2 中分析得出。L 是 P 的下界和收敛目标——P == L 时确认已到最优，P > L 时知道还有优化空间。
+**物理存活节点 P**：`P = peak(给定调度, API能力, 算法策略)`。P 的计数域为 UB buffer（寄存器不计入）。未融合 L 仅作给定调度的比较基线，不是融合后 P 的下界。P 的具体值依赖 VF 融合策略，在 §1.2 中分析得出。融合后 P 与 L/P_baseline 无普遍大小关系；P == L 也不证明方案最优。
 
 ⛔ Tuple Reduce 场景（N 次独立归约、`Process`/`ProcessGroup` 按 `processIdx` 分发）：存活节点分析**分阶段**（pre/reduce/post，Group 为 Phase 1/Phase 2）各自画**一条流**，禁止按 for 循环展开成多轮：
 1. **公共步骤**（所有过程都执行）在流中只出现一次。
 2. **过程独有步骤**写成 `if (processIdx == …) {…} else if …` 并列分支，分割粒度 = 归约过程（同一过程的多个分叉输出在该分支内合并 trace）；分支互斥——任一时刻只执行一个分支，各分支的 buffer 不可能同时存活。
 3. **分支峰值取 max**：每个分支单独 trace 其执行时的峰值，一处 if/else 的峰值 = 各分支峰值的 max，禁止相加；互斥分支共用同一份物理 UB，不按分支单独记账。
-4. **存活期照常判定**：分支的中间 buffer 在分支结束即释放，仅被后续公共步骤消费的产出继续存活；释放后的普通复用池 buffer 可被后续任意步骤复用，与它来自哪个分支无关。既有复用例外不变（§1.1 各阶段复用规则、§1.3 固定份数 buffer 照旧）。
+4. **存活期照常判定**：分支内值在最后一次消费后才可释放；无消费者的悬空产出保守持有到流程结束，真实输出须显式 CopyOut。公共写入必须在所有可达变体中均可安全复用，不能仅凭分支结束释放槽位。既有复用例外不变（§1.1 各阶段复用规则、§1.3 固定份数 buffer 照旧）。
 5. 每个阶段一条流走完，阶段峰值 = 该阶段存活节点数；UB 份数仍按 §1.5 汇总表分阶段相加。
 
 **注**：以上规则对 L、P 均适用；"共用物理 UB""记账""UB 份数"只作用于 P——L 无物理复用概念，仍按公平基线逐 op 计节点；"按代码结构"指代码结构镜像算子公式的公共/独有子图划分，不违背 L 的纯拓扑定义。
@@ -53,8 +55,8 @@ EMPTY_R:
 
 **EMPTY_R 产出**：
 1. **计算图** — 从算子公式推导 S1..Sn，含 DuplicateEmptyROutputVf + 可选 CopyIn_post + PostElewise + CopyOut
-2. **L 调度 trace** — 逐操作追踪存活 tensor 数，标 L_post 峰值
-3. **L 结论** — L_post 值 / 峰值步骤 / 瓶颈 / 不可降原因
+2. **L 调度 trace（可选交叉参考）** — 逐操作追踪存活 tensor 数，标 L_post 峰值
+3. **L 结论（可选交叉参考）** — L_post 值 / 峰值步骤 / 瓶颈 / 本调度峰值原因
 4. **P_post_baseline** — 不考虑 VF 融合时的基线
 
 ### 1.2 DAG VF融合分析
@@ -71,12 +73,12 @@ VF 融合分析方法参考 [vf-fusion-rules.md](../../vf-fusion-rules.md)。
 1. **可用 API 能力** — 表格：API | 能力 | 对物理节点的意义 | 来源
 2. **VF 融合穷举分析** — 所有相邻操作对判据结果
 3. **VF 融合方案** — 哪些融成一条链，哪些断开
-4. **{dtype} 物理 trace** — 每步展开，标 P_post 峰值。各 dtype 峰值取最大者为统一 P_post，不产生 per-dtype 份数
-5. **结论** — P_post 值 / 峰值步骤 / 与 L_post 的差距
+4. **{dtype} 物理 trace** — 每步展开，标 P_post 峰值。各 dtype 峰值分别记录；统一分配时 S_post 须覆盖各路径的实际槽位映射，不能以最大峰值代替槽数
+5. **结论** — P_post 值 / 峰值步骤 / 与 P_post_baseline 的差距（L_post 可选）
 
 ### 1.3 额外buffer要求
 
-Empty 模板只分配 postReducePhase buffer（`P_post` 份），不分配其他 buffer：
+Empty 模板只分配 postReducePhase buffer（`S_post` 份），不分配其他 buffer：
 - 不搬入 reduce 输入（preReducePhase 无输入搬入）
 - 无跨循环累加器
 - reduce 输出由 `DuplicateEmptyROutputVf` 写算子常量 `kEmptyROutputValue`（取值见 empty kernel 模板 §5.1 表）
@@ -98,14 +100,14 @@ Empty 模板只分配 postReducePhase buffer（`P_post` 份），不分配其他
 
 **EMPTY_R**（§1.1 + §1.2）：
 - [ ] 计算图（DuplicateEmptyROutputVf + 可选 CopyIn_post + PostElewise + CopyOut）
-- [ ] L 调度 trace（执行前/中/后: 持有=[...] + 消费者推理，标 L_post 峰值）
-- [ ] L 结论表（L_post 值 / 峰值步骤 / 瓶颈 / 不可降原因）
+- [ ] （可选交叉参考）L 调度 trace（执行前/中/后: 持有=[...] + 消费者推理，标 L_post 峰值）
+- [ ] （可选交叉参考）L 结论表（L_post 值 / 峰值步骤 / 瓶颈 / 本调度峰值原因）
 - [ ] P_post_baseline
 - [ ] 可用 API 能力表
 - [ ] VF 融合穷举分析
 - [ ] VF 融合方案
 - [ ] {dtype} 物理 trace（执行前/中/后: 持有=[B0,B1,...] + 消费者推理，标 P_post 峰值）
-- [ ] P 结论表（P_post 值 / 峰值步骤 / 与 L_post 的差距）
+- [ ] P 结论表（P_post 值 / 峰值步骤 / 与 P_post_baseline 的差距（L_post 可选））
 
 **Double Buffer 决策**（§1.4）：
 - [ ] 不开启
@@ -115,9 +117,9 @@ Empty 模板只分配 postReducePhase buffer（`P_post` 份），不分配其他
 
 | buffer | 份数 | 来源 |
 |--------|------|------|
-| postReducePhase buffer | `P_post` | §1.1 + §1.2 |
+| postReducePhase buffer | `S_post` | §1.1 + §1.2 |
 
-- [ ] UB 总计 = `P_post`
+- [ ] UB 总计 = `S_post`
 
 ## 2 Buffer 划分产出校验
 
@@ -136,7 +138,7 @@ Empty 模板只分配 postReducePhase buffer（`P_post` 份），不分配其他
 ```text
 reduced_value (fp32) = Duplicate(empty_r_output_value)
 count_sum   (fp16)   = CopyIn_post(postIn[1])
-running_var (fp16)   = CopyIn_post(postIn[2])                 # 推迟至链1 CopyOut 之后（最优调度）
+running_var (fp16)   = CopyIn_post(postIn[2])                 # 推迟至链1 CopyOut 之后（本例选定调度）
 # 链1（长 5）：Load(reduced_value, count_sum) → Div+Add+Sqrt+Div+Cast → Store(invert_std)
 # 链2（长 6）：Load(reduced_value, count_sum, running_var) → Sub+Div+Mul+Mul+Add+Cast → Store(running_var_update)
 invert_std         (fp16) = PostElewise链1(...)
@@ -145,7 +147,7 @@ running_var_update (fp16) = PostElewise链2(...)
 
 分叉点：reduced_value（S3 和 S8 消费）、count_sum（S3 和 S7 消费）。S 编号沿用 [dag-buffers.md](../binary-base/dag-buffers.md) §2(3) 计算图（Duplicate 无编号；CopyIn_post count_sum = S1、running_var = S2；链1 = S3-S6+S12，链2 = S7-S11+S13）。
 
-**L 调度 trace**（纯拓扑，不考虑 VF 融合；采用最优调度：推迟 CopyIn_post running_var 至链1 完成并 CopyOut invert_std 之后——若提前搬入，running_var 与链1 中间值叠加，峰值 4→5。"执行中"取峰值瞬间=输入未释放+输出写入，输入仅在"执行后"其所有消费者完成时才移除）：
+**L 调度 trace**（纯拓扑，不考虑 VF 融合；采用本例选定调度：推迟 CopyIn_post running_var 至链1 完成并 CopyOut invert_std 之后——若提前搬入，running_var 与链1 中间值叠加，峰值 4→5。"执行中"取峰值瞬间=输入未释放+输出写入，输入仅在"执行后"其所有消费者完成时才移除）：
 
 ```pseudocode
 // DuplicateEmptyROutputVf → reduced_value
@@ -212,11 +214,11 @@ running_var_update (fp16) = PostElewise链2(...)
 
 **L 结论**：
 
-| L_post | 峰值步骤 | 瓶颈 | 不可降原因 |
+| L_post | 峰值步骤 | 瓶颈 | 本调度峰值原因 |
 |--------|---------|------|-----------|
-| 4 | 链1 中间步骤 | reduced_value + count_sum + 链上中间值 + 产出 | reduced_value 分叉（S3, S8）、count_sum 分叉（S3, S7）与链1 中间值同时存活，叠加产出，二元链不可降 |
+| 4 | 链1 中间步骤 | reduced_value + count_sum + 链上中间值 + 产出 | reduced_value 分叉（S3, S8）、count_sum 分叉（S3, S7）与链1 中间值同时存活，叠加产出，该调度下二元操作产生此峰值，不证明全局最优 |
 
-**P_post_baseline**（不考虑 VF 融合）：= 4（按最优调度，各 op src/dst 各占独立 buffer，峰值在链1 中间步骤 = 4）。
+**P_post_baseline**（不考虑 VF 融合）：= 4（按本例选定调度，各 op src/dst 各占独立 buffer，峰值在链1 中间步骤 = 4）。
 
 **可用 API 能力**：
 
@@ -226,7 +228,7 @@ running_var_update (fp16) = PostElewise链2(...)
 | Reg::Cast | b16↔fp32 寄存器转换 | Cast 可参与 VF | [regbase_api_whitelist.md](../../../../../../knowledge/api/regbase_api_whitelist.md) |
 | Reg::Div / Reg::Sqrt / Reg::Mul / Reg::Add / Reg::Sub | 寄存器内算术 | 可与其他 VF 操作串链 | [regbase_api_whitelist.md](../../../../../../knowledge/api/regbase_api_whitelist.md) |
 
-**VF 融合方案**：PostElewise 拆两条 VF 链：链1 S3-S6+S12（长 5，cast 融链尾）→ invert_std_fp16；链2 S7-S11+S13（长 6，cast 融链尾）→ running_var_update_fp16。拆链原因：两路合计 11 条操作超过链长 ≤ 7 硬约束（[vf-fusion-rules.md](../../vf-fusion-rules.md) §1.1），且两路在 S3/S7 处分叉、无数据流直连。两条链无跨 VF 中间值。
+**VF 融合方案**：PostElewise 拆两条 VF 链：链1 S3-S6+S12（长 5，cast 融链尾）→ invert_std_fp16；链2 S7-S11+S13（长 6，cast 融链尾）→ running_var_update_fp16。拆链原因：两路合计 11 条操作超过项目链长复核阈值 7；本示例选择保守两链方案，不代表硬件要求拆分（[vf-fusion-rules.md](../../vf-fusion-rules.md) §1.1），且两路在 S3/S7 处分叉、无数据流直连。两条链无跨 VF 中间值。
 
 **{fp16} 物理 trace**（融合后，4 块物理 UB 覆盖 5 个逻辑 tensor：B0/B1 输入 + B2 输出兼复用 + B3 输出，单步内不假设 in-place）：
 
@@ -266,11 +268,11 @@ running_var_update (fp16) = PostElewise链2(...)
 | B2 | invert_std_fp16 → running_var | invert_std_fp16 在 CopyOut 后释放，B2 转承载 running_var |
 | B3 | running_var_update_fp16 | CopyOut 后释放 |
 
-**P 结论**：
+**P 结论**（差距为 P − P_baseline，仅比较本例给定调度与计数域，不证明全局最优）：
 
-| P_post | 峰值步骤 | 与 L_post 差距 |
+| P_post | 峰值步骤 | 与 P_post_baseline 差距 |
 |--------|---------|-------------|
-| 4 | 链2 | 0（reduced_value + count_sum + running_var + 产出 = 4；VF 融合消除链内中间值，B2 分时复用承载 invert_std/running_var） |
+| 4 | 链2 | 0（P_post=4，P_post_baseline=4；reduced_value + count_sum + running_var + 产出 = 4；VF 融合消除链内中间值，B2 分时复用承载 invert_std/running_var） |
 
 > **变体（cast 不融 VF）**：Cast 单独落 UB（fp32 结果先写 UB 再 Cast），P_post 会更高。算子作者按性能/UB 占用权衡。
 
@@ -278,15 +280,17 @@ running_var_update (fp16) = PostElewise链2(...)
 
 | buffer | 份数 | 来源 |
 |--------|------|------|
-| postReducePhase buffer | 4（= P_post） | (1) |
+| postReducePhase buffer | 4（= S_post，本例固定槽数） | (1) |
 
-**UB 总计 = P_post(4) = 4 份物理 buffer**。
+**UB 总计 = S_post(4) = 4 份物理 buffer**。
 
-**按 P_post 平分 UB**：
+**按实际 S_post 与保留区计算容量**：
 
 ```
-maxBufSize = min(ubSize / P_post, 65536)        // 每个 buffer 不超过 64KB
+maxBufSize = min((ubSize - reservedBytes) / S_post, 65536)        // 每个 buffer 不超过 64KB
 maxDtypeSize = max(sizeof(D_T), sizeof(float))   // fp16: 4B, fp32: 4B
 ```
 
 > `maxBufSize` 是每个 buffer 的上限。实际 `aUbFactor` 由 [tiling.md](tiling.md) §1.2 综合 4KB 下界/优先多核/上限/aTotal 兜底算出。
+
+**资源与交付口径**：S_pre/S_post 为 allocate 的实际槽数，P_pre/P_post 仅为峰值。上述固定份数仅适用于本例独立分配方案；保留区须隔离、已扣容量且不复用，否则联合分析。L/手工 trace 是可选概念参考，必需交付为校验契约中的 P_baseline、槽位映射、物理 trace、P 及实际字节预算。

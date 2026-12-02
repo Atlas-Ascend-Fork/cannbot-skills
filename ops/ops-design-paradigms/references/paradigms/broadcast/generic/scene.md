@@ -26,9 +26,10 @@
 | **A 轴（非广播轴）** | 两端等长的轴 |
 | **RANK** | effective_shape 的维度数，编译期特化的唯一参数 |
 | **split 轴（ubSplitIdx）** | 片上内存单切分轴，将 effective_shape 分为内轴与外轴 |
-| **perBufElems / perBufBytes** | 单个片上 buffer 可容纳的元素数 / 字节数 = 片上容量 / P |
+| **perBufElems / perBufBytes** | 单槽元素数 / 字节数；元素数 = perBufBytes / sizeof(计算 dtype)，字节预算按实际槽数及保留区计算 |
 | **L（逻辑存活节点）** | 计算图 tensor 层面的峰值同时驻留数 |
-| **P（物理存活节点）** | 片上 buffer 层面的峰值同时驻留数，决定 buffer 槽位数 |
+| **N_slots（实际分配槽数）** | 由实际配槽映射确定，用于数组长度和容量预算 |
+| **P（物理存活节点）** | 片上 buffer 层面的峰值同时驻留数，不等同于实际分配槽数 |
 
 广播语义通过 **stride=0** 表达：坐标到偏移的映射 `offset = Σ coord[d] × stride[d]` 中，B 轴 stride 为 0，则该轴坐标变化不产生偏移——源数据只读一份，目标形态按坐标系展开。
 

@@ -1,25 +1,29 @@
 # AdamApplyOneAssign 详细设计
 
+> 本例用于说明给定调度与实现的 trace，不证明全局最优。实际 RegBase 交付须按 [设计校验契约](../../../../../common/regbase-design-validation.md) 执行三脚本或内嵌证据复算；预算以实际配槽数及保留区为准，不能由 L 推导容量上限。
+
+> **历史源码口径**：本例保留 `PHYS_NODES/physNodes` 历史名称，表示固定分配的 5 槽，且无独立保留区。新方案按实际 allocation.slots 与 reservedBytes 核算容量，不能由峰值 P 推导槽数。
+
 ## 1. 逻辑存活节点
 
 ### 1.1 核心原则
 
 **存活节点** = 同一时刻 UB 中必须同时驻留的 tensor buffer 数量。
 
-**逻辑存活节点** = 纯计算图结构决定的数学下界——不涉及硬件参数、不依赖 API 能力、不考虑实现策略。通过调度顺序优化后，计算图中不可避免的最小峰值存活节点数。P ≥ L 恒成立，物理不可能低于逻辑。
+**逻辑存活节点 L** = 给定未融合计算图在声明调度下的逻辑存活峰值，不计物理 API 优化；改变调度可能改变 L，本例不证明调度最优。融合后 P 不受 L 的普遍下界约束。
 
 ### 1.2 物理意义
 
-逻辑存活节点是 Tiling 分析的起点。它回答一个问题：在不考虑任何硬件限制的前提下，这个算子的计算图拓扑结构本身，至少需要几个 buffer 同时在线？
+逻辑存活节点用于建立未融合基线：在声明的调度和计数范围内，有多少逻辑 tensor 同时存活？
 
 方法：
 1. 画出完整计算图（含 broadcast），来自接口分析
 2. 识别分叉结构——同一 tensor 被多处引用，产生需要跨步保留的中间量
-3. 按最优调度顺序（先集中消费分叉源，用完即放）逐步追踪
+3. 按本例声明的调度顺序（先集中消费分叉源，用完即放）逐步追踪
 4. 每步记录存活节点 = 上下文中间量 + 本轮输入 + 本轮输出
-5. 峰值即为最小逻辑存活节点
+5. 峰值即为本调度的逻辑存活节点 L
 
-意义：为后续物理存活节点分析提供不可突破的下界。`perBufferMax = UB / L`，这是任何实现策略都无法超越的内存上限。
+意义：为实际物理流提供比较基线。等大单缓冲槽的容量按 `(UB - reservedBytes) / N_slots` 对齐计算，N_slots 来自实际配槽，不能用 L 替代。
 
 ### 1.3 计算图
 
@@ -48,7 +52,7 @@ Merge (→ output2):
 
 `dataInput0` 同时被 S1 (Path1) 和 S8 (Path2) 引用，是唯一的分叉源。
 
-### 1.5 最优调度
+### 1.5 本例调度
 
 策略：先集中消费分叉源 `dataInput0`（S1→S8 背靠背），S8 完成后立即释放。剩余操作按数据依赖排布，尽早释放不再需要的中间量。
 
@@ -126,14 +130,13 @@ Step 12: 载 dataInput3
 | **逻辑存活节点 L** | **5** |
 | 峰值出现步骤 | Step 3, 6, 9, 11, 12 |
 | 瓶颈 | `dataInput0` 分叉产生 `squareResult` 和 `mul1Result` 两个跨步上下文量 |
-| 下界不可降原因 | 2 上下文 + 2 输入 + 1 输出 = 5，分叉结构决定了上下文无法合并 |
+| 本调度峰值来源 | 2 上下文 + 2 输入 + 1 输出 = 5；不据此证明其他调度或融合实现的下界 |
 
 ### 1.7 对本算子的意义
 
-- perBuffer理论上限 = 256KB / 5 ≈ 51KB > 48KB，逻辑下界本身已可接受
-- 该计算图上任何tiling方案的存活节点 **≥ 5**
-- 不可降：继续划分任务时，每个step都最少需要 5 个节点
-- 简化瓶颈：如果找到减少分叉的方法，可进一步降低逻辑存活节点
+- 本例未融合调度得到 L=5，仅作为比较基线。
+- 实际预算按配槽数 N_slots、槽大小、对齐和保留区计算；融合、原地能力与调度变化均须重算。
+- L 与 P 恰好相等不能证明最优，也不能作为结束 Tiling 分析的依据。
 
 ---
 
@@ -151,11 +154,11 @@ Step 12: 载 dataInput3
 
 **计数域**：UB 上同时驻留的 buffer 数。寄存器不计入（UB→Reg→UB 过路中转）。
 
-**P ≥ L 恒成立**。逻辑和物理在同一公平基线上——两端都不假设输入输出 buffer 复用。差异只能来自 API 硬件能力。
+**仅在相同未融合调度、计数域且所有中间量独立物化、不做步内原地覆写时，P ≥ L。**本例物理实现采用融合及原地能力，须独立复算 P，不能沿用该不等式。
 
 ### 2.2 物理意义
 
-逻辑存活节点回答"至少几个"，物理存活节点回答"实际几个"。两者可能一致（P = L），也可能有差距（P > L）。
+逻辑存活节点回答"本调度同时存活几个"，物理存活节点回答"实际几个"。两者可能相等，也可能因融合、物化和调度变化而有 P < L 或 P > L。
 
 三要素如何在每一步中起作用：
 1. 从完整计算图中取一步（broadcast + vXXX）
@@ -281,9 +284,9 @@ Step 10:  ← 峰值 ★
 
 | 指标 | 值 |
 |------|-----|
-| 逻辑下界 L | 5 |
+| 给定未融合调度的逻辑峰值 L | 5 |
 | **物理存活节点 P** | **5** |
-| P vs L | P = L，打到下界 |
+| P vs L | 本例 P = L = 5，仅为数值相等，不证明最优 |
 | 峰值步骤 | Step 7, 9, 10 |
 | 依赖 API | NDDMA broadcast + MulAddDst — **全部已确认** |
 | 瓶颈 | output0+output1 持久化 = 2 上下文，后续二元操作 src0+src1+dst = 3，合 5 |
@@ -296,7 +299,7 @@ Step 10:  ← 峰值 ★
 - tile 长度上限 = 51KB / sizeof(dtype)
   - FP16: ~26K elements/tile
   - FP32: ~13K elements/tile
-- 物理已打到逻辑下界，此算子 Tiling 分析完成
+- 仍须校验实际配槽、UB 字节预算、最小 tile、精度及性能，不能因 P=L 就结束 Tiling 分析
 
 ---
 
@@ -769,7 +772,7 @@ UB 切分轴选择，三处依据汇到一个决策：
 
 1. **切分对象 = maximumBroShape**。基于它切分兼容所有小 shape 场景（部分场景非最优性能，后续性能模板可替换）。
 2. **单切分模型**。被切分轴 a = ubOuter × ubFactor。ubFactor 及所有内侧轴为「UB 内轴」；ubOuter 至最外侧轴为「UB 外轴」，是 UB 外的 for 循环。
-3. **单 buffer 上限 = UB/P**。来自 §2 物理存活节点，ubFactor × inner ≤ perBufferElems。
+3. **本例单 buffer 容量 = UB/5**（5 为实际固定槽数，保留区为 0）。新方案按 `(UB-reservedBytes)/N_slots` 对齐计算，ubFactor × inner ≤ perBufferElems。
 
 #### 5.2.3 UB 单切分
 
@@ -1548,7 +1551,7 @@ POD 约束的物理根因：`GetTilingData<T>()` 返回的指针指向 host→de
   split         SplitResult        (§5.2) UB 切分结果
   multicore     MultiCoreResult    (§5.3) 多核切分结果
   rank          int64_t            (§5.1) 实际 rank（1~8），Kernel 运行期读取
-  perBufBytes int64_t            (§2) UB/P 向下对齐 32B，Kernel 用此初始化 TBuf
+  perBufBytes int64_t            (§2) UB/实际槽数 向下对齐 32B（本例保留区为 0），Kernel 用此初始化 TBuf
   maxBroShape int64_t[RANK]     (§5.1) 坐标系
   numInputs    int64_t                    实际入参数
   numOutputs   int64_t                    实际出参数
@@ -1583,7 +1586,7 @@ struct AdamTilingData {
     SplitResult     split;
     MultiCoreResult multicore;
     int64_t         rank;            // 实际 rank (1~8)，Kernel 运行期读取
-    int64_t         perBufBytes;   // UB / P，Kernel 用此初始化 TBuf
+    int64_t         perBufBytes;   // (UB - reservedBytes) / N_slots，Kernel 用此初始化 TBuf
     int64_t         maxBroShape[RANK];
     int64_t         numInputs;
     int64_t         numOutputs;
@@ -1907,7 +1910,7 @@ bash build.sh -u --ops=adam_apply_one_assign --soc=ascend950
 **2. 约束**
 
 1. 申请内存使用 `TBuf`
-2. 申请多少内存依赖存活节点分析（P 来自 §2，`perBufBytes = UB / P`，须 32B 对齐）。内存资源使用 TBuf（详见 `knowledge/coding/Tbuf.md`）
+2. 申请多少内存依赖存活节点分析（N_slots 来自实际配槽，P 仅报告峰值，`perBufBytes = (UB - reservedBytes) / N_slots`，须 32B 对齐）。内存资源使用 TBuf（详见 `knowledge/coding/Tbuf.md`）
 3. 业务编码遵循 §3 计算流伪码
 4. API 使用 AscendC 基础 API / RegBase API，不使用 ATVOSS
 5. 持有注释判定依据为全流程生命表（全局视角），不可局部推理。格式：`持有=N: name(buffer)→未来消费者`（无→=当前计算步消费），计算进行中增标 `执行中持有=N ← 峰值`
@@ -1995,7 +1998,7 @@ __global__ __aicore__ void adam_apply_one_assign(
 | `pipe_` | `TPipe` | 1 | 流水线管理器 |
 | `gmIn_[i]` | `GlobalTensor<T>` | 10 | 入参 GM 视图 |
 | `gmOut_[i]` | `GlobalTensor<T>` | 3 | 出参 GM 视图 |
-| `buf_[i]` | `TBuf<TPosition::VECCALC>` | 5 | **P=5 个万能 UB buffer** |
+| `buf_[i]` | `TBuf<TPosition::VECCALC>` | 5 | **本例固定分配 5 个 UB buffer** |
 
 #### 方法
 

@@ -13,7 +13,7 @@
 | `axisShape[]` / `axisNum` | 合轴后的 pattern（A 起头、严格交替），来自 [axis-preprocessing.md](axis-preprocessing.md) |
 | `isTailR / isTailA` | axisNum 偶数 → tail R；奇数 → tail A |
 | 片上容量 | 单核算可用的片上 buffer 总容量（AscendC: UB 大小） |
-| `P_pre` / `P_pre_ext`（固定 1）/ `P_post` | 三段式 buffer 份数，来自 [liveness-fusion.md](liveness-fusion.md) §2 |
+| `S_pre` / `P_pre_ext`（固定 1）/ `S_post` | 三段式 buffer 份数，来自 [liveness-fusion.md](liveness-fusion.md) §2 |
 | `ALIGN_GRANULARITY` | 片上数据对齐粒度（能力谓词）；`bsElem = ALIGN_GRANULARITY / sizeof(D_T)`（元素数取整用） |
 | `CACHELINE_SIZE` | cache line 宽度（能力谓词），决定爬坡上界 |
 | `COMPUTE_PRECISION` | 归约统一计算精度（能力谓词）；`maxDtypeSize = max(sizeof(D_T), 精度宽度)`（字节容量用） |
@@ -57,8 +57,8 @@ A 轴与 R 轴一起从最内轴向外爬坡，目标上界为 `cachelineTmp`（
 
 ```
 ubAvailable = 片上容量 − TREE_CACHE_CAPACITY
-aOnlyBytes  = P_post × postBufSize
-bytesPerRElem = (P_pre + P_pre_ext) × aUnit × maxDtypeSize
+aOnlyBytes  = S_post × postBufSize
+bytesPerRElem = (S_pre + P_pre_ext) × aUnit × maxDtypeSize
 r_i_max = (ubAvailable − aOnlyBytes) / bytesPerRElem      // 向下取整
 ```
 
@@ -77,7 +77,7 @@ r_i_max = (ubAvailable − aOnlyBytes) / bytesPerRElem      // 向下取整
 1. **解 `aUnitMax`**：R 端固定占用代回预算不等式，提出公因式：
 
 ```
-aUnitMax ≤ ubAvailable / (maxDtypeSize × ((P_pre + P_pre_ext) × rPaddedElems + P_post))
+aUnitMax ≤ ubAvailable / (maxDtypeSize × ((S_pre + P_pre_ext) × rPaddedElems + S_post))
 其中 rPaddedElems = rUbFactorAlign × innerRProdAlign
 ```
 
@@ -189,7 +189,7 @@ maxDtypeSize = max(sizeof(D_T), 精度宽度)
 四约束：
   a) 单 buf 下界（保证搬运效率）     → min_a_per_core = CeilDiv(下界字节数, maxDtypeSize)
   b) 优先多核                       → CeilDiv(aTotal, maxCores)
-  c) UB 上限                        → maxBufSize = min(片上容量 / P_post, SINGLE_BUF_MAX)
+  c) UB 上限                        → maxBufSize = min((片上容量 - reservedBytes) / S_post, SINGLE_BUF_MAX)
                                        → max_ub_factor = maxBufSize / maxDtypeSize
   d) aTotal 兜底                    → aTotal
 aUbFactor = min(max(min_a_per_core, CeilDiv(aTotal, maxCores)), max_ub_factor)
@@ -198,7 +198,7 @@ aUbFactor = min(aUbFactor, aTotal)
 
 之后按 `aLoopCntTotal = CeilDiv(aTotal, aUbFactor)` 做大小核均衡（同 §3）。`postBufSize = CeilAlign(max(aUbFactor × maxDtypeSize, ALIGN_GRANULARITY), ALIGN_GRANULARITY)`（单份至少一个对齐粒度）。
 
-`P_post` 是归约后段物理 buffer 份数，至少为 1（输出搬出 buffer）；有 PostElewise / post_reduce_input 时按实际后处理路数取，不得置 0。Empty 不使用树缓存，预算不扣 `TREE_CACHE_CAPACITY`。
+`S_post` 是归约后段实际分配槽数，至少为 1（输出搬出 buffer）；有 PostElewise / post_reduce_input 时按实际后处理路数取，不得置 0。Empty 不使用树缓存，预算不扣 `TREE_CACHE_CAPACITY`。
 
 ## 6 UB 预算不等式与 buffer 大小公式
 
@@ -214,7 +214,7 @@ preBufSize   = aUnit × rUbFactorAlign × innerRProdAlign × maxDtypeSize     # 
 **UB 预算不等式**（padded 尺寸）：
 
 ```
-(P_pre + P_pre_ext) × preBufSize + P_post × postBufSize ≤ ubAvailable
+(S_pre + P_pre_ext) × preBufSize + S_post × postBufSize ≤ ubAvailable
 其中 ubAvailable = 片上容量 − TREE_CACHE_CAPACITY
 ```
 
@@ -257,3 +257,5 @@ TilingFunc(ctx):
     ComputeUbSizes(); FillAndLogTilingData()
     设 TilingKey / BlockDim / Workspace
 ```
+
+**容量口径**：S_pre/S_post 是当前方案实际分配槽数，不是存活峰值 P；份数由各语言适配层的实际分配方案提供。Empty 示例无独立保留区时 reservedBytes=0；有保留区时先扣除，再按 ALIGN_GRANULARITY 向下对齐并检查槽数及剩余容量为正。Base/Group 的树缓存已在 ubAvailable 中扣除，不重复扣费。

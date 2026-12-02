@@ -95,7 +95,7 @@ The host-side tiling function (`op_host/arch35/xdivy_tiling_arch35.cpp`) runs th
 GetShapeInfo
   ├── read input/output shapes from TilingContext
   ├── classify dtype → dtypeSize (2 for fp16/bf16, 4 for fp32)
-  └── classify dtype → physNodes P (3 for fp32, 4 for fp16/bf16 cast path)
+  └── classify dtype → allocated slots S (historical name physNodes: 3 for fp32, 4 for fp16/bf16 cast path)
 
 PadAndSqueeze  (host-side, namespace Xdivy)
   ├── right-align shapes (pad shorter with 1s)
@@ -112,12 +112,14 @@ RunTiling rank dispatch
   └── else:         R=8, SetTilingKey(GET_TPL_TILING_KEY(XDIVY_RANK_8))
 
 DoTilingAndSet<R>
-  ├── perBufBytes = (UB / P) & UB_ALIGN_MASK   (32-byte aligned)
+  ├── perBufBytes = (UB / S) & UB_ALIGN_MASK   (this example has no reserved region)
   ├── FindSplitAxis: pick innermost dim that overflows perBufBytes
   ├── MultiCoreSplit: distribute tiles across cores
   ├── PrecomputeStrides (broadcast-aware)
   └── fill XdivyTilingData<R> (leading-1 padding to fixed rank R)
 ```
+
+New designs use the actual allocated slot count and deduct independent reserved bytes before dividing: `align_down((UB - reservedBytes) / N_slots, alignment)`. Peak P is not a replacement for N_slots.
 
 ## Kernel VF (Vector Function) Fused Compute
 
@@ -129,7 +131,7 @@ S2: Compare(x1, 0, EQ)  → maskEq   (regZero = x1 - x1)
 S3: Select(maskEq, 0, regDiv) → regFinal
 ```
 
-Chain length 3 ≤ 7 (the hardware limit), so intermediate values stay in registers and never touch UB. This is the key optimisation that makes the broadcast kernel bandwidth-efficient.
+This implementation keeps intermediate values in registers without UB materialization. Its chain length 3 is below the project review threshold 7, which is not a hardware limit and does not by itself prove fusion legality. This is the key optimisation that makes the broadcast kernel bandwidth-efficient.
 
 ## Building and Testing
 

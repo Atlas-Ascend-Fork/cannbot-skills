@@ -51,12 +51,12 @@ for k from n-1 down to 0:
 
 ```cpp
 // FindSplitAxis — 以 effective_shape 为坐标系选择单根切分轴
-// perBufElems = ((ubPerCore / physNodes) & ~31) / dtypeSize，dtypeSize 固定按 FP32（4 字节）算，不随输入 dtype 变化
+// perBufElems = ((ubPerCore / allocatedSlots) & ~31) / dtypeSize，dtypeSize 固定按 FP32（4 字节）算，不随输入 dtype 变化
 // Ops::Base::CeilDiv 需在 tiling 侧 #include "util/math_util.h"（位于 op_common/op_host 下）
 void FindSplitAxis(const std::vector<int64_t>& maxBroShape,
-                   int64_t dtypeSize, int64_t ubPerCore, int64_t physNodes, SplitResult &out)
+                   int64_t dtypeSize, int64_t ubPerCore, int64_t allocatedSlots, SplitResult &out)
 {
-    int64_t perBufBytes = (ubPerCore / physNodes) & UB_ALIGN_MASK;
+    int64_t perBufBytes = (ubPerCore / allocatedSlots) & UB_ALIGN_MASK;
     int64_t perBufElems = perBufBytes / dtypeSize;
     int64_t rank = static_cast<int64_t>(maxBroShape.size());
     int64_t inner = 1;
@@ -144,6 +144,8 @@ bool MultiCoreSplit(const std::vector<int64_t>& maxBroShape,
 
 不涉及。当前 UB 单切分以 effective_shape 为坐标系，功能全覆盖。部分场景非最优（多数入参远小于 effective_shape 时 padding 占比高），预留多切分扩展点。
 
+本页 helper 的 ubPerCore 参数为扣除独立保留区后的容量，allocatedSlots 为实际申请槽数；调用前检查 allocatedSlots>0、可用容量和最小 tile。历史 Adam 示例已知 N_slots=P=5，只有这种已证明相等的示例可沿用 P 作分母。
+
 ## 4 整体切分伪码
 
 **参考源码**: `example/examples-adam-code/op_host/arch35/adam_apply_one_assign_tiling_arch35.cpp`（底部 TilingPrepare/TilingFunc/DoTilingAndSet 三个函数）
@@ -159,9 +161,9 @@ DoTiling():
   5. rank 上限校验                    → rank_ > RANK_8 时 OP_LOGE_FOR_INVALID_SHAPES_WITH_REASON 报错返回
                                       （防止 delta = R - rank_ 为负数导致数组负索引）
   6. CheckBroadcastShape()           → broadcast 兼容校验
-  7. perBufBytes = (ubSize / P) & ~31   # P 来自 DAG 分析结论
+  7. perBufBytes = ((ubSize - reservedBytes) / allocatedSlots) & ~31   # allocatedSlots = allocation.slots，先检查剩余容量和槽数
   8. perBufElems = perBufBytes / 4   # 永远按 FP32 算，不随 dtype 变化
-  9. FindSplitAxis(maxBroShape, dtypeSize, ubSize, physNodes, split)
+  9. FindSplitAxis(maxBroShape, dtypeSize, ubSize - reservedBytes, allocatedSlots, split)
   10. MultiCoreSplit(maxBroShape, split, coreNum, multicore)
   11. CalTilingKey()                 → key = (rank <= RANK_4) ? RANK_4 : RANK_8
   12. WriteTilingData()              → 填充 BroadcastTilingData<RANK>
@@ -174,7 +176,7 @@ DoTiling():
 
 > 简述是按buffer个数均匀分配，还是在 tiling 切分逻辑中实时计算(每个buffer大小不同)
 
-按 buffer 个数均匀分配：`perBufBytes = (UB / P) & ~31`（P 个 buffer 均分 UB，32B 对齐）。
+按实际分配槽数 N_slots 均匀分配：`perBufBytes = ((UB - reservedBytes) / N_slots) & ~31`（单缓冲等大槽，32B 对齐）。N_slots 取 allocation.slots，不取 physical.P；固定空间先扣除。非均匀槽或双缓冲按实际分配大小和份数求和。
 
 ### 5.2 Workspace 分配
 

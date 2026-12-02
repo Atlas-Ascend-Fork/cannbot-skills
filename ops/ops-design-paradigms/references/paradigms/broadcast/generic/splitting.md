@@ -10,7 +10,8 @@
 |------|------|
 | `maximumBroShape` | 切分坐标系（见 [shape-preprocessing.md](shape-preprocessing.md)） |
 | 片上容量 | 单核算可用的片上 buffer 总容量（AscendC: UB 大小） |
-| `P` | 物理存活节点数（见 [liveness-fusion.md](liveness-fusion.md)），决定 buffer 槽位数 |
+| `P` | 物理峰值（见 [liveness-fusion.md](liveness-fusion.md)），不直接作为容量预算分母 |
+| `N_slots` | 实际配槽数，用于数组长度及等大单缓冲槽的容量预算 |
 | `ALIGN_GRANULARITY` | 片上 buffer 对齐粒度（能力谓词） |
 | `COMPUTE_PRECISION` | 范式统一计算精度（能力谓词），perBufElems 按其字节宽算 |
 | `maxCores` | 可用核数 |
@@ -64,7 +65,7 @@ for k from n-1 down to 0:
 
 ### 2.4 buffer 预算公式
 
-- `perBufBytes = floor(片上容量 / P)` 按 `ALIGN_GRANULARITY` 向下对齐
+- `perBufBytes = floor((片上容量 - 独立保留区及固定空间) / N_slots)` 按 `ALIGN_GRANULARITY` 向下对齐；N_slots 为实际申请槽数，不自动等于峰值 P。此公式仅适用于等大单缓冲槽，其他情况按真实分配大小和份数求和；先检查槽数、剩余容量与最小 tile
 - `perBufElems = perBufBytes / sizeof(COMPUTE_PRECISION)`——**永远按统一计算精度算**，不随输入 dtype 变化（原因：低精度输入搬入后立即转换到计算精度，真正填满 buffer 的是计算精度数据；即使输入本身就是计算精度，也按同一公式保持 TilingData 统一）
 
 ## 3 多核均衡切分
@@ -123,7 +124,7 @@ GetCoreRange(coreId, mainTiles, mainCoreNum) → [start, end):
 2. 删除 golden，agent 读取本文档可以产出所有的切分可能；产出不了则不断改进范式质量，直到成功
 3. golden 随本文档上库
 
-**golden 样例（Adam: fp32, P=5, 片上容量=262144B, 对齐粒度=32B, coreNum=24）**：
+**golden 样例（Adam: fp32, N_slots=P=5, 片上容量=262144B, 对齐粒度=32B, coreNum=24）**：
 
 输入 shape 全同 `(256, 128, 64)`，归一化后 `maximumBroShape=(256,128,64)`, rank=3 → 落入低档 RANK=4。
 

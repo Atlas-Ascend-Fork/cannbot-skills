@@ -63,7 +63,7 @@ A+B+C+D = E
 
 ## 3. Cast 参与 VF 融合
 
-先按 [统一 Cast 规则](../../common/cast-rules.md) 区分链内寄存器转换与独立落 UB 的转换。以下示例以目标平台 API、dtype、CastTrait、DIST 和 mask 均已验证兼容为前提，不能直接套用到 Broadcast 的独立转换模板。
+先按 [Cast 转换与物化](../../common/vf-split-fusion-rules.md#cast-转换与物化) 区分链内寄存器转换与独立落 UB 的转换。本节示例采用链内寄存器转换，以目标平台 API、dtype、CastTrait、DIST 和 mask 均已验证兼容为前提。实际选择独立转换时仍须记录 UB 物化，不能直接沿用本示例预算。
 
 reduction 范式中 Cast 使用 `Reg::Cast` 寄存器指令（详见 [common/cast-rules.md](../../common/cast-rules.md) §4.3），在寄存器内完成类型转换，**可与前后 Vector 操作融合**。
 

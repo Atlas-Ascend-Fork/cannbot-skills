@@ -22,10 +22,10 @@
 | `ALIGN_GRANULARITY` | bytes | 片上数据搬运/存储的对齐粒度 | splitting 尾轴 CeilAlign/FloorAlign；valid/padded 双字段 |
 | `CACHELINE_SIZE` | bytes | 片上访问 cache line 宽度，决定单次驻留片上的目标元素量上界 | splitting UB 切分联合爬坡上界 |
 | `SINGLE_BUF_MAX` | bytes | 单个片上 buffer 的容量上限 | splitting Empty 切分约束 c |
-| `FUSION_CHAIN_MAX_LEN` | int | 单条融合链的操作数上限 | liveness-fusion 融合判据 1 |
+| `FUSION_CHAIN_MAX_LEN` | int | 单条融合链的计数参数；适配层明确计数口径及其为硬限制还是策略复核阈值 | liveness-fusion 融合判据 1 |
 | `CONVERT_IN_CHAIN` | bool | 精度转换可否串入融合链（寄存器内完成，不额外占片上 buffer） | liveness-fusion Cast 对 P 的影响；融合链头部/尾部的扩位/缩位 |
 | `FUSED_ARITH` | list | 硬件融合指令集合（一条指令完成两步运算、目的操作数就地覆写） | liveness-fusion 融合决策候选集 |
-| `REG_CHAIN_FUSION` | bool | 计算单元是否支持寄存器链融合（链式中间值留在寄存器不落片上） | liveness-fusion 中 P < L 的合法性 |
+| `REG_CHAIN_FUSION` | bool | 计算单元是否支持寄存器链融合（链式中间值留在寄存器不落片上） | liveness-fusion 中寄存器物化消除及 L/P 比较的适用前提（还须核对融合指令、调度与计数域） |
 | `BUFFER_MODEL` | enum | 片上 buffer 管理模型（显式单缓冲 / 队列式管理）与 double buffer 支持情况 | sync-model 手动同步需求；splitting UB 预算倍数 |
 | `SYNC_PRIMITIVE` | desc | 跨执行单元同步原语及其临界区管理规则（段链、同步资源 ID 申请/释放） | sync-model 同步点落地方式 |
 | `EXEC_UNITS` | desc | 执行单元划分（搬入单元 / 计算单元 / 搬出单元） | sync-model RAW/WAR 段链 |

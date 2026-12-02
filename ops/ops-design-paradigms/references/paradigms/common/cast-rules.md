@@ -2,6 +2,8 @@
 
 > b16↔fp32、int32↔fp32、int8/uint8↔fp32 的 CastTrait 配置和 DIST 配对。
 
+> 本文介绍 Cast API 的配置与使用。转换是否与相邻计算融合、是否需要 UB 中转，见 [Cast 转换与物化](vf-split-fusion-rules.md#cast-转换与物化)；具体实现选择以对应范式模板为准。
+
 ## 1 CastTrait 结构定义
 
 ```cpp

@@ -60,3 +60,5 @@
 4. **编码前检视参考实现**：Ascend C 可从 `adapters/ascendc/example/` 选择；DSL 从调用方提供的 CANNBotDSL 样例中选择。样例仅用于核实语言用法，不提供当前算子的算法或资源默认值。
 5. **设计依据**：根据规格读取通用算法与对应语言约束，给出分支、数据结构、资源预算、同步和验证结论；设计输出必须可追溯到规格、参考资料或实测证据，缺少 API、资源或运行证据时报告具体缺口，不据此下平台兼容性结论。Ascend C 设计检查见 [design-spec.md](adapters/ascendc/design-spec.md)，DSL 使用 `references/paradigms/general-methodology-dsl.md`。
 6. **范式优先级**：本范式的专用知识优先于 agent 通用知识；同一设计点结论冲突时，以本范式指向的必读文件为准
+
+AscendC RegBase 设计与评审须执行语言适配层 [设计约束](adapters/ascendc/design-spec.md) 中的定量校验契约；DSL 分支不加载此实现专属管线。

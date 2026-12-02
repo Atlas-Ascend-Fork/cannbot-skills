@@ -12,8 +12,8 @@
 | **maximumBroShape** | broadcast 上界 shape，作为 UB/多核切分的坐标系 |
 | **PadAndSqueeze** | 输入预处理：补 1 拉 rank、去 1 消废维、标量归一 |
 | **split ubSplitIdx** | UB 单切分轴，将 effective_shape 分为 UB 内轴和 UB 外轴 |
-| **perBufElems** | 单个 UB buffer 可容纳的元素数 = UB / P |
-| **P (物理存活节点)** | UB buffer 层面的峰值同时驻留数，决定 TBuf 槽位数 |
+| **perBufElems** | 单个 UB buffer 可容纳的元素数 = perBufBytes / sizeof(计算 dtype) |
+| **P (物理存活节点)** | UB buffer 层面的峰值同时驻留数，仅用于峰值分析，不等同于实际分配槽数 |
 | **L (逻辑存活节点)** | 计算图 tensor 层面的峰值同时驻留数 |
 | **RANK** | effective_shape 的维度数，TilingKey 的唯一参数 |
 | **NDDMA** | 多维数据搬运（DataCopy<T, ND, cfg>），支持随路 broadcast |
@@ -95,7 +95,7 @@ Broadcast 范式按 RANK 模板化 TilingData，RANK=4 和 RANK=8 各一个 stru
 // 公共常量（按算子需求替换）
 constexpr int64_t MAX_INPUT_SLOTS  = {MAX_INPUTS};   // 本算子最大输入张量数
 constexpr int64_t MAX_OUTPUT_SLOTS = {MAX_OUTPUTS};  // 本算子最大输出张量数
-constexpr int64_t PHYS_NODES      = {PHYS_NODES};   // 物理存活节点 P（= TBuf 槽位数）
+constexpr int64_t ALLOCATED_SLOTS      = {ALLOCATED_SLOTS};   // 当前实现的实际槽数，取 allocation.slots，不取峰值 P
 
 struct SplitResult {
     int64_t ubSplitIdx;  // UB 切分轴
@@ -117,7 +117,7 @@ struct BroadcastTilingData {
     SplitResult     split;            // UB 切分结果（来源：FindSplitAxis）
     MultiCoreResult multicore;        // 多核切分结果（来源：MultiCoreSplit）
     int64_t         rank;             // 实际有效 rank（去 1 补 1 后）
-    int64_t         perBufBytes;    // 单 buffer 字节数 = (UB/P) & ~31（来源：P 结论表）
+    int64_t         perBufBytes;    // 单槽字节数 = ((UB-reservedBytes)/ALLOCATED_SLOTS) & ~31（等大单缓冲槽）
     int64_t         maxBroShape[RANK]; // 广播后各维大小（坐标系）
     int64_t         numInputs;       // 输入张量数
     int64_t         numOutputs;      // 输出张量数
@@ -178,12 +178,12 @@ ASCENDC_TPL_SEL(
 #endif
 ```
 
-TilingData 模板（`tiling_data.h.templ`，占位符：`{OP}` / `{MAX_INPUTS}` / `{MAX_OUTPUTS}` / `{PHYS_NODES}`）：
+TilingData 模板（`tiling_data.h.templ`，占位符：`{OP}` / `{MAX_INPUTS}` / `{MAX_OUTPUTS}` / `{ALLOCATED_SLOTS}`）：
 
 ```cpp
 constexpr int64_t MAX_INPUT_SLOTS  = {MAX_INPUTS};
 constexpr int64_t MAX_OUTPUT_SLOTS = {MAX_OUTPUTS};
-constexpr int64_t PHYS_NODES      = {PHYS_NODES};
+constexpr int64_t ALLOCATED_SLOTS      = {ALLOCATED_SLOTS};
 struct SplitResult { int64_t ubSplitIdx, ubFactor, ubOuter, ubTail; };
 struct MultiCoreResult { int64_t usedCoreNum, totalTiles, mainTiles, mainCoreNum; };
 template<int64_t RANK>
@@ -222,7 +222,7 @@ __global__ __aicore__ void {OP_SNAKE}(
 }
 ```
 
-Kernel 类声明模板（`kernel.h.templ`，占位符：`{OP_SNAKE}` / `{OP}` / `{PHYS_NODES}` / `{MAX_INPUTS}` / `{MAX_OUTPUTS}`）：
+Kernel 类声明模板（`kernel.h.templ`，占位符：`{OP_SNAKE}` / `{OP}` / `{ALLOCATED_SLOTS}` / `{MAX_INPUTS}` / `{MAX_OUTPUTS}`）：
 
 ```cpp
 template <typename T, int64_t RANK>
@@ -231,7 +231,7 @@ class {OP}Kernel {
     AscendC::TPipe pipe_;
     const {OP}TilingData<RANK> *td_;
     AscendC::GlobalTensor<T> gmIn_[MAX_INPUT_SLOTS], gmOut_[MAX_OUTPUT_SLOTS];
-    AscendC::TBuf<AscendC::TPosition::VECCALC> buf_[PHYS_NODES];
+    AscendC::TBuf<AscendC::TPosition::VECCALC> buf_[ALLOCATED_SLOTS];
     AscendC::MultiCopyParams<T, ND> nddmaParams_[MAX_INPUT_SLOTS];
     int64_t nddmaOuterIters_[MAX_INPUT_SLOTS], nddmaDims_;
 public:
@@ -248,3 +248,5 @@ public:
 ### 6.1 不支持 UB 内 broadcast
 
 本范式的 broadcast 发生在 **GM → UB 搬运阶段**，由 NDDMA（`DataCopy<T, ND, cfg>`）的随路 broadcast 完成。**不支持在 UB 内对已驻留的 buffer 做 broadcast**。
+
+**槽位一致性契约**：占位符 `{ALLOCATED_SLOTS}` 从当前实现对应的 `allocation.slots` 填充。Host 预算分母、Kernel 数组长度及初始化次数须一致；映射中的全部 Bk 均须落在数组范围内。共用多条 dtype/分支路径时，使用覆盖所有路径的统一映射和实际数组长度。P 仅报告峰值；等大单缓冲以外的分配按各槽大小、份数及保留区求和。

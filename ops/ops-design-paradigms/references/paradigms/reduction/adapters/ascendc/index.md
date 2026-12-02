@@ -18,6 +18,7 @@
 
 | 任务阶段 | 入口 | 内容 |
 |------|------|------|
+| RegBase VF / UB 校验（设计、评审必读） | [设计校验契约](../../../common/regbase-design-validation.md) → [C1–C9、C1′、C10](../../../common/vf-split-fusion-rules.md) | 三脚本执行、阶段责任与证据交付 |
 | 方案设计 | [design-spec.md](design-spec.md) | 输入输出、领域约束与一致性检查 |
 | 全局心智模型 | [overview.md](overview.md) | 模板划分 / TilingKey（ASCENDC_TPL 宏）/ TilingData struct / 三者对应关系 |
 | Host 侧 Tiling | [tiling-preprocess.md](tiling-preprocess.md) → [templates/binary-base/tiling.md](templates/binary-base/tiling.md) | 平台信息获取、值依赖三处契约、合轴 C++ 实现、UB 双切分三步 / 多核切分 / workspace 公式 |

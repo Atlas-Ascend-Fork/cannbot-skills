@@ -57,9 +57,11 @@ python3 -B "$SCRIPT_DIR/design_evidence.py" --verify "$WORK_DIR/design/HostTilin
 ## 范式覆盖
 
 - Reduction：preReduce、postReduce 均须覆盖，保留 dtype / 分支差异；无该阶段时记录 N/A 与依据。若经 C1′/C10 合并为同一实际流，可共用一份证据，但须记录逻辑阶段到实际 steps 的映射，跨原阶段驻留量改按合并后的计数域归属，避免遗漏或重复计数。Group 模板的 Phase 2 若有不同物理流，额外配槽并校验。cacheBuf、preReduceResultTail 等归约额外空间单列。
-- Broadcast：为实际不同的 dtype / 融合路径执行；共用方案须说明为何调度与生命周期等价，按 [统一 Cast 规则](cast-rules.md) 区分寄存器转换与独立转换，不能漏算实际物化的 Cast 临时空间。
+- Broadcast：为实际不同的 dtype / 融合路径执行；共用方案须说明为何调度与生命周期等价，按 [Cast 转换与物化](vf-split-fusion-rules.md#cast-转换与物化) 区分寄存器转换与独立转换，不能漏算实际物化的 Cast 临时空间。
 
 ## 交付与评审门禁
+
+设计文档须逐处记录 Cast 的实现类别、API/配置依据、融合或断链决定及物化位置，按 [Cast 转换与物化](vf-split-fusion-rules.md#cast-转换与物化) 核对实际槽位与字节预算；转换实现改变后重算受影响路径。
 
 交付每条实际路径的独立输入输出文件，或完整的内嵌 regbase-evidence 块；二者等价。设计文档的证据索引登记阶段/dtype/分支、文件路径或 case 标识、P_baseline/P、固定额外空间、跨阶段保留区的物理隔离/生命周期/同步/扣除位置及警告解释。保留全部输入，评审才能复算。另登记 C1′ 能力/精度依据与 C10 边界成本表（节点、物化量、UB 读写字节、动态 VF 调用次数、同步/资源差异、决策与待验证项）；三脚本不计算这些性能指标。
 

@@ -1,5 +1,7 @@
 # reduction 范式 binary-group DAG 分析和 Buffer 划分
 
+> **执行口径**：具体 RegBase 设计按 [三脚本校验契约](../../../../../common/regbase-design-validation.md) 执行；下文 L/trace 示例用于解释概念，不要求手工重写。调度由设计者声明，L 不是脚本搜索出的全局最优值；映射与 P 取实际脚本结果，示例数值不能替代当前算子证据。
+
 > UB buffer 的划分方案，包括 DAG 图分析（主要是VF融合）、存活节点分析、double buffer 决策, 需要产出 VF融合后的DAG 图和 buffer 分类表。
 
 依赖输入：[overview.md](../../overview.md)、[dag-buffers.md](../binary-base/dag-buffers.md)
@@ -28,7 +30,7 @@ preReducePhase 与 postReducePhase 各自独立分析：
 1. **公共步骤**（所有过程都执行）在流中只出现一次。
 2. **过程独有步骤**写成 `if (processIdx == …) {…} else if …` 并列分支，分割粒度 = 归约过程（同一过程的多个分叉输出在该分支内合并 trace）；分支互斥——任一时刻只执行一个分支，各分支的 buffer 不可能同时存活。
 3. **分支峰值取 max**：每个分支单独 trace 其执行时的峰值，一处 if/else 的峰值 = 各分支峰值的 max，禁止相加；互斥分支共用同一份物理 UB，不按分支单独记账。
-4. **存活期照常判定**：分支的中间 buffer 在分支结束即释放，仅被后续公共步骤消费的产出继续存活；释放后的普通复用池 buffer 可被后续任意步骤复用，与它来自哪个分支无关。既有复用例外不变（§1.1 各阶段复用规则、§1.3 固定份数 buffer 照旧）。
+4. **存活期照常判定**：分支内值在最后一次消费后才可释放；无消费者的悬空产出保守持有到流程结束，真实输出须显式 CopyOut。公共写入必须在所有可达变体中均可安全复用，不能仅凭分支结束释放槽位。既有复用例外不变（§1.1 各阶段复用规则、§1.3 固定份数 buffer 照旧）。
 5. 每个阶段一条流走完，阶段峰值 = 该阶段存活节点数；UB 份数仍按 §1.5 汇总表分阶段相加。
 
 **注**：以上规则对 L、P 均适用；"共用物理 UB""记账""UB 份数"只作用于 P——L 无物理复用概念，仍按公平基线逐 op 计节点；"按代码结构"指代码结构镜像算子公式的公共/独有子图划分，不违背 L 的纯拓扑定义。
@@ -70,7 +72,7 @@ preReducePhase 与 postReducePhase 各自独立分析：
 | preReduceResult | 1 | fp32 | `preBufSize`（Phase 1 已分配） | Phase 1 已分配，Phase 2 CopyIn 写入，作为 ReduceAPI 的 src |
 | preReduceResultTail | 1 | fp32 | `preBufSize`（Phase 1 已分配） | 复用 Phase 1，Phase 2 作为 ReduceAPI 的 sharedTmpBuffer |
 | cacheBuf | 1 | fp32 | `a_len_ub × sizeof(fp32)`（写 [0] 位置） | 复用 Phase 1，ReduceAPI dst 写入 cacheBuf[0]（R 全载单 chunk，无需二分树层级），作为 reduceResult 供 postReducePhase 读取 |
-| postReducePhase buffer | `P_post` | D_T | `postBufSize`（= CeilAlign(aUnit × maxDtypeSize, blockSize)，aUnit = aUbFactor × innerAProdAlign） | Phase 2 专用，Init 时分配，Phase 1 不使用 |
+| postReducePhase buffer | `S_post` | D_T | `postBufSize`（= CeilAlign(aUnit × maxDtypeSize, blockSize)，aUnit = aUbFactor × innerAProdAlign） | Phase 2 专用，Init 时分配，Phase 1 不使用 |
 
 **为什么 Phase 2 复用 preReduceResult 槽**：同 fp32、同角色（Reduce src），Phase 1 SyncAll 后不再使用。Phase 2 优先全载 `rGroupCnt`（R 全载），剩余空间按 `a_len_ub` 切 A 轴。
 
@@ -103,14 +105,14 @@ UB buffer 部分同 [dag-buffers.md](../binary-base/dag-buffers.md) §1.3（preR
 
 **Phase 1 preReducePhase**（§1.1 + §1.2）：
 - [ ] 计算图（S1..Sn，标注 CopyIn/中间计算/preReduceResult/preReduceOut，标注分叉点）
-- [ ] L 调度 trace（执行前/中/后: 持有=[...] + 消费者推理，标 L_pre 峰值）
-- [ ] L 结论表（L_pre 值 / 峰值步骤 / 瓶颈 / 不可降原因）
+- [ ] （可选交叉参考）L 调度 trace（执行前/中/后: 持有=[...] + 消费者推理，标 L_pre 峰值）
+- [ ] （可选交叉参考）L 结论表（L_pre 值 / 峰值步骤 / 瓶颈 / 本调度峰值原因）
 - [ ] P_pre_baseline（不考虑 VF 融合的基线）
 - [ ] 可用 API 能力表（API | 能力 | 对物理节点的意义 | 来源）
 - [ ] VF 融合穷举分析（所有相邻操作对判据结果）
 - [ ] VF 融合方案（哪些融成一条链，哪些断开）
 - [ ] {dtype} 物理 trace（执行前/中/后: 持有=[B0,B1,...] + 消费者推理，标 P_pre 峰值）
-- [ ] P 结论表（P_pre 值 / 峰值步骤 / 与 L_pre 的差距）
+- [ ] P 结论表（P_pre 值 / 峰值步骤 / 与 P_pre_baseline 的差距（L_pre 可选））
 - [ ] 校验：preReduceResult 完全独立分配，不与 preReducePhase 内任何节点复用
 - [ ] preReduceResultTail（P_pre_ext = 1）
 
@@ -127,14 +129,14 @@ UB buffer 部分同 [dag-buffers.md](../binary-base/dag-buffers.md) §1.3（preR
 
 **Phase 2 postReducePhase**（§1.1 + §1.2）：
 - [ ] 计算图（S1..Sn，标注 CopyIn（可选）/PostElewise/CopyOut）
-- [ ] L 调度 trace（执行前/中/后: 持有=[...] + 消费者推理，标 L_post 峰值）
-- [ ] L 结论表（L_post 值 / 峰值步骤 / 瓶颈 / 不可降原因）
+- [ ] （可选交叉参考）L 调度 trace（执行前/中/后: 持有=[...] + 消费者推理，标 L_post 峰值）
+- [ ] （可选交叉参考）L 结论表（L_post 值 / 峰值步骤 / 瓶颈 / 本调度峰值原因）
 - [ ] P_post_baseline
 - [ ] 可用 API 能力表
 - [ ] VF 融合穷举分析
 - [ ] VF 融合方案
 - [ ] {dtype} 物理 trace（执行前/中/后: 持有=[B0,B1,...] + 消费者推理，标 P_post 峰值）
-- [ ] P 结论表（P_post 值 / 峰值步骤 / 与 L_post 的差距）
+- [ ] P 结论表（P_post 值 / 峰值步骤 / 与 P_post_baseline 的差距（L_post 可选））
 
 **Double Buffer 决策**（§1.4）：
 - [ ] 是否开启 double buffer 的结论及理由
@@ -144,15 +146,15 @@ UB buffer 部分同 [dag-buffers.md](../binary-base/dag-buffers.md) §1.3（preR
 
 | 阶段 | buffer | 份数 | 来源 |
 |------|--------|------|------|
-| Phase 1 preReducePhase | preReducePhase buffer（含 preReduceResult） | `P_pre` | §1.1 + §1.2，P_pre 包含 preReduceResult |
+| Phase 1 preReducePhase | preReducePhase buffer（含 preReduceResult） | `S_pre` | §1.1 + §1.2，P_pre 包含 preReduceResult |
 | Phase 1 preReducePhase | preReduceResultTail | P_pre_ext（固定 1） | §1.3，不计入 P_pre |
 | Phase 1 reducePhase | cacheBuf | 1（固定） | §1.3，兼作 Reduce 输出落点和 reduceResult |
 | Phase 2 reducePhase | preReduceResult（Phase 2 复用 Phase 1 槽） | 0（不新增） | §1.1 |
 | Phase 2 reducePhase | cacheBuf（复用 Phase 1） | 0（不新增） | §1.1 |
-| Phase 2 postReducePhase | postReducePhase buffer | `P_post` | §1.1 + §1.2 |
+| Phase 2 postReducePhase | postReducePhase buffer | `S_post` | §1.1 + §1.2 |
 | GM | workspace | `rGroupCnt × aTotal × sizeof(fp32)` | §1.3 |
 
-- [ ] UB 总计 = `P_pre` + 1 + 1 + `P_post`（Phase 2 复用，不额外增加 UB buffer）
+- [ ] UB 总计 = `S_pre` + 1 + 1 + `S_post`（Phase 2 复用，不额外增加 UB buffer）
 
 ## 2 Buffer 划分产出校验
 
@@ -197,14 +199,16 @@ preReducePhase 的完整分析（计算图 / L trace / VF 融合 / 物理 trace�
 
 | 阶段 | buffer | 份数 | 来源 |
 |------|--------|------|------|
-| Phase 1 preReducePhase | preReducePhase buffer（含 preReduceResult） | 4（= P_pre） | (1) |
+| Phase 1 preReducePhase | preReducePhase buffer（含 preReduceResult） | 4（= S_pre，本例固定槽数） | (1) |
 | Phase 1 preReducePhase | preReduceResultTail | P_pre_ext = 1 | §1.3 |
 | Phase 1 reducePhase | cacheBuf | 1（固定） | §1.3 |
 | Phase 2 reducePhase | preReduceResult（Phase 2 复用 Phase 1 槽） | 0（不新增） | (2) |
 | Phase 2 reducePhase | cacheBuf（复用 Phase 1） | 0（不新增） | (2) |
-| Phase 2 postReducePhase | postReducePhase buffer | 3（= P_post） | (3) |
+| Phase 2 postReducePhase | postReducePhase buffer | 3（= S_post，本例固定槽数） | (3) |
 | GM | workspace | `rGroupCnt × aTotal × sizeof(fp32)` | §1.3 |
 
-**UB 总计 = P_pre(4) + P_pre_ext(1) + 1(cacheBuf) + P_post(3) = 9 份物理 buffer**。Phase 2 复用 Phase 1 的 preReduceResult 和 cacheBuf，不额外增加 UB buffer。postReducePhase buffer 是 Phase 2 专用，Init 时分配。
+**UB 总计 = S_pre(4) + P_pre_ext(1) + 1(cacheBuf) + S_post(3) = 9 份物理 buffer**。Phase 2 复用 Phase 1 的 preReduceResult 和 cacheBuf，不额外增加 UB buffer。postReducePhase buffer 是 Phase 2 专用，Init 时分配。
 
 **workspace GM**：`[rGroupCnt=2, aTotal]` fp32 dense，大小 = `2 × aTotal × 4` 字节。
+
+**资源与交付口径**：S_pre/S_post 为 allocate 的实际槽数，P_pre/P_post 仅为峰值。上述固定份数仅适用于本例独立分配方案；保留区须隔离、已扣容量且不复用，否则联合分析。L/手工 trace 是可选概念参考，必需交付为校验契约中的 P_baseline、槽位映射、物理 trace、P 及实际字节预算。

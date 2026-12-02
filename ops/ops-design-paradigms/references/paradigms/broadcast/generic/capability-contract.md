@@ -16,11 +16,11 @@
 | 谓词 | 类型 | 含义 | 影响的通用层知识点 |
 |------|------|------|------------------|
 | `CAP_BROADCAST_IN_TRANSFER` | bool | 搬入单元是否支持广播轴随路展开（源侧 stride=0 原地重读，搬运时直接展开到目标形态） | scene 数据流路线；liveness-fusion 搬运随路广播不占额外 buffer |
-| `CAP_REG_CHAIN_FUSION` | bool | 计算单元是否支持寄存器链融合（链式中间值留在寄存器，不落片上 buffer） | liveness-fusion 中 P < L 的合法性 |
+| `CAP_REG_CHAIN_FUSION` | bool | 计算单元是否支持寄存器链融合（链式中间值留在寄存器，不落片上 buffer） | liveness-fusion 中寄存器物化消除及 L/P 比较的适用前提（还须核对融合指令、调度与计数域） |
 | `CAP_FUSED_ARITH` | list | 硬件融合指令集合（一条指令完成两步运算、目的操作数就地覆写、省 1 个中间 buffer） | liveness-fusion 融合决策的候选集 |
 | `ALIGN_GRANULARITY` | bytes | 片上 buffer 大小的对齐粒度 | splitting perBufBytes 公式 |
 | `TRANSFER_MAX_DIMS` | int | 多维搬运单条指令的维数上限 | splitting 维度分层；搬运策略分叉（全维单次 vs 逐段） |
-| `FUSION_CHAIN_MAX_LEN` | int | 单条融合链的操作数上限 | liveness-fusion 融合判据 1 |
+| `FUSION_CHAIN_MAX_LEN` | int | 单条融合链的计数参数；适配层明确计数口径及其为硬限制还是策略复核阈值 | liveness-fusion 融合判据 1 |
 | `CONVERT_BREAKS_CHAIN` | bool | 精度转换操作是否打断融合链 | liveness-fusion 融合判据 2；compute-flow dtype 分路径步骤数 |
 | `CONVERT_INPLACE` | bool | 精度转换可否原地完成（src/dst 同一块 buffer） | liveness-fusion 额外 buffer 需求（转换中转 buffer） |
 | `COMPUTE_PRECISION` | type | 范式统一采用的计算精度类型 | splitting perBufElems 公式；liveness-fusion 转换策略 |
@@ -32,10 +32,12 @@
 
 通用层 splitting 文档中的写法：
 
-> `perBufBytes = floor(片上容量 / P)` 按 `ALIGN_GRANULARITY` 向下对齐
+> `perBufBytes = floor((片上容量 - 保留区及固定空间) / N_slots)` 按 `ALIGN_GRANULARITY` 向下对齐
 
 AscendC 适配层（capability-mapping.md）中的填值：
 
 > `ALIGN_GRANULARITY` = 32 字节（`ONE_BLK_SIZE`）
 
 DSL 适配层若对齐粒度为 16 字节，则填 16，通用层公式无需任何修改。
+
+上述均分公式仅适用于等大单缓冲槽；N_slots 取实际分配槽数，不取物理峰值 P。其他分配按每槽大小和份数求和，槽数、容量及最小 tile 须通过校验。

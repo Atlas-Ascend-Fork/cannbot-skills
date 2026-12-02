@@ -45,6 +45,10 @@ for (flat = start; flat < end; flat++) {
 
 **参考源码**: `example/examples-adam-code/op_kernel/arch35/adam_apply_one_assign_kernel.h`（Kernel 类声明与 Init）
 
+`ALLOCATED_SLOTS` 必须取当前实现对应的 `allocation.slots`，不能取 `physical.P`。Host 的预算分母、Kernel 数组长度和 InitBuffer 循环使用同一实际槽数；每个映射槽 Bk 必须满足 `0 <= k < ALLOCATED_SLOTS`，物理流的全部 reads/writes 均须能映射到已分配槽。
+
+按 dtype/分支分别生成 Kernel 时，各自使用对应映射与槽数；同一 Kernel 共用多条路径时，统一槽编号和覆盖所有路径的实际数组长度，Host 按这份实际分配预算，不得只按当前路径峰值分配。下面的 ALLOCATED_SLOTS 为生成实现时依据证据定义的常量，不是新增硬件参数。
+
 举例如下，各范式详细补充:
 
 ```cpp
@@ -57,7 +61,7 @@ class BroadcastKernel {
     const BroadcastTilingData<RANK> *td_;
     AscendC::GlobalTensor<T> gmIn_[MAX_INPUT_SLOTS];
     AscendC::GlobalTensor<T> gmOut_[MAX_OUTPUT_SLOTS];
-    AscendC::TBuf<AscendC::TPosition::VECCALC> buf_[PHYS_NODES];
+    AscendC::TBuf<AscendC::TPosition::VECCALC> buf_[ALLOCATED_SLOTS];
     AscendC::MultiCopyParams<T, ND> nddmaParams_[MAX_INPUT_SLOTS];
     int64_t nddmaOuterIters_[MAX_INPUT_SLOTS];
     int64_t nddmaDims_;
@@ -73,8 +77,8 @@ public:
         for (int i = 0; i < td_->numOutputs; i++) {
             gmOut_[i].SetGlobalBuffer((__gm__ T*)outputs[i]);
         }
-        // Init TBuf — P 个 buffer 均分 UB，32B 对齐
-        for (int i = 0; i < PHYS_NODES; i++) {
+        // Init TBuf — ALLOCATED_SLOTS 个实际槽位均分可用 UB，32B 对齐
+        for (int i = 0; i < ALLOCATED_SLOTS; i++) {
             pipe_.InitBuffer(buf_[i], td_->perBufBytes);
         }
         // 预计算 NDDMA 静态参数（5 字段：loopSize/loopSrcStride/loopDstStride/loopLpSize=0/loopRpSize=0）
@@ -287,9 +291,9 @@ UB 内数据按 effective_shape 的 UB 内轴排布：`ubFactor × ∏_{j>k} d_j
 
 Cast 是精度策略的物理实现。`Cast(dst, src, roundMode, count)` — 第四个参数 `roundMode` 不可省略。
 
-**硬件约束**：Cast src 和 dst 必须是两块独立的 UB buffer，**不能 in-place**。原因：FP16 元素 2B，FP32 元素 4B，即使元素数相同，src/dst 字节量不同，硬件不支持重叠读写。
+**当前独立转换模板要求**：Cast src 和 dst 使用两块独立的 UB buffer，不做 in-place 复用；按各自 dtype 宽度预留容量，并将独立转换的读写纳入物理 trace。此要求不推广为所有 Cast 实现的硬件限制；已验证的链内 `Reg::Cast` 按 [Cast 转换与物化](../../../common/vf-split-fusion-rules.md#cast-转换与物化) 判断。
 
-**与 VF 融合的关系**：Cast 不走 Vector 寄存器链路，**不可与前后 Vector 操作融合**。VF 函数始终以 `float` 实例化（不是 `T`），Cast 围在 VF 外侧：
+**与 VF 融合的关系**：本模板采用独立 Cast 阶段并落 UB，**当前实现不与前后 Vector 操作融合**。链内寄存器转换是需单独验证和适配的另一种实现，见 [Cast 转换与物化](../../../common/vf-split-fusion-rules.md#cast-转换与物化)。VF 函数始终以 `float` 实例化（不是 `T`），Cast 围在 VF 外侧：
 
 ```
 [Cast FP16→FP32] → [VF<float>] → [Cast FP32→FP16]

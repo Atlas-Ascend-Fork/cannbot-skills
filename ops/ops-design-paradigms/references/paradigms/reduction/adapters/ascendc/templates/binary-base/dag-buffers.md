@@ -1,5 +1,7 @@
 # reduction 范式 binary-base DAG 分析和 Buffer 划分
 
+> **执行口径**：具体 RegBase 设计按 [三脚本校验契约](../../../../../common/regbase-design-validation.md) 执行；下文 L/trace 示例用于解释概念，不要求手工重写。调度由设计者声明，L 不是脚本搜索出的全局最优值；映射与 P 取实际脚本结果，示例数值不能替代当前算子证据。
+
 > UB buffer 的划分方案，包括 DAG 图分析（包括VF融合）、存活节点分析、buffer 分类表。
 
 依赖输入：[overview.md](../../overview.md)、[common/sync-and-consistency.md](../../../../../common/sync-and-consistency.md)
@@ -21,7 +23,7 @@ reduction 范式的计算图按三段式划分：**preReducePhase**（reduce 前
 1. **公共步骤**（所有过程都执行）在流中只出现一次。
 2. **过程独有步骤**写成 `if (processIdx == …) {…} else if …` 并列分支，分割粒度 = 归约过程（同一过程的多个分叉输出在该分支内合并 trace）；分支互斥——任一时刻只执行一个分支，各分支的 buffer 不可能同时存活。
 3. **分支峰值取 max**：每个分支单独 trace 其执行时的峰值，一处 if/else 的峰值 = 各分支峰值的 max，禁止相加；互斥分支共用同一份物理 UB，不按分支单独记账。
-4. **存活期照常判定**：分支的中间 buffer 在分支结束即释放，仅被后续公共步骤消费的产出继续存活；释放后的普通复用池 buffer 可被后续任意步骤复用，与它来自哪个分支无关。既有复用例外不变（§1.1 各阶段复用规则、§1.3 固定份数 buffer 照旧）。
+4. **存活期照常判定**：分支内值在最后一次消费后才可释放；无消费者的悬空产出保守持有到流程结束，真实输出须显式 CopyOut。公共写入必须在所有可达变体中均可安全复用，不能仅凭分支结束释放槽位。既有复用例外不变（§1.1 各阶段复用规则、§1.3 固定份数 buffer 照旧）。
 5. 每个阶段一条流走完，阶段峰值 = 该阶段存活节点数；UB 份数仍按 §1.5 汇总表分阶段相加。
 
 **注**：以上规则对 L、P 均适用；"共用物理 UB""记账""UB 份数"只作用于 P——L 无物理复用概念，仍按公平基线逐 op 计节点；"按代码结构"指代码结构镜像算子公式的公共/独有子图划分，不违背 L 的纯拓扑定义。
@@ -55,9 +57,9 @@ reduction 范式的计算图按三段式划分：**preReducePhase**（reduce 前
 
 分两层：
 
-**逻辑存活节点 L**：纯拓扑分析，不考虑 VF、融合、寄存器。画出 preReducePhase / postReducePhase 各自的完整计算图，按最优调度逐步追踪存活 tensor 数，取峰值。L 对给定计算图是固定的，不随硬件/API/实现改变。跨阶段驻留的 tensor 归属其分配阶段，不计入本阶段（如 reduceResult 驻 cacheBuf，计入 reduce 阶段）。
+**逻辑存活节点 L**：纯拓扑分析，不考虑 VF、融合、寄存器。画出 preReducePhase / postReducePhase 各自的完整计算图，按本例选定调度逐步追踪存活 tensor 数，取峰值。L 依赖给定计算图的调度顺序；脚本计算声明的调度，不证明全局最优。跨阶段驻留量只有在独立保留区已扣除预算且不会与当前槽位复用时才可排除；否则联合分析真实生产与消费步骤，不能仅按阶段归属排除。
 
-**物理存活节点 P**：`P = physical_min(L, API能力, 算法策略)`。P 的计数域为 UB buffer（寄存器不计入），buffer 计入其分配阶段的 P，跨阶段复用不占复用阶段的 P。P ≥ L 一般成立，VF 寄存器链融合可打破（中间值不落 UB，P < L 合法）。P 的具体值依赖 VF 融合策略，在 §1.2 中分析得出。L 是 P 的下界和收敛目标——P == L 时确认已到最优，P > L 时知道还有优化空间。
+**物理存活节点 P**：`P = peak(给定调度, API能力, 算法策略)`。P 的计数域为 UB buffer（寄存器不计入），跨阶段共享槽位须联合分析生命周期，只有已扣除容量的隔离保留区才可从本阶段配槽中排除。未融合 L 仅作给定调度的比较基线，不是融合后 P 的下界。P 的具体值依赖 VF 融合策略，在 §1.2 中分析得出。融合后 P 与 L/P_baseline 无普遍大小关系；P == L 也不证明方案最优。
 
 
 #### 1.1.1 preReducePhase 存活节点分析
@@ -70,8 +72,8 @@ reduction 范式的计算图按三段式划分：**preReducePhase**（reduce 前
 
 **产出**：
 1. **计算图** — 从算子公式推导 S1..Sn，标注分叉点。格式：`S<N>: <操作> [<输入> → <输出>]`，含 CopyIn 节点 + 中间计算节点 + preReduceResult + preReduceOut 节点
-2. **L 调度 trace** — 逐操作追踪存活 tensor 数，每步标注执行前/中/后: 持有=[...] + 消费者推理，峰值标 `← L_pre=N 峰值`。L trace 仅基于纯数学拓扑，不考虑 VF、融合、寄存器
-3. **L 结论** — 表格：L_pre 值 / 峰值出现步骤 / 瓶颈 / 不可降原因
+2. **L 调度 trace（可选交叉参考）** — 逐操作追踪存活 tensor 数，每步标注执行前/中/后: 持有=[...] + 消费者推理，峰值标 `← L_pre=N 峰值`。L trace 仅基于纯数学拓扑，不考虑 VF、融合、寄存器
+3. **L 结论（可选交叉参考）** — 表格：L_pre 值 / 峰值出现步骤 / 瓶颈 / 本调度峰值原因
 4. **P_pre_baseline** — 不考虑 VF 融合时的基线 P：每个操作的 src/dst 各占独立 UB buffer，逐操作 trace 取峰值
 
 #### 1.1.2 reducePhase 存活节点分析
@@ -125,18 +127,18 @@ isReuseSource 仍按算子特征判定（true：src 调用后失效；false：sr
 
 **产出**：
 1. **计算图** — 从算子公式推导 S1..Sn，格式：`S<N>: <操作> [<输入> → <输出>]`，含 CopyIn 节点（可选）+ PostElewise + CopyOut 节点
-2. **L 调度 trace** — 逐操作追踪存活 tensor 数，每步标注执行前/中/后: 持有=[...] + 消费者推理，峰值标 `← L_post=N 峰值`。L trace 仅基于纯数学拓扑
-3. **L 结论** — 表格：L_post 值 / 峰值出现步骤 / 瓶颈 / 不可降原因
+2. **L 调度 trace（可选交叉参考）** — 逐操作追踪存活 tensor 数，每步标注执行前/中/后: 持有=[...] + 消费者推理，峰值标 `← L_post=N 峰值`。L trace 仅基于纯数学拓扑
+3. **L 结论（可选交叉参考）** — 表格：L_post 值 / 峰值出现步骤 / 瓶颈 / 本调度峰值原因
 4. **P_post_baseline** — 不考虑 VF 融合时的基线 P
 
 
 ### 1.2 DAG VF融合分析
 
-基于 §1.1 产出的计算图和 L 值，对 preReducePhase / postReducePhase 各自做 VF 融合分析，推导具体 P 值。
+基于 §1.1 产出的计算图和脚本 P_baseline，对 preReducePhase / postReducePhase 各自做 VF 融合分析，推导具体 P 值。
 
 **VF 融合分析方法**：参考 reduction 范式的 VF 融合方法论（详见 [vf-fusion-rules.md](../../vf-fusion-rules.md)）。穷举 preReducePhase / postReducePhase 计算图中所有连续 Vector 操作对，逐对判断是否可融。
 
-跨阶段约束：preReducePhase 与 postReducePhase 不跨 reducePhase 融合 —— reducePhase 是天然断点，preReducePhase 的 PreElewise 与 postReducePhase 的 PostElewise 必须分属独立 VF 链。
+跨阶段约束：本模板使用高阶归约 API 时，reducePhase 按 C8 保留边界。若按 [C1′/C10](../../../../../common/vf-split-fusion-rules.md) 采用已验证的行内替代实现，须同步适配 Kernel、重算阶段覆盖与缓冲区预算；不能仅因 Phase 名称断链，也不能宣称原模板自动支持跨阶段融合。
 
 **VF 融合对 buffer 的影响**：融合后中间值在寄存器内不落 UB，减少存活节点数。不融的相邻操作各占一个独立 buffer。如果融合后存活节点峰值过高，需要主动拆分 VF 降压。
 
@@ -145,18 +147,20 @@ isReuseSource 仍按算子特征判定（true：src 调用后失效；false：sr
 1. **可用 API 能力** — 表格：API | 能力 | 对物理节点的意义 | 来源。必须检查 RegBase 寄存器指令集（打开 [regbase_api_whitelist.md](../../../../../../knowledge/api/regbase_api_whitelist.md) 逐条核对存在性）、Cast 可参与 VF
 2. **VF 融合穷举分析** — 列出 preReducePhase 计算图中所有相邻 Vector 操作对，逐对判据，标明哪些可融、哪些断开
 3. **VF 融合方案** — 基于判据结果，确定哪些操作融成一条 VF 链，哪些断开成多条
-4. **{dtype} 物理 trace** — 基于 fusion 方案，每种 dtype 独立 trace，从 CopyIn S1 到 preReduceResult 每步展开，禁止写总结。每步标注执行前/中/后: 持有=[B0,B1,...] + 消费者推理，峰值标 `← P_pre=N 峰值`。Buffer 用 B0/B1/... 命名。各 dtype 峰值取最大者为统一 P_pre，不产生 per-dtype 份数
-5. **结论** — 表格：P_pre 值（**包含 preReduceResult**）/ 峰值出现步骤 / 与 L_pre 的差距
+4. **{dtype} 物理 trace** — 基于 fusion 方案，每种 dtype 独立 trace，从 CopyIn S1 到 preReduceResult 每步展开，禁止写总结。每步标注执行前/中/后: 持有=[B0,B1,...] + 消费者推理，峰值标 `← P_pre=N 峰值`。Buffer 用 B0/B1/... 命名。各 dtype 峰值分别记录；统一分配时 S_pre 须覆盖各路径的实际槽位映射，不能以最大峰值代替槽数
+5. **结论** — 表格：P_pre 值（**包含 preReduceResult**）/ 峰值出现步骤 / 与 P_pre_baseline 的差距（L_pre 可选）
 
-#### 1.2.2 reducePhase 不需要做VF融合分析
+#### 1.2.2 高阶 API 模板的 reducePhase 不参与段内融合
+
+替换为行内归约时须按 C1′/C10 纳入实际融合流分析，不能沿用本节豁免。
 
 #### 1.2.3 postReducePhase 产出
 
 1. **可用 API 能力** — 表格：API | 能力 | 对物理节点的意义 | 来源
 2. **VF 融合穷举分析** — 列出 postReducePhase 计算图中所有相邻 Vector 操作对，逐对判据
 3. **VF 融合方案** — 基于判据结果，确定哪些操作融成一条 VF 链，哪些断开成多条
-4. **{dtype} 物理 trace** — 基于 fusion 方案，每种 dtype 独立 trace，从 reduceResult/CopyIn 到 CopyOut 每步展开，禁止写总结。每步标注执行前/中/后: 持有=[B0,B1,...] + 消费者推理，峰值标 `← P_post=N 峰值`。Buffer 用 B0/B1/... 命名。各 dtype 峰值取最大者为统一 P_post，不产生 per-dtype 份数
-5. **结论** — 表格：P_post 值 / 峰值出现步骤 / 与 L_post 的差距
+4. **{dtype} 物理 trace** — 基于 fusion 方案，每种 dtype 独立 trace，从 reduceResult/CopyIn 到 CopyOut 每步展开，禁止写总结。每步标注执行前/中/后: 持有=[B0,B1,...] + 消费者推理，峰值标 `← P_post=N 峰值`。Buffer 用 B0/B1/... 命名。各 dtype 峰值分别记录；统一分配时 S_post 须覆盖各路径的实际槽位映射，不能以最大峰值代替槽数
+5. **结论** — 表格：P_post 值 / 峰值出现步骤 / 与 P_post_baseline 的差距（L_post 可选）
 
 ### 1.3 额外buffer要求
 
@@ -165,7 +169,7 @@ isReuseSource 仍按算子特征判定（true：src 调用后失效；false：sr
 二分缓存树**改变**了 preReducePhase 和 reducePhase 原有的计算节点:
 1. **preReduceResultTail（额外 +1）**：Phase A 需要主块和尾块配对，preReduceResult 和 preReduceResultTail 同时存活。preReduceResult 已计入 P_pre，preReduceResultTail 是额外引入的（记为 P_pre_ext，归属于 `preReducePhase` ），未计入 P_pre，单独分配。
 
-2. **cacheBuf 兼作 tmpResult 和 reduceResult**：Reduce 直接将结果写到 cacheBuf 对应层位置（cacheBuf[levelOff]），吸收低层级时从低层位置读取、与当前层结果合并、覆写当前层。二分树的树根（reduceResult）就在 cacheBuf 的最高层，postReducePhase 读取的就是这个树根。因此 **tmpResult/reduceResult 不额外分配 buffer**，仅占用 cacheBuf 的部分。
+2. **cacheBuf 兼作 tmpResult 和 reduceResult**：Reduce 直接将结果写到 cacheBuf 对应层位置（cacheBuf[levelOff]），吸收低层级时从低层位置读取、与当前层结果合并、覆写当前层。二分树的树根（reduceResult）就在 cacheBuf 的最高层，postReducePhase 读取的就是这个树根。因此 **tmpResult/reduceResult 不额外分配 buffer**，仅占用 cacheBuf 的部分。仅当 cacheBuf 独立隔离、容量已从可用 UB 扣除且不与本阶段槽位复用时，才可从 post 配槽流中排除；否则必须联合分析真实生产与消费生命周期。
 
 3. **preReduceResultTail 兼作 sharedTmpBuffer**：Phase A preReduceResult 和 preReduceResultTail 合并到 preReduceResult 后，preReduceResultTail 临时空闲，兼作 Reduce API 的 sharedTmpBuffer
 
@@ -179,14 +183,14 @@ isReuseSource 仍按算子特征判定（true：src 调用后失效；false：sr
 
 **preReducePhase**（§1.1.1 + §1.2.1）：
 - [ ] 计算图（S1..Sn，标注 CopyIn/中间计算/preReduceResult/preReduceOut，标注分叉点）
-- [ ] L 调度 trace（执行前/中/后: 持有=[...] + 消费者推理，标 L_pre 峰值）
-- [ ] L 结论表（L_pre 值 / 峰值步骤 / 瓶颈 / 不可降原因）
+- [ ] （可选交叉参考）L 调度 trace（执行前/中/后: 持有=[...] + 消费者推理，标 L_pre 峰值）
+- [ ] （可选交叉参考）L 结论表（L_pre 值 / 峰值步骤 / 瓶颈 / 本调度峰值原因）
 - [ ] P_pre_baseline（不考虑 VF 融合的基线）
 - [ ] 可用 API 能力表（API | 能力 | 对物理节点的意义 | 来源）
 - [ ] VF 融合穷举分析（所有相邻操作对判据结果）
 - [ ] VF 融合方案（哪些融成一条链，哪些断开）
 - [ ] {dtype} 物理 trace（执行前/中/后: 持有=[B0,B1,...] + 消费者推理，标 P_pre 峰值）
-- [ ] P 结论表（P_pre 值 / 峰值步骤 / 与 L_pre 的差距）
+- [ ] P 结论表（P_pre 值 / 峰值步骤 / 与 P_pre_baseline 的差距（L_pre 可选））
 - [ ] 校验：preReduceResult 完全独立分配，不与 preReducePhase 内任何节点复用
 - [ ] preReduceResultTail（P_pre_ext = 1）
 
@@ -197,14 +201,14 @@ isReuseSource 仍按算子特征判定（true：src 调用后失效；false：sr
 
 **postReducePhase**（§1.1.3 + §1.2.3）：
 - [ ] 计算图（S1..Sn，标注 CopyIn（可选）/PostElewise/CopyOut）
-- [ ] L 调度 trace（执行前/中/后: 持有=[...] + 消费者推理，标 L_post 峰值）
-- [ ] L 结论表（L_post 值 / 峰值步骤 / 瓶颈 / 不可降原因）
+- [ ] （可选交叉参考）L 调度 trace（执行前/中/后: 持有=[...] + 消费者推理，标 L_post 峰值）
+- [ ] （可选交叉参考）L 结论表（L_post 值 / 峰值步骤 / 瓶颈 / 本调度峰值原因）
 - [ ] P_post_baseline
 - [ ] 可用 API 能力表
 - [ ] VF 融合穷举分析
 - [ ] VF 融合方案
 - [ ] {dtype} 物理 trace（执行前/中/后: 持有=[B0,B1,...] + 消费者推理，标 P_post 峰值）
-- [ ] P 结论表（P_post 值 / 峰值步骤 / 与 L_post 的差距）
+- [ ] P 结论表（P_post 值 / 峰值步骤 / 与 P_post_baseline 的差距（L_post 可选））
 
 **Double Buffer 决策**（§1.4）：
 - [ ] 是否开启 double buffer 的结论及理由
@@ -214,12 +218,12 @@ isReuseSource 仍按算子特征判定（true：src 调用后失效；false：sr
 
 | 阶段 | buffer | 份数 | 来源 |
 |------|--------|------|------|
-| preReducePhase | preReducePhase buffer（含 preReduceResult） | `P_pre` | §1.1.1 + §1.2.1，P_pre 包含 preReduceResult |
+| preReducePhase | preReducePhase buffer（含 preReduceResult） | `S_pre` | §1.1.1 + §1.2.1，P_pre 包含 preReduceResult |
 | preReducePhase | preReduceResultTail | P_pre_ext（固定 1） | §1.3，不计入 P_pre |
 | reducePhase | cacheBuf | 1（固定） | §1.3，兼作 Reduce 输出落点和 reduceResult |
-| postReducePhase | postReducePhase buffer | `P_post` | §1.1.3 + §1.2.3 |
+| postReducePhase | postReducePhase buffer | `S_post` | §1.1.3 + §1.2.3 |
 
-- [ ] 总计 = `P_pre` + 1 + 1 + `P_post`
+- [ ] 总计 = `S_pre` + 1 + 1 + `S_post`
 
 
 ## 2 Buffer 划分产出校验
@@ -273,7 +277,7 @@ S12: Mul                        [mean_var_sum, count_all → mean_var_count]   /
 
 分叉点：var_all_square_ε（S5 输出，S10 消费）、mean_var_sum（S10 输出，S12 消费）。
 
-**L 调度 trace**（纯拓扑，不考虑 VF 融合；采用最优调度：先 mean 链（S6-S9）产出 mean_var，再 invert_std 链（S1-S5）产出 var_all_square_ε。理由：mean 链的 S8 Sub 是二元操作，执行瞬间占 mean_all+mean_broadcast+mean_sub 共 3 个；若先产 var_all_square_ε（须等 S10 才释放），此时会叠到 4。先做二元链、后做单输入链（每步只 +1），峰值压在 3）：
+**L 调度 trace**（纯拓扑，不考虑 VF 融合；采用本例选定调度：先 mean 链（S6-S9）产出 mean_var，再 invert_std 链（S1-S5）产出 var_all_square_ε。理由：mean 链的 S8 Sub 是二元操作，执行瞬间占 mean_all+mean_broadcast+mean_sub 共 3 个；若先产 var_all_square_ε（须等 S10 才释放），此时会叠到 4。先做二元链、后做单输入链（每步只 +1），峰值压在 3）：
 
 ```pseudocode
 // S6: CopyIn mean_all
@@ -328,7 +332,7 @@ S12: Mul                        [mean_var_sum, count_all → mean_var_count]   /
 
 **L 结论**：
 
-| L_pre | 峰值步骤 | 瓶颈 | 不可降原因 |
+| L_pre | 峰值步骤 | 瓶颈 | 本调度峰值原因 |
 |-------|---------|------|-----------|
 | 3 | S8 / S2-S5 / S10 / S12（代表性） | mean_all + mean_broadcast + 链上中间值 | 任一二元操作需 2 输入 + 1 产出 = 3（公平基线不假设 in-place） |
 
@@ -361,7 +365,7 @@ S12: Mul                        [mean_var_sum, count_all → mean_var_count]   /
 - VF 链 2：S8(Sub) + S9(Square) → mean_var（链长 2 ≤ 7）
 - S10(Add)、S12(Mul) 独立
 
-**{fp16} 物理 trace**（融合后，沿用最优调度：先 mean 链，再 invert_std 链。B0~B2 三块复用池覆盖 7 个逻辑 tensor，B3 独立承载 preReduceResult（共 4 块、8 个逻辑 tensor）。"执行中"取峰值瞬间=输入未释放+输出写入，输入仅在"执行后"其所有消费者完成时才移除，单步内不假设 dst 复用 src 的 in-place）：
+**{fp16} 物理 trace**（融合后，沿用本例选定调度：先 mean 链，再 invert_std 链。B0~B2 三块复用池覆盖 7 个逻辑 tensor，B3 独立承载 preReduceResult（共 4 块、8 个逻辑 tensor）。"执行中"取峰值瞬间=输入未释放+输出写入，输入仅在"执行后"其所有消费者完成时才移除，单步内不假设 dst 复用 src 的 in-place）：
 
 ```pseudocode
 // S6: CopyIn mean_all
@@ -407,11 +411,11 @@ S12: Mul                        [mean_var_sum, count_all → mean_var_count]   /
 | B2 | mean_var | mean_var 在 S10 消费后释放 |
 | B3 | preReduceResult | 独立分配，不与任何节点复用 |
 
-**P 结论**：
+**P 结论**（差距为 P − P_baseline，仅比较本例给定调度与计数域，不证明全局最优）：
 
-| P_pre | 峰值步骤 | 与 L_pre 差距 |
+| P_pre | 峰值步骤 | 与 P_pre_baseline 差距 |
 |-------|---------|-------------|
-| 4 | S8-S9 / S2-S5 / S10（复用池 3 + B3 全程驻留） | +1（P_pre = 复用池峰值 3 + 独占 B3；与 L_pre=3 的差距来自 preReduceResult 独占不复用） |
+| 4 | S8-S9 / S2-S5 / S10（复用池 3 + B3 全程驻留） | 0（P_pre=4，P_pre_baseline=4；均包含独占 B3） |
 
 P_pre 包含 preReduceResult，不包含 preReduceResultTail（见 §1.3）。
 
@@ -452,44 +456,44 @@ S15: CopyOut running_var_update [running_var_update_fp16 → GM]
 
 分叉点：var_sum（reduceResult，S3 和 S8 消费）、count_sum（S3 和 S7 消费）。
 
-**L 调度 trace**（纯拓扑，不考虑 VF 融合；持有中的 var_sum(cacheBuf) 归属 reduce 阶段，不计入 L_post 计数。采用最优调度：推迟 S2 CopyIn running_var 至 invert_std 链完成并 CopyOut 之后——若提前搬入，running_var 与链上中间值叠加，峰值 3→4。"执行中"取峰值瞬间=输入未释放+输出写入，输入仅在"执行后"其所有消费者完成时才移除）：
+**L 调度 trace**（纯拓扑，不考虑 VF 融合；本例 var_sum 位于独立 cacheBuf，容量已扣除且不参与 post 复用，作为计数域外上下文；不满足此前提时须联合分析。采用本例选定调度：推迟 S2 CopyIn running_var 至 invert_std 链完成并 CopyOut 之后——若提前搬入，running_var 与链上中间值叠加，峰值 3→4。"执行中"取峰值瞬间=输入未释放+输出写入，输入仅在"执行后"其所有消费者完成时才移除）：
 
 ```pseudocode
 // S1: CopyIn count_sum
-// 执行前: 持有=[var_sum(cacheBuf)]          ← var_sum(reduceResult) 驻 cacheBuf（归属 reduce 阶段，不计入 L_post）
-// 执行中: 持有=[var_sum(cacheBuf), count_sum]
-// 执行后: 持有=[var_sum(cacheBuf), count_sum]    ← count_sum S3/S7 会读，var_sum S3/S8 会读，均保留
+// 执行前: 持有=[]          ← var_sum(reduceResult) 驻 cacheBuf（独立隔离、已扣预算且不复用，排除于本阶段持有集）
+// 执行中: 持有=[count_sum]
+// 执行后: 持有=[count_sum]    ← count_sum S3/S7 会读，var_sum S3/S8 会读，均保留
 // S3: Div → var_sum_n
-// 执行前: 持有=[var_sum(cacheBuf), count_sum]
-// 执行中: 持有=[var_sum(cacheBuf), count_sum, var_sum_n]
-// 执行后: 持有=[var_sum(cacheBuf), count_sum, var_sum_n]    ← 三者均有未来消费者，保留
+// 执行前: 持有=[count_sum]
+// 执行中: 持有=[count_sum, var_sum_n]
+// 执行后: 持有=[count_sum, var_sum_n]    ← 三者均有未来消费者，保留
 // S4: Add → var_sum_n_eps
-// 执行前: 持有=[var_sum(cacheBuf), count_sum, var_sum_n]
-// 执行中: 持有=[var_sum(cacheBuf), count_sum, var_sum_n, var_sum_n_eps]    ← L_post=3 峰值（var_sum 不计）
-// 执行后: 持有=[var_sum(cacheBuf), count_sum, var_sum_n_eps]    ← var_sum_n 无未来消费者，释放
+// 执行前: 持有=[count_sum, var_sum_n]
+// 执行中: 持有=[count_sum, var_sum_n, var_sum_n_eps]    ← L_post=3 峰值（var_sum 为已隔离、已扣预算且不复用的上下文）
+// 执行后: 持有=[count_sum, var_sum_n_eps]    ← var_sum_n 无未来消费者，释放
 // S5: Sqrt → sqrt_result
-// 执行前: 持有=[var_sum(cacheBuf), count_sum, var_sum_n_eps]
-// 执行中: 持有=[var_sum(cacheBuf), count_sum, var_sum_n_eps, sqrt_result]    ← L_post=3 峰值（var_sum 不计）
-// 执行后: 持有=[var_sum(cacheBuf), count_sum, sqrt_result]    ← var_sum_n_eps 无未来消费者，释放
+// 执行前: 持有=[count_sum, var_sum_n_eps]
+// 执行中: 持有=[count_sum, var_sum_n_eps, sqrt_result]    ← L_post=3 峰值（var_sum 为已隔离、已扣预算且不复用的上下文）
+// 执行后: 持有=[count_sum, sqrt_result]    ← var_sum_n_eps 无未来消费者，释放
 // S6: Div(1,x) → invert_std
-// 执行前: 持有=[var_sum(cacheBuf), count_sum, sqrt_result]
-// 执行中: 持有=[var_sum(cacheBuf), count_sum, sqrt_result, invert_std]    ← L_post=3 峰值（var_sum 不计）
-// 执行后: 持有=[var_sum(cacheBuf), count_sum, invert_std]    ← sqrt_result 无未来消费者，释放
+// 执行前: 持有=[count_sum, sqrt_result]
+// 执行中: 持有=[count_sum, sqrt_result, invert_std]    ← L_post=3 峰值（var_sum 为已隔离、已扣预算且不复用的上下文）
+// 执行后: 持有=[count_sum, invert_std]    ← sqrt_result 无未来消费者，释放
 // S12: Cast → invert_std_fp16
-// 执行前: 持有=[var_sum(cacheBuf), count_sum, invert_std]
-// 执行中: 持有=[var_sum(cacheBuf), count_sum, invert_std, invert_std_fp16]    ← L_post=3 峰值（var_sum 不计）
-// 执行后: 持有=[var_sum(cacheBuf), count_sum, invert_std_fp16]    ← invert_std 无未来消费者，释放
+// 执行前: 持有=[count_sum, invert_std]
+// 执行中: 持有=[count_sum, invert_std, invert_std_fp16]    ← L_post=3 峰值（var_sum 为已隔离、已扣预算且不复用的上下文）
+// 执行后: 持有=[count_sum, invert_std_fp16]    ← invert_std 无未来消费者，释放
 // S14: CopyOut invert_std
-// 执行前: 持有=[var_sum(cacheBuf), count_sum, invert_std_fp16]
-// 执行中: 持有=[var_sum(cacheBuf), count_sum, invert_std_fp16]
-// 执行后: 持有=[var_sum(cacheBuf), count_sum]    ← invert_std_fp16 无未来消费者，释放
+// 执行前: 持有=[count_sum, invert_std_fp16]
+// 执行中: 持有=[count_sum, invert_std_fp16]
+// 执行后: 持有=[count_sum]    ← invert_std_fp16 无未来消费者，释放
 // S7: Sub → count_sum_minus_1
-// 执行前: 持有=[var_sum(cacheBuf), count_sum]
-// 执行中: 持有=[var_sum(cacheBuf), count_sum, count_sum_minus_1]
-// 执行后: 持有=[var_sum(cacheBuf), count_sum_minus_1]    ← count_sum 无未来消费者，释放
+// 执行前: 持有=[count_sum]
+// 执行中: 持有=[count_sum, count_sum_minus_1]
+// 执行后: 持有=[count_sum_minus_1]    ← count_sum 无未来消费者，释放
 // S8: Div → unbiased_var
-// 执行前: 持有=[var_sum(cacheBuf), count_sum_minus_1]
-// 执行中: 持有=[var_sum(cacheBuf), count_sum_minus_1, unbiased_var]
+// 执行前: 持有=[count_sum_minus_1]
+// 执行中: 持有=[count_sum_minus_1, unbiased_var]
 // 执行后: 持有=[unbiased_var]    ← var_sum + count_sum_minus_1 无未来消费者，释放
 // S2: CopyIn running_var
 // 执行前: 持有=[unbiased_var]
@@ -519,11 +523,11 @@ S15: CopyOut running_var_update [running_var_update_fp16 → GM]
 
 **L 结论**：
 
-| L_post | 峰值步骤 | 瓶颈 | 不可降原因 |
+| L_post | 峰值步骤 | 瓶颈 | 本调度峰值原因 |
 |--------|---------|------|-----------|
-| 3 | S4-S6 / S9-S12（代表性） | count_sum + 链上中间值 + 产出（var_sum 驻 cacheBuf 不计） | count_sum 分叉（S3, S7）与链上中间值同时存活，叠加产出，二元链不可降 |
+| 3 | S4-S6 / S9-S12（代表性） | count_sum + 链上中间值 + 产出（var_sum 使用独立、已扣预算且不复用的保留区） | count_sum 分叉（S3, S7）与链上中间值同时存活，叠加产出，该调度下二元操作产生此峰值，不证明全局最优 |
 
-**P_post_baseline**（不考虑 VF 融合）：= 3（按最优调度，各 op src/dst 各占独立 buffer，峰值在 S4 或 S12 = 3；var_sum 驻 cacheBuf 树根不计入）。
+**P_post_baseline**（不考虑 VF 融合）：= 3（按本例选定调度，各 op src/dst 各占独立 buffer，峰值在 S4 或 S12 = 3；var_sum 驻独立 cacheBuf，容量已扣除且不复用时才排除）。
 
 **可用 API 能力**：
 
@@ -555,28 +559,28 @@ S15: CopyOut running_var_update [running_var_update_fp16 → GM]
 - VF 链 1：S3(Div) + S4(Add) + S5(Sqrt) + S6(Div) + S12(Cast) → invert_std_fp16（链长 5 ≤ 7）
 - VF 链 2：S7(Sub) + S8(Div) + S9(Mul) + S10(Mul) + S11(Add) + S13(Cast) → running_var_update_fp16（链长 6 ≤ 7，含并列支路在寄存器暂存后汇合）
 
-**{fp16} 物理 trace**（融合后，沿用最优调度：先 invert_std 链输出并 CopyOut，再 CopyIn running_var，再做 running_var_update 链。"执行中"取峰值瞬间=输入未释放+输出写入，输入仅在"执行后"其所有消费者完成时才移除。持有中的 var_sum(cacheBuf) 驻 cacheBuf 树根，归属 reduce 阶段，不计入 P_post）：
+**{fp16} 物理 trace**（融合后，沿用本例选定调度：先 invert_std 链输出并 CopyOut，再 CopyIn running_var，再做 running_var_update 链。"执行中"取峰值瞬间=输入未释放+输出写入，输入仅在"执行后"其所有消费者完成时才移除。本例 var_sum 驻独立 cacheBuf，容量已扣除且不参与 post 复用，才可作为计数域外上下文排除；否则联合分析）：
 
 ```pseudocode
 // S1: CopyIn count_sum
-// 执行前: 持有=[var_sum(cacheBuf)]          ← 驻 cacheBuf 树根（归属 reduce 阶段，不计入 P_post）
-// 执行中: 持有=[var_sum(cacheBuf), B0(count_sum)]
-// 执行后: 持有=[var_sum(cacheBuf), B0(count_sum)]    ← 两者 VF 链1/链2 会读，保留
+// 执行前: 持有=[]          ← 驻 cacheBuf 树根（独立隔离、已扣预算且不复用，排除于本阶段持有集）
+// 执行中: 持有=[B0(count_sum)]
+// 执行后: 持有=[B0(count_sum)]    ← 两者 VF 链1/链2 会读，保留
 // S3-S6+S12: VF: Div+Add+Sqrt+Div+Cast → invert_std_fp16
-// 执行前: 持有=[var_sum(cacheBuf), B0(count_sum)]
-// 执行中: 持有=[var_sum(cacheBuf), B0(count_sum), B1(invert_std_fp16)]    ← 融掉 Div/Add/Sqrt/Div 中间值
-// 执行后: 持有=[var_sum(cacheBuf), B0(count_sum), B1(invert_std_fp16)]    ← B0 VF 链2 会读，B1 待 CopyOut，均保留
+// 执行前: 持有=[B0(count_sum)]
+// 执行中: 持有=[B0(count_sum), B1(invert_std_fp16)]    ← 融掉 Div/Add/Sqrt/Div 中间值
+// 执行后: 持有=[B0(count_sum), B1(invert_std_fp16)]    ← B0 VF 链2 会读，B1 待 CopyOut，均保留
 // S14: CopyOut invert_std
-// 执行前: 持有=[var_sum(cacheBuf), B0(count_sum), B1(invert_std_fp16)]
-// 执行中: 持有=[var_sum(cacheBuf), B0(count_sum), B1(invert_std_fp16)]
-// 执行后: 持有=[var_sum(cacheBuf), B0(count_sum)]    ← B1 无未来消费者，释放
+// 执行前: 持有=[B0(count_sum), B1(invert_std_fp16)]
+// 执行中: 持有=[B0(count_sum), B1(invert_std_fp16)]
+// 执行后: 持有=[B0(count_sum)]    ← B1 无未来消费者，释放
 // S2: CopyIn running_var
-// 执行前: 持有=[var_sum(cacheBuf), B0(count_sum)]
-// 执行中: 持有=[var_sum(cacheBuf), B0(count_sum), B1(running_var)]    ← B1 复用，承载 running_var
-// 执行后: 持有=[var_sum(cacheBuf), B0(count_sum), B1(running_var)]    ← B1 VF 链2 会读，保留
+// 执行前: 持有=[B0(count_sum)]
+// 执行中: 持有=[B0(count_sum), B1(running_var)]    ← B1 复用，承载 running_var
+// 执行后: 持有=[B0(count_sum), B1(running_var)]    ← B1 VF 链2 会读，保留
 // S7-S11+S13: VF: Sub+Div+Mul+Mul+Add+Cast → running_var_update_fp16
-// 执行前: 持有=[var_sum(cacheBuf), B0(count_sum), B1(running_var)]    ← 三者均为 VF 链2 输入
-// 执行中: 持有=[var_sum(cacheBuf), B0(count_sum), B1(running_var), B2(running_var_update_fp16)]    ← P_post=3 峰值（var_sum 不计）
+// 执行前: 持有=[B0(count_sum), B1(running_var)]    ← 三者均为 VF 链2 输入
+// 执行中: 持有=[B0(count_sum), B1(running_var), B2(running_var_update_fp16)]    ← P_post=3 峰值（var_sum 为已隔离、已扣预算且不复用的上下文）
 // 执行后: 持有=[B2(running_var_update_fp16)]    ← B0+B1 所有消费者完成，释放
 // S15: CopyOut running_var_update
 // 执行前: 持有=[B2(running_var_update_fp16)]
@@ -592,21 +596,23 @@ S15: CopyOut running_var_update [running_var_update_fp16 → GM]
 | B1 | invert_std_fp16 → running_var | invert_std_fp16 在 S14 CopyOut 后释放，B1 转承载 S2 CopyIn 的 running_var |
 | B2 | running_var_update_fp16 | VF 链2 产出，S15 CopyOut 后释放 |
 
-var_sum(reduceResult)：驻 cacheBuf 树根（reduce 阶段已计入），postReducePhase 不分配，不计入 L_post/P_post。
+var_sum(reduceResult)：仅在 cacheBuf 独立隔离、已扣预算且不与 post 槽位复用时排除；阶段归属本身不能证明不计入 L_post/P_post。
 
-**P 结论**：
+**P 结论**（差距为 P − P_baseline，仅比较本例给定调度与计数域，不证明全局最优）：
 
-| P_post | 峰值步骤 | 与 L_post 差距 |
+| P_post | 峰值步骤 | 与 P_post_baseline 差距 |
 |--------|---------|-------------|
-| 3 | S7-S11+S13(VF) | 0（count_sum + running_var + 产出 = 3；var_sum 驻 cacheBuf 树根归属 reduce 阶段，不计入本阶段 L/P） |
+| 3 | S7-S11+S13(VF) | 0（P_post=3，P_post_baseline=3；count_sum + running_var + 产出 = 3；var_sum 驻独立 cacheBuf，容量已扣除且不复用，才不计入本阶段 L/P） |
 
 （4）Buffer 划分产出
 
 | 阶段 | buffer | 份数 | 来源 |
 |------|--------|------|------|
-| preReducePhase | preReducePhase buffer（含 preReduceResult） | 4（= P_pre） | §1.1.1 + §1.2.1，P_pre 包含 preReduceResult（独立分配） |
+| preReducePhase | preReducePhase buffer（含 preReduceResult） | 4（= S_pre，本例固定槽数） | §1.1.1 + §1.2.1，P_pre 包含 preReduceResult（独立分配） |
 | preReducePhase | preReduceResultTail | P_pre_ext = 1 | §1.3，不计入 P_pre |
 | reducePhase | cacheBuf | 1（固定） | §1.3，兼作 Reduce 输出落点和 reduceResult |
-| postReducePhase | postReducePhase buffer | 3（= P_post） | §1.1.3 + §1.2.3 |
+| postReducePhase | postReducePhase buffer | 3（= S_post，本例固定槽数） | §1.1.3 + §1.2.3 |
 
-**总计 = P_pre(4) + P_pre_ext(1) + 1(cacheBuf) + P_post(3) = 9 份物理 buffer**。Reduce 输出落点和 reduceResult 都不额外分配，复用 cacheBuf；var_sum（reduceResult）驻 cacheBuf 树根，归属 reduce 阶段，不计入 P_post。
+**总计 = S_pre(4) + P_pre_ext(1) + 1(cacheBuf) + S_post(3) = 9 份物理 buffer**。Reduce 输出落点和 reduceResult 都不额外分配，复用 cacheBuf；var_sum（reduceResult）驻 cacheBuf 树根，独立隔离、已扣预算且不复用，排除于本阶段持有集。
+
+**资源与交付口径**：S_pre/S_post 为 allocate 的实际槽数，P_pre/P_post 仅为峰值。上述固定份数仅适用于本例独立分配方案；保留区须隔离、已扣容量且不复用，否则联合分析。L/手工 trace 是可选概念参考，必需交付为校验契约中的 P_baseline、槽位映射、物理 trace、P 及实际字节预算。

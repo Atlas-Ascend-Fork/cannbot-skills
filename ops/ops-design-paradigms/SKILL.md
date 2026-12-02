@@ -27,6 +27,10 @@ description: 当需要设计或修订 Broadcast、Reduction、ArgReduce、Contra
 3. 多个范式覆盖不同设计维度时分别按需读取；未注册范式使用已有的对应语言通用方法，缺少对应方法时报告资料缺项。
 4. 每个范式的 `patterns.md` 根据调用方提供的语言选择适配层。只读取通用层和对应语言的适配层；其明确引用的配套运行时或同步章节按需读取。缺少适配层时保留通用算法，语言 API 与设备能力依据调用方提供的资料确认，不回退到其他语言的实现。
 
+## AscendC RegBase 资源设计
+
+开发语言为 `ascendc`，且进行 Reduction、Broadcast 或相关向量融合的 RegBase 方案设计/评审时，必须从对应适配层读取 [设计校验契约](references/paradigms/common/regbase-design-validation.md)：C1–C9、C1′、C10 段编排与边界成本复核 → liveness 基线 → allocate 配槽 → physical_p 验证，交付可复算证据。脚本随本 Skill 提供。只允许写 HostTiling.md 等单个设计文档时，必须使用契约中的 `design_evidence.py` 内存入口，将完整证据嵌入已有 UB 章节，并用 `--verify` 只读复算，不创建额外文件。Cast 融合与预算统一遵循 [Cast 适用范围](references/paradigms/common/cast-rules.md)，按实际实现区分链内寄存器转换与独立物化转换。DSL / MemBase 不套用此管线；仅查询知识不产生执行义务。
+
 ## 参考选择
 
 | 当前问题 | 入口 |

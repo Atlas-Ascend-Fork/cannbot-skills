@@ -287,9 +287,9 @@ UB 内数据按 effective_shape 的 UB 内轴排布：`ubFactor × ∏_{j>k} d_j
 
 Cast 是精度策略的物理实现。`Cast(dst, src, roundMode, count)` — 第四个参数 `roundMode` 不可省略。
 
-**当前独立转换模板要求**：Cast src 和 dst 使用两块独立的 UB buffer，不做 in-place 复用；按各自 dtype 宽度预留容量，并将独立转换的读写纳入物理 trace。此要求不推广为所有 Cast 实现的硬件限制；已验证的链内 `Reg::Cast` 按 [统一 Cast 规则](../../../common/cast-rules.md) 判断。
+**当前独立转换模板要求**：Cast src 和 dst 使用两块独立的 UB buffer，不做 in-place 复用；按各自 dtype 宽度预留容量，并将独立转换的读写纳入物理 trace。此要求不推广为所有 Cast 实现的硬件限制；已验证的链内 `Reg::Cast` 按 [Cast 转换与物化](../../../common/vf-split-fusion-rules.md#cast-转换与物化) 判断。
 
-**与 VF 融合的关系**：当前模板采用独立转换并落 UB，当前实现不与前后计算融合。经验证改为链内寄存器转换时须同步修改实现并重算预算，见 [统一 Cast 范围](../../../common/cast-rules.md)。VF 函数始终以 `float` 实例化（不是 `T`），Cast 围在 VF 外侧：
+**与 VF 融合的关系**：当前模板采用独立转换并落 UB，当前实现不与前后计算融合。经验证改为链内寄存器转换时须同步修改实现并重算预算，见 [Cast 转换与物化](../../../common/vf-split-fusion-rules.md#cast-转换与物化)。VF 函数始终以 `float` 实例化（不是 `T`），Cast 围在 VF 外侧：
 
 ```
 [Cast FP16→FP32] → [VF<float>] → [Cast FP32→FP16]

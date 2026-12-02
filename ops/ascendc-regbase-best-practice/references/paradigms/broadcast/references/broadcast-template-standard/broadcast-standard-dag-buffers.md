@@ -127,7 +127,7 @@ Broadcast 场景的计算流以 element-wise + broadcast 为核心。以二元�
 段边界先按 [common/vf-split-fusion-rules.md](../../../common/vf-split-fusion-rules.md)（规则 C1–C9、C1′、C10）判定。段内再穷举融合：列出计算图中**所有**连续 Vector 操作对，逐对判据。禁止只检查"看起来像"的那一对。方法：从计算图第一条 Vector 操作开始，相邻两两配对，每一对都走API/实现约束与链长策略判据：
 
 1. **链长策略阈值 7**——不是硬件上限；按 common/vf-split-fusion-rules.md 的静态指令口径复核，不自动增加调用
-2. **按实际 Cast 实现判定**——已验证链内 Reg::Cast 可融合；当前独立转换模板仍断链并保留实际物化，见 [统一规则](../../../common/cast-rules.md)
+2. **按实际 Cast 实现判定**——已验证链内 Reg::Cast 可融合；当前独立转换模板仍断链并保留实际物化，见 [Cast 转换与物化](../../../common/vf-split-fusion-rules.md#cast-转换与物化)
 3. **RegBase 指令必须存在**——对应操作在 RegBase API 白名单中能找到
 
 **多消费者不打断链**。即使某个中间结果被 VF 外的其他步骤引用，VF 链仍可继续——VF 内部把这个值 `StoreAlign` 到 UB 即可，寄存器链路不受影响。代价是多写一次 UB 会多占一个 P slot，需要纳入物理 trace 做峰值验证。

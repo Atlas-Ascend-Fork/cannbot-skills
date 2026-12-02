@@ -60,3 +60,5 @@
 4. **实现依据**：Ascend C 编码前检视 `adapters/ascendc/example/` 中的参考实现，选型参考 `references/reference-ops/open_source_operator_table.md`。DSL 实现依据对应适配层的能力映射与实现约束。参考实现中的具体算法与参数须按当前算子规格重新核定。
 5. **设计依据**：根据规格读取通用算法与对应语言约束，给出分支、数据结构、资源预算、同步和验证结论；输出格式由调用方指定。Ascend C 设计检查见 [design-spec.md](adapters/ascendc/design-spec.md)，DSL 使用 `references/paradigms/general-methodology-dsl.md`。
 6. **范式优先级**：本范式的专用知识优先于 agent 通用知识；同一设计点结论冲突时，以本范式指向的必读文件为准
+
+AscendC RegBase 设计与评审须执行语言适配层 [设计约束](adapters/ascendc/design-spec.md) 中的定量校验契约；DSL 分支不加载此实现专属管线。

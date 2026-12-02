@@ -1,5 +1,7 @@
 # broadcast 范式 standard DAG 分析和 Buffer 划分
 
+> **执行口径**：具体 RegBase 设计按 [三脚本校验契约](../../../common/regbase-design-validation.md) 执行；下文 L/trace 示例用于解释概念，不要求手工重写。调度由设计者声明，L 不是脚本搜索出的全局最优值；映射与 P 取实际脚本结果，示例数值不能替代当前算子证据。
+
 > UB buffer 的划分方案，包括 DAG 图分析（主要是VF融合）、存活节点分析、double buffer 决策, 需要产出 VF融合后的DAG 图和 buffer 分类表。
 
 ## 1 DAG 分析和 Buffer 划分方案
@@ -12,7 +14,7 @@ Broadcast 场景 buffer 划分采用 **L/P 双层分析模型**：
 - **参考案例**: `example/examples-adam-design/adam_apply_one_assign_design.md` §1
 - 计数域：计算图 tensor（每个独立数据实体计 1）
 - 由计算图拓扑决定，与物理媒介无关
-- **L 对给定计算图是固定的**，不随硬件/API/实现改变
+- **L 依赖给定计算图的调度顺序**；脚本计算声明的调度，不证明全局最优
 
 **物理存活节点（P）**：
 - **参考案例**: `example/examples-adam-design/adam_apply_one_assign_design.md` §2
@@ -24,7 +26,7 @@ Broadcast 场景 buffer 划分采用 **L/P 双层分析模型**：
 2. 单步内不假设 in-place
 3. 跨步的"用完释放"允许——一个节点的所有消费者执行完后从存活列表移除
 
-**L 与 P 的关系**：P ≥ L 恒成立（MemBase 下每个 op 的 src 和 dst 各占独立 UB buffer）。VF 寄存器链融合可打破此规律：中间值全程在寄存器，不落 UB。L 仍包含（按 tensor 计数），P 不包含（寄存器不计入 P）。此时 **P < L 合法**。
+**L 与 P 的关系**：L 是给定调度下未融合计算图的逻辑存活峰值。仅在同一基线动作流、相同 excluded 口径下，补计独占槽得到的 P_baseline ≥ L；融合后 P 与 L/P_baseline 无普遍大小关系。不得将 L 当作融合后 P 的理论下界。
 
 **物理基线差异来源表**：
 
@@ -48,7 +50,7 @@ Broadcast 场景 buffer 划分采用 **L/P 双层分析模型**：
 | Compute | V | **读** src buffer + **写** dst buffer |
 | CopyOut | MTE3 | **读** buffer — 搬出到 GM |
 
-- **写**：写入后 buffer 是否保留在持有中，取决于新数据有无未来消费者
+- **写**：新内容保留至最后一次消费；无消费者的悬空产出保守持有到流程结束，真实输出须显式 CopyOut
 - **读**：读本身不改变持有，但读完后该 buffer 少了一个未来消费者。如果是最后一个消费者，执行后 buffer 从持有消失
 - **原地读写**（如 MulAddDst、Muls）：buffer 被读的同时也被写，按写处理
 
@@ -58,41 +60,27 @@ Broadcast 场景 buffer 划分采用 **L/P 双层分析模型**：
 |----|------|
 | 执行前持有 | 上一动作执行后留下的持有列表 |
 | 执行中持有 | 执行前 + 当前动作新占用的 buffer（dst 写入 + src 正在被读尚未释放）。P 压力最大时刻 |
-| 执行后持有 | 执行中 − 当前动作后无未来消费者的 buffer |
+| 执行后持有 | 执行中 − 本步读完且不再有未来消费者、且本步未重写的 buffer |
 
 前一动作的执行后 = 下一动作的执行前。第一步执行前为 `[]`。
 
 示例（三元输入，CopyIn→Mul→Mul→CopyOut）：
 
-```cpp
-// S1: in0 → square（第一步，执行前为空）
-// 执行前: 持有=[]
-// 执行中: 持有=[UB0]                   ← MTE2 正在写 UB0
-// 执行后: 持有=[UB0]                   ← in0 后面 S2 还会读, 有未来消费者, 保留
-CopyOneInput(coord, IN0, UB0);
-// 执行前: 持有=[UB0]
-// 执行中: 持有=[UB0, UB2]              ← V 读 UB0, 写 UB2
-// 执行后: 持有=[UB0, UB2]              ← in0 后续 S2 会读, square 后续 S4 会读, 都有未来消费者
-AscendC::Mul(buf_[UB2], buf_[UB0], buf_[UB0], count);
-
-// S2: in0·mul1_x → mul_1
-// 执行前: 持有=[UB0, UB2]
-// 执行中: 持有=[UB0, UB1, UB2, UB3]    ← V 读 UB0,UB1, 写 UB3
-// 执行后: 持有=[UB2, UB3]              ← UB0(in0)和UB1(mul1_x)无未来消费者, 消失; square/mul_1 有, 保留
-AscendC::Mul(buf_[UB3], buf_[UB0], buf_[UB1], count);
-
-// CopyOut: 读 UB，对 UB 是最后一次读
-// 执行前: 持有=[UB2, UB3, UB4]
-// 执行中: 持有=[UB2, UB3, UB4]         ← MTE3 正在读 UB4
-// 执行后: 持有=[UB2, UB3]              ← UB4 被 CopyOut 读后无未来消费者, 消失
-CopyOutOne(coord, OUT0, UB4);
+```pseudocode
+// 示例：中间值 t 显式物化，不使用原地覆写；每个读取均有对应生产步骤。
+CopyIn(x, B0);             // 执行前=[]；执行中=[B0]；执行后=[B0]
+CopyIn(y, B1);             // 执行前=[B0]；执行中=[B0,B1]；执行后=[B0,B1]
+Mul(B2, B0, B1);           // 执行前=[B0,B1]；执行中=[B0,B1,B2]；执行后=[B2]
+CopyIn(z, B0);             // 执行前=[B2]；执行中=[B0,B2]；执行后=[B0,B2]
+Mul(B1, B2, B0);           // 执行前=[B0,B2]；执行中=[B0,B1,B2]；执行后=[B1]
+CopyOut(B1, out);          // 执行前=[B1]；执行中=[B1]；执行后=[]
 ```
 
 **验证**：任意执行中持有数 ≤ P；执行后持有与释放时机一致。
 
-**Cast 对 P 的影响**：
-- Cast src 和 dst 是两块独立 UB buffer（不能 in-place，FP16 2B vs FP32 4B，硬件不支持重叠读写）
-- 并发放宽：若基线 P ≤ 6，可扩大 P（**最多 +2**），为 Cast 分配更多 buffer，减少多输入争抢同一 temp
+**当前独立 Cast 路径对 P 的影响**（统一判定见 [Cast 转换与物化](../../../common/vf-split-fusion-rules.md#cast-转换与物化)）：
+- Cast src 和 dst 是两块独立 UB buffer（当前独立 b16↔fp32 模板要求源/目标不重叠，不能仅凭寄存器 Cast 能力取消物化空间）
+- 额外转换槽按实际生命周期配槽并核验字节预算；不采用基线 P≤6 或最多增加 2 槽的通用硬限制，增加槽位时须重算 tile 与成本。
 - 按需取，用不到 2 时不强拉到上限
 
 **RegBase 对 P 的影响**——三种降节点场景：
@@ -145,25 +133,25 @@ Broadcast 场景的计算流以 element-wise + broadcast 为核心。以二元�
 
 **VF 融合穷举方法论**：
 
-列出计算图中**所有**连续 Vector 操作对，逐对判据。禁止只检查"看起来像"的那一对。方法：从计算图第一条 Vector 操作开始，相邻两两配对，每一对都走三条硬规则判据：
+列出计算图中**所有**连续 Vector 操作对，逐对判据。禁止只检查"看起来像"的那一对。方法：从计算图第一条 Vector 操作开始，相邻两两配对，每一对都走API/实现约束与链长策略判据：
 
-1. **链长 ≤ 7**——超过 7 条 Vector 操作必须拆为多次 VF 调用
-2. **Cast 不参与 VF**——Cast 前后必须断链（Cast 不走 Vector 寄存器链路）
+1. **链长策略阈值 7**——按 [统一口径](../../../common/vf-split-fusion-rules.md) 计静态计算指令，不是硬件上限；超阈触发复核，不自动拆为多次调用。
+2. **当前模板的独立 Cast 阶段必须断链**——转换结果落 UB，不能直接并入前后计算。已验证的寄存器内 Cast 可按 [Cast 转换与物化](../../../common/vf-split-fusion-rules.md#cast-转换与物化) 融合，但须同步适配实现并重算预算。
 3. **RegBase 指令必须存在**——对应操作在 RegBase API 白名单中能找到
 
 **多消费者不打断链**。即使某个中间结果被 VF 外的其他步骤引用，VF 链仍可继续——VF 内部把这个值 `StoreAlign` 到 UB 即可，寄存器链路不受影响。代价是多写一次 UB 会多占一个 P slot，需要纳入物理 trace 做峰值验证。
 
-**连续可融对合并为单条 VF 链**：从第一条 Vector op 开始，只要 RegBase 指令存在、非 Cast、累积未超 7，链就延续。不因分叉而断链。
+**连续可融对合并为单条 VF 链**：从第一条 Vector op 开始，只要 RegBase 指令存在、非独立 Cast 阶段、链长策略已复核（含融合的寄存器 Cast），链就延续。不因分叉而断链。
 
 **存活节点压力——融合 vs 拆分取舍**：
 
-多消费者融合虽然合法，但会增加 P 压力：VF 需要同时持有所有输入 buffer + 所有输出 buffer（包括为外部消费者多写的）。如果合并后峰值超过目标 P，则需要**主动拆分** VF 来降压。
+多消费者物化可能增加同时驻留空间。P_actual 是分析结果，不是容量上限；按实际 N_slots、各槽大小、分配份数和保留区检查 UB 预算，再比较融合/拆分成本。
 
 判据流程：
-1. 先推满最长链（≤7）
-2. 做物理 trace，检查峰值是否 ≤ 目标 P
-3. 若超 P → 在分叉输出最多的位置拆分 VF，释放部分 buffer 后再续链
-4. 重复直到峰值 ≤ P
+1. 构造融合候选，超过链长策略阈值时完成复核
+2. 执行配槽与物理校验，记录 P_actual、N_slots 并核算实际字节预算
+3. 若超实际预算，比较调整调度、tile、配槽或拆分候选；不能只凭 P 增大就拆分
+4. 复算受影响方案并完成 C10 成本复核；没有可行方案时报告资源缺口
 
 **融合改变存活节点大小**：融合前每个中间结果各占 1 个 UB buffer。融合后中间结果在寄存器内不进 UB——存活节点 = 所有输入操作数 + 最终输出 + 其他还活着的 buffer。
 
@@ -175,7 +163,7 @@ A+B+C+D = E
 只融 A+B：     3 个节点（A, B, TMP1）→ 再 TMP1+C = TMP2 → TMP2+D = E
 ```
 
-**存活节点扩大限制**：融合后的物理存活节点数不得超过融合前的 P + 3。超过 → 只部分融合，或调整调度先释放不再需要的 buffer。
+**存活节点扩大提示**：P_actual > P_baseline + 3 触发 C10 成本复核，不自动拒绝融合；资源硬门是实际槽位字节预算。
 
 **硬件融合指令**（一条指令完成两步，省 1 buffer）：`MulAddDst, FusedMulAdd, AddRelu, SubRelu, FusedMulAddRelu, MulCast`。
 
@@ -183,9 +171,9 @@ A+B+C+D = E
 
 ### 1.3 额外buffer要求
 
-- Cast 场景：FP16/BF16 输入时必须额外分配一个 Cast 中转 buffer（src/dst 不可 in-place）
+- Cast 场景：当前 FP16/BF16 独立转换路径需要 Cast 中转 buffer（src/dst 不可 in-place）；经验证改为链内寄存器转换时，按实际物化与生命周期重算，不按 dtype 固定加槽
 - 多输出算子：若 >1 个输出，每个输出需独立 CopyOutOne 调用，输出 buffer 在 CopyOut 前不可被覆写
-- Buffer 复用：同一物理 buffer 可多次复用，只要持有数 ≤ P 约束。Process 代码中 buffer 角色变更须标注 `// UBx 释放` / `// UBx 重新分配为{新角色}`
+- Buffer 复用：同一物理 buffer 可多次复用，须满足生命周期、同步与实际槽位预算。Process 代码中 buffer 角色变更须标注 `// UBx 释放` / `// UBx 重新分配为{新角色}`
 
 ### 1.4 Double Buffer 决策
 
@@ -219,7 +207,7 @@ for (int i = 0; i < 5; i++)
     pipe_.InitBuffer(buf_[i], td_->perBufBytes);
 ```
 
-`perBufBytes` 和 `Get<T>(count)` 中的 `count * sizeof(T)` 都必须 **32 字节对齐**（硬件 `ONE_BLK_SIZE = 32`）。`perBufBytes = floor(UB / P / 32) * 32`。
+`perBufBytes` 和 `Get<T>(count)` 中的 `count * sizeof(T)` 都必须 **32 字节对齐**（硬件 `ONE_BLK_SIZE = 32`）。`perBufBytes = floor((UB - reservedBytes) / N_slots / 32) * 32`。
 
 使用方式：
 ```cpp
@@ -256,13 +244,13 @@ UB(B2) ←─Store─── Reg(vregOut) ←────────────
 
 | 类别 | dtype | DB | 份数 | 用途 |
 |------|-------|----|------|------|
-| buf_[0..P-1] | D_T | 关 | P × 1 | P 个 TBuf 槽位，按 perBufBytes 均分 UB |
+| buf_[0..N_slots-1] | D_T | 关 | N_slots × 1 | N_slots 个 TBuf 槽位，按 perBufBytes 均分 UB |
 
-**perBufBytes** = `(UB / P) & ~31`（P 个 buffer 均分 UB，32B 对齐）
+**perBufBytes** = `((UB - reservedBytes) / N_slots) & ~31`（N_slots 个实际槽位均分可用 UB，32B 对齐）
 
 **perBufElems** = `perBufBytes / sizeof(float32)`，**永远按 FP32 算**，不随输入 dtype 变化。原因：FP16 CopyIn 后立即 Cast 到 FP32 data buffer——真正参与计算、填满 buffer 的数据是 FP32。即使 FP32 输入不经过 Cast，为了 TilingData 统一（perBufBytes 唯一），也按同一公式。
 
-**关键约束**：P 值来自 §1.2 P trace 结论表，`perBufBytes` 必须满足 `perBufElems ≥ effective_shape[split.ubSplitIdx]` 的内轴需求。
+**关键约束**：N_slots 来自 allocation.slots，Buffer 表、数组长度及初始化次数必须一致并覆盖映射中的全部槽；P 仅作峰值报告。`perBufBytes` 必须满足 `perBufElems ≥ effective_shape[split.ubSplitIdx]` 的内轴需求。
 
 ## 3 Buffer 划分产出校验
 

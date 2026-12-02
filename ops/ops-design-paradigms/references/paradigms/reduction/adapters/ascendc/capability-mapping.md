@@ -4,6 +4,8 @@
 
 ## 1 谓词真值表
 
+以下 REDUCE_OP 与固定 buffer 配置描述现有高阶 API 模板。选路前按 [C1′/C8](../../../common/vf-split-fusion-rules.md) 评估已验证的行内归约；采用替代实现须同步更新模板、精度证据与资源预算，不能直接沿用原模板的固定 buffer 数。
+
 | 谓词 | AscendC 真值 | API 实体 / 规则文档 |
 |------|------|------|
 | `REDUCE_OP` | `ReduceSum` / `ReduceMax` / `ReduceMin` / `ReduceProd` / `ReduceAny` / `ReduceAll` 高阶 API；Pattern 按 tail 类型选择（tail-R→`Pattern::Reduce::AR`，tail-A→`RA`）；srcShape 按 padded 值；`srcInnerPad=true` 恒成立；src/dst 与 sharedTmpBuffer 互不重叠 | [highlevel-api.md](highlevel-api.md) §1–§5 |
@@ -13,10 +15,10 @@
 | `ALIGN_GRANULARITY` | **32 字节**（UB block / `ONE_BLK_SIZE`）；`bsElem = blockSize / sizeof(D_T)` | 平台接口 `GetUbBlockSize`（禁止写死 32） |
 | `CACHELINE_SIZE` | **256 B**（Ascend950） | 平台接口 `GetCacheLineSize`（禁止写死 256/512） |
 | `SINGLE_BUF_MAX` | **64 KB**（Empty 模板单 buf 封顶 `MAX_SINGLE_UB_BYTES`） | [templates/empty/dag-buffers.md](templates/empty/dag-buffers.md) §1.3 |
-| `FUSION_CHAIN_MAX_LEN` | **7**（超过 7 条 Vector 操作必须拆为多次 `asc_vf_call`） | [vf-fusion-rules.md](vf-fusion-rules.md) §1.1 |
+| `FUSION_CHAIN_MAX_LEN` | **7（项目复核阈值，非硬件上限）** | 静态指令口径与超阈证据要求见 [统一规则](../../../common/vf-split-fusion-rules.md)；不自动增加 VF 调用 |
 | `CONVERT_IN_CHAIN` | **true**（`Reg::Cast` 寄存器指令可串入 VF 链，不作为断点） | [common/cast-rules.md](../../../common/cast-rules.md) §4.3 |
 | `FUSED_ARITH` | `Reg::MulAddDst`（VF-safe，`dst = src0*src1 + dst`，dst 就地覆写）。MemBase 的 `FusedMulAdd` / `AddRelu` / `SubRelu` / `Axpy` VF=No，待核验 dst 覆写语义后再纳入 | [API 白名单](../../../../knowledge/api/regbase_api_whitelist.md) “Binary reg compute” / “Binary compute” |
-| `REG_CHAIN_FUSION` | **true**（`asc_vf_call` + RegBase 寄存器链，中间值不落 UB，P < L 合法） | [common/vf-programming-rules.md](../../../common/vf-programming-rules.md) |
+| `REG_CHAIN_FUSION` | **true**（`asc_vf_call` + RegBase 寄存器链，实际保留在寄存器中的中间值不落 UB；融合后 P 与未融合 L 无普遍大小关系） | [common/vf-programming-rules.md](../../../common/vf-programming-rules.md) |
 | `BUFFER_MODEL` | **TBuf 显式单缓冲**（禁 TQue）；Double Buffer 当前**不开启** | [templates/binary-base/dag-buffers.md](templates/binary-base/dag-buffers.md) §1.4 |
 | `SYNC_PRIMITIVE` | `AscendC::Mutex::Lock<pipe>(id)` / `Unlock<pipe>(id)` 成对使用，pipe 与 id 一致；MutexID 经 `AllocMutexID/ReleaseMutexID` 申请释放，不可硬编码；同 id 不得嵌套 | [common/sync-and-consistency.md](../../../common/sync-and-consistency.md) §2.2.3 |
 | `EXEC_UNITS` | MTE2（搬入）/ V（计算）/ MTE3（搬出）；跨单元依赖用同一 MutexID 的 Lock/Unlock 段串行 | [common/sync-and-consistency.md](../../../common/sync-and-consistency.md) §2.2.3 |

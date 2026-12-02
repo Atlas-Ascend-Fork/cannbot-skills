@@ -22,7 +22,7 @@
 | **UB 双切分** | A、R 各选一个切分轴（`aSplitIdx`/`rSplitIdx`），**互相独立** |
 | **轴归属** | 切分点**左侧**轴 + 切分轴 `.o` → **循环**；切分轴 `.i` + **右侧**轴 → **驻 UB** |
 | **三步走** | ① 先定 A 切分 → ② 再定 R 切分 → ③ 若所有 R 全驻 UB，再调整 A 切分 |
-| **UB 预算** | `(P_pre+P_pre_ext) × preBufSize + P_post × postBufSize ≤ ubAvailable` |
+| **UB 预算** | `(S_pre+P_pre_ext) × preBufSize + S_post × postBufSize ≤ ubAvailable` |
 | **ubAvailable** | `ubSize − 16KB`（先扣固定 cacheBuf） |
 | **整轴 = 切多 chunk 的特例** | 整轴即 `factor = axisSize`，`.o=1`；切多 chunk 即 `factor < axisSize` |
 
@@ -31,7 +31,7 @@
 > **前置依赖**：
 > - 合轴后的 axisShape / axisNum（A/R 严格交替、A 起头），来自 [tiling-preprocess.md](../../tiling-preprocess.md) §2
 > - isTailR / isTailA（axisNum 偶数→tailR，奇数→tailA）
-> - buffer 份数 P_pre / P_pre_ext / P_post，来自 [dag-buffers.md](dag-buffers.md) §1.5
+> - buffer 份数 S_pre / P_pre_ext / S_post，来自 [dag-buffers.md](dag-buffers.md) §1.5
 > - 平台信息（coreNum, ubSize, blockSize, cacheLineSize）
 > - 空 tensor 已在预处理阶段短路，本节只处理非空 tensor
 > - UB buffer 跨 dtype 复用：搬入 buffer（D_T）和计算 buffer（fp32）生命周期不重叠时可复用同一物理 buffer，所有 UB buffer 统一按 `maxDtypeSize = max(sizeof(D_T), sizeof(float))` 分配容量，来自 [dag-buffers.md](dag-buffers.md) §1.1.1
@@ -146,7 +146,7 @@ for (int32_t k = aSplitIdx + 2; k < axisNum; k += 2) {  // A 起头+严格交替
 
 分四步：
 1. **先算 `postBufSize`**：post 阶段单份 buffer 字节数，`CeilAlign(aUnit × maxDtypeSize, blockSize)`。post buffer 是 1D 的，必须 blockSize 对齐
-2. **UB 预算反解 `r_i_max`**：`ubAvailable` 先扣固定 16KB cacheBuf，再减 post 阶段独占字节（按 `postBufSize` 计），剩余除以"每 R 元素的 pre 阶段字节开销"得 `r_i_max`。每增加 1 个 R 元素，pre 阶段增加 `(P_pre + P_pre_ext) × aUnit × maxDtypeSize` 字节（pre buffer 是 2D 布局：tail-R 下每行多 maxDtypeSize、共 aUnit 行；tail-A 下多 1 行、每行 aUnit × maxDtypeSize；两种场景统一）。buffer 份数（`P_pre + P_pre_ext` / `P_post`）从 [dag-buffers.md](dag-buffers.md) §1.5 传入
+2. **UB 预算反解 `r_i_max`**：`ubAvailable` 先扣固定 16KB cacheBuf，再减 post 阶段独占字节（按 `postBufSize` 计），剩余除以"每 R 元素的 pre 阶段字节开销"得 `r_i_max`。每增加 1 个 R 元素，pre 阶段增加 `(S_pre + P_pre_ext) × aUnit × maxDtypeSize` 字节（pre buffer 是 2D 布局：tail-R 下每行多 maxDtypeSize、共 aUnit 行；tail-A 下多 1 行、每行 aUnit × maxDtypeSize；两种场景统一）。buffer 份数（`S_pre + P_pre_ext` / `S_post`）从 [dag-buffers.md](dag-buffers.md) §1.5 传入
 3. **R 端 Climb**：从最内 R 轴向外逐根吸入，累乘进 `innerRProdAlign`，直到超预算
 4. **定 `rUbFactor` 与 `rUbFactorAlign`**：tail-R + rSplitIdx==LastR 时（burst 尾轴方向），切多 chunk 需 FloorAlign，整轴需 CeilAlign 并校验不超预算；其他情况不需对齐，rUbFactorAlign=rUbFactor
 
@@ -156,8 +156,8 @@ for (int32_t k = aSplitIdx + 2; k < axisNum; k += 2) {  // A 起头+严格交替
 maxDtypeSize  = max(sizeof(D_T), sizeof(float))
 aUnit         = aUbFactor × innerAProdAlign
 postBufSize   = CeilAlign(aUnit × maxDtypeSize, blockSize)        // post buffer 1D，block 对齐
-aOnlyBytes    = P_post × postBufSize                               // post 阶段不含 R 维
-bytesPerRElem = (P_pre + P_pre_ext) × aUnit × maxDtypeSize         // 每增加 1 个 R 元素，pre 阶段增加的字节
+aOnlyBytes    = S_post × postBufSize                               // post 阶段不含 R 维
+bytesPerRElem = (S_pre + P_pre_ext) × aUnit × maxDtypeSize         // 每增加 1 个 R 元素，pre 阶段增加的字节
 r_i_max       = (ubAvailable − aOnlyBytes) / bytesPerRElem          // 向下取整
 ```
 
@@ -220,7 +220,7 @@ if (isBurstTailR) {
 
 分三步：
 1. **解 `aUnitMax`**：将 R 端固定占用代回 UB 预算不等式，对 aUnitMax 提公因式，解出新的预算上限 `aUnitMax`。tail-A 时 FloorAlign 到 block 对齐，tail-R 时不 FloorAlign。UB 预算公式：
-   `(P_pre+P_pre_ext) × aUnitMax × rUbFactorAlign × innerRProdAlign × maxDtypeSize + P_post × aUnitMax × maxDtypeSize ≤ ubAvailable`
+   `(S_pre+P_pre_ext) × aUnitMax × rUbFactorAlign × innerRProdAlign × maxDtypeSize + S_post × aUnitMax × maxDtypeSize ≤ ubAvailable`
 2. **钳制 cacheBuf**：所有 reduce 算子 R 全驻时 cacheCount=1，aUnitMax 不能超过 cacheBuf 容量（16KB/4B=4096 lane），否则二分树溢出，必须显式钳制
 3. **重做 A 端爬坡**：用 `aUnitMax` 作为目标上界，从最内 A 轴向外爬坡（只爬 A 轴，R 已全驻不参与），切分点可能外移
 
@@ -229,11 +229,11 @@ if (isBurstTailR) {
 if (rUbFactor == axisShape[rSplitIdx] && 没有更外 R 轴):
     // R 端总占用已固定，UB 剩余空间全给 A
     // postBufSize = aUnitMax × maxDtypeSize（tail-A 下 aUnitMax 已 FloorAlign，无需 CeilAlign；tail-R 下 aUnit 是行数不需对齐，postBufSize 仍按 CeilAlign 算但预算公式中用 aUnitMax × maxDtypeSize 近似）
-    // UB 预算: (P_pre+P_pre_ext) × aUnitMax × rPaddedElems × maxDtypeSize + P_post × aUnitMax × maxDtypeSize ≤ ubAvailable
-    //        = aUnitMax × maxDtypeSize × ((P_pre+P_pre_ext) × rPaddedElems + P_post) ≤ ubAvailable
-    // aUnitMax ≤ ubAvailable / (maxDtypeSize × ((P_pre+P_pre_ext) × rPaddedElems + P_post))
+    // UB 预算: (S_pre+P_pre_ext) × aUnitMax × rPaddedElems × maxDtypeSize + S_post × aUnitMax × maxDtypeSize ≤ ubAvailable
+    //        = aUnitMax × maxDtypeSize × ((S_pre+P_pre_ext) × rPaddedElems + S_post) ≤ ubAvailable
+    // aUnitMax ≤ ubAvailable / (maxDtypeSize × ((S_pre+P_pre_ext) × rPaddedElems + S_post))
     int64_t rPaddedElems = rUbFactorAlign * innerRProdAlign;
-    aUnitMax = ubAvailable / (maxDtypeSize * ((P_pre + P_pre_ext) * rPaddedElems + P_post));
+    aUnitMax = ubAvailable / (maxDtypeSize * ((S_pre + P_pre_ext) * rPaddedElems + S_post));
     aUnitMax = min(aUnitMax, ∏ 所有 A 轴 size);   // 不超过所有 A 轴总乘积
     // ★ cacheBuf 硬约束：所有 R 全驻即 cacheCount=1，
     //   aUnitMax ≤ cacheBufUbSize / sizeof(float)。不钳制会 cacheBuf 溢出
@@ -438,10 +438,10 @@ cacheBufUbSize = 16 × 1024
 **UB 预算不等式**：
 
 ```
-(P_pre + P_pre_ext) × preBufSize + P_post × postBufSize ≤ ubAvailable
+(S_pre + P_pre_ext) × preBufSize + S_post × postBufSize ≤ ubAvailable
 ```
 
-其中 `ubAvailable = ubSize − cacheBufUbSize`（先扣固定 16KB）。`P_pre` / `P_pre_ext`（固定 1）/ `P_post` 由 [dag-buffers.md](dag-buffers.md) §1.5 Buffer 产出汇总传入。
+其中 `ubAvailable = ubSize − cacheBufUbSize`（先扣固定 16KB）。`S_pre` / `P_pre_ext`（固定 1）/ `S_post` 由 [dag-buffers.md](dag-buffers.md) §1.5 Buffer 产出汇总传入。
 
 ### 5.2 Workspace 分配
 
@@ -509,3 +509,5 @@ Base 模板不调用 SyncAll，**不设置** ScheduleMode。Group 模板必须�
 | 2 | A0 | R0 | A0.o | A0.i × A1 × R0.i × R1 |
 | 3 | A1 | R1 | A0 * A1.o | A1.i × R1.i |
 | 4 | A1 | R0 | A0 * A1.o | A1.i × R0.i × R1 |
+
+**资源符号约束**：S_pre/S_post 为实际分配槽数（allocation.slots），用于容量、数组与初始化；P_pre/P_post 仅报告物理峰值，不能替代槽数。独立保留区先扣除，固定 extras 只计费一次；跨阶段融合或复用须联合分析并重算。
