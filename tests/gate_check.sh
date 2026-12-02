@@ -24,19 +24,27 @@ ASCEND_PLATFORMS=()
 REPEAT_COUNT=1
 ALL_MODE=0
 
+require_option_value() {
+    local opt="$1"
+    local hint="$2"
+    shift 2
+    if [[ $# -lt 2 || -z "${2:-}" || "$2" == -* ]]; then
+        echo "ERROR: ${opt} ${hint}" >&2
+        exit 1
+    fi
+}
+
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --ascend-platform)
-            if [[ -z "$2" || "$2" == --* ]]; then
-                echo "ERROR: --ascend-platform requires a value (A2/A3/A5/Kirin)"
-                exit 1
-            fi
+            require_option_value "--ascend-platform" "requires a value (A2/A3/A5/Kirin)" "$@"
             ASCEND_PLATFORMS+=("$2")
             shift 2
             ;;
         --repeat)
-            if [[ -z "$2" || ! "$2" =~ ^[0-9]+$ ]] || [ "$2" -lt 1 ]; then
-                echo "ERROR: --repeat requires a positive integer"
+            require_option_value "--repeat" "requires a positive integer" "$@"
+            if [[ ! "$2" =~ ^[1-9][0-9]*$ ]]; then
+                echo "ERROR: --repeat requires a positive integer" >&2
                 exit 1
             fi
             REPEAT_COUNT="$2"
@@ -55,7 +63,10 @@ done
 
 # 若未通过 CLI 指定，fallback 到环境变量
 if [ ${#ASCEND_PLATFORMS[@]} -eq 0 ] && [ -n "${ASCEND_PLATFORM:-}" ]; then
-    IFS=', ' read -ra ASCEND_PLATFORMS <<< "$ASCEND_PLATFORM"
+    read -ra _raw_platforms <<< "${ASCEND_PLATFORM//,/ }"
+    for _platform in "${_raw_platforms[@]}"; do
+        [ -n "$_platform" ] && ASCEND_PLATFORMS+=("$_platform")
+    done
 fi
 
 # 若均未配置平台参数，默认使用 A2（兼容未配置 CI 环境的场景）
