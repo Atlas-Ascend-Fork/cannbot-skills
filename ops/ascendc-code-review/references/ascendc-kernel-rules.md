@@ -29,6 +29,8 @@
 | KERNEL-11 | 禁止使用 PipeBarrier<PIPE_ALL> | 核内同步 | 中 | [适用: Kernel] |
 | KERNEL-12 | 禁止使用 __VEC_SCOPE__，VF 任务必须以具名 VF 函数（__simd_vf__/__simt_vf__）+ asc_vf_call 实现 | API黑名单 | 高 | [适用: Kernel] |
 | KERNEL-13 | 向量级 VF 函数实现内部禁止使用 if 分支判断 | 性能优化 | 高 | [适用: Kernel] |
+| KERNEL-14 | 静态 Tensor 编程必须在核函数入口调用 InitSocState | API使用 | 高 | [适用: Kernel] |
+| KERNEL-15 | 纯 SIMT / 静态 Tensor 编程路径不推荐定义 TPipe | 性能优化 | 低 | [适用: Kernel] |
 
 ---
 
@@ -602,7 +604,6 @@ template <
 __global__ __aicore__ void max_pool_grad(
     GM_ADDR orig_x, GM_ADDR orig_y, GM_ADDR grads, GM_ADDR y, GM_ADDR workspace, GM_ADDR tiling)
 {
-    TPipe pipe;
     KERNEL_TASK_TYPE_DEFAULT(KERNEL_TYPE_AIV_ONLY);
     REGISTER_TILING_DEFAULT(MaxPoolGradWithArgmaxSimtTilingCommonData);
 
@@ -1113,5 +1114,255 @@ else      { asc_vf_call<XxxVFOther>(dim3{N, 1, 1}, buf, n); }
 **步骤4 — 意见输出**（FAIL + confidence HIGH）：
 - problem_desc：VF 函数（或其 callee 子函数）实现内部使用运行时分支判断，引入 cmp 指令且无法生成硬件循环
 - fix_suggestion：按正确示例三选一——if constexpr 编译期分发 / 分支外提到调用方 / 无分支计算改写
+
+---
+
+## KERNEL-14: 静态 Tensor 编程必须在核函数入口调用 InitSocState
+
+**严重级别**：高
+
+### 问题描述
+
+静态 Tensor 编程方式（不使用 `TPipe`/`TQue`/`TQueBind`/`TBufPool`，直接构造指定地址与存储位置的 `LocalTensor` 进行编程）下，硬件初始化不再由 TPipe 承担：AI Core 全局状态寄存器（原子累加状态、Mask 工作模式、s322fp16 量化 scale、CTRL 寄存器、AIC/AIV 特有状态等）处于不确定状态。前序算子可能残留非预期配置（例如前序算子使用 Counter 模式但未重置为 Normal 模式），若不初始化，当前算子按默认 Normal 模式设置 Mask 会与预期不符，导致精度错误甚至未定义行为。
+
+因此静态 Tensor 编程方式**必须在核函数（Kernel）入口处手动调用 `AscendC::InitSocState()`**（头文件 `basic_api/kernel_operator_common_intf.h`）初始化全局状态寄存器，且应在首次使用向量计算之前调用、只调用一次。
+
+**启用判定只看是否为静态 Tensor 编程**：
+
+- **静态 Tensor 编程**（未使用框架接口，直接构造 `LocalTensor`）→ 必须调用。
+- **纯 SIMT 编程**：SIMT 是独立的编程模型，不属于静态 Tensor 编程，本条不涉及。
+- **TPipe 框架编程**（使用 `TPipe`/`TQue`/`TQueBind`/`TBufPool`）→ 初始化由 TPipe 完成，无需手动调用，本条不涉及。
+
+**判定必须按执行路径，而非文件级**：同一 Kernel 会依据 tilingKey、模板参数（template 实参）、`if constexpr` 或运行时分支走不同逻辑，静态 Tensor 编程可能只出现在**部分**模板/分支路径上。只有这些静态 Tensor 执行路径才需要调用 `InitSocState()`；其余走 TPipe 框架或纯 SIMT 的路径不要求。文件中出现 `TPipe` 不代表所有路径都是 TPipe，反之亦然。
+
+### 错误示例
+
+```cpp
+// ❌ 静态 Tensor 编程，核函数入口未调用 InitSocState
+//    （KernelAdd 直接构造 LocalTensor 指定地址，未使用 TPipe）
+__global__ __aicore__ void add_custom(GM_ADDR x, GM_ADDR y, GM_ADDR z)
+{
+    KernelAdd op;
+    op.Init(x, y, z);   // 首次使用向量计算前未初始化全局状态寄存器
+    op.Process();       // 依赖 Mask/量化参数/原子操作配置，状态不确定 → 精度错误 / 未定义行为
+}
+```
+
+```cpp
+// ❌ 按模板参数/tilingKey 分派时应按路径判定：仅静态 Tensor 路径缺少调用
+template <bool USE_STATIC>
+__global__ __aicore__ void kernel(GM_ADDR x, GM_ADDR y, GM_ADDR z)
+{
+    if constexpr (USE_STATIC) {
+        StaticImpl op;                  // 静态 Tensor 路径
+        op.Init(x, y, z);
+        op.Process();                   // ❌ 该路径未调用 InitSocState
+    } else {
+        TpipeImpl op;                   // TPipe 框架路径，由 TPipe 初始化
+        op.Init(x, y, z);
+        op.Process();
+    }
+}
+```
+
+### 正确示例
+
+```cpp
+// ✅ 静态 Tensor 编程：入口处手动调用 InitSocState
+__global__ __aicore__ void add_custom(GM_ADDR x, GM_ADDR y, GM_ADDR z)
+{
+    // 静态 Tensor 编程方式需开发者手动初始化全局状态寄存器
+    AscendC::InitSocState();
+    KernelAdd op;
+    op.Init(x, y, z);
+    op.Process();
+}
+```
+
+```cpp
+// ✅ 按路径判定：只为静态 Tensor 路径调用 InitSocState，TPipe 路径保持不调用
+template <bool USE_STATIC>
+__global__ __aicore__ void kernel(GM_ADDR x, GM_ADDR y, GM_ADDR z)
+{
+    if constexpr (USE_STATIC) {
+        AscendC::InitSocState();        // ✅ 仅静态 Tensor 路径调用
+        StaticImpl op;
+        op.Init(x, y, z);
+        op.Process();
+    } else {
+        TpipeImpl op;                   // TPipe 框架路径无需调用
+        op.Init(x, y, z);
+        op.Process();
+    }
+}
+```
+
+### 注意事项
+
+1. 调用位置应在核函数入口、首次使用向量计算之前，建议紧随函数体左花括号；一次调用即可，无需多次。
+2. 产品支持：`InitSocState` 在 Atlas 200I/500 A2 推理产品（310B）、Atlas 训练系列产品（910）等代际不支持；静态 Tensor 编程本身也有代际与 API 范围限制。目标代际不支持时本条不适用，需按该代际要求核实。
+3. TPipe 框架编程模式（使用 `TPipe`/`TQue`/`TQueBind`/`TBufPool` 的 `InitBuffer`/`AllocTensor` 等接口）初始化由 TPipe 完成，开发者无需手动调用，本条不报。
+4. 纯 SIMT 编程（SIMT 独立编程模型）不属于静态 Tensor 编程，本条不涉及，不报。
+5. 只检视实际代码，排除注释中出现的 `InitSocState`；静态 Tensor 编程中禁止与 `TPipe`/`TQue`/`TBufPool` 等框架接口混用。
+
+### 专属检视方法
+
+**文档核实（前置）**：通过 `/ascendc-docs-search` 查阅 `basic_api/tool_interface/system_init/InitSocState.md` 与静态 Tensor 编程文档（static_tensor_programming.md），确认「入口处手动调用」约束、产品支持情况与编程范式边界。
+
+**步骤1 — 划分执行路径（不按文件级）**：从核函数入口 `__global__ __aicore__ void xxx(...)` 出发，按 tilingKey 分派（`if (tilingKey == ...)` / `switch`）、模板实参实例化、`if constexpr` 及运行时分支，梳理实际执行路径——每种 tilingKey / 模板参数组合视为一条路径。定位每条路径实际调用的实现（含模板实例化后的代码）。
+
+**步骤2 — 逐路径判定编程范式**：对每条执行路径，看其实际调用的实现代码：
+
+- 使用 `TPipe`/`TQue`/`TQueBind`/`TBufPool` → 该路径为 TPipe 框架编程，本条不适用；
+- 仅使用 SIMT 独立模型（`__simt_vf__`/SIMT-API）→ 该路径不涉及；
+- 未使用框架接口、直接以 `LocalTensor` 构造指定地址 / `LocalTensor` 数组 / `__ubuf__` 指针计算 → 该路径为静态 Tensor 编程，必须调用。
+
+**关键**：同一文件可能同时存在静态 Tensor 与 TPipe/纯 SIMT 路径（例如不同模板特化或 tilingKey 分支），只对静态 Tensor 路径要求调用；某路径命中 `TPipe` 不代表其他路径也走 TPipe。
+
+**步骤3 — 逐路径核对调用**：对每条静态 Tensor 路径，核对其实际执行的入口/分支是否在首次使用向量计算之前调用了 `InitSocState`：
+
+- 若入口统一调用 `AscendC::InitSocState()` 且所有静态 Tensor 路径均经过该点 → PASS；
+- 若调用只写在部分 tilingKey / 模板分支内，需确认**每个**静态 Tensor 分支都已覆盖，遗漏任一路径即 FAIL；
+- 缺失、仅出现在注释、或位于首次向量计算之后 → FAIL。
+
+文件含多个核函数入口时逐个核对。
+
+**步骤4 — 产品支持核对**：目标代际为 310B、910 等不支持 `InitSocState` 的产品时，本条不适用并注明。
+
+**步骤5 — 范围过滤**：PR 模式仅报 diff 新增/修改的核函数入口（存量未动代码按 methodology 范围外规则不进正文）；文件检视模式全报。
+
+**步骤6 — 意见输出**（FAIL + confidence HIGH）：
+- problem_desc：指明哪条静态 Tensor 路径（tilingKey / 模板实参 / 分支）在首次向量计算前未调用 `AscendC::InitSocState()`；全局状态寄存器不确定，可能导致 Mask / 量化参数 / 原子操作配置错误与精度问题
+- fix_suggestion：在该静态 Tensor 路径的入口、首次使用向量计算前补上 `AscendC::InitSocState();`（一次即可）；多路径场景仅在静态 Tensor 分支内调用，勿波及 TPipe / 纯 SIMT 路径
+
+---
+
+## KERNEL-15: 纯 SIMT / 静态 Tensor 编程路径不推荐定义 TPipe
+
+**严重级别**：低
+
+### 问题描述
+
+本条为**性能建议**（严重级别低，措辞为建议性）。在纯 SIMT 与静态 Tensor 编程的执行路径上，若仅为初始化/占位而构造 `TPipe`，会带来 TPipe 构造（约数百纳秒）的不必要头开销；静态 Tensor 编程本身还禁止与 `TPipe`/`TQue`/`TQueBind`/`TBufPool` 混用（否则可能未定义行为）。因此建议这些路径避免定义 `TPipe`。
+
+处理方式按路径区分：
+
+- **静态 Tensor 路径**：不应定义/构造 `TPipe`；需要初始化全局状态时改用 `AscendC::InitSocState()`（正确性要求见 KERNEL-14）。
+- **纯 SIMT 路径**：一般不需要全局状态初始化；若仅为初始化而构造 `TPipe`，直接删除即可，无需改用 `InitSocState`。
+
+**判定必须按执行路径，而非文件级**：同一 Kernel 依 tilingKey、模板参数、`if constexpr` 或运行时分支走不同逻辑，TPipe 框架路径可正常定义 TPipe，只有纯 SIMT / 静态 Tensor 路径按上述口径处理。
+
+### 错误示例
+
+```cpp
+// ❌ 静态 Tensor 路径构造 TPipe 做初始化，引入额外头开销
+__global__ __aicore__ void kernel(GM_ADDR x, GM_ADDR y, GM_ADDR z)
+{
+    AscendC::TPipe pipe;      // ❌ 该路径无需 TPipe，构造带来额外开销
+    StaticImpl op;
+    op.Init(x, y, z);
+    op.Process();
+}
+```
+
+```cpp
+// ❌ 纯 SIMT 路径构造 TPipe，引入额外头开销
+__global__ __aicore__ void kernel(GM_ADDR x, GM_ADDR y, GM_ADDR z)
+{
+    AscendC::TPipe pipe;      // ❌ 纯 SIMT 路径无需 TPipe，构造带来额外开销
+    SimtImpl op;
+    op.Init(x, y, z);
+    op.Process();
+}
+```
+
+```cpp
+// ❌ 按路径判定：TPipe 定义在 if constexpr 之前，静态 Tensor 路径也承担构造开销
+template <bool USE_STATIC>
+__global__ __aicore__ void kernel(GM_ADDR x, GM_ADDR y, GM_ADDR z)
+{
+    AscendC::TPipe pipe;      // ❌ 定义在分支之前，USE_STATIC 静态 Tensor 路径也被迫构造 TPipe
+    if constexpr (USE_STATIC) {
+        StaticImpl op;        // 静态 Tensor 路径，无需 TPipe
+        op.Init(x, y, z);
+        op.Process();
+    } else {
+        TpipeImpl op;         // TPipe 框架路径，正常
+        op.Init(x, y, z);
+        op.Process();
+    }
+}
+```
+
+### 正确示例
+
+```cpp
+// ✅ 静态 Tensor 路径：不定义 TPipe，需要时用 InitSocState 完成状态初始化
+__global__ __aicore__ void kernel(GM_ADDR x, GM_ADDR y, GM_ADDR z)
+{
+    AscendC::InitSocState();  // ✅ 避免 TPipe 构造开销
+    StaticImpl op;
+    op.Init(x, y, z);
+    op.Process();
+}
+```
+
+```cpp
+// ✅ 纯 SIMT 路径：删除仅为初始化的 TPipe 即可，无需 InitSocState
+__global__ __aicore__ void kernel(GM_ADDR x, GM_ADDR y, GM_ADDR z)
+{
+    SimtImpl op;              // ✅ 不构造 TPipe，也不调用 InitSocState
+    op.Init(x, y, z);
+    op.Process();
+}
+```
+
+```cpp
+// ✅ 按路径判定：TPipe 收进 TPipe 框架分支，静态 Tensor 分支改用 InitSocState
+template <bool USE_STATIC>
+__global__ __aicore__ void kernel(GM_ADDR x, GM_ADDR y, GM_ADDR z)
+{
+    if constexpr (USE_STATIC) {
+        AscendC::InitSocState();  // ✅ 静态 Tensor 路径不构造 TPipe
+        StaticImpl op;
+        op.Init(x, y, z);
+        op.Process();
+    } else {
+        AscendC::TPipe pipe;      // ✅ TPipe 仅在 TPipe 框架分支内定义
+        TpipeImpl op;
+        op.Init(x, y, z);
+        op.Process();
+    }
+}
+```
+
+### 注意事项
+
+1. 按执行路径判定：TPipe 框架路径正常使用 TPipe，本条不报；纯 SIMT / 静态 Tensor 路径定义 TPipe 均按建议级报出，无场景豁免。
+2. 本条是性能建议（低严重级别），措辞为建议性，不影响功能正确性；静态 Tensor 与 TPipe 混用导致未定义行为时按正确性缺陷另行处理。
+3. 纯 SIMT 路径一般无需全局状态初始化；若仅为初始化构造了 TPipe，删除即可，不要连带建议调用 `InitSocState`（与 KERNEL-14「纯 SIMT 不涉及」口径一致）。
+4. 与 KERNEL-14 边界：KERNEL-14 管静态 Tensor 路径必须调用 `InitSocState`（正确性）；本条管纯 SIMT / 静态 Tensor 路径不应仅为初始化定义 TPipe（性能）。同一路径可并存。
+5. 只检视实际代码，排除注释中的 `TPipe`。
+
+### 专属检视方法
+
+**文档核实（前置）**：通过 `/ascendc-docs-search` 查阅静态 Tensor 编程文档与 TPipe 框架编程原理，确认 TPipe 构造开销及静态 Tensor 禁用框架接口的约束。
+
+**步骤1 — 划分执行路径（不按文件级）**：从核函数入口 `__global__ __aicore__ void xxx(...)` 出发，按 tilingKey 分派、模板实参、`if constexpr` 及运行时分支梳理实际执行路径，定位每条路径实际调用的实现。
+
+**步骤2 — 逐路径判定编程范式**：区分每条路径为「TPipe 框架」「纯 SIMT」「静态 Tensor」：
+
+```bash
+grep -nE '\b(TPipe|TQue|TQueBind|TBufPool)\b' {file}
+grep -n "LocalTensor" {file}
+```
+
+**步骤3 — 定位 TPipe 构造**：在纯 SIMT / 静态 Tensor 路径内检索 TPipe 的**对象构造**（如 `TPipe pipe;`、`TPipe pipe(...)`、`new TPipe`）。注意排除指针声明/参数（如 `TPipe* pipe`、`TPipe *pipe`、函数形参等），其不是构造、不产生构造开销，不计 FAIL。命中真实构造 → 记 FAIL（建议级）；TPipe 框架路径命中不计。
+
+**步骤4 — 范围过滤**：PR 模式仅报 diff 新增/修改的 TPipe 构造行（存量未动代码按 methodology 范围外规则不进正文）；文件检视模式全报。
+
+**步骤5 — 意见输出**（FAIL + confidence MEDIUM，措辞为建议性）：
+- problem_desc：指明该纯 SIMT / 静态 Tensor 路径（tilingKey / 模板实参 / 分支）为初始化定义了 TPipe，引入不必要的头开销
+- fix_suggestion：静态 Tensor 路径删除 TPipe 并改用 `AscendC::InitSocState()`；纯 SIMT 路径直接删除仅为初始化的 TPipe（无需 InitSocState）；TPipe 框架路径与 KERNEL-7 既有 SIMT 范式保持不变
 
 ---
