@@ -19,8 +19,8 @@ import { existsSync, readFileSync, writeFileSync, copyFileSync, unlinkSync, read
 import { join, resolve } from "path";
 import { execa } from "execa";
 import type { AITool, InstallLevel, InstallOptions, InstallResult, PluginEntry, PluginSource } from "../types/index.js";
-import { discoverCannbotPlugins, ensureCannbotInstaller, getCannbotBinPath, getCannbotPackageRoot, getCannbotInstallerVersion, hasNodeRuntime } from "./cannbot-installer.js";
-import { delegateBoundaryTools } from "./cannbot-tools.js";
+import { discoverCannbotPlugins, ensureCannbotInstaller, getCannbotBinPath, getCannbotPackageRoot, getCannbotInstallerVersion, hasNodeRuntime, resolveCannbotInstallerLayout } from "./cannbot-installer.js";
+import { deriveCannbotTools, LEGACY_DELEGATE_TOOLS } from "./cannbot-tools.js";
 import { findCannbotRegistryPath, readCannbotRegistry } from "./cannbot-registry.js";
 import { readRecords, writeRecord } from "./record.js";
 import { findPlugin } from "./registry.js";
@@ -45,13 +45,20 @@ export function boundaryErrors(tool: AITool, level: InstallLevel): string[] {
   // The supported-tool set is owned by the installed cannbot installer and
   // derived at runtime (core/cannbot-tools.ts); the legacy prior applies only
   // when the declaration cannot be determined.
-  const supportedTools = delegateBoundaryTools();
-  if (!supportedTools.includes(tool)) {
-    errors.push(
-      t("cannbot_tool_unsupported")
+  const derived = deriveCannbotTools();
+  // Launcher layout (>= 1.11.x): no install-helper-side tool whitelist. The
+  // bootstrapper forwards --tool to the mainline installer, which owns
+  // validation — narrowing to the legacy prior here would falsely reject
+  // tools like dsh/codearts that 1.10.x accepted.
+  if (derived.source !== "launcher") {
+    const supportedTools = derived.tools ?? LEGACY_DELEGATE_TOOLS;
+    if (!supportedTools.includes(tool)) {
+      errors.push(
+        t("cannbot_tool_unsupported")
         .replace("{tool}", tool)
         .replace("{tools}", supportedTools.join(", "))
-    );
+      );
+    }
   }
   if (level !== "project") {
     errors.push(t("cannbot_level_unsupported"));
@@ -125,6 +132,20 @@ interface DelegateRunResult {
 }
 
 /**
+ * Launcher-layout (@cannbot-plugin/cannbot >= 1.11.x) delegate guard: the
+ * bootstrapper accepts only `install <id> --tool --target` plus its
+ * documented passthrough flags and hard-rejects local-source options
+ * ("npx installs the latest remote source"). Detect a forbidden flag before
+ * spawning so the failure reason is precise instead of an upstream usage
+ * error. Returns the offending flag, or null when the args are compatible.
+ */
+const LAUNCHER_FORBIDDEN_ARGS = new Set(["--source", "--repo", "--plugin-dir", "--bundled"]);
+export function findLauncherForbiddenArg(args: string[]): string | null {
+  const hit = args.find((arg) => LAUNCHER_FORBIDDEN_ARGS.has(arg.split("=")[0]));
+  return hit ? hit.split("=")[0] : null;
+}
+
+/**
  * Runs the cannbot installer CLI. Output is captured and re-emitted
  * verbatim (equivalent to stdio inherit) so the transcript stays identical
  * while still being inspectable for the rename-gap fallback below.
@@ -133,6 +154,14 @@ async function runDelegate(
   args: string[],
   target: string
 ): Promise<DelegateRunResult> {
+  if (resolveCannbotInstallerLayout(getCannbotPackageRoot())?.kind === "launcher") {
+    const forbidden = findLauncherForbiddenArg(args);
+    if (forbidden) {
+      const message = t("cannbot_launcher_args_unsupported").replace("{arg}", forbidden);
+      process.stderr.write(`${message}\n`);
+      return { ok: false, stdout: "", stderr: message, exitCode: undefined };
+    }
+  }
   try {
     const result = await execa("node", [getCannbotBinPath(), ...args], {
       cwd: target,
@@ -285,7 +314,13 @@ export async function delegateInstall(options: DelegateInstallOptions): Promise<
   //    release). Refresh the cached installer once opportunistically, then
   //    delegate regardless — the mainline installer is authoritative and
   //    reports a precise "plugin not found" when the id truly does not exist.
-  if (!isMigratedPlugin(pluginId) && !discoverCannbotPlugins().some((p) => p.id === pluginId)) {
+  //    Launcher layout (>= 1.11.x): the package ships no plugin snapshot at
+  //    all, so discovery is empty by design and a forced npm refresh cannot
+  //    change it — skip the refresh entirely. Otherwise every delegated
+  //    install would reinstall the installer package, bypassing the TTL
+  //    cache and stalling offline environments on per-mirror npm timeouts.
+  const isLauncherLayout = resolveCannbotInstallerLayout(getCannbotPackageRoot())?.kind === "launcher";
+  if (!isLauncherLayout && !isMigratedPlugin(pluginId) && !discoverCannbotPlugins().some((p) => p.id === pluginId)) {
     try {
       await ensureCannbotInstaller({ force: true });
     } catch {
@@ -315,7 +350,11 @@ export async function delegateInstall(options: DelegateInstallOptions): Promise<
   // 5. instructions-file precheck (legacy symlink -> real file)
   result.warnings.push(...migrateSymlinkedInstructions(target, tool));
 
-  // 6. delegate: node <installer>/bin/cannbot.js install <id> --tool <t> --target <dir>
+  // 6. delegate: node <resolved entry> install <id> --tool <t> --target <dir>
+  //    The entry comes from package.json#bin.cannbot via
+  //    resolveCannbotInstallerLayout (#1231): <= 1.10.x resolves to the
+  //    bundled bin/cannbot.js, >= 1.11.x to the bin/npx-cannbot.js
+  //    bootstrapper (which fresh-clones the cannbot mainline itself).
   //    Default mirrors a direct `cannbot install`. Installers packaged before
   //    the plugins/ -> plugins-official/ rename (cannbot e140ca6) resolve
   //    official plugins against a fresh mainline checkout via their bundled

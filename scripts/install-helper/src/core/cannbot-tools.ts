@@ -28,14 +28,14 @@
 
 import { existsSync, readFileSync } from "fs";
 import { join } from "path";
-import { getCannbotPackageRoot } from "./cannbot-installer.js";
+import { getCannbotPackageRoot, resolveCannbotInstallerLayout } from "./cannbot-installer.js";
 
 export interface CannbotToolLayout {
   configDirs: string[];
   defaultConfigDir: string;
 }
 
-export type CannbotToolsSource = "contract" | "directories" | "names" | "absent" | "unparseable";
+export type CannbotToolsSource = "contract" | "directories" | "names" | "absent" | "unparseable" | "launcher";
 
 export interface DerivedCannbotTools {
   source: CannbotToolsSource;
@@ -152,7 +152,17 @@ export function deriveCannbotTools(): DerivedCannbotTools {
   const contract = readContractDeclaration(packageRoot);
   if (contract) return { source: "contract", ...contract };
 
-  const binPath = join(packageRoot, "bin", "cannbot.js");
+  const layout = resolveCannbotInstallerLayout(packageRoot);
+  // The >= 1.11.x launcher (bin/npx-cannbot.js) is a thin bootstrapper and
+  // carries no TOOL_* declaration by design. Report a dedicated "launcher"
+  // source (not "absent"): the delegation boundary must NOT narrow the tool
+  // set to the legacy prior — the bootstrapper forwards --tool to the
+  // mainline installer, which owns validation (review: dsh/codearts would
+  // otherwise be falsely rejected on 1.11.x while 1.10.x allowed them).
+  if (layout?.kind === "launcher") return { source: "launcher", tools: null, layouts: null };
+  if (!layout) return { source: "absent", tools: null, layouts: null };
+
+  const binPath = layout.binPath;
   let binSource: string | null = null;
   try {
     if (existsSync(binPath)) binSource = readFileSync(binPath, "utf-8");

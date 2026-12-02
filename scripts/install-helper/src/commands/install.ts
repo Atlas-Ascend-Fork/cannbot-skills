@@ -254,7 +254,9 @@ export async function installCommand(
     logger.info(t("available_plugins") + ":");
     for (const p of allPlugins) {
       const badge = p.source === "cannbot" ? chalk.magenta(" [cannbot]") : "";
-      logger.step(`  ${p.id}${badge} (${p.aliases.join(", ")})`);
+      // no aliases → no empty "()" suffix in the candidate list
+      const aliasSuffix = p.aliases.length > 0 ? ` (${p.aliases.join(", ")})` : "";
+      logger.step(`  ${p.id}${badge}${aliasSuffix}`);
     }
     logger.info(`${t("available_skills")}: ${chalk.cyan("install-helper install --list")}`);
     process.exitCode = 1;

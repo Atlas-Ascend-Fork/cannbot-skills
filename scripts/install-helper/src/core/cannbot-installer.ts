@@ -20,7 +20,7 @@
 //   - TTL gone -> refresh via npm install (same channel)
 
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, statSync, rmSync } from "fs";
-import { join, dirname } from "path";
+import { join, dirname, resolve, basename, sep } from "path";
 import { fileURLToPath } from "url";
 import { execa, execaSync } from "execa";
 import { parse as parseYaml } from "yaml";
@@ -112,8 +112,75 @@ export function getCannbotPackageRoot(): string {
   return join(getCannbotInstallerPrefix(), "node_modules", ...packageName.split("/"));
 }
 
+/** Reads the package's declared bin.cannbot entry, or null when absent or
+ *  not a non-empty string. Shared by the layout resolver and the override
+ *  error classification so the two never drift. */
+function readDeclaredCannbotEntry(packageRoot: string): string | null {
+  try {
+    const pkg = JSON.parse(readFileSync(join(packageRoot, "package.json"), "utf-8"));
+    const declared = pkg?.bin?.cannbot;
+    return typeof declared === "string" && declared.trim() ? declared : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Package layout resolved from the installer's own declaration.
+ *   - full     — bundled CLI (<= 1.10.x): bin/cannbot.js with dist/plugins
+ *   - launcher — mainline-cloning bootstrapper (>= 1.11.x): bin.cannbot points
+ *                at bin/npx-cannbot.js, no bundled CLI body or dist snapshot
+ */
+export interface CannbotInstallerLayout {
+  kind: "full" | "launcher";
+  binPath: string;
+  version: string | null;
+}
+
+/**
+ * Resolves the delegation entry from package.json#bin.cannbot instead of a
+ * hardcoded path (#1231): >= 1.11.0 packages moved the entry to
+ * bin/npx-cannbot.js and dropped bin/cannbot.js, so probing only the legacy
+ * path misjudges every launcher package as "not installed". Falls back to the
+ * legacy bin/cannbot.js when no usable declaration exists (older packages and
+ * repository checkouts). Returns null when the entry cannot be resolved.
+ */
+export function resolveCannbotInstallerLayout(packageRoot: string): CannbotInstallerLayout | null {
+  const declared = readDeclaredCannbotEntry(packageRoot);
+  let version: string | null = null;
+  try {
+    const pkg = JSON.parse(readFileSync(join(packageRoot, "package.json"), "utf-8"));
+    version = typeof pkg?.version === "string" ? pkg.version : null;
+  } catch {
+    version = null;
+  }
+
+  if (declared) {
+    const root = resolve(packageRoot);
+    const binPath = resolve(root, declared);
+    // The declared entry must stay inside the package root — a corrupt or
+    // malicious manifest must not redirect the delegate spawn outside it.
+    if (!binPath.startsWith(root + sep)) return null;
+    if (!existsSync(binPath)) return null;
+    return {
+      kind: basename(binPath) === "npx-cannbot.js" ? "launcher" : "full",
+      binPath,
+      version,
+    };
+  }
+
+  const legacyBin = join(packageRoot, "bin", "cannbot.js");
+  if (existsSync(legacyBin)) {
+    return { kind: "full", binPath: legacyBin, version };
+  }
+  return null;
+}
+
 export function getCannbotBinPath(): string {
-  return join(getCannbotPackageRoot(), "bin", "cannbot.js");
+  const packageRoot = getCannbotPackageRoot();
+  // Keep the legacy path as the unresolvable fallback so error messages and
+  // capability probes still reference a deterministic location.
+  return resolveCannbotInstallerLayout(packageRoot)?.binPath ?? join(packageRoot, "bin", "cannbot.js");
 }
 
 interface InstallerState {
@@ -146,7 +213,7 @@ function writeState(state: InstallerState): void {
 }
 
 export function isCannbotInstallerReady(): boolean {
-  return existsSync(getCannbotBinPath());
+  return resolveCannbotInstallerLayout(getCannbotPackageRoot()) !== null;
 }
 
 export function getCannbotInstallerVersion(): string | null {
@@ -253,9 +320,13 @@ export async function ensureCannbotInstaller(options?: { force?: boolean }): Pro
   // npm-install into it.
   if (process.env.CANNBOT_INSTALLER_PATH) {
     if (!isCannbotInstallerReady()) {
-      throw new Error(
-        t("cannbot_installer_path_invalid").replace("{path}", process.env.CANNBOT_INSTALLER_PATH)
-      );
+      // Distinguish a wrong path from a recognized-but-unsupported package
+      // layout: a package.json declaring bin.cannbot whose entry is missing
+      // or escapes the package root gets a precise layout error instead of
+      // the generic path-invalid one (#1231).
+      const declaresEntry = readDeclaredCannbotEntry(packageRoot) !== null;
+      const key = declaresEntry ? "cannbot_installer_layout_unsupported" : "cannbot_installer_path_invalid";
+      throw new Error(t(key).replace("{path}", process.env.CANNBOT_INSTALLER_PATH));
     }
     return packageRoot;
   }

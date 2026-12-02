@@ -102,7 +102,7 @@ install-helper install --list                            # 查看所有可用 Sk
 
 | 选项 | 说明 |
 |------|------|
-| `--tool <tool>` | 指定 AI 工具（opencode, claude, trae, cursor, codex, copilot, codearts） |
+| `--tool <tool>` | 指定 AI 工具（opencode, claude, trae, cursor, codex, copilot, codearts, qoder, dsh） |
 | `--level <level>` | 安装级别（project, global），默认 project |
 | `--all` `-a` | 安装全部 Skills |
 | `--list` | 按类别列出所有可用 Skills |
@@ -122,13 +122,13 @@ install-helper uninstall ops-direct-invoke                 # 卸载
 
 **限制**：
 
-- 仅支持 project 级安装；支持工具：opencode / codex / claude / trae（qoder / cursor / copilot / codearts 会明确报错）
+- 仅支持 project 级安装；可用工具由已安装的 cannbot 安装器声明在运行时决定（随安装器版本更新，如 opencode / codex / claude / trae / dsh / codearts）。1.11.x 起安装器为 launcher 布局时，install-helper 不再做工具白名单裁剪，`--tool` 由上游安装器校验并给出明确报错
 - 需要 Node.js 运行环境
 - 离线/调试：`CANNBOT_INSTALLER_PATH` 指定安装器包路径，`CANNBOT_INSTALLER_CHANNEL` 覆盖通道
 
-超出上述委托矩阵（qoder / cursor / copilot / codearts 工具或 global 级别）时，未显式指定 `--source cannbot` 且仍有本地副本的安装会自动回退到本仓冻结副本并提示原因；显式指定 `--source cannbot` 仍按报错处理，仅存于 cannbot 仓、无本地副本可回退的插件（如 ops-direct-invoke、triton-op-generator）则给出结构化错误。
+超出委托矩阵（工具不被安装器支持或 global 级别）时，未显式指定 `--source cannbot` 且仍有本地副本的安装会自动回退到本仓冻结副本并提示原因；显式指定 `--source cannbot` 仍按报错处理，仅存于 cannbot 仓、无本地副本可回退的插件（如 ops-direct-invoke、triton-op-generator）则给出结构化错误。
 
-已迁移且本仓删除的插件（如 `triton-op-generator`）经内置迁移清单自动路由到 cannbot 仓安装：按 id / 历史别名（如 `triton`）/ 前缀均可解析，旧版安装记录也能按正式 ID 被 `update` 继续管理。迁移清单只保证名称可解析；实际安装仍要求托管安装器包包含该插件，并符合上述工具/级别限制。
+已迁移且本仓删除的插件（如 `triton-op-generator`）经内置迁移清单自动路由到 cannbot 仓安装：按 id / 历史别名（如 `triton`）/ 前缀均可解析，旧版安装记录也能按正式 ID 被 `update` 继续管理。迁移清单只保证名称可解析；实际安装仍要求 cannbot 主线包含该插件（1.10.x 及以前取自托管安装器包内置快照，1.11.x 起为安装时克隆的主线源码树），并符合上述工具/级别限制。
 
 ### 更新
 
@@ -188,7 +188,7 @@ install-helper uninstall --recent --yes
 
 | 选项 | 说明 |
 |------|------|
-| `--tool <tool>` | 指定 AI 工具（opencode, claude, trae, cursor, codex, copilot, codearts） |
+| `--tool <tool>` | 指定 AI 工具（opencode, claude, trae, cursor, codex, copilot, codearts, qoder, dsh） |
 | `--level <level>` | 安装级别（project, global），默认 project |
 | `--yes` `-y` | 跳过确认提示 |
 | `--all` `-a` | 卸载全部已安装 Skills 和 Plugins |
