@@ -26,7 +26,7 @@
 #   Padding, AtomicUpdate,
 #   Spectral,
 #   CollectiveCommunication, FusedComposite,
-#   以及 Elementwise, ReductionComposite,
+#   以及 ReductionComposite,
 #   LayoutTransform, Quantization, Recurrence, NumericalStable, DynamicShape,
 #   VariableOutput, MaskPredicate, Stateful
 
@@ -61,3 +61,5 @@ routes:
       - references/paradigms/conv/backward/patterns.md
     Interpolation:
       - references/paradigms/interpolation/patterns.md
+    Elementwise:
+      - references/paradigms/elewise/patterns.md
