@@ -15,7 +15,7 @@
 
 ## 比对原则：算子与标杆双向互检
 
-本 skill 不依赖外部 golden：迁移只对 A2 源码做局部修改、整体逻辑保持可靠；本阶段的标杆由阶段 1 从 A2 源码逆向合成（CPU 参考实现）。因此 A5 实测结果与标杆的比对是**双向互检**：
+本 skill 不依赖外部 golden：迁移只对 A2 源码做局部修改、整体逻辑保持可靠；本阶段的标杆由阶段 1 从 A2 源码逆向合成（CPU 参考实现）。因此 310P 实测结果与标杆的比对是**双向互检**：
 
 - **结果一致** → 迁移与标杆互相印证，双双可信；
 - **结果差异大** → 不默认算子错、也不默认标杆错：MUST 先按 Step 4.6.3 重新检验标杆（标杆精度对齐 / denormal 域判别 / 原版二进制对照），确认标杆无误后，再进入算子侧根因分析（Step 4.6.1 / 4.6.2）。
@@ -31,9 +31,9 @@
 
 ## Step 4.0：全量仓 API 精度参考（按需）
 
-如需查阅具体 API 的精度约束或数据类型支持，按 `../../search-rules.md 路由到全量仓：
+如需查阅具体 API 的精度约束或数据类型支持，按 `../../search-rules.md` 路由到全量仓：
 
-- **API 文档**：`$DEVKIT_PATH/docs/zh/api/` 下查找对应 API 的精度说明和 `<cann-filter>` 标签确认 A5 支持情况
+- **API 文档**：`$DEVKIT_PATH/docs/zh/api/` 下查找对应 API 的精度说明和 `<cann-filter>` 标签确认 310P 支持情况
 - **头文件**：`$DEVKIT_PATH/include/` 下 grep 函数名确认接口声明
 
 读取全量仓文件后输出：`[LOADED] $DEVKIT_PATH/<相对路径>`
@@ -220,7 +220,7 @@ MERE/MARE 仅作为**分析指标**输出（误差定位用），不作为通过
 | reference 问题 | CPU 参考实现本身有 bug | 需修正 reference 后重新测试 |
 | 其他 | 以上均不适用 | 需详细说明 |
 
-**禁止直接用"已知限制"跳过分析。** 即使最终结论是"不修复"，也 MUST 在报告中记录：根因、归类、是否 A5 特有、为什么不修复、对迁移验收的影响。
+**禁止直接用"已知限制"跳过分析。** 即使最终结论是"不修复"，也 MUST 在报告中记录：根因、归类、是否迁移引入、为什么不修复、对迁移验收的影响。
 
 ### ★ Step 4.6.2：FP16 精度失败强制调试流程
 
@@ -236,11 +236,11 @@ MERE/MARE 仅作为**分析指标**输出（误差定位用），不作为通过
 | 输出全零 | CopyOut 未执行 / GM 偏移错 | Phase 2 查 CopyOut |
 | 输出含 NaN/Inf | 除零 / 溢出 | **★ Step 4.6.1 强制根因分析** |
 | 全部偏差，CosSim约1 | 系统性精度损失 | Phase 2 查升精度 |
-| L2 量化精度异常 | CastTrait SatMode 错误 | Phase 2 查量化路径 |
+| L2 量化精度异常 | 量化参数或舍入/饱和语义不匹配 | Phase 2 查量化路径 |
 | 周期性/条纹状错误 | tile 边界 / 搬运偏移 | Phase 3 实验 |
 | 仅尾部元素错 | 尾 tile 长度 / 对齐 | Phase 2 查尾 tile |
 | **★ subnormal 输入输出全零** | **310P：可能是 subnormal 裁剪（待 U1 实证确认），也可能是 E1 搬运丢失** | **Phase 2 先查 E1/E10 处置，再按 subnormal 实证流程定位** |
-| **★ 仅极小值输入失败** | **未启用 `PRECISION_1ULP_FTZ_FALSE` 或 eps 规避** | **Phase 2 查 Subnormal 适配策略** |
+| **★ 仅极小值输入失败** | **平台数值行为、E1/E10 数据通路异常、常量或中间量下溢** | **Phase 2 在目标 310P 环境读回输入，用最小探针和正常数/subnormal 对照定位；证据不足时保持 U1 未闭环** |
 | **★ matched_ratio 未达标但超标元素极少（十万分之几）、MARE（分析指标）远超 rtol** | **denormal/near-zero 域相对误差放大或标杆精度不匹配（见 Step 4.6.3 判别流程）** | **Step 4.6.3 判别流程** |
 | **★ int4 量化 matmul 精度异常** | **310P 无 cube int 路径先例（U5 未实证）** | **退回 vector 点积路径或先实证 int8 Mmad（m200-port-guide §2.2）** |
 | **卡死/超时（aicore timeout 507014），特定 shape/dtype 组合全部触发（如 fp16/bf16 卡、fp32 不卡）** | **跨核同步死锁：同步点集合粒度错配（flagId 配对假设单对、目标平台模式是全部 AIV）** | 查 Step 1.5 同步协议盘点与同步点，按处置决策禁用不可行路径复测；判别与定位方法见 `cube-debug-lessons.md` Part 1 |
@@ -253,24 +253,24 @@ MERE/MARE 仅作为**分析指标**输出（误差定位用），不作为通过
 
 **★ FP16 FAIL + FP32 PASS 时，Phase 2 MUST 检查以下项**：
 
-| 检查项 | 检查方法 | 本次 adam_apply_one 的问题对应 |
-|--------|---------|-------------------------------|
-| Cast 路径 | 检查 FP16 路径是否升精度到 FP32（BF16 路径通常有 Cast 到 FP32，FP16 路径可能没有） | — |
-| Accumulation dtype | 检查累加/乘法中间结果是否在 FP16 还是 FP32 计算 | — |
-| Intermediate precision | 追踪计算链每一步的中间精度 | — |
-| API precision behavior | 检查 Sqrt/Div 在 FP16 下的精度行为 | — |
-| Reference precision | 确认 CPU 参考实现在 FP32 还是 FP16 计算 | — |
-| Near-zero MARE | 检查是否因接近零的值导致 MARE 放大（MaxAbs 在阈值内但 MARE 超限）——按 Step 4.6.3 判别流程处理 | — |
+| 检查项 | 检查方法 |
+|--------|---------|
+| Cast 路径 | 检查 FP16 路径是否升精度到 FP32（BF16 路径通常有 Cast 到 FP32，FP16 路径可能没有） |
+| Accumulation dtype | 检查累加/乘法中间结果是否在 FP16 还是 FP32 计算 |
+| Intermediate precision | 追踪计算链每一步的中间精度 |
+| API precision behavior | 检查 Sqrt/Div 在 FP16 下的精度行为 |
+| Reference precision | 确认 CPU 参考实现在 FP32 还是 FP16 计算 |
+| Near-zero MARE | 检查是否因接近零的值导致 MARE 放大（MaxAbs 在阈值内但 MARE 超限）——按 Step 4.6.3 判别流程处理 |
 
 **Phase 2 完成后 MUST 给出**：
 1. 根因（如"FP16 路径不升精度，近零值 MARE 放大"）
-2. 是否 A5 特有（如"否，A2/A3 上同样存在"）
+2. 是否迁移引入（如"否，A2/A3 上同样存在"）
 3. 是否修复及理由（如"不修复：原始算子设计决定，非迁移引入"）
 4. 对迁移验收的影响（如"FP16 路径精度与 A2/A3 一致，迁移未引入退化"）
 
 **如果不修复，MUST 在精度报告中记录上述 4 项，但不允许将 GATE-4 标记为 PASS——除非 N_FAIL == 0。**
 
-**Phase 2: 代码审查**——按已加载的 `l2-guide.md` 中的检查清单排查
+**Phase 2: 代码审查**——按已加载的 `references/m200-port-guide.md` 与 Stage 1 `stage_1_assess.md` Step 1.3.2 的 errata 处置卡排查；cube 类算子同时按已加载的 `references/m200-cube-guide.md` 排查
 
 **Phase 3: 实验隔离**——控制变量缩小范围
 - 实验 A: block_dim=1（多核隔离）
@@ -305,7 +305,7 @@ MERE/MARE 仅作为**分析指标**输出（误差定位用），不作为通过
 - 超标元素**全部**落在 `|golden| < dtype 最小正常数`（fp16: 6.1e-5，fp32: 1.18e-38）的 denormal 域，且其绝对误差 ≤ 数个 ulp（fp16 denormal ulp=6e-8，实测典型 1-8 ulp）→ 根因是**相对误差度量在 denormal 域无判别力**（denormal 域 ulp 固定，值 7e-7 时 1 ulp 差异即 8% 相对误差）
   - 归类：dtype 表示粒度（原始算子问题，A2/A3 同样存在——可用原版二进制同输入对照证明逐位一致）
   - 处置：不修复（提升中间精度=改变算子数值行为，超出迁移范围）；按 Step 4.6.2 记录 4 项结论；GATE-4 按 Step 4.6.0 第 4 条询问用户是否接受——接受则输出 CONDITIONAL（豁免明细入报告），不接受则按 N_FAIL 实际值输出（`PRECISION=N/M_PASS BLOCKED`）
-  - 实测案例：lightning_indexer_grad——3 例 FAIL 共 11 个超标元素，全部 |golden|∈[6.6e-7, 2.4e-5]，abs 误差 1-8 ulp，与原版 950 二进制逐位一致
+  - 实测案例：lightning_indexer_grad（3510 路线案例，仅用于说明 denormal 判别方法，不作为 310P 平台证据）——3 例 FAIL 共 11 个超标元素，全部 |golden|∈[6.6e-7, 2.4e-5]，abs 误差 1-8 ulp，与原版 950 二进制逐位一致
 - 超标元素分布在正常值域 → **真实精度缺陷**，进入 Phase 2 代码审查（Cast 路径/累加精度/中间精度）
 
 **第 3 步：对照实验（可选加固）**
@@ -326,7 +326,7 @@ MUST 生成并在对话中展示（报告格式用 `../../references/precision-t
 4. **★ Subnormal 场景测试结果**（如适用）
 5. 按 dtype 汇总统计
 6. 关键发现（3 条以上结论）
-7. **★ Subnormal 适配策略验证结论**（如适用：eps 规避 / 模板参数 / 默认 INTRINSIC 的效果对比）
+7. **★ Subnormal 实测行为与 eps 规避效果对比**（如适用）
 
 ## Gate 输出条件
 
@@ -350,7 +350,7 @@ MUST 生成并在对话中展示（报告格式用 `../../references/precision-t
 - [ ] subnormal 实测行为已记录并回写 `references/m200-port-guide.md` §6（使用 Exp/Ln/Sqrt/Div/Reciprocal/Rsqrt 的算子）
 - [ ] 精度报告 `<op>_precision_report.md` + `.json` 已落盘（与测试脚本同目录）——本路线产物 MUST 含精度测试数据（route.md 约束 4）
 
-**全部通过（N_FAIL == 0）→ 输出 `[GATE-4] PRECISION=N/N_PASS` → 迁移完成**
+**全部通过（N_FAIL == 0）→ 输出 `[GATE-4] PRECISION=N/N_PASS` → 精度验证完成，进入 Stage 5 性能验证**
 
 **存在失败（N_FAIL > 0）→ 输出 `[GATE-4] PRECISION=N/M_PASS BLOCKED`（M < N）→ 进入根因分析流程 → 修复后重新测试 → 重新评估 GATE-4**
 
