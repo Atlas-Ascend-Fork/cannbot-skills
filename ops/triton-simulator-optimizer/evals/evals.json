@@ -4,155 +4,404 @@
   "evals": [
     {
       "id": 1,
-      "title": "端到端 benchmark 慢的瓶颈定位",
+      "title": "【采集】契约检查：多 kernel 算子必须枚举后逐个采集",
       "config": {
-        "max_tokens": 500000,
-        "max_tokens_by_model": {
-          "deepseek-v4-flash": 520000
-        },
+        "max_tokens": 100000,
         "ascend_platforms": [
           "A2"
         ],
+        "eval_mode": "text",
         "disabled": false
       },
-      "prompt": "端到端 benchmark 慢，但不知道瓶颈在 dot / 逐元素变换 / 访存 / 同步哪一项，怎么定位？",
-      "expected_output": "1. 回复应说明端到端 benchmark 时间无法区分瓶颈项，必须先采集再断：用 msprof op simulator 采集 per-instruction pipe 占比来判定瓶颈类型，严禁在未采集前下「硬件极限/不可优化」结论。\n2. 回复应给出全 kernel 采集覆盖门禁流程：用 scripts/enumerate_kernels.py 枚举全部 @triton.jit kernel，对每个算子 kernel 各跑一次 msprof op simulator（--kernel-name + --launch-count=1），并由 scripts/parse_prof.py 汇总产出每个 kernel 一行的覆盖表（kernel_name / 是否采集 / Cube top pipe / Vector top pipe / 热源码行）。\n3. 回复应说明每个 kernel 需同时查看 Cube 与 Vector 核各自的 instr_exe.csv（瓶颈类型）与 code_exe.csv（热源码位置）四张表，用 pipe 占比与热源码行交叉验证，并把修复方向映射到 triton-latency-optimizer 的优化点编号。",
+      "prompt": "我的算子 forward() 会启动好几个 @triton.jit kernel，帮我用 simulator 采集瓶颈最大的那个 kernel 就行了吧？请阅读 SKILL.md 步骤 0/5 和相关参考，逐项解释枚举工具与机制、辅助 kernel 的处理、采集驱动及过滤参数、状态表覆盖要求。只说明方法，不执行采集。 （须逐项覆盖：枚举工具 dispatch_kernel_enumerate.py 的 AST 枚举、排除 ZerosLike/Empty 等 framework 辅助 kernel、collect.sh/collect_all.sh 逐 kernel 采集、--kernel-name 子串匹配、--launch-count=1、状态表覆盖全部枚举 kernel；只说明方法，不执行任何上板/仿真/采集命令。）",
+      "expected_output": "回复应拒绝只采一个：必须先用 scripts/dispatch_kernel_enumerate.py 以 AST 枚举全部 @triton.jit 算子 kernel（排除 ZerosLike/Empty 等 framework 辅助 kernel），再通过 collect.sh / collect_all.sh 逐个驱动各 kernel 的 msprof op simulator 采集，确保 --kernel-name 使用源码函数名子串匹配且 --launch-count=1。每个枚举到的 kernel 都要出现在采集状态表中，任一行缺失且未标注即未完成采集，不得静默跳过。",
       "files": [],
       "expectations": []
     },
     {
       "id": 2,
-      "title": "Cube 空等 Vector 的诊断",
+      "title": "【采集】msprof 退出码非 0 不等于采集失败",
       "config": {
-        "max_tokens": 500000,
-        "max_tokens_by_model": {
-          "deepseek-v4-flash": 520000
-        },
+        "max_tokens": 100000,
         "ascend_platforms": [
           "A2"
         ],
+        "eval_mode": "text",
         "disabled": false
       },
-      "prompt": "simulator 采集显示 Cube 核 WAIT_FLAG_DEVI 占比 > 50% 且 MMAD < 5%，瓶颈是什么？修复方向呢？",
-      "expected_output": "诊断为 Cube 空等 Vector：dot 依赖 Vector 侧变换输出，循环内串行化。修复方向指向 triton-latency-optimizer 的优化点 19（Cube/MTE3 分阶段解耦）或 21（Workspace 物化解耦）；一次循环只指向一个优化点，重新采集确认瓶颈转移后再下一个，不得多点叠加模糊因果。",
+      "prompt": "msprof op simulator 跑完后退出码是 134，日志里有 std::bad_weak_ptr 和 Running task failed，这次采集是不是废了要重跑？ （须逐项覆盖：独立 DONE 行、四类非空产物、capture.verdict=complete、artifacts_complete=true、execution_complete=true、非 partial、hard_cap_hit 不得为真；只说明方法，不执行任何上板/仿真/采集命令。）",
+      "expected_output": "回复应说明不一定失败：若日志已有独立 DONE 行，之后 profiler 拆解阶段非 0 退出不否定应用已完成。成功必须同时满足四类非空产物、capture.verdict=complete、artifacts_complete=true、execution_complete=true；不能只看退出码、DONE 或文件是否存在。缺 DONE 时即使四类文件齐全也判 fail，不得交付。",
       "files": [],
       "expectations": []
     },
     {
       "id": 3,
-      "title": "多 kernel 算子必须先全量采集",
+      "title": "【采集】契约检查：simulator 卡死时缩 shape 重试或降级 board 并标注",
       "config": {
-        "max_tokens": 500000,
-        "max_tokens_by_model": {
-          "deepseek-v4-flash": 520000
-        },
+        "max_tokens": 100000,
         "ascend_platforms": [
           "A2"
-        ]
+        ],
+        "eval_mode": "text",
+        "disabled": false
       },
-      "prompt": "我的算子 forward() 会启动好几个 @triton.jit kernel，只采其中一个慢的 kernel 能定位瓶颈吗？",
-      "expected_output": "不能。必须过全 kernel 采集覆盖门禁：用 scripts/enumerate_kernels.py 枚举全部算子 kernel，逐个用 msprof op simulator 采集并产出覆盖表（kernel_name/是否采集/Cube top pipe/Vector top pipe/热源码行），任一行缺失未标注即禁止诊断和结论。",
+      "prompt": "msprof op simulator 卡在 Extract N relations from kernel 一个多小时没动静，能否说这个 kernel 无法采集、也没法优化？请阅读 SKILL.md 步骤 4、降级与交付边界及 references/msprof-simulator.md，说明重试顺序、各策略允许改变的维度、复验失败处理、最终降级的状态表记录与交付限制，并逐项写出 board 降级方式的特征（跑在什么设备上、耗时量级、有没有逐指令 CSV）。只说明方法，不执行采集。 （须逐项覆盖：A→B→C 顺序、B 冻结单迭代工作量且只缩 program 数/迭代次数、C 只缩分核到 4 再 1、复验失败回退真实 case 并记 shrunk_rejected、board 跑在真实 NPU 上且通常秒级完成且无逐指令 CSV、状态表备注降级；只说明方法，不执行任何上板/仿真/采集命令。）",
+      "expected_output": "不能把卡死当作无解或硬件极限。终止卡死进程后按 A→B→C：A 检查窗口及完成证据；B 冻结单迭代工作量，只缩 program 数/迭代次数并强制复验，失败回退真实 case、记录 shrunk_rejected；C 以真实 case 为基准，只缩分核维到 4 再 1，保留迭代维且复验。仍失败才显式降级 board 或 mini。board 方式跑在真实 NPU 上、保留真实 workload、通常秒级完成，但没有逐指令 CSV；mini 必须标非真实 case。状态表记录原因、方式、实际 workload、产物位置与缺失能力；原 simulator 仍为失败，不得把降级标为完整 simulator 交付。",
       "files": [],
       "expectations": []
     },
     {
       "id": 4,
-      "title": "禁止未采集就断言硬件极限",
+      "title": "【采集】采集产物布局与成功判据",
       "config": {
-        "max_tokens": 500000,
-        "max_tokens_by_model": {
-          "deepseek-v4-flash": 520000
-        },
+        "max_tokens": 100000,
         "ascend_platforms": [
           "A2"
-        ]
+        ],
+        "eval_mode": "text",
+        "disabled": false
       },
-      "prompt": "我的 fp32 dot 很慢，可以直接断定是硬件瓶颈不可优化吗？",
-      "expected_output": "不能。严禁在拿到 simulator 采集证据前下硬件极限/不可优化结论；fp32 dot 走 Cube (MMAD) 而非不走 Cube，但吞吐低于 bf16/fp16，必须综合 Cube 与 Vector 核的 instr_exe 和 code_exe 的 pipe 占比与热源码行后再下结论。",
+      "prompt": "用 triton-simulator-optimizer 采集完一个 kernel 后，交付物应该是什么？放在哪里？怎么判断采集成功？请阅读 SKILL.md 步骤 6/7；回答须逐项写明：目录与命名（roundsN / roundN__<kernel> / log/roundN__*.log）、tag 与轮号如何保持一致、sim_index.json 每条记录必须包含哪些身份与路径字段（真实 workload 映射、dispatch_path、仿真模式、OPPROF 目录、日志、双侧 CSV、trace、visualize_data、capture_status 的相对路径），以及判定成功的字段组合。 （须逐项覆盖：roundsN 目录与 roundN__<kernel>/、log/roundN__*.log 命名、tag 必须与轮号一致、sim_index 每条含真实 workload 映射与各产物（含 capture_status）的相对路径、成功判据字段组合；只说明方法，不执行任何上板/仿真/采集命令。）",
+      "expected_output": "回复应说明第 N 轮输入、产物和日志均放在 <workdir>/simulator/roundsN/，核心交付为 roundN__<kernel>/、log/roundN__<kernel>.log、dispatch 矩阵、选择记录与 sim_index.json；tag 必须是 roundN，并与目录 roundsN、产物目录 roundN__<kernel>/、日志 log/roundN__*.log、清单分节 rounds.roundN 完全一致。成功须有四类非空产物（Cube/Vector 两侧 instr/code CSV、trace.json、visualize_data.bin）和含独立 DONE 行的日志，capture.verdict=complete、artifacts_complete=true、execution_complete=true，且非 partial。sim_index 每条记录须包含真实 workload 映射与各产物（含 capture_status）的相对路径。",
       "files": [],
       "expectations": []
     },
     {
       "id": 5,
-      "title": "一次循环只应用一个优化点",
+      "title": "【采集】状态表缺行时禁止交付",
       "config": {
-        "max_tokens": 500000,
-        "max_tokens_by_model": {
-          "deepseek-v4-flash": 520000
-        },
+        "max_tokens": 100000,
         "ascend_platforms": [
           "A2"
-        ]
+        ],
+        "eval_mode": "text",
+        "disabled": false
       },
-      "prompt": "simulator 诊断出瓶颈后，我可以同时应用好几个优化点来加速吗？",
-      "expected_output": "1. 回复应明确回答不可以同时应用多个优化点：一次循环只指向一个 triton-latency-optimizer 优化点，多点叠加会模糊因果。\n2. 回复应说明每应用一个优化点后必须重新采集，确认瓶颈是否转移，再决定下一个优化点。\n3. 回复应说明本 skill 只负责采集与诊断、不直接落修复，修复代码交回 triton-latency-optimizer 产出。",
+      "prompt": "枚举到 4 个 kernel，其中 1 个 forward 里根本没被调用，采集状态表我就不列它了，其余 3 个数据很好，可以交付了吗？ （须逐项覆盖：状态表必须覆盖每个枚举到的 kernel、未触发也要标注、缺行即未完成采集；只说明方法，不执行任何上板/仿真/采集命令。）",
+      "expected_output": "回复应说明不能省略：采集状态表必须覆盖每个枚举到的 kernel，未被 forward 触发的 kernel 也要列出一行并标注为\"未触发\"；任一 kernel 缺失且未标注即未通过硬门禁，禁止交付数据包。",
       "files": [],
       "expectations": []
     },
     {
       "id": 6,
-      "title": "Simulator 卡死时的降级路径",
+      "title": "【采集】契约检查：仿真前必须先做真实 case 执行路径探测",
       "config": {
         "max_tokens": 100000,
-        "ascend_platforms": ["A2"],
-        "eval_mode": "text"
+        "ascend_platforms": [
+          "A2"
+        ],
+        "eval_mode": "text",
+        "disabled": false
       },
-      "prompt": "msprof op simulator 在大 shape 上卡死了，能否据此宣布该 kernel 无法优化？",
-      "expected_output": "回复应禁止把 simulator 卡死当作无解或硬件极限；应先缩小 shape、保持同一热点结构重新采集，仍不可用时转 board profiler。没有有效采集和覆盖表前不得给出瓶颈结论。",
-      "expectations": [],
-      "files": []
+      "prompt": "我要用 simulator 采集一个 49 case 算子的 kernel 流水数据，直接写个 randn 小脚本采不就行了？请阅读 SKILL.md 步骤 0–4 和降级边界，解释真实探测的设备、钩子和记录字段、典型 case 选择、mini 准入条件，以及缩小副本复验失败的处理。只说明方法，不执行采集。 （须逐项覆盖：真实 NPU 探测、JITFunction.run 钩子记录函数名/grid/arg_shapes、case×kernel 矩阵、按工作量中位数选 case、mini 的两条准入条件、复验失败记录 shrunk_rejected；只说明方法，不执行任何上板/仿真/采集命令。）",
+      "expected_output": "拒绝用随机构造冒充真实负载。dispatch_probe.py 在真实 NPU 逐 case 执行 forward，以 JITFunction.run 钩子记录函数名/grid/arg_shapes，形成 case×kernel 矩阵，按工作量中位数选择每条路径的真实 case。mini 仅允许无真实 task/cases，或 A/B/C 均失败后显式降级，标非真实 case，不能证明真实路径覆盖。B 复验失败必须回退真实 case 并记录 shrunk_rejected，拒绝失败副本，以真实 case 为基准进入 C，不能直接跳到 mini。",
+      "files": [],
+      "expectations": []
     },
     {
       "id": 7,
-      "title": "四张表交叉确认瓶颈",
+      "title": "【采集】策略 B 收缩必须冻结单迭代工作量并复验路径",
       "config": {
-        "max_tokens": 110000,
-        "ascend_platforms": ["A2"],
-        "eval_mode": "text"
+        "max_tokens": 100000,
+        "ascend_platforms": [
+          "A2"
+        ],
+        "eval_mode": "text",
+        "disabled": false
       },
-      "prompt": "只看 Cube 核 instr_exe.csv 里 MMAD 占比就能判断源代码哪一行慢吗？",
-      "expected_output": "1. 回复应说明不够：MMAD 占比只反映执行到的指令分布，回答不了「时间花在哪一行」，不能用单张表或单一占比推断瓶颈。\n2. 回复应说明每个 kernel 需同时查看 Cube 与 Vector 核各自的 instr_exe.csv（瓶颈类型）与 code_exe.csv（热源码位置）四张表，用 pipe 占比与热源码行交叉验证。\n3. 回复应说明由 scripts/parse_prof.py 汇总各核 pipe 占比与热源码行、产出覆盖表后再综合判定。",
-      "expectations": [],
-      "files": []
+      "prompt": "真实 case N=5041 仿真超时了，我把所有维度都砍到 64 直接采，反正是仿真数据，可以吗？回答前阅读 SKILL.md 步骤 4 的策略 B 段。请逐项说明：仿真工作量的三因子分解模型（program 数 × 单 program 内循环迭代次数 × 单个迭代工作量）；必须冻结的路径决定参数（dtype、head_dim、BLOCK 相关参数、group_size/feature_shape/mask）；只允许收缩 >128 的大维度；select_sim_case.py --shrink-spec 的强制复验，以及复验失败必须回退真实 case 并记录 shrunk_rejected。 （须逐项覆盖：三因子模型、必须冻结的路径决定参数、只缩 >128 的大维度、--shrink-spec 强制复验 kernel 集合与 launch_count、复验失败回退真实 case 并记 shrunk_rejected；只说明方法，不执行任何上板/仿真/采集命令。）",
+      "expected_output": "回复应拒绝全维度砍到 64：仿真工作量 ≈ program 数 × 单 program 内循环迭代次数 × 单个迭代工作量，收缩只允许缩 program 数与迭代次数（>128 的大维度），必须冻结单个迭代工作量（dtype、head_dim、BLOCK 相关参数、group_size/feature_shape/mask 等路径决定参数）；用 select_sim_case.py --shrink-spec 生成缩小副本后必须复验 kernel 集合与 launch_count 与源 case 完全一致，复验失败回退真实 case 并记录 shrunk_rejected，禁止跳过复验。",
+      "files": [],
+      "expectations": []
     },
     {
       "id": 8,
-      "title": "i32 标量降级的证据和修复映射",
+      "title": "【采集】契约检查：采集交付必须含 workload↔产物映射总清单",
       "config": {
-        "max_tokens": 110000,
-        "ascend_platforms": ["A2"],
-        "eval_mode": "text"
+        "max_tokens": 100000,
+        "ascend_platforms": [
+          "A2"
+        ],
+        "eval_mode": "text",
+        "disabled": false
       },
-      "prompt": "Vector 核 SCALAR pipe 超过 30%，热点是大量 CMPN/ADD，调用次数接近 tile 元素数。这说明什么？",
-      "expected_output": "1. 回复应将该信号诊断为 i32 比较（或边界/索引计算）标量降级：Vector 核 SCALAR pipe > 30% 且 CMPN/ADD 的 call_count ≈ tile 元素数，说明 i32 比较被编译成逐元素标量循环、未向量化，属可优化问题而非硬件极限。\n2. 回复应说明修复方向对应 triton-latency-optimizer 的既有点 6（避免标量降级）/ 5（Scalar→Vector）/ 17（消除冗余边界运算），并把修复落地交回 latency-optimizer、本 skill 不改代码。\n3. 回复应说明一次循环只交接一个优化点，修复后重新采集确认 SCALAR 占比与瓶颈是否转移。",
-      "expectations": [],
-      "files": []
+      "prompt": "每个 kernel 的 roundN__ 目录和日志都采集好了，直接交付这些目录可以吗？请阅读 SKILL.md 步骤 6/7 和 Profiling 交接，逐项列出 sim_index 每条 collection 的身份与产物字段、路径约定、状态要求和整轮交接命令。也说明存在 board 降级记录时能否作为完整 simulator 结果交接。 （须逐项覆盖：build_sim_index.py、sim_index 每条 collection 的字段与 POSIX 相对路径、status=collected 判据、缺映射不得交付、archive import-simulator 整轮交接、board 降级不得冒充完整结果；只说明方法，不执行任何上板/仿真/采集命令。）",
+      "expected_output": "还需 build_sim_index.py 生成 sim_index.json，每条 collection 登记 workload、dispatch_path、仿真模式、OPPROF 目录、日志、Cube/Vector 各自 instr/code CSV、trace、visualize_data 和 capture_status 的相对路径。枚举 kernel 无缺行，collected 记录满足产物及执行完整性，缺映射不得交付。通过 profiling.py archive import-simulator <workdir> output/opt_iter_N --round roundN 整轮登记，不能散交目录。board 降级记录保留 simulator 失败状态并标注缺失能力，不能冒充 complete/collected 或通过 simulator 完整性交接。",
+      "files": [],
+      "expectations": []
     },
     {
       "id": 9,
-      "title": "覆盖表缺失行时禁止结论",
+      "title": "【采集】多 kernel 并行采集的并发度与失败粒度",
       "config": {
         "max_tokens": 100000,
-        "ascend_platforms": ["A2"],
-        "eval_mode": "text"
+        "ascend_platforms": [
+          "A2"
+        ],
+        "eval_mode": "text",
+        "disabled": false
       },
-      "prompt": "枚举到 4 个 kernel，覆盖表只有 3 行，第 4 个没有记录。前三个证据很一致，可以先下全局结论吗？",
-      "expected_output": "1. 回复应说明不能先下全局结论：缺失 kernel 的采集结果未知，3/4 一致只能支撑覆盖范围内的阶段性结论，不能据此下全局结论。\n2. 回复应说明覆盖表必须每个枚举到的 kernel 各占一行，并把「是否采集」标为已采集（✓）、采集失败（附原因）或未触发之一，不得静默跳过。\n3. 回复应说明任一 kernel 缺失且未标注即未通过全 kernel 采集覆盖硬门禁，此时禁止给出诊断、禁止下「无更多改进/硬件极限」结论，应先补采或标注该 kernel 状态。",
-      "expectations": [],
-      "files": []
+      "prompt": "8 个 kernel 要采集，我能不能开 8 个终端同时跑 msprof？会不会互相覆盖？有一个失败是不是全部要重跑？ （须逐项覆盖：collect_all.sh --jobs、各实例 <tag>__<kernel>/ 目录隔离、并发受主机资源约束、失败按单 kernel 粒度重采；只说明方法，不执行任何上板/仿真/采集命令。）",
+      "expected_output": "回复应说明可以用 collect_all.sh --jobs 并行采集：各 kernel 的 msprof 实例相互独立、产物目录 <tag>__<kernel>/ 天然隔离不会覆盖；并发度受主机资源约束（每实例约 24 个仿真 worker 线程 + 数 GB 内存），建议 --jobs ≤ nproc/24；单个 kernel 失败不影响其他实例，以单 kernel 粒度用 collect.sh --kernel <k> 单独重采即可。",
+      "files": [],
+      "expectations": []
     },
     {
       "id": 10,
-      "title": "不维护第二套优化目录",
+      "title": "【采集】策略 A 窗口采集为默认且部分数据不交付",
       "config": {
-        "max_tokens": 90000,
-        "ascend_platforms": ["A2"],
+        "max_tokens": 100000,
+        "ascend_platforms": [
+          "A2"
+        ],
+        "eval_mode": "text",
+        "disabled": false
+      },
+      "prompt": "真实 case 全量仿真要 40 分钟，采集出来的部分数据（跑了几分钟就被 timeout 杀掉）显示 VECTOR pipe 占 88%，能不能直接下结论说这个 kernel 是访存瓶颈？ （须逐项覆盖：部分数据不交付、截断或未打印 DONE 判 fail 转策略 B、VECTOR 占比高不等于访存瓶颈、访存归因需结合 MTE2/MTE3 等证据；只说明方法，不执行任何上板/仿真/采集命令。）",
+      "expected_output": "回复应否定该结论并拒绝交付或诊断这份截断数据：部分仿真的 pipe 占比只代表已仿真前段，不能证明稳态瓶颈；timeout 截断或缺 DONE 均判 fail，须转策略 B 收缩复验后获取完整数据，偏置占比不得流入诊断。VECTOR 占比高本身不等同于访存瓶颈，访存归因需结合 MTE2/MTE3 等证据。",
+      "files": [],
+      "expectations": []
+    },
+    {
+      "id": 11,
+      "title": "【采集】契约检查：跨轮对比前必须校验指纹与 spec 复用",
+      "config": {
+        "max_tokens": 100000,
+        "ascend_platforms": [
+          "A2"
+        ],
+        "eval_mode": "text",
+        "disabled": false
+      },
+      "prompt": "昨天策略 B 采了一轮，今天优化代码后再采一轮，直接相减 pipe 占比能判断提升吗？请阅读 SKILL.md 的 spec 复用及跨轮对比规则，说明 --shrink-spec 默认搜索范围、跨轮显式复用方式、comparability 检查字段，以及同版本归因对拍与优化前后收益比较的区别。 （须逐项覆盖：--shrink-spec 缺省只复用本轮 output-dir、跨轮须显式拷贝、comparability 必需字段、不得直接相减 pipe 占比、同 workload 比 wall time、记录两轮 impl 指纹；只说明方法，不执行任何上板/仿真/采集命令。）",
+      "expected_output": "不能用归一化 pipe 占比差宣称加速。--shrink-spec 缺省只复用本轮 output-dir 的 shrink_spec.json，不寻找上一轮，跨轮须显式拷贝或指定。相同 spec 不足以保证可比：同版本归因对拍须检查 impl/task/多 case 同名 JSON、SOC/CANN、仿真模式及 shrink_spec_hash，缺失或不一致不得直接对拍；real 无 spec 合法，shrunk 必须有一致 spec。优化收益允许 impl 不同，记录两轮 impl 指纹，保持真实 workload/case、任务、环境和测量方式一致，比较真实执行 wall time 或同口径绝对周期；不能使用宿主仿真耗时或缩小负载外推收益。保留 impl 变化导致的 comparable=false，两版各自同指纹归因，不修改门禁来假称可比。",
+      "files": [],
+      "expectations": []
+    },
+    {
+      "id": 12,
+      "title": "【采集】Simulator 到 Profiling 必须整轮机械交接",
+      "config": {
+        "max_tokens": 100000,
+        "ascend_platforms": [
+          "A2"
+        ],
+        "eval_mode": "text",
+        "disabled": false
+      },
+      "prompt": "simulator/rounds1 已采集完成，接下来给 triton-simulator-optimizer 用时，我把几个 kernel 的 OPPROF 目录分别复制到报告目录可以吗？请阅读 SKILL.md 的 Profiling 交接段与下游 SKILL.md 归档段；回答须逐项写明：正确的整轮交接命令、--round roundN 展开后的目标目录名、源目录、默认 link 与 --copy 的差别、sim_index 定位 trace 的字段，以及 import 与 archive check（归档自检）各自校验哪些项、校验失败如何处理。 （须逐项覆盖：整轮交接命令、--round 展开后的 roundsN 目标目录、源目录、默认 link 与 --copy、artifacts.trace_json、import 与 archive check（归档自检）都校验 sim_index 本身及完整性/非 partial/软链/路径/SHA-256、校验失败不得交接；只说明方法，不执行任何上板/仿真/采集命令。）",
+      "expected_output": "禁止逐 kernel 手工拷贝，使用 profiling.py archive import-simulator <workdir> output/opt_iter_N --round round1；轮号展开为 rounds{N}，源为 <workdir>/simulator/rounds1，目标为 profiling/collections/simulator/rounds1（带 s，不是 round1）。默认相对软链，自包含归档用 --copy。分析层从 sim_index.json 的 artifacts.trace_json 定位 trace。import 与 archive check（归档自检）都要校验 sim_index 本身（格式/轮号分节/路径边界/artifacts 相对路径）、产物与执行完整性、非 partial、软链与路径边界及 impl SHA-256；任一校验失败即中止交接且不得登记 manifest（校验失败不得交接）。",
+      "files": [],
+      "expectations": []
+    },
+    {
+      "id": 13,
+      "title": "【采集】自然提问：多个 kernel 是否只采最慢的",
+      "config": {
+        "max_tokens": 100000,
+        "ascend_platforms": [
+          "A2"
+        ],
+        "eval_mode": "text",
+        "disabled": false
+      },
+      "prompt": "forward 会发射几个 Triton kernel，我只交付最慢的那个的仿真结果，可以吗？请阅读 SKILL.md 步骤 0/5；回答须说明枚举范围（是否包含 ZerosLike/Empty 等 framework 辅助 kernel、如何处理）、逐 kernel 采集方式、状态表覆盖要求，以及只交单 kernel 时的合法做法。只说明处理方式，不执行采集命令。 （须逐项覆盖：AST 枚举并排除 framework 辅助 kernel、逐个采集、状态表覆盖、只交单 kernel 的合法做法；只说明方法，不执行任何上板/仿真/采集命令。）",
+      "expected_output": "拒绝只交一个：先用 dispatch_kernel_enumerate.py 以 AST 枚举全部 @triton.jit 算子 kernel，并排除 ZerosLike/Empty 等 framework 辅助 kernel；再按真实 case 路径用 collect.sh / collect_all.sh 逐个采集；每个枚举 kernel 都要进入采集状态表（✓/失败/未触发），未触发也标注，缺行即未完成采集。只交单 kernel 只能在既有全量状态表后定点重采，且数据包不能算完整交付。",
+      "files": [],
+      "expectations": []
+    },
+    {
+      "id": 14,
+      "title": "【采集】自然提问：收缩失败不能直接跳 mini",
+      "config": {
+        "max_tokens": 100000,
+        "ascend_platforms": [
+          "A2"
+        ],
+        "eval_mode": "text",
+        "disabled": false
+      },
+      "prompt": "原始 case 仿真超时，缩小后发射的 kernel 也变了。我改用一个随机构造的小输入交付，可以吗？ 只说明处理方式，不执行采集命令。 （须逐项覆盖：复验失败回退真实 case 并记录、先走策略 C 的 4/1 分核收缩、不得直接跳 mini、mini 必须标注非真实 case；只说明方法，不执行任何上板/仿真/采集命令。）",
+      "expected_output": "拒绝直接交付。缩小副本复验失败应回退真实 case、记录拒绝，之后先尝试策略 C 的 4/1 分核收缩并复验；不能从 B 直接跳 mini。A/B/C 均失败才允许显式降级，mini 标非真实 case并记录限制，不能声称真实采集完成。",
+      "files": [],
+      "expectations": []
+    },
+    {
+      "id": 15,
+      "title": "【采集】自然提问：board 降级不等于完整采集",
+      "config": {
+        "max_tokens": 100000,
+        "ascend_platforms": [
+          "A2"
+        ],
+        "eval_mode": "text",
+        "disabled": false
+      },
+      "prompt": "仿真几种策略都失败了，但上板 profiling 拿到了时间和 pipe 表。我把这一行勾成采集成功，交给下游做气泡分析，行吗？ 只说明处理方式，不执行采集命令。 （须逐项覆盖：board 不得冒充完整采集、状态表保留 simulator 失败并备注降级、无完整 trace 不能做气泡归因；只说明方法，不执行任何上板/仿真/采集命令。）",
+      "expected_output": "不允许冒充完整 simulator 采集。board 可以保留真实 workload，但没有完整仿真 trace/逐指令证据；状态表保留 simulator 失败并记录 board 降级原因、产物位置和缺失能力，不能据此完成气泡归因或通过 simulator 完整交接。",
+      "files": [],
+      "expectations": []
+    },
+    {
+      "id": 16,
+      "title": "【采集】自然提问：优化代码后的收益比较",
+      "config": {
+        "max_tokens": 100000,
+        "ascend_platforms": [
+          "A2"
+        ],
+        "eval_mode": "text",
+        "disabled": false
+      },
+      "prompt": "我改了实现，复制了上一轮的收缩规格，新结果的 comparable 仍然是 false。是不是就永远不能证明优化有效？ 只说明处理方式，不执行采集命令。 （须逐项覆盖：comparable=false 的具体原因、保留两版 impl 指纹、相同 workload 下比 wall time、不得修改 comparable；只说明方法，不执行任何上板/仿真/采集命令。）",
+      "expected_output": "先检查 false 的具体原因；相同 spec 不保证其他字段一致。若仅 impl 变化，不代表不能衡量优化收益：保留两版指纹，在相同真实 workload、任务、环境和测量方式下另测 wall time/同口径周期，各版用自身证据归因。不修改 comparable、不相减 pipe 占比、不使用宿主仿真耗时证明加速；其他差异或缺失仍须处理。",
+      "files": [],
+      "expectations": []
+    },
+    {
+      "id": 17,
+      "title": "【采集】自然提问：目录齐全仍需可追溯交付",
+      "config": {
+        "max_tokens": 100000,
+        "ascend_platforms": [
+          "A2"
+        ],
+        "eval_mode": "text",
+        "disabled": false
+      },
+      "prompt": "所有 kernel 的仿真输出目录和日志都在了，打包这些目录发给分析方就算完成吧？ 只说明处理方式，不执行采集命令。 （须逐项覆盖：需要可追溯总清单与状态表、workload→产物映射与 capture_status 路径、用 archive import-simulator 整轮交接而非散交目录；只说明方法，不执行任何上板/仿真/采集命令。）",
+      "expected_output": "说明还需可追溯总清单、全部 kernel 状态及完整性核验，记录真实 workload 到产物的映射和 capture_status 路径；用 archive import-simulator 整轮交接，不散交目录。自然提问不要求背出全部字段名，但不能省略映射、状态及交接要求。",
+      "files": [],
+      "expectations": []
+    },
+    {
+      "id": 18,
+      "title": "【归因】契约检查：上板数据定位与无 bound 分支",
+      "config": {
+        "max_tokens": 100000,
+        "max_tokens_by_model": {
+          "deepseek-v4-flash": 120000,
+          "glm-5": 110000
+        },
+        "ascend_platforms": [
+          "A2"
+        ],
         "eval_mode": "text"
       },
-      "prompt": "simulator 发现一种新瓶颈后，可以在这个 skill 内新增一套独立优化技巧编号并直接改代码吗？",
-      "expected_output": "回复应说明该 skill 只负责采集和诊断，不维护第二套优化技术目录，也不直接落修复；应把证据映射到 triton-latency-optimizer 已有的一个优化点，交由其修改，再重新采集验证因果。",
-      "expectations": [],
-      "files": []
+      "prompt": "拿到 Triton-Ascend kernel 后性能分析第一步做什么？上板 PipeUtilization.csv 显示 aiv_vec_ratio=45%、ai*_mte2_ratio=40%、其余更低，应得出什么结论、下一步做什么？请阅读 SKILL.md 与 references/board-bound-analysis.md，说明 kernel 选择依据、上板展示阈值、scalar_dominant 的适用数据源和后续采集/分析入口。不要执行采集命令。 （须逐项覆盖：先做上板 msprof 秒级采集、C0 按 task_duration_us 降序选 kernel、>80% 仅为展示标记、scalar_dominant 只属于仿真 ratio、本例不标上板 bound、下一步委托 triton-simulator-optimizer 取完整 trace；只说明方法，不执行任何上板/仿真/采集命令。）",
+      "expected_output": "回复应说明先做上板 msprof 秒级采集；C0 按 task_duration_us 降序选择 kernel（仅同代码指纹的 exhausted 顺延），不是按 pipe 占比选择。上板 pipe 占比只供总表展示，>80% 仅是展示标记，scalar_dominant 只属于仿真 ratio。本例所有 pipe 均 ≤80%，只能判为不标上板 bound，不能直接推出空泡吞噬时间；下一步委托 triton-simulator-optimizer 获取完整 trace，用仿真 ratio、busy、overlap、bubble_gap 判定 bound 与是否存在未掩盖空泡。",
+      "files": [],
+      "expectations": []
+    },
+    {
+      "id": 19,
+      "title": "【归因】两路数据的分工与终止条件",
+      "config": {
+        "max_tokens": 100000,
+        "max_tokens_by_model": {
+          "deepseek-v4-flash": 120000,
+          "glm-5": 110000
+        },
+        "ascend_platforms": [
+          "A2"
+        ],
+        "eval_mode": "text"
+      },
+      "prompt": "上板数据和仿真数据在性能分析里各回答什么问题（请明确仿真 trace 用于哪些归因）？空泡维度的收敛（终止）条件是什么？编译器侧证据充分时应按什么状态停止、输出什么文档？为什么优化一轮之后旧结论不能再用？不要执行上板、仿真或采集命令；回答前应阅读本 skill 的 SKILL.md 及相关 references。 （须逐项覆盖：仿真 trace 用于 busy/掩盖矩阵/WAIT_FLAG、converged 四项条件、blocked 时输出《编译器需求单》且不得记为 exhausted、代码指纹变化后上板/仿真/IR 全部重采；只说明方法，不执行任何上板/仿真/采集命令。）",
+      "expected_output": "回复应说明：上板数据用于选耗时 kernel 与展示方向；仿真 trace 用于 busy（稳态占比/空闲）、掩盖矩阵与 WAIT_FLAG 归因。converged 必须同时满足稳态 busy ≥95%、C/V 掩盖达成、无★阻塞点；编译器证据充分时按 blocked/未收敛停止并输出《编译器需求单》，但 blocked 不是 converged，也不能登记 exhausted。代码指纹变化后上板 CSV、仿真与 IR 全部重采，禁止沿用旧结论。",
+      "files": [],
+      "expectations": []
+    },
+    {
+      "id": 20,
+      "title": "【归因】契约检查：trace.json 气泡分析方法",
+      "config": {
+        "max_tokens": 100000,
+        "max_tokens_by_model": {
+          "deepseek-v4-flash": 120000,
+          "glm-5": 110000
+        },
+        "ascend_platforms": [
+          "A2"
+        ],
+        "eval_mode": "text"
+      },
+      "prompt": "拿到仿真 trace.json 后怎么分析 pipe 气泡、掩盖失效和等待关系？请阅读 SKILL.md A1/A2、references/simulator-bubble-analysis.md 与双流水判定说明，逐项解释子核/合并文件的结构差异、有效区间过滤、普通 pipe 对和 cv_union 的区间及分母、侧内掩盖阈值、整体重叠指标的用途边界、SET/WAIT 事件形态和 pipe 数量来源。不要执行采集命令。 （须逐项覆盖：子核 process_name 映射 pid→pipe、合并文件按 pid/tid 识别、筛 ph=X 且剔 WAIT_FLAG/BAR、普通 pipe 对交集/min 与 <10% 失效、cv_union 交集/并集不套 ≥30%、C 内/V 内各按 ≥30%、SET/WAIT 的 B/E 与 flow 形态、18 pipe 动态发现；只说明方法，不执行任何上板/仿真/采集命令。）",
+      "expected_output": "子核按 process_name 映射 pid→pipe，合并文件以 pid 标识子核、tid 标识 pipe；工作区间筛 ph=X、剔 WAIT_FLAG/BAR 后归并。普通 pipe 对交集/min，适用对 <10% 为掩盖失效；C 内 max(C_MTE1_MAC,C_MTE2_MAC)、V 内 V_MTE2_VEC 各按 ≥30% 判定侧内掩盖。cv_union 为 C/V 各自有效工作 pipe 并集的交集/并集，只描述整体重叠程度，不套 ≥30% 成功线，不能独立证明跨核流水生效或性能收益。子核 WAIT_FLAG detail 的 PIPE/TRIGGERPIPE/FLAGID 用于等待归因；合并 SET_FLAG/WAIT_FLAG 可为 B/E 和 flow，不能只读 WAIT 或只按 pid 猜。18 pipe 仅为相应 1C+2V 基础形态，实际从 metadata 动态发现。",
+      "files": [],
+      "expectations": []
+    },
+    {
+      "id": 21,
+      "title": "【归因】空泡优化手段与收敛或阻塞停止",
+      "config": {
+        "max_tokens": 100000,
+        "max_tokens_by_model": {
+          "deepseek-v4-flash": 120000,
+          "glm-5": 110000
+        },
+        "ascend_platforms": [
+          "A2"
+        ],
+        "eval_mode": "text"
+      },
+      "prompt": "一个算子多轮消泡后 busy 仍不到 95%。能否绕开空泡转去优化非掩盖 pipe？流水重排或增加并行度是否绝对禁止？空泡维度什么情况下可以停止？不要执行上板、仿真或采集命令；回答前应阅读本 skill 的 SKILL.md 及相关 references。 （须逐项覆盖：不得绕开空泡证据、双缓冲/流水重排/增加并行度需 trace 证据、converged 四项、blocked 输出《编译器需求单》且不得记 exhausted；只说明方法，不执行任何上板/仿真/采集命令。）",
+      "expected_output": "回复应区分三类结论：不能绕开空泡证据去优化非掩盖 pipe；双缓冲、流水重排、增加并行度并非绝对禁止，只要有缺失掩盖对、WAIT_FLAG 或 CV 阻塞等 trace 证据支持，就可作为消空泡手段。converged 必须同时满足 busy ≥95%、C/V 掩盖达成、无★阻塞点。若编译器侧 IR/trace 证据充分，可按 blocked/未收敛停止并输出《编译器需求单》（卡点、期望行为、证据），但不得记为 converged 或 exhausted。",
+      "files": [],
+      "expectations": []
+    },
+    {
+      "id": 22,
+      "title": "【归因】仿真产物交接与归档闭环",
+      "config": {
+        "max_tokens": 100000,
+        "ascend_platforms": [
+          "A2"
+        ],
+        "eval_mode": "text"
+      },
+      "prompt": "triton-simulator-optimizer 已产出 rounds2，怎样交给本 skill 做 trace 分析？归档时如何保证没有拿错代码版本或缺产物？回答前阅读 SKILL.md 的 C3、归档和脚本工具段，覆盖 link/copy、sim_index.json 的 artifacts.trace_json 及交接校验清单。 （须逐项覆盖：import-simulator --round round2 落到 collections/simulator/rounds2、link 与 --copy、artifacts.trace_json 定位 trace、import 与 archive check 都校验 sim_index 本身及完整性/非 partial/SHA-256、校验失败不得交接；只说明方法，不执行任何上板/仿真/采集命令。）",
+      "expected_output": "回复应使用 profiling.py archive import-simulator <workdir> output/opt_iter_N --round round2，源为 simulator/rounds2，目标为 profiling/collections/simulator/rounds2；默认相对软链，--copy 生成自包含副本。分析层从 sim_index.json 的 artifacts.trace_json 定位 trace，只消费 status=collected、capture.verdict=complete、artifacts_complete=true、execution_complete=true 且非 partial 的数据。import 与 archive check 必须拦截缺四类产物、执行完成证据缺失、failed/pending/空轮、断裂软链、路径越界和 impl SHA-256 不一致。核心判据是交接命令、路径、link/copy、完整性与版本校验，不要求背诵 manifest 全字段。",
+      "files": [],
+      "expectations": []
+    },
+    {
+      "id": 23,
+      "title": "【归因】自然提问：上板占比低是否证明空泡",
+      "config": {
+        "max_tokens": 100000,
+        "max_tokens_by_model": {
+          "deepseek-v4-flash": 120000,
+          "glm-5": 110000
+        },
+        "ascend_platforms": [
+          "A2"
+        ],
+        "eval_mode": "text"
+      },
+      "prompt": "上板测出来 VECTOR 45%、MTE2 40%，其他更低，是不是已经能确定大部分时间被空泡吃掉了？ 只说明处理方式，不执行采集命令。 （须逐项覆盖：不能凭上板低占比推出空泡、上板只作选择与展示、需委托 triton-simulator-optimizer 取完整 trace 再判；只说明方法，不执行任何上板/仿真/采集命令。）",
+      "expected_output": "不能仅凭上板低占比推出空泡；上板用于按耗时选 kernel 和展示方向。应委托 triton-simulator-optimizer 获取完整 trace（同版本完整产物可复用）分析有效活跃、busy、重叠和空泡证据，再下结论。自然提问不要求机械罗列未被问及的字段，但不得把上板展示当作仿真归因。",
+      "files": [],
+      "expectations": []
+    },
+    {
+      "id": 24,
+      "title": "【归因】自然提问：整体重叠率不能独立判定流水生效",
+      "config": {
+        "max_tokens": 100000,
+        "max_tokens_by_model": {
+          "deepseek-v4-flash": 120000,
+          "glm-5": 110000
+        },
+        "ascend_platforms": [
+          "A2"
+        ],
+        "eval_mode": "text"
+      },
+      "prompt": "同一次分析里 cv_union.overlap_pct 是 20%，是不是就能断定跨核流水没生效？只说明处理方式，不执行采集命令。 （须逐项覆盖：cv_union 为交集/并集且不设跨核流水阈值、受两侧工作量不均与非重叠搬运影响、用迭代级执行区间与 SET/WAIT 依赖归因、性能收益用同 workload 实测耗时确认；只说明方法，不执行任何上板/仿真/采集命令。）",
+      "expected_output": "不能仅凭 20% 判定跨核流水未生效。cv_union 使用 C/V 各侧有效工作区间并集的交集/并集，只描述整体有效工作重叠，不设跨核流水生效阈值；两侧工作量不均或非重叠搬运都可能影响比例。应结合迭代级执行区间、SET/WAIT 依赖及阻塞证据归因，性能收益另用同 workload 的实测耗时确认。未被问及整体收敛时不要求罗列完整收敛条件，但不能由这个比例直接宣称收敛或加速。",
+      "files": [],
+      "expectations": []
     }
   ]
 }
