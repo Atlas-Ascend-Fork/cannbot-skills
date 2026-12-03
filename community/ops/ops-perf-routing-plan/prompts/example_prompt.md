@@ -15,7 +15,7 @@
 ```bash
 # 替换所有 <...> 占位符为实际路径
 export CANNBOT_SKILLS_ROOT="<cannbot-skills>"
-export TR_SKILL="$CANNBOT_SKILLS_ROOT/ops/ops-perf-routing-plan"
+export TR_SKILL="$CANNBOT_SKILLS_ROOT/community/ops/ops-perf-routing-plan"
 
 export OP_NAME="moe_init_routing_v3"
 export OP_CLASS="MoeInitRoutingV3"

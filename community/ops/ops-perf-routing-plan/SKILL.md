@@ -16,7 +16,7 @@ SKILL_DIR="$(cd "$(dirname "<本文件路径>")" && pwd)"
 SK="$SKILL_DIR/scripts"
 ```
 
-源码位于 `ops/ops-perf-routing-plan/`；安装后通常位于
+源码位于 `community/ops/ops-perf-routing-plan/`；安装后通常位于
 `<project>/.agents/skills/ops-perf-routing-plan/`（claude 为 `.claude/skills/`）。
 
 ## 1. 脚本入口
