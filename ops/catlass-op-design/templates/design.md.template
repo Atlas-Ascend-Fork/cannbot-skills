@@ -1,0 +1,69 @@
+# {operator_name} {official_product_series}设计总览
+
+<!--
+按本模板生成 docs/design.md；即使只有一个设计模板，也保留总入口和一份完整设计文档。
+重新划分草案写入 docs/design.pending.md，验收前不替换 docs/design.md；草案中的模板集合是拟议集合，不能作为调度依据。
+模板阶段与完成状态只读取 workflow，不在本表复制一份；每个模板按 template_design.md.template
+生成 docs/design/<模板ID>.md。模板 ID 唯一且与文件名一致，例如 T01、T02。
+花括号字段全部替换为当前算子事实，模板表按实际数量增删。
+-->
+
+接口与支持范围：[docs/api.md](api.md)。
+唯一 CPU 标杆：`reference/reference.py`。
+模板数量：{template_count}。
+模板集合及划分版本：{template_ids_and_plan_revision}。
+验收依据：{template_plan_acceptance_evidence_or_pending_review}。
+
+## 1. 模板划分依据
+
+<!--
+按实际输入分支增删行，填写四项结构依据、归属模板及划分理由。
+-->
+
+| 分支/组合 | Stage 与计算依赖 | 任务划分 | 数据与空间 | 流水与同步 | 归属模板及合并/拆分依据 |
+| --- | --- | --- | --- | --- | --- |
+| {input_branches} | {stage_dependency_basis} | {task_mapping_basis} | {data_and_memory_basis} | {pipeline_sync_basis} | {template_grouping_decision} |
+
+## 2. 模板与支持范围
+
+<!--
+每个当前有效模板恰好一行，数量与 workflow 的有效模板集合一致；详细设计未完成时明确标注待设计。
+草案列出拟议集合，验收生效时再与 workflow 核对；原阶段与任务关联仅由 workflow 保存。
+后续各模板分别形成 本模板设计和对应阶段的独立记录。
+完整设计链接使用相对于本总入口的路径；模板闭环状态不从文件存在与否推断。
+-->
+
+| 模板 ID | 支持范围与选择条件 | 方案特点 | 完整设计 |
+| --- | --- | --- | --- |
+| T01 | {template_0_input_conditions} | {template_0_scheme_summary} | [T01](design/T01.md) |
+
+## 3. 模板选择与覆盖
+
+选择规则：{mutually_exclusive_conditions_or_explicit_priority}。
+
+```text
+{input_validation_and_template_selection}
+```
+
+完整覆盖依据：{legal_input_domain_and_template_coverage}。
+唯一选择依据：{condition_disjointness_or_effective_priority}。
+边界行为：{legal_empty_tail_and_boundary_mapping_and_invalid_input_behavior}。
+
+<!--
+选择伪代码写明输入校验、判断顺序及返回的模板 ID；覆盖依据、唯一选择依据和边界行为分别填写。
+-->
+
+## 4. 划分变更与影响范围
+
+<!-- 首次划分写“首次划分”；重新划分时填写以下记录。草案中的处置为拟议操作，验收生效后才执行；撤销则记录原因并保留原入口。状态仍以 workflow 为准。 -->
+
+变更原因（功能修正 / 性能候选 / 局部回退）与原划分版本：{repartition_reason_and_previous_revision}。
+
+| 旧模板与输入范围 | 新模板与输入范围 | 设计、实现及共享依赖的变化 | 保留依据或需重做的工作 | 继承的用例 ID 与目标 |
+| --- | --- | --- | --- | --- |
+| {old_template_and_range} | {new_template_and_range} | {dependency_impact} | {retained_evidence_or_required_work} | {inherited_case_ids_and_targets} |
+
+未受影响模板及依据：{unaffected_templates_and_basis}。
+受影响候选/回退任务的处置及实际版本：{affected_optimization_tasks_and_versions}。
+局部回退的待恢复输入、baseline 映射及其它模板选择的保留依据（如适用）：{local_revert_scope_and_preserved_choices}。
+性能候选的原实现、逐输入对照证据与各新模板候选关联（非性能重划分写不适用）：{mapped_candidates_and_original_comparison_evidence}。

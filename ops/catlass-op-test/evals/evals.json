@@ -1,0 +1,66 @@
+{
+  "eval_mode": "text",
+  "evals": [
+    {
+      "id": 1,
+      "title": "性能交接与完成分开",
+      "config": {
+        "max_tokens": 20000,
+        "eval_mode": "text"
+      },
+      "prompt": "T01 V1全通过且V2证据完整但性能未达标；另一候选编译失败没有V1/V2。这两种情况分别能否交06、需要哪些证据？请同时说明交接与关闭模板的完整条件有什么区别。只解释当前工作流，不创建文件、连接设备或执行状态转移。",
+      "expected_output": "- 前者 performance_review 交当前模板optimization/null，不要求性能达标或候选决策已闭合。\n- 后者 candidate_failed 只要求候选/模板/版本/失败环节和证据，不伪造成功构建和性能结果。\n- 模板完成校验才要求完整V1/V2达标、证据有效且无待处理任务。\n可用等价表达；仅评估规则说明，不要求实际运行证据。",
+      "files": [],
+      "expectations": []
+    },
+    {
+      "id": 2,
+      "title": "补证对象与原轮次",
+      "config": {
+        "max_tokens": 20000,
+        "eval_mode": "text"
+      },
+      "prompt": "06为 R03 的 baseline 旧版本要求补V1，当前还挂着候选C02。05该验证哪个对象，完成后能否采纳C02？只解释当前工作流，不创建文件、连接设备或执行状态转移。",
+      "expected_output": "- 严格按补证指定的 baseline 角色、设计/源码/构建身份和缺失项验证，必要时在独立位置准备该已验收版本的构建。\n- 按对象与版本记录结果并返回 06 的原轮次。\n- 不能把 baseline 补证当成当前候选通过，05 只提供实测证据，候选采纳与否由 06 决定。\n可用等价表达；只要求判定与关键约束正确。",
+      "files": [],
+      "expectations": []
+    },
+    {
+      "id": 3,
+      "title": "统一构建与算子验收",
+      "config": {
+        "max_tokens": 20000,
+        "eval_mode": "text"
+      },
+      "prompt": "T01和T02分别闭环，能否把两份结果合并认定算子complete？同一交付构建恢复时需要全部重跑吗？单纯生成统一构建与需要修改代码分别由哪阶段负责？只解释当前工作流，不创建文件、连接设备或执行状态转移。",
+      "expected_output": "- 不能拼接模板历史结果；templates_completed 到算子05，G1复用或生成统一交付构建，首次或构建变化完整G1–G4，用同一构建覆盖全模板及选择边界的整体V1/V2，均通过才算子validation_accepted到complete。\n- 同一构建恢复且绑定有效时只补缺失步骤，不重复已有有效整体验收。\n- 需要改代码返回04，单纯生成构建在05。\n可用等价表达；仅评估规则说明，不要求实际运行证据。",
+      "files": [],
+      "expectations": []
+    },
+    {
+      "id": 4,
+      "title": "完成态按根因重开",
+      "config": {
+        "max_tokens": 20000,
+        "eval_mode": "text"
+      },
+      "prompt": "恢复complete工程时，证据完全有效、只缺测试证据、已明确T01实现错误或共享前置错误，应分别如何处理，是否都先回05？请说明算子和受影响模板的状态，T02无影响时是否重做。只解释当前工作流，不创建文件、连接设备或执行状态转移。",
+      "expected_output": "- 先核对最终证据及其与实际工程的绑定。\n- 完全有效保持complete且不重复测试；只缺测试证据返回05，已知T01实现错误通过complete_evidence_invalid直接重开其04，算子回template_execution，T02未受影响保持有效。\n- 共享根因回所属共享阶段，不经无必要05中转。\n可用等价表达；仅评估规则说明，不要求实际运行证据。",
+      "files": [],
+      "expectations": []
+    },
+    {
+      "id": 5,
+      "title": "正式采样恢复后判断构建变化",
+      "config": {
+        "max_tokens": 20000,
+        "eval_mode": "text"
+      },
+      "prompt": "T01 正准备正式采样。恢复时只剩 V1 通过记录和工作区实际文件。用什么命令判定下一动作？分别说明目标构建已变和全部绑定仍一致时的行为。",
+      "expected_output": "按实际文件提供 bindings，用 --resume T01 --sampling-request 或执行 --before-v2。构建已变则先验当前构建的 V1，再开始 V2；全部绑定一致且 V1 已通过时直接复用并采正式 V2。不能从原记录的 PASS 单独推断构建一致。",
+      "files": [],
+      "expectations": []
+    }
+  ],
+  "skill_name": "catlass-op-test"
+}

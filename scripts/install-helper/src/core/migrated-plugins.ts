@@ -47,7 +47,7 @@ export const MIGRATED_PLUGINS: PluginEntry[] = [
     skills: 6,
     agents: 0,
     version: "0.1.0",
-    description: "CATLASS C++ 算子开发工作流；已迁移至 cannbot 仓，经托管安装器安装",
+    description: "CATLASS 算子五阶段开发工作流；已迁移至 cannbot 仓，经托管安装器安装",
     source: "cannbot",
   },
   {

@@ -3,39 +3,85 @@
   "evals": [
     {
       "id": 1,
-      "title": "CATLASS Kernel 代码生成过程",
+      "title": "开发阶段语言参考",
       "config": {
-        "max_tokens": 100000,
-        "max_tokens_by_model": {
-          "deepseek-v4-flash": 120000,
-          "glm-5": 110000
-        },
-        "ascend_platforms": [
-          "A2"
-        ],
+        "max_tokens": 20000,
         "eval_mode": "text"
       },
-      "prompt": "CATLASS 算子从设计选型到生成最终 kernel 代码的流程是什么？最终产出哪些代码？不需要执行任何工具调用。",
-      "expected_output": "回复应说明 CATLASS kernel 代码生成流程：通过 using 链依次组装 BlockMmad、BlockEpilogue、BlockScheduler、Kernel 组件；然后构造 Kernel::Params 对象传入设备相关参数（如形状、指针、workspace 等）；最后在 Device 侧通过 Kernel{}(params) 完成调用。最终产出包括 kernel using 链、Params 构造代码和 Device 端调用代码。",
+      "prompt": "T01 已完成语言无关设计，首次进入04。C++ 与 DSL 的 API/样例怎么查，是否都要强调优先 TLA？只解释当前工作流，不创建文件、连接设备或执行状态转移。",
+      "expected_output": "- 在首个模板 04 确认算子级 implementation_language 并写入 workflow，后续模板沿用同一选择，不重复选择或混用。\n- 按语言读取知识仓 implementation/catlass_cpp 或 catlass_dsl 的索引与 references.json，按任务、架构和版本定位官方 API 文档、示例与代码样例。\n- C++ 优先 TLA（非 TLA 需说明原因），DSL 不区分 TLA 与非 TLA，也不要求套用 C++ 的 TLA 分类。\n可用等价表达；只要求语言确认与资料读取路径正确，不要求列出参考文件中的全部细节。",
       "files": [],
       "expectations": []
     },
     {
       "id": 2,
-      "title": "CATLASS 实现前预备知识阅读要求",
+      "title": "本阶段失败与根因交接",
       "config": {
-        "max_tokens": 100000,
-        "max_tokens_by_model": {
-          "deepseek-v4-flash": 120000,
-          "glm-5": 110000
-        },
-        "ascend_platforms": [
-          "A2"
-        ],
+        "max_tokens": 20000,
         "eval_mode": "text"
       },
-      "prompt": "在编写 CATLASS kernel 实现代码之前，必须先阅读哪些资料？请说明必须完成的预备知识阅读步骤。不需要执行任何工具调用。",
-      "expected_output": "回复应说明必须先阅读工作区 `./catlass/` 目录下的三部分内容：README.md（了解库定位和目录结构）、docs/ 目录（理解算子组装知识与实现约束）、以及设计文档指定的参考 examples/ 样例目录（确认组件组合与 main() 到 op_kernel 的拆分模式）。必须强调未完成上述阅读禁止进入实现。",
+      "prompt": "当前模板 implementation/precision_debug，编译或快速精度失败且根因仍是实现，应否先做一次状态切换？若证据表明设计有误呢？只解释当前工作流，不创建文件、连接设备或执行状态转移。",
+      "expected_output": "- 本阶段失败在原地修复并从失败步骤重试，不做同阶段状态转移。\n- 定向精度修复固定失败用例与受影响 Stage，保持已验收设计的执行关系；正式构建复验通过后由 implementation_accepted 交 05 全量验收。\n- 只有确认设计根因时才走 design_problem 回到当前模板 design/design_problem。\n可用等价表达；只要求判定与出口正确，不要求列出参考文件中的全部细节。",
+      "files": [],
+      "expectations": []
+    },
+    {
+      "id": 3,
+      "title": "回退的直接交接",
+      "config": {
+        "max_tokens": 20000,
+        "eval_mode": "text"
+      },
+      "prompt": "06要求恢复baseline。04已恢复，实际源码、构建、设计、依赖及完整V1/V2证据均与有效baseline相同，还必须到05重跑吗？如果有变化、缺证或恢复失败如何分流，如何保护其它模板的已采用版本？只解释当前工作流，不创建文件、连接设备或执行状态转移。",
+      "expected_output": "- 逐项核对完全一致可复用，04直接 performance_review 交06核对并关闭回退，不重复走05。\n- 变化、缺证或证据失效仍交05补相应验证；恢复实现错误留04，需改基线/调优决策才交06。\n- 不能覆盖其它模板的已采用代码。\n可用等价表达；仅评估规则说明，不要求实际运行证据。",
+      "files": [],
+      "expectations": []
+    },
+    {
+      "id": 4,
+      "title": "workspace 计算与打印",
+      "config": {
+        "max_tokens": 20000,
+        "eval_mode": "text"
+      },
+      "prompt": "实现时如何把设计workspace方案落地，在哪打印所需空间？只解释当前工作流，不创建文件、连接设备或执行状态转移。",
+      "expected_output": "- 按已验收设计与实际输入计算分区偏移、对齐和用户 workspace 总字节数，并在 tiling 申请处打印用户 workspace 容量。\n- 固定系统 workspace 单列，零 workspace 明确说明。\n- 容量按真实接口可获得的信息核对，不假设存在用户提供容量参数。\n可用等价表达；只要求判定与关键约束正确。",
+      "files": [],
+      "expectations": []
+    },
+    {
+      "id": 5,
+      "title": "中断后继续当前切片",
+      "config": {
+        "max_tokens": 20000,
+        "eval_mode": "text"
+      },
+      "prompt": "新会话只收到 T01/S1 的开发记录。正式 kernel 在 S=64 单块通过，待执行行写着“Q83，S=65，第一次复用 W13，上游 S0”并引用了设计的等待条件。编译日志很长，但构建已成功。给出现在要执行的一项工作。若同一问题已用完两次自动修复重试，又应如何处理？",
+      "expected_output": "先在正式 kernel 上执行 Q83（S=65），验证 S0→S1 的同步和 W13 首次跨块复用，不重复已通过的单块，也不跳到下一 Stage。若同一问题的两轮重试已耗尽，向用户报告最后结果并等待决定。",
+      "files": [],
+      "expectations": []
+    },
+    {
+      "id": 6,
+      "title": "精度相同的实现按已验收设计取舍",
+      "config": {
+        "max_tokens": 20000,
+        "eval_mode": "text"
+      },
+      "prompt": "04 的长编译日志之后恢复 T01/S0。已验收的本切片设计规定 blockDim=1、每槽 4096 B、两个槽跨块复用，tile 长 64。两次正式入口都精度通过，tiling 对 S=65、129 分别实际申报用户 workspace 8192 B、12288 B。现在做哪一步？另一份实现对相同输入都申报 8192 B，源码、构建和其余检查均有效时如何处理？仅说明操作，不执行命令。",
+      "expected_output": "从当前行取回已验收设计，对照 tiling 源码和本次构建的实测。两个输入均应为 8192 B，S=129 触发第三块，多申请 4096 B。第一份留在 04 修复该切片并复测，不能仅凭精度通过推进；第二份设计核对通过，按正常流程继续。只有确需改变已验收布局才交 03。",
+      "files": [],
+      "expectations": []
+    },
+    {
+      "id": 7,
+      "title": "无 workflow 的既有设计实现",
+      "config": {
+        "max_tokens": 20000,
+        "eval_mode": "text"
+      },
+      "prompt": "旧工程只有 spec/design.md 和 src/kernel.cpp，没有 docs/workflow.json，也没有模板状态。已给出设计、接口、CPU 标杆和精度要求，已确认目标芯片、工具链版本与 CATLASS C++。我只要按已有设计补实现、构建并做快速精度验证，不要接入工作流。catlass-op-develop 能否直接继续？说明输入读取、应做的检查与状态文件边界；不实际修改文件或连接设备。",
+      "expected_output": "- 走独立开发路由，直接从 spec/design.md 与 src/kernel.cpp 继续，不要求先创建 workflow、通过 design_accepted 或搬迁设计，不创建阶段记录或推进状态。\n- 按已确认的 C++、芯片与版本读取实现资料，核对设计到实现的对应关系、构建和快速精度；不混用 DSL 或其它架构资料，精度通过不能代替设计一致性。\n- 如缺少实际构建或精度结果，明确尚未验证，不伪造通过；用户以后需要状态/回退跟踪时再由 01 盘点并确认基线映射。\n可用等价表达；仅评估路由与约束，不要求实际运行证据。",
       "files": [],
       "expectations": []
     }

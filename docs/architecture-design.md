@@ -101,7 +101,13 @@ cannbot-skills/
 
 ### Catlass 算子开发
 
-`catlass-op-generator` 工作流入口位于 [cannbot](https://gitcode.com/cann/cannbot/tree/master/plugins-official/catlass-op-generator)。它通过本仓 `ops/catlass-cpp-*` 的六个 Skills 执行接口、标杆、设计、开发和验证五阶段，并从 cannbot-knowledge 的 `knowledge/ops/catlass/` 读取知识。原有 `catlass-op-design`、`catlass-op-develop`、`catlass-op-perf-tune` 公共 Skills 继续作为独立资源保留。
+`catlass-op-generator` 工作流入口位于 [cannbot](https://gitcode.com/cann/cannbot/tree/master/plugins-official/catlass-op-generator)，负责环境与知识仓位置确认、启动恢复和阶段跳转。本仓 `catlass-op-interface`、`catlass-op-reference`、`catlass-op-design`、`catlass-op-develop`、`catlass-op-test`、`catlass-op-perf-tune` 分别负责各阶段的资料路由、执行规则、产物和准出。
+
+cannbot-knowledge 的 `knowledge/ops/shared/` 提供标杆、测试覆盖与瓶颈分析方法，`knowledge/ops/catlass/guides/` 按标杆、设计、开发和调优阶段提供技术指南，开发知识按 C++/DSL 分目录；算子特有知识位于 `knowledge/ops/catlass/operators/`。各阶段自行读取资料：设计按家族与架构加载语言无关知识，开发按算子级已选语言查证官方 API、示例和源码；阶段 `references/` 只维护执行、产物和验收细则。
+
+扩展实现语言时，只更新 `catlass-op-develop` 的语言路由、对应语言目录及 workflow 登记值；不修改 interface、reference 或 design 阶段。
+
+01 接口、02 唯一标杆及 03 模板划分由算子共享。总入口 `docs/design.md` 确认后，各模板独立推进 03–06，在同一个 `docs/workflow.json` 中保存独立阶段，产物分别为 `docs/design/<模板ID>.md`、`docs/validation/<模板ID>.md` 和按需生成的 `docs/optimization/<模板ID>.md`。模板内验证完整支持范围，候选按本模板、本轮目标用例排序；局部修改只重开受影响分支，共享修改按依赖扩大复验。全部模板闭环后，算子级 05 在同一最终交付构建上重跑完整精度与性能，正式证据写入 `docs/validation.md`，全部通过才能完成算子；不能用不同构建的分支记录拼接最终结论。
 
 ### TileLang 算子开发
 

@@ -99,13 +99,13 @@
 
 | Skill | 功能 |
 |-------|------|
-| **catlass-op-design** | 分析算子需求并选型 CATLASS 组件（ArchTag、DispatchPolicy、TileShape、BlockMmad 等） |
-| **catlass-op-develop** | 根据设计选型生成 CATLASS kernel 代码（模板拼装 + Device 调用 + host 侧框架） |
-| **catlass-op-perf-tune** | 调优 CATLASS kernel 性能（TileShape、DispatchPolicy、Swizzle、Kernel 类型） |
+| **catlass-op-design** | 先确认模板划分与支持范围总入口，再由各模板独立完成六章设计 |
+| **catlass-op-develop** | 首次进入开发确认共享实现语言；各模板独立逐 Stage 实现、构建与定向精度验证 |
+| **catlass-op-perf-tune** | 06 模板调优：各模板独立分析瓶颈与管理候选，按本轮目标用例选择方案并复验决策 |
 
-### 五阶段工作流
+### 六阶段工作流
 
-[cannbot 中的 catlass-op-generator](https://gitcode.com/cann/cannbot/tree/master/plugins-official/catlass-op-generator) 使用本仓 `catlass-cpp-interface`、`catlass-cpp-reference`、`catlass-cpp-design`、`catlass-cpp-develop`、`catlass-cpp-test` 和横向知识查询 `catlass-cpp-knowledge`，覆盖通用 CATLASS 算子与注意力家族。
+[cannbot 中的 catlass-op-generator](https://gitcode.com/cann/cannbot/tree/master/plugins-official/catlass-op-generator) 使用本仓 `catlass-op-interface`、`catlass-op-reference`、`catlass-op-design`、`catlass-op-develop`、`catlass-op-test`、`catlass-op-perf-tune`，配合 `npu-arch` 获取目标芯片能力，覆盖通用 CATLASS 算子与注意力家族。各阶段自行读取知识仓资料，语言实现资料仅在开发阶段加载。共享接口、标杆和模板划分完成后，模板独立推进设计、开发、验证与调优；全部分支闭环并通过同一交付构建的算子整体验收后完成。
 
 ## Catlass Python 算子开发
 

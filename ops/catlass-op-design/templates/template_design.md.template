@@ -1,0 +1,254 @@
+# {operator_name} {template_id} {official_product_series}设计方案
+
+<!--
+按本模板为每个设计模板生成 docs/design/<模板ID>.md，例如 docs/design/T01.md。
+花括号字段必须替换为当前算子事实。模板 ID、适用范围必须与总入口 docs/design.md 一致。
+每份最终设计保留以下六章。
+Stage 在每个模板内从 S0 开始连续编号，数量按实际方案增删；跨文档引用使用 T01/S0 等标识。
+每个 Stage 都先写公式，再写三个固定空间小节。
+标题必须使用路由命中架构对应的官方产品系列名称。workflow 元数据、候选比较和失败回退过程
+不写入最终文档。
+-->
+
+## 1. 目标
+
+模板 ID：`{template_id}`。总入口：[设计总览](design.md)。
+适用范围：{supported_input_combinations_and_constraints}。
+主模型 case：{main_model_case}。
+性能目标：{performance_target_and_measurement_scope}（来源：{用户指定或理论性能自动生成}）。
+对应必测项 ID、输入与目标版本：{performance_cases_inputs_and_target_revision}。
+冻结或变更确认依据：{initial_design_acceptance_or_user_confirmed_target_change}。
+
+<!-- 重新划分后的模板按输入范围继承原用例 ID 与冻结目标，映射见设计总览，不重新生成已有目标。 -->
+
+### 1.1 数据类型
+
+| 范围 | 数据 | 数据类型 |
+| --- | --- | --- |
+| API 输入 | {api_input_names} | {api_input_dtypes} |
+| API 输出 | {api_output_names} | {api_output_dtypes} |
+| Vector 计算 | {vector_intermediates} | {vector_compute_dtypes} |
+| Cube 输入与累加 | {cube_inputs_and_accumulators} | {cube_input_and_accumulation_dtypes} |
+| 跨 Stage 交接 | {workspace_handoff_data} | {workspace_handoff_dtypes} |
+
+### 1.2 理论性能上限分析
+
+<!--
+记录各项理论下界、重叠关系及依据；目标行注明来源、生成依据和与性能验收一致的完整调用口径。
+-->
+
+| 约束来源 | 工作量/数据量 | 峰值或带宽依据 | 理论最低耗时 | 重叠/依赖关系 | 证据 |
+| --- | --- | --- | ---: | --- | --- |
+| AIC/Cube | {aic_work_and_data} | {aic_peak_or_bound} | {aic_theoretical_min_duration} | {aic_overlap_or_dependency} | {aic_performance_evidence} |
+| AIV/Vector | {aiv_work_and_data} | {aiv_peak_or_bound} | {aiv_theoretical_min_duration} | {aiv_overlap_or_dependency} | {aiv_performance_evidence} |
+| GM/MTE | {gm_work_and_data} | {gm_bandwidth_or_bound} | {gm_theoretical_min_duration} | {gm_overlap_or_dependency} | {gm_performance_evidence} |
+| 必要依赖链 | {dependency_work_and_data} | {dependency_bound_basis} | {dependency_theoretical_min_duration} | {dependency_overlap_or_dependency} | {dependency_performance_evidence} |
+
+理论最低耗时：`{theoretical_min_duration}`。
+目标耗时：`{target_duration}`。
+理论可达性：`{theoretical_feasibility}`。
+
+选定方案预计完整调用耗时：`{planned_duration}`。
+主要限制：`{planned_bottleneck}`。
+估算依据：`{planned_estimate_basis}`（理论下界与实际预计分别记录，不用理想重叠代替实际收益）。
+
+## 2. 变量与任务映射
+
+### 2.1 模板内参数变化
+
+<!--
+列出本模板共用结构下的参数取值、计算规则与适用条件，包括 dtype、layout、Tile 尺寸、
+有效长度、缓冲份数等实际变化项。地址和容量必须随参数正确计算，不能只代入主 case。
+没有变化项时写明本模板参数固定及原因。
+-->
+
+| 参数 | 取值或计算规则 | 适用条件 |
+| --- | --- | --- |
+| {template_parameter} | {template_parameter_rule} | {template_parameter_condition} |
+
+### 2.2 变量与任务映射
+
+| Stage | 工作单元 | 单元总数（主 case） | 划分方式 | 每核 | 粒度依据 |
+| --- | --- | --- | --- | --- | --- |
+| {stage_id} | {work_unit} | {unit_count} | {partition} | {per_core} | {grain_reason} |
+
+每核范围示例：{per_core_range_example}
+
+
+
+资源上限与依据：{target_resource_limits_and_sources}。
+并行与流水适用性：{independent_work_overlap_opportunities_and_resource_tradeoffs}。
+串行或不完全重叠的适用输入、依赖与取舍依据（无则写不适用）：{serial_or_partial_overlap_scope_and_reason}。
+
+<!-- 按本模板实际使用的资源，列出目标芯片、CANN/CATLASS 版本、片上可用容量、可用核数及同步资源上限与来源。 -->
+
+| 符号 | 含义 |
+| --- | --- |
+| `{symbol_0}` | {symbol_0_definition} |
+| `{symbol_1}` | {symbol_1_definition} |
+
+<!--
+集中定义最终方案实际使用的 batch/sequence/chunk/head、有效长度、CG、Tile 尺寸、
+slot/bank、任务数、可用核数、启动核数、work_id 和地址公式。随后给出任务映射伪代码或公式。
+-->
+
+```text
+{work_mapping_formula}
+```
+
+{work_mapping_explanation_if_needed}
+
+<!--
+写明选定的任务粒度、每批任务数、同时在途批数，以及关键取舍依据（为什么不再切细或切粗）。
+-->
+
+## 3. Stage 总览
+
+完整调用范围与 kernel/Stage 执行顺序：{complete_call_scope_and_order}。
+
+| Stage | 执行单元 | 主要动作 | 并行与流水关系 | 结束条件 |
+| --- | --- | --- | --- | --- |
+| S0 | {stage_0_execution_unit} | {stage_0_action} | {stage_0_parallel_pipeline_relation} | {stage_0_completion_condition} |
+| S1 | {stage_1_execution_unit} | {stage_1_action} | {stage_1_parallel_pipeline_relation} | {stage_1_completion_condition} |
+
+<!--
+涉及跨任务重叠时，用简图或中性伪代码展开相邻任务，表达启动、重复推进和收尾；图和伪代码不必都写。
+-->
+
+<!--
+Stage 的合并与拆分依据写入「并行与流水关系」列：拆分时说明能让哪个任务或执行单元提前推进，
+或解决什么容量限制；合并时比较搬运、同步、缓冲占用与完整调用预计耗时。不新增表格。
+-->
+
+### 3.1 芯片规则应用检查
+
+<!--
+按规则原顺序填写，每条规则恰好一行。结论只填“已应用”或“不适用”；
+前者指向本设计的章节、Stage、数据通路或资源结论，后者填写不适用原因。
+-->
+
+| 规则 | 结论 | 设计证据/不适用原因 |
+| --- | --- | --- |
+| {stage_rule_id} | {stage_rule_decision} | {stage_rule_evidence_or_inapplicable_reason} |
+
+## 4. Stage 详细设计
+
+<!--
+每个 Stage 都使用下面的完整结构。空间表中的行按 UB、L1、L0A、L0B、L0C、GM 排列。
+“L2Cache”列只填“使能”“不使能”或“不涉及”；同一行内取值不同的数据必须拆行。
+“功能”列同时写清 shape、dtype、物理/实际份数、生产或来源、最后消费者和复用条件；实际经过
+GM 的数据边还要写清读写次数、复用范围和采用依据。
+“分配地址”列同时写清基址或 offset，以及带 B/KiB/MiB 单位的半开区间、单份大小或容量；不能
+只写 slot/bank 编号、索引公式、“组件分配”或“与上一 Stage 相同”。缓冲机制明确写成单缓冲、
+ping/pong 或 N-slot，并列出每份地址、单份容量、实际份数和总容量；禁止使用“组件 bank”、
+“组件分配”“组件管理”等无法直接指导实现的表述。L0A、L0B、L0C 是独立地址空间，L0 行的
+每个半开区间都带与存储位置一致的前缀，例如 `L0A[0,8) KiB`；禁止写“相对基址 0”或裸区间
+`[0,8) KiB`。多个存储位置拆成多行。GM 中的 API 输入、API 输出和用户 workspace 分别
+在存储位置列写 `GM（API 输入）`、`GM（API 输出）`、`GM（用户 workspace）`；API 输入和输出的
+分配地址列写 `tensor_base + offset` 和本次
+读写大小；禁止使用“API tensor”“work offset”等占位表述。不分配空间时写“不适用”。
+没有某类空间时仍保留小节，使用一行“不适用”并说明原因。
+-->
+
+<!--
+所有 Stage 写完后，补一张各核、各存储空间的峰值汇总表，引用前面对象，不重复抄写地址与容量。
+-->
+
+| 资源 | 峰值 | 对应对象 | 是否满足容量 |
+| --- | ---: | --- | --- |
+| {peak_resource} | {peak_value} | {peak_objects} | {peak_within_limit} |
+
+<!-- 每个 Stage 在“切片核对”行用 JSON 固定至少一项能区分错误写法的“输入/观测项”及预期值，例如 {"S=129/user_workspace_B":8192}。新接入生产消费边时，选本代信号与槽位的可观测因果顺序；只比较该数据边。接口有用户 workspace 硬上限时，在负责空间申报的 Stage 将最坏合法输入的 user_workspace_B 列入核对。 -->
+
+### S0 · {stage_0_execution_unit}：{stage_0_name}
+
+切片核对：{stage_observations_json}
+
+```text
+{stage_0_formulas_and_order}
+```
+
+**本 Stage 产生/写出**
+
+| 对象 | 存储位置 | 分配地址 | L2Cache | 功能 |
+| --- | --- | --- | --- | --- |
+| `{stage_0_output}` | {stage_0_output_storage} | {stage_0_output_base_offset_range_and_size} | {stage_0_output_l2_cache} | {stage_0_output_shape_dtype_count_lifetime} |
+
+**其它 Stage 提供、当前 Stage 读取或需保护**
+
+| 对象 | 存储位置 | 分配地址 | L2Cache | 功能 |
+| --- | --- | --- | --- | --- |
+| `{stage_0_input}` | {stage_0_input_storage} | {stage_0_input_base_offset_range_and_size} | {stage_0_input_l2_cache} | {stage_0_input_shape_dtype_count_lifetime} |
+
+**本 Stage 临时/固定**
+
+| 对象 | 存储位置 | 分配地址 | L2Cache | 功能 |
+| --- | --- | --- | --- | --- |
+| `{stage_0_temporary}` | {stage_0_temporary_storage} | {stage_0_temporary_base_offset_range_and_size} | {stage_0_temporary_l2_cache} | {stage_0_temporary_shape_dtype_count_lifetime} |
+
+{stage_0_pipeline_note_if_needed}
+
+### S1 · {stage_1_execution_unit}：{stage_1_name}
+
+切片核对：{stage_observations_json}
+
+```text
+{stage_1_formulas_and_order}
+```
+
+**本 Stage 产生/写出**
+
+| 对象 | 存储位置 | 分配地址 | L2Cache | 功能 |
+| --- | --- | --- | --- | --- |
+| `{stage_1_output}` | {stage_1_output_storage} | {stage_1_output_base_offset_range_and_size} | {stage_1_output_l2_cache} | {stage_1_output_shape_dtype_count_lifetime} |
+
+**其它 Stage 提供、当前 Stage 读取或需保护**
+
+| 对象 | 存储位置 | 分配地址 | L2Cache | 功能 |
+| --- | --- | --- | --- | --- |
+| `{stage_1_input}` | {stage_1_input_storage} | {stage_1_input_base_offset_range_and_size} | {stage_1_input_l2_cache} | {stage_1_input_shape_dtype_count_lifetime} |
+
+**本 Stage 临时/固定**
+
+| 对象 | 存储位置 | 分配地址 | L2Cache | 功能 |
+| --- | --- | --- | --- | --- |
+| `{stage_1_temporary}` | {stage_1_temporary_storage} | {stage_1_temporary_base_offset_range_and_size} | {stage_1_temporary_l2_cache} | {stage_1_temporary_shape_dtype_count_lifetime} |
+
+{stage_1_pipeline_note_if_needed}
+
+## 5. 用户额外 workspace
+
+按区域填写偏移、容量公式、实际份数及主 case 大小，与第 4 章的 GM 临时数据对应。
+
+```text
+{workspace_region_and_total_formula}
+```
+
+| 区域 | 偏移与容量公式（B） | 数量与单份大小 | 主 case 容量（B / MiB） |
+| --- | --- | --- | ---: |
+| {workspace_region} | {workspace_offset_and_size_formula} | {workspace_count_and_record_size} | {workspace_main_case_bytes_and_mib} |
+| 用户额外 workspace | {workspace_total_formula_with_alignment_and_reuse} | {workspace_live_allocations} | **{workspace_total_bytes_and_mib}** |
+
+容量随 `T` 增长：{workspace_t_scaling_answer}（依据：{workspace_t_scaling_basis}）。
+
+{workspace_scaling_and_reuse_explanation}
+
+<!-- 不使用用户额外 workspace 时写明 workspace_size=0 及原因。 -->
+
+## 6. 跨 Stage 同步契约
+
+{collective_or_local_synchronization_scope}
+
+| 数据边 | Producer | Consumer | ready | free/复用条件 | 本地 pipe 完成 | 回绕/退出处理 |
+| --- | --- | --- | --- | --- | --- | --- |
+| {sync_data_edge} | {sync_producer} | {sync_consumer} | {sync_ready_semantics} | {sync_free_reuse_semantics} | {sync_local_pipe_completion} | {sync_wrap_drain_semantics} |
+
+<!--
+数据边涉及不同任务时，在 ready 与 free/复用列写清任务索引关系（如生产任务 k 与消费任务 k-2）及槽位复用条件。
+-->
+
+执行顺序：
+
+```text
+{producer_consumer_execution_order}
+```

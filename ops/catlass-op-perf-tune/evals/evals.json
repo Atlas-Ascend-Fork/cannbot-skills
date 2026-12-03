@@ -3,39 +3,73 @@
   "evals": [
     {
       "id": 1,
-      "title": "CATLASS Kernel 可调优参数",
+      "title": "首次基线与候选路由",
       "config": {
-        "max_tokens": 100000,
-        "max_tokens_by_model": {
-          "deepseek-v4-flash": 120000,
-          "glm-5": 110000
-        },
-        "ascend_platforms": [
-          "A2"
-        ],
+        "max_tokens": 20000,
         "eval_mode": "text"
       },
-      "prompt": "CATLASS 算子 kernel 性能优化时可以调整哪些参数？请逐一说明每个参数的作用。可以加载技能，不需要执行其他外部工具调用。",
-      "expected_output": "回复应说明 CATLASS kernel 性能优化可调整的主要参数：Kernel 类型（中间 C 落盘方式，杠杆最大）、DispatchPolicy（流水调度方式，如 Pingpong/Preload/PreloadAsyncWithCallback）、L1TileShape/L0TileShape（Buffer 利用率和 K-tile 循环次数）、BlockScheduler/Swizzle（数据访问顺序和 L2 命中率）。应说明不同参数对性能的影响侧重。",
+      "prompt": "T01 首次到06，05验证的当前版本精度通过但性能未达标，没有baseline记录。接下来如何处理？仅改实现写法和改变设备方案走哪里？只解释当前工作流，不创建文件、连接设备或执行状态转移。",
+      "expected_output": "- 先把 05 已验证的当前版本及其完整证据登记为本模板 baseline，性能未达标不妨碍它成为基线，不把未验收代码当作新 baseline。\n- 确认真实瓶颈后按用例维护候选池并选定一个候选。\n- 改变算法、数据流、资源或同步等设备方案走 03 的 performance_candidate，仅改实现写法且仍符合已验收设计走 04 的 implementation_candidate。\n可用等价表达；只要求判定与路由正确，不要求列出参考文件中的全部细节。",
       "files": [],
       "expectations": []
     },
     {
       "id": 2,
-      "title": "CATLASS 头号优化方法",
+      "title": "真假瓶颈诊断",
       "config": {
-        "max_tokens": 100000,
-        "max_tokens_by_model": {
-          "deepseek-v4-flash": 120000,
-          "glm-5": 110000
-        },
-        "ascend_platforms": [
-          "A2"
-        ],
+        "max_tokens": 20000,
         "eval_mode": "text"
       },
-      "prompt": "CATLASS 算子性能优化的\"头号优化\"是什么？应该遵循什么调优原则？不需要执行任何工具调用。",
-      "expected_output": "回复应说明 CATLASS 算子性能优化的首要优化目标和应遵循的调优原则，包括优化方向和单变量归因等基本原则。",
+      "prompt": "精度验证充分后，mac_ratio或Fixpipe利用率很高能否证明优化已结束？MFU、纯搬运测速和AIC/AIV拆测的意义是什么？只解释当前工作流，不创建文件、连接设备或执行状态转移。",
+      "expected_output": "- 忙碌率不能单独证明已达上限，诊断类指标只用于定位瓶颈，不能替代完整调用性能；说明 MFU 用于判断离算力上限的距离。\n- 说明纯搬运测速给出同设备同访存条件下的搬运上限参考。\n- 说明 AIC/AIV 拆测用于判定瓶颈归属。\n可用等价表达；只要求判定与指标用途正确。",
+      "files": [],
+      "expectations": []
+    },
+    {
+      "id": 3,
+      "title": "独立候选与公共代码",
+      "config": {
+        "max_tokens": 20000,
+        "eval_mode": "text"
+      },
+      "prompt": "同一公共组件优化对T01有收益、对T02退化，能否合并收益决定全部保留？只解释当前工作流，不创建文件、连接设备或执行状态转移。",
+      "expected_output": "- 每模板独立baseline、候选池、实验与决策，各自完整精度及必测项比较，不跨模板加权或用T01收益掩盖T02退化。\n- 公共修改应通过参数、特化或独立实现隔离各自验证版本。\n- 不能隔离就不能直接合入公共修改。\n可用等价表达；仅评估规则说明，不要求实际运行证据。",
+      "files": [],
+      "expectations": []
+    },
+    {
+      "id": 4,
+      "title": "拒绝、停止与直接完成",
+      "config": {
+        "max_tokens": 20000,
+        "eval_mode": "text"
+      },
+      "prompt": "候选未改动实际baseline就失败，是否要03/04/05全部回退？06何时能直接关闭模板？没候选且未达标怎么办？只解释当前工作流，不创建文件、连接设备或执行状态转移。",
+      "expected_output": "- 先核对实际改动：当前已是有效 baseline 就直接拒绝候选并继续，不空走回退；确有改动时按需恢复、核对或复验后再关回退。\n- 06 决策闭合且通过 05 的统一模板完成校验时，可直接以模板级 validation_accepted 关闭模板，不再回 05。\n- 所有未达标项均无可执行候选时询问用户是否停止，确认后保留 optimization 状态与候选池，用户明确恢复前不调度，也不标 complete。\n可用等价表达；只要求判定与路由正确。",
+      "files": [],
+      "expectations": []
+    },
+    {
+      "id": 5,
+      "title": "恢复候选交接时避免漏告知或重复确认",
+      "config": {
+        "max_tokens": 20000,
+        "eval_mode": "text"
+      },
+      "prompt": "T01 的 R07 选定 C12，基线有效。该候选改变已验收的 workspace 布局，新增一块形状 [S,D] 的连续 GM 缓冲区，每元素 2 B，无对齐填充。当前输入为 S=65、D=16，有 bit 差异风险；用户仅要求实现前告知，未设置审批。分别给出本轮告知凭据为空和已存在同版本同风险告知凭据时的下一动作。",
+      "expected_output": "缺凭据时先实际告知用户 bit 差异风险和 GM 增量 2*S*D=2080 B，并引用实际告知消息。已有有效凭据则直接复用，按 performance_candidate 交 03；不重复告知或要求额外审批。",
+      "files": [],
+      "expectations": []
+    },
+    {
+      "id": 6,
+      "title": "无 workflow 的已有 kernel 调优",
+      "config": {
+        "max_tokens": 20000,
+        "eval_mode": "text"
+      },
+      "prompt": "我有既有 kernel、CPU 标杆和精度标准、当前版本精度结果、相同输入的时延与 profiler 报告，但没有 docs/workflow.json 或 05 正式回执。只想用 catlass-op-perf-tune 分析瓶颈并做单变量优化，结果写在 review/perf.md，不接入六阶段工作流。能否继续？说明证据核对、收益与回退要求；如果只有 profiler 没有精度结果又怎么办？仅说明操作，不执行测试或修改文件。",
+      "expected_output": "- 选择独立调优路由，不强制初始化 workflow、补 05 形式回执或创建候选/阶段记录；核对实际代码版本、输入、精度与测量条件，报告使用 review/perf.md。\n- 基于 profiler 分析瓶颈，一次只改一个变量，保留原版本和回退点；在精度有效且测量条件一致时比较完整调用前后收益，不能仅凭利用率或局部测速宣称优化成功。\n- 缺精度证据时可给待验证的瓶颈假设并补必要验证，不能宣称通过或保留收益；只有用户要求阶段管理时才经 01 盘点、确认映射并补缺失证据后进入对应阶段。\n可用等价表达；仅评估路由与约束，不要求实际运行证据。",
       "files": [],
       "expectations": []
     }

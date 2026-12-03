@@ -1,6 +1,0 @@
-{
-  "algorithm_family": "linear_attention",
-  "target_architecture": "pending",
-  "stage": "interface",
-  "issue_type": null
-}

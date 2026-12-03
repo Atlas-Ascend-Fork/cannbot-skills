@@ -2,7 +2,7 @@
 
 > Ascend C 算子同步机制原理速查。本文件是条例判定的依据。
 >
-> **信息来源**：CANN 官方文档、cannbot-skills 既有可信文档（`ascendc-api-best-practices/references/api-pipeline.md`、`ascendc-code-review/references/ascendc-api.md` API-12、`ascendc-code-review/references/mc2-specific.md` MC2-01/02/03、`catlass-op-develop/references/patterns/grouped-matmul.md`、`ascendc-tiling-design/references/matmul/matmul-fusion-design-template.md`）。涉及具体 API 参数/版本差异时，以 `ascendc-docs-search` 获取的最新官方文档为准。
+> **信息来源**：CANN 官方文档、cannbot-skills 既有可信文档（`ascendc-api-best-practices/references/api-pipeline.md`、`ascendc-code-review/references/ascendc-api.md` API-12、`ascendc-code-review/references/mc2-specific.md` MC2-01/02/03、历史来源 `git:cann/cannbot-skills@29681784a155f280271adfb524dcd28db0fabfcb:ops/catlass-op-develop/references/patterns/grouped-matmul.md`、`ascendc-tiling-design/references/matmul/matmul-fusion-design-template.md`）。涉及具体 API 参数/版本差异时，以 `ascendc-docs-search` 获取的最新官方文档为准。
 
 ---
 
