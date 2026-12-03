@@ -10,7 +10,7 @@
 
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from "fs";
-import { join, dirname } from "path";
+import { join, dirname, resolve } from "path";
 import { tmpdir } from "os";
 import { fileURLToPath } from "url";
 
@@ -96,6 +96,15 @@ describe("fs-helpers", () => {
   it("isDirectory returns false for non-existent path", async () => {
     const { isDirectory } = await import("../src/utils/fs-helpers.js");
     expect(isDirectory(join(testDir, "nonexistent"))).toBe(false);
+  });
+
+  it("resolvePathWithin accepts valid names and rejects path forms", async () => {
+    const { resolvePathWithin } = await import("../src/utils/fs-helpers.js");
+    const root = join(testDir, "skills");
+    expect(resolvePathWithin(root, "safe-skill")).toBe(resolve(root, "safe-skill"));
+    for (const name of ["", ".", "..", "../outside", "nested/name", "nested\\name", " bad", "bad ", "...", "foo."]) {
+      expect(resolvePathWithin(root, name)).toBeNull();
+    }
   });
 
   it("removePath removes a regular file", async () => {

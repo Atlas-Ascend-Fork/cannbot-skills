@@ -56,6 +56,7 @@
   "error_invalid_tool": "暂不支持的 AI 工具: {tool}\n支持的工具: {tools}",
   "error_invalid_level": "暂不支持的安装级别: {level}\n支持的级别: {levels}",
   "error_skill_not_found": "未在注册表中找到 Skill",
+  "error_invalid_skill_id": "无效的 Skill 名称或别名: {name}",
   "error_source_not_found": "未找到源文件: {path}",
   "error_script_not_found": "未找到安装脚本: {path}",
   "error_cannbot_requires_delegation": "插件 {plugin} 为 cannbot 仓委托安装源，须经 installPluginRouted 路由安装（内部路由错误，请提 Issue 反馈）",

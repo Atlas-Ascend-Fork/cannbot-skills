@@ -254,6 +254,50 @@ describe("plugin-installer", () => {
       expect(result.manifest?.installed_skills).toContain("workflow-renamed");
     });
 
+    it("rejects invalid skill names and aliases while installing valid entries", async () => {
+      const { installViaManifest } = await import("../src/core/plugin-installer.js");
+      const pluginDir = join(testDir, "my-plugin");
+      for (const name of ["safe-skill", "other-skill"]) {
+        const skillDir = join(pluginDir, "skills", name);
+        mkdirSync(skillDir, { recursive: true });
+        writeFileSync(join(skillDir, "SKILL.md"), `---\nname: ${name}\n---\n`);
+      }
+      writeFileSync(join(pluginDir, "AGENTS.md"), "# Agents");
+      const configRoot = join(testDir, ".opencode");
+      mkdirSync(configRoot, { recursive: true });
+      const outsideFile = join(configRoot, "outside");
+      writeFileSync(outsideFile, "keep", "utf-8");
+
+      const plugin = {
+        id: "my-plugin",
+        dir: "my-plugin",
+        displayName: "My Plugin",
+        script: "init.sh",
+        aliases: [],
+        skills: 2,
+        agents: 0,
+        description: "",
+        configFile: "AGENTS.md",
+        installSkills: [{
+          dir: "my-plugin/skills",
+          skills: [
+            { name: "safe-skill", as: "safe-alias" },
+            { name: "other-skill", as: "../outside" },
+            { name: "other-skill", as: "..." },
+            { name: "../invalid-source" },
+          ],
+        }],
+        installAgents: [],
+      };
+
+      const result = await installViaManifest(plugin, testDir, "opencode", "project", testDir);
+      expect(result.success).toBe(true);
+      expect(result.skillsCount).toBe(1);
+      expect(result.manifest?.installed_skills).toEqual(["safe-alias"]);
+      expect(existsSync(join(configRoot, "skills", "safe-alias"))).toBe(true);
+      expect(readFileSync(outsideFile, "utf-8")).toBe("keep");
+    });
+
     it("writes per-plugin manifest (no overwrite on multi-plugin install)", async () => {
       const { installViaManifest } = await import("../src/core/plugin-installer.js");
       const { getConfigRoot } = await import("../src/utils/paths.js");
