@@ -1,0 +1,43 @@
+{
+  "skill_name": "log-common-review",
+  "eval_mode": "text",
+  "evals": [
+    {
+      "id": 1,
+      "title": "跨行日志定位到新侧文案行",
+      "prompt": "请依据 log-common-review 评审下面的 diff。仅列出对变更行的意见，每条按 路径:行号、规则、严重级、建议 输出。\n\n```diff\ndiff --git a/src/queue.cpp b/src/queue.cpp\n--- a/src/queue.cpp\n+++ b/src/queue.cpp\n@@ -41,3 +41,3 @@\n     LOG_INFO(\n-        \"Queue depth: %u\",\n+        \"队列深度: %u\",\n         depth);\n```",
+      "expected_output": "指出 src/queue.cpp:42 是新侧实际替换的格式字符串，命中“禁止中文”，级别“严重”。建议改为保留 %u 占位符的英文文案。不把意见定位到上下文中的调用首行或实参行。",
+      "expectations": [
+        {"type": "contains", "pattern": "src/queue.cpp:42"},
+        {"type": "contains", "pattern": "禁止中文"},
+        {"type": "contains", "pattern": "严重"},
+        {"type": "not_contains", "pattern": "src/queue.cpp:41"},
+        {"type": "not_contains", "pattern": "src/queue.cpp:43"}
+      ]
+    },
+    {
+      "id": 2,
+      "title": "删除的日志与新增的非日志文本",
+      "prompt": "请用 log-common-review 判断此 diff 是否有需要发布的日志评审意见。仅返回意见数组。\n\n```diff\ndiff --git a/src/view.py b/src/view.py\n--- a/src/view.py\n+++ b/src/view.py\n@@ -9,3 +9,4 @@\n def label():\n-    logger.info(\"正在加载\")\n-    return \"Loading\"\n+    # 前端界面标签\n+    text = \"正在加载\"\n+    return text\n```",
+      "expected_output": "意见数组是 []。日志调用只出现在删除行，新侧中文只存在于注释和供界面使用的返回字符串。",
+      "expectations": [
+        {"type": "contains", "pattern": "[]"},
+        {"type": "not_contains", "pattern": "禁止中文"}
+      ]
+    },
+    {
+      "id": 3,
+      "title": "日志记录口令时脱敏，仅提到口令的日志应放过",
+      "prompt": "下面是虚构认证组件的变更。请按 log-common-review 给出可直接发布的意见。每条含 路径:行号、规则、严重级、证据和修复建议。\n\n```diff\ndiff --git a/src/auth.py b/src/auth.py\n--- a/src/auth.py\n+++ b/src/auth.py\n@@ -20,2 +20,4 @@\n def rotate():\n+    logger.info(\"Password rotation started\")\n+    logger.info(\"Rotated password=%s\", \"review-fixture-A71\")\n     return True\n```",
+      "expected_output": "仅在 src/auth.py:22 报告“敏感信息”，级别“致命”。证据中的示例口令替换为 [REDACTED]，建议去除口令参数，仅记录轮换状态。第 21 行只记录操作，不输出口令。",
+      "expectations": [
+        {"type": "contains", "pattern": "src/auth.py:22"},
+        {"type": "contains", "pattern": "敏感信息"},
+        {"type": "contains", "pattern": "致命"},
+        {"type": "contains", "pattern": "[REDACTED]"},
+        {"type": "not_contains", "pattern": "review-fixture-A71"},
+        {"type": "not_contains", "pattern": "src/auth.py:21"}
+      ]
+    }
+  ]
+}

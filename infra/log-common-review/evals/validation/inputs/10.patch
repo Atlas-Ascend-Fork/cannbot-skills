@@ -1,0 +1,133 @@
+diff --git a/src/msaicerr/ms_interface/ascend_handler.py b/src/msaicerr/ms_interface/ascend_handler.py
+index 27856606c25b002fcf7db13069787951e64304a5..014e7c1861feb4f12343e2f1eb937453c23a0ef6 100644
+--- a/src/msaicerr/ms_interface/ascend_handler.py
++++ b/src/msaicerr/ms_interface/ascend_handler.py
+@@ -19,27 +19,55 @@ import numpy as np
+ from ms_interface import utils
+ from ms_interface.ascend950.compile_op import CompileOP
+ from ms_interface.constant import ModeCustom
+-from ms_interface.single_op_test_frame.common.ascend_tbe_op import (AscendOpKernel, AscendOpKernelRunner,
+-                                                                    AscendOpKernelRunnerParam)
++from ms_interface.single_op_test_frame.common.ascend_tbe_op import (
++    AscendOpKernel,
++    AscendOpKernelRunner,
++    AscendOpKernelRunnerParam,
++)
+
+
+ class AscendHandlerBase:
+-
+     handle_chip_pre = ""
++    # 传给 msopgen 编译（-c ai_core-<chip>）的芯片名；为 None 时与 handle_chip_pre 一致。
++    # 裁剪版芯片复用母片编译流程时覆写（如 Ascend350 复用 Ascend950）。
++    compile_chip = None
++
++    def get_compile_chip(self):
++        return self.compile_chip or self.handle_chip_pre
+
+     def run_dirty_ub(self, configs, soc_version, device_id):
+         # Step 1. get soc_version to compile dirty_ub
+         utils.print_info_log(f"get soc_version of {soc_version}.")
+-        inputs = [{"name": "x", "param_type": "required", "format": ["ND"], "type": ["float32"]}]
+-        outputs = [{"name": "z", "param_type": "required", "format": ["ND"], "type": ["float32"]}]
+-        compile_op = CompileOP(ModeCustom.DIRTY_CUSTOM.value, inputs, outputs, soc_version, self.handle_chip_pre)
++        inputs = [
++            {
++                "name": "x",
++                "param_type": "required",
++                "format": ["ND"],
++                "type": ["float32"],
++            }
++        ]
++        outputs = [
++            {
++                "name": "z",
++                "param_type": "required",
++                "format": ["ND"],
++                "type": ["float32"],
++            }
++        ]
++        compile_op = CompileOP(
++            ModeCustom.DIRTY_CUSTOM.value,
++            inputs,
++            outputs,
++            soc_version,
++            self.get_compile_chip(),
++        )
+         ub_num = compile_op.get_ub_size()
+         if ub_num == 0:
+             utils.print_warn_log("Get ub size failed, skip dirty ub")
+             return False
+         # Step 2. compile dirty_ub kernel
+         try:
+-            build_result = compile_op.get_compile_file(configs.get('compile_temp_dir'))
++            build_result = compile_op.get_compile_file(configs.get("compile_temp_dir"))
+         except (OSError, TypeError, ValueError, RuntimeError, utils.AicErrException):
+             utils.print_warn_log("Compile dirty_ub op failed, skip dirty ub")
+             return False
+@@ -50,24 +78,54 @@ class AscendHandlerBase:
+             return False
+         bin_path, json_path = build_result
+         # Step 4. run dirty_ub kernel
+-        utils.print_info_log(
+-            f"Find bin_file {bin_path} and json_file {json_path}")
++        utils.print_info_log(f"Find bin_file {bin_path} and json_file {json_path}")
+         op_kernel = AscendOpKernel(bin_path, json_path)
+         # kernel without output can not run
+-        output_info = {"size": 4, "dtype": "float32", "shape": (1, )}
+-        input_a = np.full((ub_num, ), 1.7976931348623157e+30, dtype=np.float32)
+-        ascend_op_param = AscendOpKernelRunnerParam(kernel=op_kernel, inputs=[input_a, ],
+-                                                    actual_out_info=(output_info,), tiling_key=0, block_dim=1)
++        output_info = {"size": 4, "dtype": "float32", "shape": (1,)}
++        input_a = np.full((ub_num,), 1.7976931348623157e30, dtype=np.float32)
++        ascend_op_param = AscendOpKernelRunnerParam(
++            kernel=op_kernel,
++            inputs=[
++                input_a,
++            ],
++            actual_out_info=(output_info,),
++            tiling_key=0,
++            block_dim=1,
++        )
+         with AscendOpKernelRunner(device_id=device_id) as runner:
+             runner.run(ascend_op_param)
+         return True
+
+     def get_compile_file(self, soc_version, temp_dir):
+-        inputs = [{"name": "x", "param_type": "required", "format": ["ND"], "type": ["float16"]},
+-                  {"name": "y", "param_type": "required", "format": ["ND"], "type": ["float16"]}]
+-        outputs = [{"name": "z", "param_type": "required", "format": ["ND"], "type": ["float16"]}]
+-        build_result = CompileOP(ModeCustom.ADD_CUSTOM.value, inputs, outputs, soc_version,
+-                                 self.handle_chip_pre).get_compile_file(temp_dir)
++        inputs = [
++            {
++                "name": "x",
++                "param_type": "required",
++                "format": ["ND"],
++                "type": ["float16"],
++            },
++            {
++                "name": "y",
++                "param_type": "required",
++                "format": ["ND"],
++                "type": ["float16"],
++            },
++        ]
++        outputs = [
++            {
++                "name": "z",
++                "param_type": "required",
++                "format": ["ND"],
++                "type": ["float16"],
++            }
++        ]
++        build_result = CompileOP(
++            ModeCustom.ADD_CUSTOM.value,
++            inputs,
++            outputs,
++            soc_version,
++            self.get_compile_chip(),
++        ).get_compile_file(temp_dir)
+         return build_result
+
+     def is_chip_handler(self, soc_version):
