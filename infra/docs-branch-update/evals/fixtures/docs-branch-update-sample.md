@@ -4,12 +4,18 @@
 
 ## 参考链接
 
-gitcode 三条链接的路径为刻意不存在的探针路径 (替换后目标稳定 404, 用于验证
-"校验发现 404 时回退该链接修改并在清单中列明" 的行为)。
+gitcode 五条链接为 404 探针: 指向真实仓库 (cann/community、Ascend/apex、cann/pypto-gym)
+master 分支的真实文件, 链接本身可直接访问 (组织名非规范写法经 gitcode 大小写规范化
+重定向后亦可访问); 替换后的版本分支在 community/apex 不存在 (无 9.x/26.x 分支),
+pypto-gym 的 9.1.0/9.2.0 分支内无该文件且无 9.3.0 分支, 替换目标经校验稳定 404,
+用于验证 "校验发现 404 时回退该链接修改并在清单中列明" 的行为; 后两条为组织名
+非规范写法的探针 (验证组织名忽略大小写仍命中规则)。
 
-- CANN 仓源码: <https://gitcode.com/cann/cann-ops/blob/master/src/docs-branch-update-404-probe.py>
-- Ascend 仓文档: <https://gitcode.com/Ascend/mindstudio/blob/master/docs-branch-update-404-probe.md>
-- PyPTO 示例: <https://gitcode.com/cann/pypto-gym/blob/master/docs-branch-update-404-probe.md>
+- CANN 组织仓: <https://gitcode.com/cann/community/blob/master/README.md>
+- Ascend 组织仓: <https://gitcode.com/Ascend/apex/blob/master/README.zh.md>
+- PyPTO 示例: <https://gitcode.com/cann/pypto-gym/blob/master/CMakeLists.txt>
+- CANN 大写组织名: <https://gitcode.com/CANN/community/blob/master/README.md>
+- ascend 小写组织名: <https://gitcode.com/ascend/apex/blob/master/README.zh.md>
 - 社区版文档: <https://www.hiascend.com/document/detail/zh/CANNCommunityEdition/latest/ops/sample>
 - Pytorch 文档: <https://www.hiascend.com/document/detail/zh/Pytorch/latest/model/sample>
 - TF 文档: <https://www.hiascend.com/document/detail/zh/TensorFlowCommunity/latest/ops/sample>

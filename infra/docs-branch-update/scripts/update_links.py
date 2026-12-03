@@ -17,6 +17,10 @@ Ascend/pytorch 的映射分支从 Ascend/docs 仓 TorchNPU手册名称汇总表�
 (仓还未创建对应 md、表中无 pytorch 链接或分支号等) 该类链接不做替换、保持原样,
 修改清单"未替换链接"部分逐条列明链接与具体原因。
 直接修改文件并输出修改清单 (修改后可用 git diff 复查、git checkout 回退)。
+未显式指定 --output 且本次存在净命中时, 修改清单默认写入当前仓库固定目录下带
+时间戳后缀的新文件 <仓库根>/reports/docs-branch-update/update_links-<时间戳>.md
+(每次运行生成新文件、不覆盖历史报告; 零命中的幂等重跑不生成报告文件, 清单仍打印
+控制台; 无 git 仓时回退当前目录)。
 全部处理采用字节级读写与替换, 保持文件原有编码(UTF-8/GBK)与行尾(LF/CRLF)不变。
 
 用法:
@@ -38,19 +42,23 @@ import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
+# gitcode 规则的组织名匹配忽略大小写 (cann/CANN、Ascend/ascend 等写法均命中), 替换仅更新
+# 版本段、保留链接原有组织名写法 (GitCode 组织名不区分大小写, 在线校验不受影响);
+# 仓库名仍按规范写法匹配。
 # 1. gitcode.com/cann 组织下仓库的 master -> 当前版本分支 (cann/cann-samples、cann/pypto-gym 仓库除外)
 #    master 后加 (?![-\w.]) 边界: 仅匹配完整分支段, master-backup/masterDocs 等其他分支不受影响
-CANN_LINK_PATTERN = re.compile(rb'(gitcode\.com/cann/(?!cann-samples/)(?!pypto-gym/)'
+CANN_LINK_PATTERN = re.compile(rb'(gitcode\.com/(?i:cann)/(?!cann-samples/)(?!pypto-gym/)'
                               rb'[\w.-]+/(?:blob|tree)/)master(?![\w.-])')
 # 2. gitcode.com/cann/pypto-gym 仓库的 master -> 当前分支映射的上一个正式版本
 #    (该仓无 beta 分支, beta 分支按分组规则映射到上一个 9.x.0, 如 9.3.0-beta.1 -> 9.2.0)
-PYTO_GYM_PATTERN = re.compile(rb'(gitcode\.com/cann/pypto-gym/(?:blob|tree)/)master(?![\w.-])')
+PYTO_GYM_PATTERN = re.compile(rb'(gitcode\.com/(?i:cann)/pypto-gym/(?:blob|tree)/)master(?![\w.-])')
 # 3. gitcode.com/Ascend 组织下仓库的 master -> 当前 CANN 分支映射的 Ascend 分支
 #    (Ascend/docs、Ascend/pytorch 仓库除外)
-ASCEND_LINK_PATTERN = re.compile(rb'(gitcode\.com/Ascend/(?!docs/)(?!pytorch/)[\w.-]+/(?:blob|tree)/)master(?![\w.-])')
+ASCEND_LINK_PATTERN = re.compile(rb'(gitcode\.com/(?i:ascend)/(?!docs/)(?!pytorch/)'
+                                rb'[\w.-]+/(?:blob|tree)/)master(?![\w.-])')
 # 4. gitcode.com/Ascend/pytorch 仓库的 master -> CommonTerms 手册名称汇总表第三列第一个
 #    pytorch 链接的分支号 (懒加载, 仅当目标中存在该类链接时才在线查询)
-PYTORCH_CODE_PATTERN = re.compile(rb'(gitcode\.com/Ascend/pytorch/(?:blob|tree)/)master(?![\w.-])')
+PYTORCH_CODE_PATTERN = re.compile(rb'(gitcode\.com/(?i:ascend)/pytorch/(?:blob|tree)/)master(?![\w.-])')
 # 5. www.hiascend.com CANN 社区版 (zh/en 文档路径同规则): latest -> 分支名删除 '.' 与 '-'
 HIAS_CANN_PATTERN = re.compile(rb'(www\.hiascend\.com/document/detail/(?:zh|en)/CANNCommunityEdition/)latest(/)')
 # 6. www.hiascend.com Pytorch (zh/en 文档路径同规则): latest -> Ascend 分支删除 '.'
@@ -60,7 +68,9 @@ HIAS_TF_PATTERN = re.compile(rb'(www\.hiascend\.com/document/detail/(?:zh|en)/Te
 
 CANN_VERSION_RE = re.compile(r'^(\d+)\.(\d+)\.(\d+)(-beta\.\d+)?$')
 PYTORCH_TERMS_PATH = 'FrameworkPTAdapter/CommonTerms/{0} TorchNPU手册名称汇总.md'
-PYTORCH_LINK_RE = re.compile(r'gitcode\.com/Ascend/pytorch/(?:blob|tree)/([^/\s)]+)')
+# 分支字符集排除 ) " ' < >: Markdown 纯文本以空白/竖线收尾, HTML <a href="..."> 属性中
+# 链接以引号与尖括号收尾, 均不应吃进分支号
+PYTORCH_LINK_RE = re.compile(r"gitcode\.com/Ascend/pytorch/(?:blob|tree)/([^/\s)\"'<>]+)")
 
 LINK_RULES = ('cann', 'cann/pypto-gym', 'Ascend', 'pytorch仓',
               'hiascendCANN', 'hiascendPytorch', 'hiascendTF')
@@ -150,6 +160,8 @@ def fetch_pytorch_branch(ascend_branch):
     """从 Ascend/docs 仓 FrameworkPTAdapter/CommonTerms 下 '<Ascend分支> TorchNPU手册名称汇总.md'
     的表格第三列 (gitcode链接) 中, 取第一个 gitcode.com/Ascend/pytorch 链接的分支号。
     例如 Ascend 分支 26.2.0 -> v2.14.0-26.2.0。
+    兼容 Markdown 管道表格与 HTML <table> 两种写法, Markdown 行优先, 未命中再按
+    <tr>/<td|th> 结构解析 HTML 表格 (链接可为纯文本或 <a> 标签属性)。
 
     返回 (分支号, 失败原因): 失败时分支号为 None 并携带具体原因, 供修改清单"未替换链接"
     部分逐条列明 —— Ascend/docs 仓还未创建该 md (请等待创建)、md 表格中未找到
@@ -180,6 +192,15 @@ def fetch_pytorch_branch(ascend_branch):
         if len(cells) <= 3:
             continue
         match = PYTORCH_LINK_RE.search(cells[3])
+        if match:
+            return match.group(1), None
+    # 汇总表为 HTML <table> 写法时, 按 <tr>/<td|th> 结构取每行第三列单元格,
+    # 单元格内容 (含 <a> 标签属性中的链接) 搜索第一个 Ascend/pytorch 链接。
+    for row in re.finditer(r'<tr\b[^>]*>(.*?)</tr\s*>', text, re.I | re.S):
+        cells = re.findall(r'<t[dh]\b[^>]*>(.*?)</t[dh]\s*>', row.group(1), re.I | re.S)
+        if len(cells) < 3:
+            continue
+        match = PYTORCH_LINK_RE.search(cells[2])
         if match:
             return match.group(1), None
     return None, ("'{0} TorchNPU手册名称汇总.md' 表格第三列未找到 Ascend/pytorch "
@@ -253,6 +274,60 @@ def display_relpath(path):
         return os.path.abspath(path)
 
 
+REPORT_RELPATH = ('reports', 'docs-branch-update')
+
+
+def default_report_path(repo_root, name):
+    """修改清单默认落盘位置: 当前仓库固定目录 (无 git 仓时回退当前目录), 文件名带
+    本地时间戳后缀 (YYYYMMDD-HHMMSS, 同秒冲突时追加序号), 每次运行生成新文件、
+    不覆盖历史报告, 例如 <仓库根>/reports/docs-branch-update/update_links-20261203-104512.md。
+    """
+    base = os.path.join(repo_root or os.getcwd(), *REPORT_RELPATH, name)
+    timestamp = time.strftime('%Y%m%d-%H%M%S')
+    path = '{0}-{1}.md'.format(base, timestamp)
+    sequence = 1
+    while os.path.exists(path):
+        path = '{0}-{1}-{2}.md'.format(base, timestamp, sequence)
+        sequence += 1
+    return path
+
+
+def write_report(path, manifest, title):
+    """将修改清单写入报告文件 (markdown 包装); 目录不存在时自动创建。
+
+    写入失败仅告警不中断: 目标文件修改已生效, 清单仍完整打印在控制台。
+    """
+    try:
+        directory = os.path.dirname(path)
+        if directory:
+            os.makedirs(directory, exist_ok=True)
+        with open(path, 'w', encoding='utf-8') as handle:
+            handle.write(title + '\n\n```\n')
+            handle.write(manifest)
+            handle.write('\n```\n')
+    except OSError as error:
+        sys.stderr.write('[WARN] 修改清单写入 {0} 失败 ({1}), 清单见控制台输出\n'
+                         .format(path, error))
+        return
+    print('')
+    print('[INFO] 修改清单已写入: {0}'.format(path))
+
+
+def exclude_report_paths(files, report_path, default_report):
+    """从待处理文件列表中排除报告文件: 报告文件本身与固定位置报告目录下的
+    历史报告, 避免被当作目标文档再次修改 (显式 --output 指到目标目录内时
+    仅排除该文件, 不排除其所在目录)。
+    """
+    report_abs = os.path.abspath(report_path)
+    report_dir = os.path.abspath(os.path.dirname(default_report)) + os.sep
+    kept = []
+    for path in files:
+        absolute = os.path.abspath(path)
+        if absolute != report_abs and not absolute.startswith(report_dir):
+            kept.append(path)
+    return kept
+
+
 def process_file(path, branch, link_rules, ascend_branch, warnings):
     """处理单个文件的链接更新, 返回 (新数据, 是否有变化, 文件级统计)。不写回。"""
     with open(path, 'rb') as handle:
@@ -302,8 +377,10 @@ def process_file(path, branch, link_rules, ascend_branch, warnings):
 # =========================================================================================================
 # URL 向前识别的 scheme 前缀
 URL_SCHEMES = (b'https://', b'http://')
-# URL 终止字符: 空白 ) " ' < > | ` ] 以及非 ASCII 字节
-URL_STOP_BYTES = b' \t\r\n)"\'<>|`]'
+# URL 终止字符: 空白 " ' < > | ` ] 以及非 ASCII 字节; ) 不直接终止,
+# 按配对计数处理: 未配对的 ) 终止 URL (Markdown [text](url) 收尾),
+# 路径内成对的 ( ) (如 docs/en/custom_APIs/cpp/(beta)xxx.md) 属于 URL 本体
+URL_STOP_BYTES = b' \t\r\n"\'<>|`]'
 
 
 def extract_full_url(data, match_start, match_end, replacement):
@@ -311,12 +388,23 @@ def extract_full_url(data, match_start, match_end, replacement):
 
     自匹配处向后扫描至链接终止字符, 向前识别 https:// 或 http:// 前缀;
     保留普通路径、查询串 (?...)、片段 (#...) 及 Markdown/HTML 包装的完整形态。
+    括号按配对计数: 路径内成对的 ( ) (如 cpp/(beta)xxx.md) 属于 URL,
+    未配对的 ) 视为 Markdown 收尾括号, 终止 URL。
     """
     end = match_end
+    paren_depth = 0
     while end < len(data):
         byte = data[end]
         if byte in URL_STOP_BYTES or byte > 126 or byte < 33:
             break
+        if byte == 0x29:
+            # b')': 未配对时为 Markdown 收尾, 终止 URL; 配对内的 ) 属于 URL
+            if paren_depth == 0:
+                break
+            paren_depth -= 1
+        elif byte == 0x28:
+            # b'(': 计入括号深度, 与其后的 ) 配对
+            paren_depth += 1
         end += 1
     start = match_start
     for scheme in URL_SCHEMES:
@@ -643,10 +731,14 @@ def main():
     parser.add_argument('-b', '--branch', metavar='BRANCH', default=None,
                         help='目标版本分支 (默认: 当前 git 分支)')
     parser.add_argument('--output', metavar='FILE', default=None,
-                        help='将修改清单写入指定文件')
+                        help='修改清单写入指定文件 (默认: 有净命中时写入 <仓库根>/'
+                             'reports/docs-branch-update/update_links-<时间戳>.md, 不覆盖历史)')
     args = parser.parse_args()
 
     repo_root = run_git(['git', 'rev-parse', '--show-toplevel'])
+    # 修改清单报告路径: 显式 --output 优先, 缺省为当前仓库固定目录下的时间戳新文件
+    default_report = default_report_path(repo_root, 'update_links')
+    report_path = args.output or default_report
 
     target = args.dir
     if not target:
@@ -669,6 +761,8 @@ def main():
 
     link_rules, ascend_branch = build_link_rules(branch)
     files = collect_md_files(target)
+    # 报告不参与处理, 避免上一轮报告被当作目标文档再次修改
+    files = exclude_report_paths(files, report_path, default_report)
     warnings = []
     file_stats = []
     modified_paths = []
@@ -708,13 +802,12 @@ def main():
     manifest += '\n'.join(check_lines)
     print(manifest)
 
-    if args.output:
-        with open(args.output, 'w', encoding='utf-8') as handle:
-            handle.write('# 链接版本更新修改清单\n\n```\n')
-            handle.write(manifest)
-            handle.write('\n```\n')
-        print('')
-        print('[INFO] 修改清单已写入: {0}'.format(args.output))
+    # 报告落盘: 显式 --output 始终写指定文件; 缺省路径仅在本次存在净命中 (替换存活的
+    # 链接) 时生成时间戳新文件, 零命中的幂等重跑不生成报告 (清单仍完整打印控制台)
+    if args.output or any(stats['links'] for _, stats in file_stats):
+        write_report(report_path, manifest, '# 链接版本更新修改清单')
+    else:
+        print('[INFO] 本次运行零命中 (幂等), 不生成报告文件')
 
     return 0
 

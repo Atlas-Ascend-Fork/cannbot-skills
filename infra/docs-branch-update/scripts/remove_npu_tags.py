@@ -27,6 +27,10 @@
    避免误删与标签无关的正常内容。
 
 直接修改文件并输出修改清单 (修改后可用 git diff 复查、git checkout 回退)。
+未显式指定 --output 且本次存在净命中时, 修改清单默认写入当前仓库固定目录下带
+时间戳后缀的新文件 <仓库根>/reports/docs-branch-update/remove_npu_tags-<时间戳>.md
+(每次运行生成新文件、不覆盖历史报告; 零命中的幂等重跑不生成报告文件, 清单仍打印
+控制台; 无 git 仓时回退当前目录)。
 全部处理采用字节级读写与替换, 保持文件原有编码(UTF-8/GBK)与行尾(LF/CRLF)不变。
 
 待删除标签缺省范围在线获取: 从 cann/docs 仓 specification/document_writing_specs.md 的
@@ -45,6 +49,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 import urllib.parse
 import urllib.request
 
@@ -243,6 +248,60 @@ def display_relpath(path):
         return os.path.abspath(path)
 
 
+REPORT_RELPATH = ('reports', 'docs-branch-update')
+
+
+def default_report_path(repo_root, name):
+    """修改清单默认落盘位置: 当前仓库固定目录 (无 git 仓时回退当前目录), 文件名带
+    本地时间戳后缀 (YYYYMMDD-HHMMSS, 同秒冲突时追加序号), 每次运行生成新文件、
+    不覆盖历史报告, 例如 <仓库根>/reports/docs-branch-update/remove_npu_tags-20261203-104512.md。
+    """
+    base = os.path.join(repo_root or os.getcwd(), *REPORT_RELPATH, name)
+    timestamp = time.strftime('%Y%m%d-%H%M%S')
+    path = '{0}-{1}.md'.format(base, timestamp)
+    sequence = 1
+    while os.path.exists(path):
+        path = '{0}-{1}-{2}.md'.format(base, timestamp, sequence)
+        sequence += 1
+    return path
+
+
+def write_report(path, manifest, title):
+    """将修改清单写入报告文件 (markdown 包装); 目录不存在时自动创建。
+
+    写入失败仅告警不中断: 目标文件修改已生效, 清单仍完整打印在控制台。
+    """
+    try:
+        directory = os.path.dirname(path)
+        if directory:
+            os.makedirs(directory, exist_ok=True)
+        with open(path, 'w', encoding='utf-8') as handle:
+            handle.write(title + '\n\n```\n')
+            handle.write(manifest)
+            handle.write('\n```\n')
+    except OSError as error:
+        sys.stderr.write('[WARN] 修改清单写入 {0} 失败 ({1}), 清单见控制台输出\n'
+                         .format(path, error))
+        return
+    print('')
+    print('[INFO] 修改清单已写入: {0}'.format(path))
+
+
+def exclude_report_paths(files, report_path, default_report):
+    """从待处理文件列表中排除报告文件: 报告文件本身与固定位置报告目录下的
+    历史报告, 避免被当作目标文档再次修改 (显式 --output 指到目标目录内时
+    仅排除该文件, 不排除其所在目录)。
+    """
+    report_abs = os.path.abspath(report_path)
+    report_dir = os.path.abspath(os.path.dirname(default_report)) + os.sep
+    kept = []
+    for path in files:
+        absolute = os.path.abspath(path)
+        if absolute != report_abs and not absolute.startswith(report_dir):
+            kept.append(path)
+    return kept
+
+
 def process_file(path, npu_types):
     """处理单个文件的 NPU 标签删除, 返回 (新数据, 是否有变化, 文件级统计)。不写回。"""
     with open(path, 'rb') as handle:
@@ -345,7 +404,8 @@ def main():
                              '"分支文档维护要求-产品标签使用要求" 在线获取不允许存在的标签范围, '
                              '仅查询一次)')
     parser.add_argument('--output', metavar='FILE', default=None,
-                        help='将修改清单写入指定文件')
+                        help='修改清单写入指定文件 (默认: 有净命中时写入 <仓库根>/'
+                             'reports/docs-branch-update/remove_npu_tags-<时间戳>.md, 不覆盖历史)')
     args = parser.parse_args()
 
     repo_root = None
@@ -355,6 +415,9 @@ def main():
         repo_root = out.decode('utf-8', errors='replace').strip()
     except Exception:
         repo_root = None
+    # 修改清单报告路径: 显式 --output 优先, 缺省为当前仓库固定目录下的时间戳新文件
+    default_report = default_report_path(repo_root, 'remove_npu_tags')
+    report_path = args.output or default_report
 
     target = args.dir
     if not target:
@@ -367,6 +430,8 @@ def main():
         sys.exit(1)
 
     files = collect_md_files(target)
+    # 报告不参与处理, 避免上一轮报告被当作目标文档再次修改
+    files = exclude_report_paths(files, report_path, default_report)
 
     # 待删除标签缺省范围: 仅在未显式指定 --npu 时在线查询一次
     npu_types = args.npu
@@ -391,13 +456,14 @@ def main():
     manifest = render_manifest(target, npu_types, npu_source, file_stats)
     print(manifest)
 
-    if args.output:
-        with open(args.output, 'w', encoding='utf-8') as handle:
-            handle.write('# NPU 标签删除修改清单\n\n```\n')
-            handle.write(manifest)
-            handle.write('\n```\n')
-        print('')
-        print('[INFO] 修改清单已写入: {0}'.format(args.output))
+    # 报告落盘: 显式 --output 始终写指定文件; 缺省路径仅在本次存在净命中 (删除/混合
+    # 改写/接缝清理) 时生成时间戳新文件, 零命中的幂等重跑不生成报告 (清单仍打印控制台)
+    if args.output or any(stats['npu_deleted'] or stats['npu_mixed']
+                          or stats['seam_br'] or stats['seam_blank']
+                          for _, stats in file_stats):
+        write_report(report_path, manifest, '# NPU 标签删除修改清单')
+    else:
+        print('[INFO] 本次运行零命中 (幂等), 不生成报告文件')
 
     return 0
 

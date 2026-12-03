@@ -42,12 +42,12 @@ python3 infra/docs-branch-update/scripts/remove_npu_tags.py [-d <目录|文件>]
 | `-d, --dir` | 可选 | 目标目录（递归全部 `.md`）或单个 `.md` 文件，默认 `<仓库根>/docs/zh` | 两者 |
 | `-b, --branch` | 可选 | 目标版本分支，默认自动获取当前 git 分支 | update_links |
 | `--npu` | 可选 | 待删除的 NPU 标签类型，可多个；缺省从文档写作规范"分支文档维护要求-产品标签使用要求"在线获取不允许存在的标签范围（仅查询一次） | remove_npu_tags |
-| `--output` | 可选 | 修改清单写入指定文件（markdown） | 两者 |
+| `--output` | 可选 | 修改清单写入指定文件（markdown，重复使用同一路径会覆盖；用户未要求指定文件时不要显式传入）；缺省写入当前仓库固定目录 `reports/docs-branch-update/`，文件名带时间戳后缀（`<脚本名>-YYYYMMDD-HHMMSS.md`，每次运行生成新文件、不覆盖历史；零命中的幂等重跑不生成报告文件；无 git 仓时回退当前目录；报告目录自动排除出处理目标） | 两者 |
 
 ## 工作流
 
 1. 在需要修改的版本分支上，按需求意图选择模式直接执行（只更新链接 / 只删除产品内容 / 两者都处理）；
-2. 查看输出的修改清单（分支映射、逐文件命中统计、链接替换前后对照、404 回退统计、NPU 删除/改写统计；update_links 修改完成后自动在线校验替换后链接，替换目标为 404 的链接逐处回退为原链接，并在清单"404 回退明细"中列明链接列表与原因）；
+2. 查看输出的修改清单（分支映射、逐文件命中统计、链接替换前后对照、404 回退统计、NPU 删除/改写统计；update_links 修改完成后自动在线校验替换后链接，替换目标为 404 的链接逐处回退为原链接，并在清单"404 回退明细"中列明链接列表与原因；清单按需落盘——未指定 `--output` 且有净命中时默认写入当前仓库固定目录 `reports/docs-branch-update/<脚本名>-<时间戳>.md`（不覆盖历史），零命中幂等重跑不生成报告文件）；
 3. 复查后按需提交，必要时 `git checkout` 回退。改动文件较多时用范围级复查代替逐行人审：
    - `git diff --stat` 文件清单、增删行数与修改清单对账（不一致即有异常）；
    - 抽查代表文件的 `git diff` 明细；
@@ -57,13 +57,13 @@ python3 infra/docs-branch-update/scripts/remove_npu_tags.py [-d <目录|文件>]
 # 典型用法 (两个脚本均幂等: 对同一目标执行后重跑一次应零命中, 可作完备性自检; 自检须带相同 -d)
 python3 infra/docs-branch-update/scripts/update_links.py -d docs/zh/guide --output 清单.md   # 直接修改+清单落盘
 python3 infra/docs-branch-update/scripts/remove_npu_tags.py -d docs/zh/guide --output 清单2.md
-python3 infra/docs-branch-update/scripts/update_links.py -d docs/zh/guide                   # 幂等自检: 应零命中
-python3 infra/docs-branch-update/scripts/remove_npu_tags.py -d docs/zh/guide                 # 幂等自检: 应零命中
+python3 infra/docs-branch-update/scripts/update_links.py -d docs/zh/guide                   # 幂等自检: 应零命中, 不生成新报告
+python3 infra/docs-branch-update/scripts/remove_npu_tags.py -d docs/zh/guide               # 幂等自检: 应零命中, 不生成新报告
 ```
 
 ## 处理规则摘要
 
-- 链接更新（7 规则）：gitcode cann 仓 `master` -> 当前版本分支（仅匹配完整 `master` 分支段，`master-backup` 等前缀同名的其他分支不受影响；`cann-samples`、`pypto-gym` 除外）；`cann/pypto-gym` 仓（无 beta 分支）`master` -> 上一个正式版本（beta 按分组规则，如 `9.3.0-beta.1` -> `9.2.0`）；gitcode Ascend 仓 `master` -> 映射 Ascend 分支（`9.X.0`->`26.X.0`、`9.X.0-beta.N`->`26.(X-1).0`，`Ascend/docs`、`Ascend/pytorch` 除外）；`Ascend/pytorch` -> CommonTerms 手册名称汇总表在线查询（懒加载，运行过程仅查询一次）；hiascend 三产品（`zh`/`en` 文档路径均处理，映射与语言无关）`latest` -> `930beta1`/`2620`/`920`。
+- 链接更新（7 规则；gitcode 四条规则的组织名匹配忽略大小写，`cann`/`CANN`、`Ascend`/`ascend` 等写法均命中，替换仅更新版本段、保留原组织名写法）：gitcode cann 仓 `master` -> 当前版本分支（仅匹配完整 `master` 分支段，`master-backup` 等前缀同名的其他分支不受影响；`cann-samples`、`pypto-gym` 除外）；`cann/pypto-gym` 仓（无 beta 分支）`master` -> 上一个正式版本（beta 按分组规则，如 `9.3.0-beta.1` -> `9.2.0`）；gitcode Ascend 仓 `master` -> 映射 Ascend 分支（`9.X.0`->`26.X.0`、`9.X.0-beta.N`->`26.(X-1).0`，`Ascend/docs`、`Ascend/pytorch` 除外）；`Ascend/pytorch` -> CommonTerms 手册名称汇总表在线查询（懒加载，运行过程仅查询一次）；hiascend 三产品（`zh`/`en` 文档路径均处理，映射与语言无关）`latest` -> `930beta1`/`2620`/`920`。
 - 产品内容删除：单一类型块整删（id 配对、行首前缀整行、CRLF 兼容）、混合标签列表移除目标类型、清空即删、嵌套子块删除保留外层；接缝处 3+ 连续 `<br>` 整删、表格尾 `<br>\|` 收敛、3+ 空行收敛（均局部生效，不误删与标签无关的既有格式）。
 
 完整规则、分支映射表与约束说明见 [SKILL.md](./SKILL.md)。
