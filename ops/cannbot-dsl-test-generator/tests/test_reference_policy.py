@@ -62,6 +62,37 @@ class ReferencePolicyTests(unittest.TestCase):
         self.assertTrue(torch.equal(again["expected"], data["expected"]))
         self.assertEqual((self.calls, cache.built, cache.hits), (1, 1, 1))
 
+    def test_prepare_rejects_nan_expectation_without_nan(self):
+        row = {**self.row, "status": "active", "expected": "match_golden_nan",
+               "inputs_json": json.dumps(self.call["inputs"])}
+        cache = CACHE.CaseCache(self.root, self.golden)
+        with self.assertRaisesRegex(ValueError, "Case tdd/T1 call 1: match_golden_nan"):
+            cache.prepare([row], RUNNER.case_calls)
+        self.assertEqual(self.calls, 1)
+        self.assertEqual(list(cache.root.glob("*.pt")), [])
+
+    def test_prepare_rejects_existing_nan_expectation_without_rebuilding(self):
+        row = {**self.row, "status": "active", "expected": "match_golden_nan",
+               "inputs_json": json.dumps(self.call["inputs"])}
+        self.golden.GOLDEN_FUNCTION = lambda x: torch.full_like(x, float("nan"))
+        cache = CACHE.CaseCache(self.root, self.golden)
+        self.assertEqual(cache.prepare([row], RUNNER.case_calls)["built"], 1)
+        (path,) = cache.root.glob("*.pt")
+        data = torch.load(path, weights_only=True)
+        data["expected"] = torch.full_like(data["expected"], float("inf"))
+        torch.save(data, path)
+        with mock.patch.object(self.golden, "GOLDEN_FUNCTION") as golden:
+            with self.assertRaisesRegex(ValueError, "Case tdd/T1 call 1: match_golden_nan"):
+                cache.prepare([row], RUNNER.case_calls)
+            golden.assert_not_called()
+        self.assertEqual(cache.built, 1)
+
+    def test_prepare_does_not_require_nan_for_match_golden(self):
+        row = {**self.row, "status": "active", "inputs_json": json.dumps(self.call["inputs"])}
+        self.golden.GOLDEN_FUNCTION = lambda x: torch.full_like(x, float("inf"))
+        cache = CACHE.CaseCache(self.root, self.golden)
+        self.assertEqual(cache.prepare([row], RUNNER.case_calls)["built"], 1)
+
     def test_native_or_truncated_uses_bound_native_cache(self):
         def native(x):
             return x + torch.tensor([2.0], dtype=x.dtype)
@@ -424,6 +455,17 @@ class OutputContractTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "must be absent"):
             self.validate(torch.ones(1), outputs, {"need": False, "x": None}, **sections)
 
+    def test_bare_tensor_must_identify_one_output(self):
+        outputs = [{"name": "aux", "optional": True}, {"name": "value", "optional": True}]
+        tensor = torch.ones(1)
+        with self.assertRaisesRegex(ValueError, "Cannot map a single Tensor"):
+            self.validate(tensor, outputs)
+        cases = [{"when": "not attr.need", "outputs": {"absent": ["aux"]}}]
+        result = self.validate(tensor, outputs, attributes=[{"name": "need", "default": False}],
+                               semantic_cases=cases)
+        self.assertIs(result["value"], tensor)
+        self.assertIsNone(result["aux"])
+
     def test_authorized_absent_or_empty_list_has_explicit_records(self):
         golden = types.SimpleNamespace(OUTPUT_NAMES=["y"], __cannbotdsl_source_hash__="outputs",
                                        TOLERANCE={"float32": {"metric": "bitwise_equal"}})
@@ -695,6 +737,8 @@ class DestinationPackagingTests(unittest.TestCase):
                 output["optional"] = True
             spec_path.write_text(yaml.safe_dump(spec))
             path.write_text(path.read_text().replace("return ([torch.add(x, y)], None)", "return (None, None)"))
+            # The fixture's NaN case requires a returned value.
+            rows = [row for row in rows if row["expected"] != "match_golden_nan"]
             for row in rows:
                 if row["sheet"] in ("whitebox", "tdd") and row["status"] == "active":
                     row["output_json"] = "{}"
@@ -808,6 +852,28 @@ class PipelineContractTests(unittest.TestCase):
         self.assertEqual(cache.built, 2)
         self.assertEqual(self.golden.GOLDEN_FUNCTION.call_count, 2)
 
+    def test_public_return_switches_between_tensor_and_pair(self):
+        def reference(x, need=False):
+            return (x, x.long()) if need else x
+
+        self.golden.OUTPUT_NAMES = ["a", "aux"]
+        self.golden.ATTR_DEFAULTS = {"need": False}
+        self.golden.GOLDEN_FUNCTION = reference
+        self.spec = {"outputs": [{"name": "a"}, {"name": "aux", "optional": True}]}
+        cache = CACHE.CaseCache(self.root, self.golden, spec=self.spec)
+        for need in (False, True):
+            self.inputs["need"] = need
+            row = self.row(expected="match_golden", bitwise=True)
+            result = self.run_case(row, reference, cache)
+            self.assertEqual(result["status"], "passed", result["detail"])
+            if need:
+                result = self.run_case(row, lambda x, need: x, cache)
+                self.assertEqual(result["status"], "failed")
+            else:
+                for wrapped in (lambda x, need: (x, None), lambda x, need: {"a": x}):
+                    result = self.run_case(row, wrapped, cache)
+                    self.assertIn("Direct Tensor return", result["detail"])
+
     def test_equivalent_optional_and_ordered_representations_repeat(self):
         self.golden.OUTPUT_NAMES = ["a", "aux"]
         self.golden.GOLDEN_FUNCTION = lambda x: {"a": x, "aux": None}
@@ -823,6 +889,34 @@ class PipelineContractTests(unittest.TestCase):
                 result = self.run_case(self.row(expected="match_golden", bitwise=True), target, cache)
                 self.assertEqual(result["status"], "passed", result["detail"])
                 self.assertEqual(len(calls), 2)
+        result = self.run_case(self.row(expected="match_golden"), lambda x: x)
+        self.assertIn("Direct Tensor return", result["detail"])
+
+    def test_bare_tensor_assertions_only_match_the_returned_output(self):
+        self.golden.OUTPUT_NAMES = ["aux", "value"]
+        self.spec = {
+            "outputs": [{"name": "aux", "optional": True}, {"name": "value", "optional": True}],
+            "semantic_cases": [{"when": "true", "outputs": {"absent": ["aux"]}}],
+        }
+        cases = (
+            ({}, None),
+            ({"output": "value"}, None),
+            ({"output": "aux"}, "is not a Tensor"),
+            ({"output": "aux", "index": None}, "is not a Tensor"),
+            ({"index": 0}, "Output index requires a tuple or list return"),
+            ({"index": 1}, "Output index requires a tuple or list return"),
+            ({"output": "value", "index": 0}, "Output index requires a tuple or list return"),
+        )
+        for selector, error in cases:
+            with self.subTest(selector=selector):
+                row = self.row()
+                row["assertions_json"] = json.dumps([{"kind": "output_dtype", "dtype": "float32", **selector}])
+                result = self.run_case(row, lambda x: x)
+                if error is None:
+                    self.assertEqual(result["status"], "passed", result["detail"])
+                else:
+                    self.assertEqual(result["status"], "failed", result["detail"])
+                    self.assertIn(error, result["detail"])
 
     def test_equivalent_tensorlist_containers_repeat(self):
         self.golden.OUTPUT_NAMES = ["ys"]

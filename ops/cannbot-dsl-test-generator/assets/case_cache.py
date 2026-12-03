@@ -27,6 +27,24 @@ import torch
 CACHE_VERSION = 5
 
 
+def _has_nan(value):
+    if isinstance(value, torch.Tensor):
+        return bool(torch.isnan(value).any())
+    if isinstance(value, dict):
+        return any(_has_nan(item) for item in value.values())
+    if isinstance(value, (tuple, list)):
+        return any(_has_nan(item) for item in value)
+    return False
+
+
+def _validate_reference_expectation(recipe, expected):
+    if recipe["expected"] == "match_golden_nan" and not _has_nan(expected):
+        raise ValueError(
+            f"Case {recipe['sheet']}/{recipe['case_id']} call {recipe['call'] + 1}: "
+            "match_golden_nan requires NaN, but the primary Golden returned no NaN"
+        )
+
+
 def _output_spec(spec=None):
     if spec is None:
         spec = {}  # __CANNBOTDSL_OUTPUT_SPEC__
@@ -146,27 +164,42 @@ def _output_presence(declared, inputs, spec):
     return required, forbidden
 
 
-def validate_outputs(value, names, inputs, spec, output_map=None):
-    """Return named outputs after checking the existing public output contract."""
-    declared = spec["outputs"] or [{"name": name} for name in names]
-    if not names or [item["name"] for item in declared] != list(names):
-        raise ValueError("output contract names disagree with Golden metadata")
-    metadata = {item["name"]: item for item in declared}
+def _name_outputs(value, names, metadata, required, forbidden):
     if isinstance(value, dict):
         if set(value) - set(names):
             raise ValueError("output contract contains undeclared output names")
         result = {name: value.get(name) for name in names}
     elif len(names) == 1:
-        item = declared[0]
+        item = metadata[names[0]]
         if (item.get("role", "tensor") == "tensor" and isinstance(value, (tuple, list))
                 and len(value) == 1):
             value = value[0]
         result = {names[0]: value}
     elif isinstance(value, (tuple, list)) and len(value) == len(names):
         result = dict(zip(names, value))
+    elif isinstance(value, torch.Tensor) and len(required) <= 1:
+        # A bare Tensor can only fill the sole required output, or the only
+        # permitted Tensor output if every remaining output is optional.
+        candidates = required or {
+            name for name in names if name not in forbidden and metadata[name].get("role", "tensor") == "tensor"
+        }
+        if len(candidates) != 1:
+            raise ValueError("Cannot map a single Tensor to the declared outputs for this call")
+        result = dict.fromkeys(names)
+        result[next(iter(candidates))] = value
     else:
         raise ValueError(f"output contract requires {len(names)} ordered outputs")
+    return result
+
+
+def validate_outputs(value, names, inputs, spec, output_map=None):
+    """Return named outputs after checking the existing public output contract."""
+    declared = spec["outputs"] or [{"name": name} for name in names]
+    if not names or [item["name"] for item in declared] != list(names):
+        raise ValueError("output contract names disagree with Golden metadata")
+    metadata = {item["name"]: item for item in declared}
     required, forbidden = _output_presence(declared, inputs, spec)
+    result = _name_outputs(value, names, metadata, required, forbidden)
     attributes = {item["name"]: inputs.get(item["name"], item.get("default"))
                   for item in spec["attributes"]}
     for name, item in metadata.items():
@@ -404,6 +437,8 @@ class CaseCache:
             self._write(path, data)
             self.built += 1
         else:
+            # An expectation mismatch is a case error, not a reason to rebuild the cache.
+            _validate_reference_expectation(recipe, data["expected"])
             self.hits += 1
         return data
 
@@ -479,6 +514,7 @@ class CaseCache:
         }
         self._validate(data, key, recipe, dst_args)
         data["expected"] = canonical_output(data["expected"])
+        _validate_reference_expectation(recipe, data["expected"])
         return data
 
     def _write(self, path, data):

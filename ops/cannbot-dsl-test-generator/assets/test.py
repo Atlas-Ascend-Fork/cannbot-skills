@@ -18,6 +18,7 @@ import csv
 import hashlib
 import importlib
 import json
+import math
 import os
 import re
 import sys
@@ -130,12 +131,16 @@ def _synchronize(device):
     backend.synchronize()
 
 
-def _assert_nonnumeric(actual, inputs, assertions, device):
+def _assert_nonnumeric(actual, inputs, assertions, device, named_outputs=None):
     if not isinstance(assertions, list) or not assertions:
         raise ValueError("nonnumeric TDD case has no assertions")
     records = []
     for assertion in assertions:
-        records.append(_observe_assertion(actual, inputs, assertion, device))
+        target = actual
+        if (isinstance(actual, torch.Tensor) and named_outputs is not None and len(named_outputs) > 1
+                and assertion.get("output") is not None and assertion.get("index") is None):
+            target = named_outputs
+        records.append(_observe_assertion(target, inputs, assertion, device))
     return records
 
 
@@ -196,16 +201,6 @@ def _compare_outputs(actual, expected, cache, inputs, output_map, equal_nan=Fals
     if not records:
         raise AssertionError("no output checks performed")
     return records
-
-
-def _has_nan(value):
-    if isinstance(value, torch.Tensor):
-        return bool(torch.isnan(value).any())
-    if isinstance(value, dict):
-        return any(_has_nan(item) for item in value.values())
-    if isinstance(value, (tuple, list)):
-        return any(_has_nan(item) for item in value)
-    return False
 
 
 def _error_matches(exc, code):
@@ -413,6 +408,10 @@ def _compare_tensor(actual, expected, tolerance, path, equal_nan, native=None):
         raise AssertionError(f"{path}: no tolerance for {dtype}")
     validate_tolerance({dtype: limits})
     metric = limits["metric"]
+    if metric == "cosine_similarity":
+        return _compare_cosine(actual, expected, limits["min_similarity"], path)
+    if metric == "max_absolute":
+        return _compare_max_absolute(actual, expected, limits["atol"], path, equal_nan)
     if metric == "staged_relative":
         return _compare_staged_relative(actual, expected, limits, path, equal_nan, native)
     if metric == "mean_relative":
@@ -467,6 +466,82 @@ def _compare_tensor(actual, expected, tolerance, path, equal_nan, native=None):
             f"{json.dumps(detail, ensure_ascii=False)}; {exc}"
         ) from exc
     return [detail]
+
+
+def _compare_cosine(actual, expected, minimum, path):
+    def scaled_vector(tensor):
+        vector = tensor.reshape(-1).to(torch.float64)
+        if not vector.numel():
+            raise AssertionError(f"{path}: cosine_similarity is undefined for an empty tensor")
+        maximum = vector.abs().max().item()
+        if not math.isfinite(maximum) or maximum == 0:
+            raise AssertionError(f"{path}: cosine_similarity requires finite values and a nonzero norm")
+        # A power-of-two scale preserves cancellation in representable products.
+        # Keep the divisor normal even when every input element is subnormal.
+        _, exponent = math.frexp(maximum)
+        scale = math.ldexp(1.0, max(exponent, sys.float_info.min_exp) - 1)
+        return vector / scale
+
+    left, right = scaled_vector(actual), scaled_vector(expected)
+    left_direction = left / left.abs().max()
+    right_direction = right / right.abs().max()
+    if torch.equal(left_direction, right_direction):
+        score = 1.0
+    elif torch.equal(left_direction, -right_direction):
+        score = -1.0
+    else:
+        norm_product = (torch.dot(left, left) * torch.dot(right, right)).sqrt()
+        score = (torch.dot(left, right) / norm_product).clamp(-1, 1).item()
+    detail = {"path": path, "dtype": str(expected.dtype).removeprefix("torch."),
+              "metric": "cosine_similarity", "min_similarity": minimum, "similarity": score}
+    if score < minimum:
+        raise AssertionError(json.dumps(detail, ensure_ascii=False))
+    return [detail]
+
+
+def _compare_max_absolute(actual, expected, atol, path, equal_nan):
+    dtype = str(expected.dtype).removeprefix("torch.")
+    if actual.is_floating_point() or actual.is_complex():
+        complex_output = actual.is_complex()
+        if complex_output:
+            actual = torch.view_as_real(actual.resolve_conj())
+            expected = torch.view_as_real(expected.resolve_conj())
+        actual, expected = actual.double(), expected.double()
+        finite = torch.isfinite(actual) & torch.isfinite(expected)
+        if not finite.all():
+            torch.testing.assert_close(actual[~finite], expected[~finite], rtol=0, atol=0,
+                                       equal_nan=equal_nan, msg=f"{path}: nonfinite values differ")
+            actual = actual.masked_fill(~finite, 0)
+            expected = expected.masked_fill(~finite, 0)
+        delta = actual - expected
+        errors = torch.view_as_complex(delta.contiguous()).abs() if complex_output else delta.abs()
+        max_abs = errors.max().item() if errors.numel() else 0
+    else:
+        max_abs = _max_integer_distance(actual, expected)
+    detail = {"path": path, "dtype": dtype,
+              "metric": "max_absolute", "atol": atol, "max_abs": max_abs}
+    if max_abs > atol:
+        raise AssertionError(json.dumps(detail, ensure_ascii=False))
+    return [detail]
+
+
+def _max_integer_distance(actual, expected):
+    if not actual.numel():
+        return 0
+    if actual.element_size() < 8:
+        # One extra bit suffices for the absolute difference of two n-bit integers.
+        wider = {1: torch.int16, 2: torch.int32, 4: torch.int64}[actual.element_size()]
+        return (actual.to(wider) - expected.to(wider)).abs().max().item()
+
+    # Map uint64 inputs into signed order; this translation preserves distances.
+    sign_bit = torch.iinfo(torch.int64).min
+    left, right = actual.view(torch.int64), expected.view(torch.int64)
+    if actual.dtype == torch.uint64:
+        left, right = left ^ sign_bit, right ^ sign_bit
+    # Subtraction yields the unsigned distance bits, even across the signed boundary.
+    # Flip the sign bit to take an unsigned maximum with the signed reduction.
+    distance = torch.maximum(left, right) - torch.minimum(left, right)
+    return (distance ^ sign_bit).max().item() - sign_bit
 
 
 def _compare_mean_relative(actual, expected, limits, path, equal_nan):
@@ -525,42 +600,59 @@ def _staged_relative_errors(actual, expected, epsilon):
     return errors
 
 
+def _scaled_staged_mean(chunk_values, numel, chunk_elems, max_error, valid_count):
+    """Keep the mean finite when adding finite errors overflows float64."""
+    scaled_sum = 0.0
+    for begin in range(0, numel, chunk_elems):
+        _, _, valid, _, errors, _, _ = chunk_values(begin, min(begin + chunk_elems, numel))
+        scaled_sum += float((errors[valid] / max_error).sum())
+    return min(scaled_sum / valid_count, 1.0) * max_error
+
+
+def _staged_error_chunk(actual, golden, maximum, epsilon):
+    """Handle nonfinite values independently for one comparison pair."""
+    nan_mismatch = torch.isnan(actual) != torch.isnan(golden)
+    actual_inf, golden_inf = torch.isinf(actual), torch.isinf(golden)
+    both_inf = actual_inf & golden_inf
+    inf_mismatch = both_inf & (torch.sign(actual) != torch.sign(golden))
+    one_inf = actual_inf ^ golden_inf
+    a = torch.where(one_inf & actual_inf, torch.sign(actual) * maximum, actual)
+    g = torch.where(one_inf & golden_inf, torch.sign(golden) * maximum, golden)
+    valid = ~(torch.isnan(a) | torch.isnan(g) | both_inf)
+    diff = (a - g).abs()
+    errors = _staged_relative_errors(a, g, epsilon)
+    return a, g, valid, diff, errors, nan_mismatch, inf_mismatch
+
+
 def _compare_staged_relative(actual, expected, limits, path, equal_nan, native=None):
-    """Complete staged decision with FP32, bounded-memory chunked statistics."""
+    """Compute bounded-memory statistics without narrowing float64 outputs."""
     dtype = str(expected.dtype).removeprefix("torch.")
     policy = staged_policy(dtype, limits)
+    reference_mode = policy["reference_mode"]
     chunk_elems = 1 << 20
-    a_all = actual.float().reshape(-1)
-    g_all = expected.float().reshape(-1)
+    comparison_dtype = torch.float64 if expected.dtype == torch.float64 else torch.float32
+    a_all = actual.to(comparison_dtype).reshape(-1)
+    g_all = expected.to(comparison_dtype).reshape(-1)
     if a_all.numel() != g_all.numel():
         raise AssertionError(f"{path}: shape mismatch")
+    if reference_mode == "truncated":
+        native = None
     native_checked = None
     native_callback = native if callable(native) else None
     if native is not None and native_callback is None:
-        native_checked = native.float().reshape(-1)
+        native_checked = native.to(comparison_dtype).reshape(-1)
         if native_checked.numel() != g_all.numel():
             raise ValueError(f"{path}: native reference shape mismatch")
         if native.dtype != expected.dtype or native.shape != expected.shape:
             raise ValueError(f"{path}: native reference shape/dtype mismatch")
-    elif native is None and policy["reference_mode"] == "native":
+    elif native is None and reference_mode == "native":
         raise ValueError("staged_relative requires NATIVE_REFERENCE_FUNCTION")
 
     epsilon = limits.get("epsilon", 1e-7)
     maximum = torch.finfo(expected.dtype).max
 
     def chunk_values(begin, end):
-        a, g = a_all[begin:end], g_all[begin:end]
-        nan_mismatch = torch.isnan(a) != torch.isnan(g)
-        both_inf = torch.isinf(a) & torch.isinf(g)
-        one_inf = torch.isinf(a) ^ torch.isinf(g)
-        a = a.clone()
-        g = g.clone()
-        a[one_inf & torch.isinf(a)] = torch.sign(a[one_inf & torch.isinf(a)]) * maximum
-        g[one_inf & torch.isinf(g)] = torch.sign(g[one_inf & torch.isinf(g)]) * maximum
-        valid = ~(torch.isnan(a) | torch.isnan(g) | both_inf)
-        diff = (a - g).abs()
-        errors = _staged_relative_errors(a, g, epsilon)
-        return a, g, valid, diff, errors, nan_mismatch, both_inf
+        return _staged_error_chunk(a_all[begin:end], g_all[begin:end], maximum, epsilon)
 
     stage1_sum = 0.0
     stage1_max = 0.0
@@ -569,9 +661,9 @@ def _compare_staged_relative(actual, expected, limits, path, equal_nan, native=N
     inf_sign_mismatch = False
     for begin in range(0, g_all.numel(), chunk_elems):
         end = min(begin + chunk_elems, g_all.numel())
-        a, g, valid, diff, errors, nan_mismatch, both_inf = chunk_values(begin, end)
+        _, _, valid, _, errors, nan_mismatch, inf_mismatch = chunk_values(begin, end)
         stage1_nan_mismatch = stage1_nan_mismatch or bool(nan_mismatch.any())
-        inf_sign_mismatch = inf_sign_mismatch or bool((both_inf & (torch.sign(a) != torch.sign(g))).any())
+        inf_sign_mismatch = inf_sign_mismatch or bool(inf_mismatch.any())
         if bool(torch.isnan(errors[valid]).any()):
             raise ValueError(f"{path}: relative error computation produced NaN")
         if bool(valid.any()):
@@ -581,6 +673,8 @@ def _compare_staged_relative(actual, expected, limits, path, equal_nan, native=N
             finite_count += int(valid.sum())
     mere = stage1_sum / max(finite_count, 1)
     mare = stage1_max
+    if comparison_dtype == torch.float64 and math.isinf(mere) and math.isfinite(mare):
+        mere = _scaled_staged_mean(chunk_values, g_all.numel(), chunk_elems, mare, finite_count)
     if stage1_nan_mismatch:
         raise AssertionError(f"{path}: NaN positions or policy mismatch")
     if inf_sign_mismatch:
@@ -597,22 +691,27 @@ def _compare_staged_relative(actual, expected, limits, path, equal_nan, native=N
             or reference.dtype != expected.dtype
         ):
             raise ValueError(f"{path}: native reference shape/dtype mismatch")
-        native_checked = reference.float().reshape(-1)
+        native_checked = reference.to(comparison_dtype).reshape(-1)
     detail["reference"] = "native" if native_checked is not None else "truncated"
     counts = {name: [0, 0, 0] for name in ("small_value", "cancel", "normal")}
-    expected_flat = expected.reshape(-1)
     for begin in range(0, g_all.numel(), chunk_elems):
         end = min(begin + chunk_elems, g_all.numel())
         a, g, valid, diff, errors, _, _ = chunk_values(begin, end)
         if native_checked is not None:
-            n = native_checked[begin:end].clone()
-            if bool((torch.isnan(n) != torch.isnan(expected_flat[begin:end])).any()):
+            _, _, native_valid, native_diff, native_error, native_nan, native_inf = _staged_error_chunk(
+                native_checked[begin:end], g_all[begin:end], maximum, epsilon,
+            )
+            if bool(native_nan.any()):
                 raise ValueError(f"{path}: native reference NaN positions mismatch")
-            native_diff = (n - g).abs()
-            native_error = _staged_relative_errors(n, g, epsilon)
+            if bool(native_inf.any()):
+                raise ValueError(f"{path}: native reference Inf signs mismatch")
+            if bool(torch.isnan(native_error[native_valid]).any()):
+                raise ValueError(f"{path}: native reference relative error computation produced NaN")
+            native_diff = native_diff.masked_fill(~native_valid, 0)
+            native_error = native_error.masked_fill(~native_valid, 0)
         else:
-            native_diff = diff
-            native_error = errors
+            # The Golden already has the output dtype, so its truncated reference has zero error.
+            native_diff = native_error = torch.zeros_like(g)
         small = valid & (g.abs() < policy["small_value_threshold"])
         cancel = (
             valid
@@ -641,6 +740,26 @@ def _compare_staged_relative(actual, expected, limits, path, equal_nan, native=N
     if not detail["passed"]:
         raise AssertionError(json.dumps(detail, ensure_ascii=False))
     return [detail]
+
+
+def _check_call_output(actual, data, cache, row, output_map, device, bitwise):
+    _assert_device(actual, device)
+    expected = data["expected"]
+    numeric = row["expected"] != "assertions"
+    direct_return = not output_map and row.get("note") != "dst_args"
+    if numeric and direct_return and len(cache.golden.OUTPUT_NAMES) > 1:
+        if isinstance(expected, torch.Tensor) != isinstance(actual, torch.Tensor):
+            raise AssertionError("Direct Tensor return and structured return disagree with the Golden")
+    named_actual = canonical_output(cache.validate_output(actual, data["inputs"], output_map))
+    if bitwise:
+        _synchronize(device)
+    records = []
+    if numeric:
+        records = _compare_outputs(
+            _to_device(named_actual, "cpu"), expected, cache, data["inputs"], output_map,
+            equal_nan=row["expected"] == "match_golden_nan", native=data.get("native"),
+        )
+    return named_actual, records
 
 
 def _run_case(row, invocation, cache):
@@ -702,11 +821,6 @@ def _run_case(row, invocation, cache):
             ]
             records = check_inputs(inputs, checks) if checks else []
             numeric = expectation != "assertions"
-            expected = None
-            if numeric:
-                expected = data["expected"]
-                if expectation == "match_golden_nan" and not _has_nan(expected):
-                    raise AssertionError("spec expects NaN but Golden returned no NaN")
             actual = _invoke(
                 invocation,
                 inputs,
@@ -715,29 +829,13 @@ def _run_case(row, invocation, cache):
                 prepared_outputs=copy.deepcopy(data["outputs"]),
                 output_spec=cache.spec, dst_args=row.get("note") == "dst_args",
             )
-            _assert_device(actual, device)
-            # All successful calls obey the same public output contract, even
-            # when this case requests behavioral assertions without a Golden.
-            named_actual = canonical_output(
-                cache.validate_output(actual, data["inputs"], output_map)
-            )
-            if bitwise:
-                _synchronize(device)
-            if numeric:
-                records.extend(
-                    _compare_outputs(
-                        _to_device(named_actual, "cpu"),
-                        expected,
-                        cache, data["inputs"], output_map,
-                        equal_nan=expectation == "match_golden_nan",
-                        native=data.get("native"),
-                    )
-                )
+            named_actual, output_records = _check_call_output(actual, data, cache, row, output_map, device, bitwise)
+            records.extend(output_records)
             observable = [
                 a for a in call["assertions"] if a["kind"] != "input_conditions"
             ]
             if observable:
-                records.extend(_assert_nonnumeric(actual, inputs, observable, device))
+                records.extend(_assert_nonnumeric(actual, inputs, observable, device, named_actual))
             elif not numeric:
                 raise ValueError("assertions case lacks observable behavior")
             if bitwise:
@@ -826,6 +924,8 @@ def _assertion_targets(actual, assertion):
                 )
             return [actual[name]], f".{name}"
         return list(actual.values()), ""
+    if isinstance(actual, torch.Tensor) and index is not None:
+        raise AssertionError("Output index requires a tuple or list return")
     return [actual], ""
 
 

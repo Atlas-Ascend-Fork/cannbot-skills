@@ -284,6 +284,7 @@ const STATIC_SKILL_CATEGORIES: SkillCategory[] = [
       { id: "cannbot-dsl-op-design", description: "根据算子规格编写分文件设计文档：数学语义、接口契约、形状与数据类型推导、算法与执行路径、任务调度、资源预算、同步及验证方案。当需要从算子规格形成方案或修订设计文档时使用。", source: "ops" },
       { id: "cannbot-dsl-test-generator", description: "当需要设计、补充或校验 CANNBotDSL 算子测试，或生成独立 CPU Golden 与测试入口时使用；根据调用方提供的规格、设计及实现单元检验义务生成黑盒、白盒和 TDD 用例及校验结果。", source: "ops" },
       { id: "cannbot-dsl-unit-planner", description: "根据 CANNBotDSL 算子的规格和调用方提供的设计资料，规划有依赖关系、可实现并独立验收的纵向实现 Unit，识别关键能力缺口和设计偏离风险，输出 U*.yaml。当用户要求拆分算子实现任...", source: "ops" },
+      { id: "cannbot-dsl-spec-gen", description: "生成或校验 CANNBot-DSL 算子 spec.yaml（算子的 L0 数学约束唯一真值，6 阶段静态校验）。", source: "ops" },
     ],
   },
   {

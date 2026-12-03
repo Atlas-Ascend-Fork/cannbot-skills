@@ -45,6 +45,127 @@ LIMITS = {
 }
 
 
+class CosineSimilarityTests(unittest.TestCase):
+    def test_orthogonal_vectors_pass_a_zero_threshold(self):
+        actual = torch.tensor([1., 1., 1.], dtype=torch.float64)
+        expected = torch.tensor([1., 2., -3.], dtype=torch.float64)
+        tolerance = {"float64": {"metric": "cosine_similarity", "min_similarity": 0}}
+        self.assertEqual(RUNNER._compare(actual, expected, tolerance)[0]["similarity"], 0)
+        expected[-1] = -4
+        with self.assertRaises(AssertionError):
+            RUNNER._compare(actual, expected, tolerance)
+
+    def test_same_output_is_judged_using_the_spec_threshold(self):
+        actual = torch.tensor([[24., 7.]])
+        expected = torch.tensor([[1., 0.]])
+        for threshold, passed in ((0.95, True), (0.96, True), (0.99, False)):
+            with self.subTest(threshold=threshold):
+                report = check_spec_tolerance({"numerical_tolerance": {"per_dtype": {
+                    "float32": {"metric": "cosine_similarity", "min_similarity": threshold},
+                }}})
+                if passed:
+                    result, = RUNNER._compare(actual, expected, report["per_dtype"])
+                    self.assertAlmostEqual(result["similarity"], 0.96)
+                else:
+                    with self.assertRaisesRegex(AssertionError, '"similarity": 0.96'):
+                        RUNNER._compare(actual, expected, report["per_dtype"])
+
+    def test_preflight_rejects_missing_ambiguous_and_invalid_thresholds(self):
+        for settings in ({}, {"atol": 0.01}, {"min_similarity": 1.01}, {"min_similarity": True},
+                         {"min_similarity": float("nan")}, {"min_similarity": 0.99, "rtol": 0.01}):
+            with (
+                self.subTest(settings=settings),
+                self.assertRaisesRegex(ValueError, "cosine_similarity|min_similarity"),
+            ):
+                check_spec_tolerance({"numerical_tolerance": {"per_dtype": {
+                    "float32": {"metric": "cosine_similarity", **settings},
+                }}})
+        with self.assertRaisesRegex(ValueError, "supported floating dtype"):
+            check_spec_tolerance({"numerical_tolerance": {"per_dtype": {
+                "int64": {"metric": "cosine_similarity", "min_similarity": 0.95},
+            }}})
+
+    def test_endpoint_scores_and_undefined_vectors(self):
+        tolerance = {"float64": {"metric": "cosine_similarity", "min_similarity": 1}}
+        large = torch.tensor([1e308, 1e308], dtype=torch.float64)
+        small = torch.tensor([1e-300, 1e-300], dtype=torch.float64)
+        result, = RUNNER._compare(large, small, tolerance)
+        self.assertEqual(result["similarity"], 1)
+        with self.assertRaisesRegex(AssertionError, '"similarity": -1.0'):
+            RUNNER._compare(-large, small, tolerance)
+        for values in ([], [0., 0.], [float("inf"), 1.], [float("nan"), 1.]):
+            value = torch.tensor(values, dtype=torch.float64)
+            with self.subTest(values=values), self.assertRaisesRegex(AssertionError, "cosine_similarity"):
+                RUNNER._compare(value, value, tolerance, equal_nan=True)
+
+
+class MaxAbsoluteTests(unittest.TestCase):
+    def test_preflight_rejects_quantized_dtype(self):
+        with self.assertRaisesRegex(ValueError, "supported unquantized dtype"):
+            check_spec_tolerance({"numerical_tolerance": {"per_dtype": {
+                "qint8": {"metric": "max_absolute", "atol": 0},
+            }}})
+
+    def compare(self, actual, expected, atol, equal_nan=False, **fields):
+        dtype = str(expected.dtype).removeprefix("torch.")
+        tolerance = {dtype: {"metric": "max_absolute", "atol": atol, **fields}}
+        report = check_spec_tolerance({"numerical_tolerance": {"per_dtype": tolerance}})
+        return RUNNER._compare(actual, expected, report["per_dtype"], equal_nan=equal_nan)[0]
+
+    def test_int8_absolute_boundary(self):
+        expected = torch.tensor([100], dtype=torch.int8)
+        self.assertEqual(self.compare(expected + 1, expected, 1, rtol=0)["max_abs"], 1)
+        with self.assertRaises(AssertionError):
+            self.compare(expected + 2, expected, 1)
+        with self.assertRaisesRegex(AssertionError, '"max_abs": 255'):
+            self.compare(torch.tensor([-128], dtype=torch.int8), torch.tensor([127], dtype=torch.int8), 1)
+
+    def test_int64_difference_is_exact(self):
+        bounds = torch.iinfo(torch.int64)
+        high = torch.tensor([bounds.max])
+        with self.assertRaises(AssertionError):
+            self.compare(high, high - 1, 0)
+        span = bounds.max - bounds.min
+        low = torch.tensor([bounds.min])
+        self.assertEqual(self.compare(low, high, span)["max_abs"], span)
+        with self.assertRaises(AssertionError):
+            self.compare(high, low, span - 1)
+        unsigned = torch.tensor([span, 0], dtype=torch.uint64)
+        reversed_unsigned = torch.tensor([0, span], dtype=torch.uint64)
+        self.assertEqual(self.compare(unsigned, reversed_unsigned, span)["max_abs"], span)
+
+    def test_floats_nonfinite_and_empty(self):
+        expected = torch.tensor([0., float("inf"), float("nan")])
+        actual = expected.clone()
+        actual[0] = 0.5
+        result = self.compare(actual, expected, 0.5, equal_nan=True)
+        self.assertEqual((result["dtype"], result["max_abs"]), ("float32", 0.5))
+        with self.assertRaises(AssertionError):
+            self.compare(actual, expected, 0.5)
+        actual[1] = -float("inf")
+        with self.assertRaises(AssertionError):
+            self.compare(actual, expected, 0.5, equal_nan=True)
+        self.assertEqual(self.compare(torch.empty(0), torch.empty(0), 0)["max_abs"], 0)
+
+    def test_preflight_rejects_invalid_limits(self):
+        for fields in ({}, {"atol": -1}, {"atol": float("nan")}, {"atol": float("inf")}, {"atol": 10**400},
+                       {"atol": 1, "rtol": 0.1}, {"atol": 1, "min_similarity": 0.95}):
+            with self.subTest(fields=fields), self.assertRaises(ValueError):
+                check_spec_tolerance({"numerical_tolerance": {
+                    "per_dtype": {"int8": {"metric": "max_absolute", **fields}}
+                }})
+
+    def test_complex_distance_and_nonfinite_components(self):
+        reference = torch.tensor([complex(float("nan"), 2), 0j])
+        actual = torch.tensor([complex(float("nan"), 3), 3 + 4j])
+        self.assertEqual(self.compare(actual, reference, 5, equal_nan=True)["max_abs"], 5)
+        with self.assertRaises(AssertionError):
+            self.compare(actual, reference, 4, equal_nan=True)
+        actual[0] = complex(2, float("nan"))
+        with self.assertRaises(AssertionError):
+            self.compare(actual, reference, 5, equal_nan=True)
+
+
 class JointRelativeTests(unittest.TestCase):
     def compare(self, actual, expected, limits=None, equal_nan=False):
         dtype = str(expected.dtype).removeprefix("torch.")
@@ -247,8 +368,10 @@ class StagedRelativeTests(unittest.TestCase):
         self.assertEqual(result["normal_error_count"], 8)
         with self.assertRaises(AssertionError):
             self.compare(a, g, lambda: g)
+        unused_native = mock.Mock(return_value=a)
         with self.assertRaises(AssertionError):
-            self.compare(a, g, lambda: a, mode="truncated")
+            self.compare(a, g, unused_native, mode="truncated")
+        unused_native.assert_not_called()
 
     def test_small_cancel_counts_and_boundaries(self):
         for g, a in [(0., 0.0001), (0.01, 0.)]:
@@ -336,13 +459,62 @@ class StagedRelativeTests(unittest.TestCase):
                 self.assertAlmostEqual(got, exact, delta=exact * 1e-15)
                 policy = {"float64": {"metric": "staged_relative", "rtol": 8e-17,
                                       "max_relative_rtol": 9e-17, "epsilon": epsilon}}
-                self.assertEqual(RUNNER._compare(sign * a, sign * g, policy)[0]["stage"], 1)
-                with self.assertRaises(AssertionError):
+                result, = RUNNER._compare(sign * a, sign * g, policy, native=sign * g)
+                self.assertEqual(result["stage"], 1)
+                self.assertEqual(result["finite_count"], 1)
+                self.assertAlmostEqual(result["mare"], exact, delta=exact * 1e-15)
+                with self.assertRaises(AssertionError) as error:
                     RUNNER._compare(
                         sign * a, sign * g,
                         {"float64": {**policy["float64"], "rtol": 4e-17, "max_relative_rtol": 4e-17}},
                         native=lambda: sign * g,
                     )
+                self.assertEqual(json.loads(str(error.exception))["stage"], 2)
+
+    def test_float64_stage_two_preserves_finite_native_references(self):
+        actual = torch.tensor([torch.finfo(torch.float64).max], dtype=torch.float64)
+        expected = -actual
+        policy = default_spec_tolerance({"outputs": [{"dtype_set": ["float64"]}]})["per_dtype"]
+        for native in (actual.clone(), lambda: actual.clone()):
+            with self.subTest(deferred=callable(native)):
+                result, = RUNNER._compare(actual, expected, policy, native=native)
+                self.assertEqual(result["stage"], 2)
+                self.assertEqual(result["reference"], "native")
+                self.assertEqual(result["finite_count"], 1)
+                self.assertEqual(result["mare"], 2.0)
+                self.assertEqual(result["normal_reference_error_count"], 1)
+        with self.assertRaises(AssertionError) as error:
+            RUNNER._compare(actual, expected, policy, native=expected.clone())
+        result = json.loads(str(error.exception))
+        self.assertEqual(result["stage"], 2)
+        self.assertEqual(result["mare"], 2.0)
+        self.assertEqual(result["normal_reference_error_count"], 0)
+
+    def test_native_matching_inf_does_not_count_as_reference_error(self):
+        tolerance = default_spec_tolerance({"outputs": [{"dtype_set": ["float64"]}]})["per_dtype"]
+        for sign in (1, -1):
+            actual = torch.full((4,), float(sign), dtype=torch.float64)
+            expected = torch.full_like(actual, sign * float("inf"))
+            for native in (expected.clone(), lambda: expected.clone()):
+                with self.subTest(sign=sign, deferred=callable(native)):
+                    with self.assertRaises(AssertionError) as error:
+                        RUNNER._compare(actual, expected, tolerance, native=native)
+                    detail = json.loads(str(error.exception))
+                    self.assertEqual(detail["stage"], 2)
+                    self.assertEqual(detail["normal_error_count"], 4)
+                    self.assertEqual(detail["normal_reference_error_count"], 0)
+
+    def test_float64_mean_stays_finite_when_error_sum_overflows(self):
+        actual = torch.full((2,), 1e308, dtype=torch.float64)
+        expected = torch.ones_like(actual)
+        policy = {"float64": {"metric": "staged_relative", "rtol": 1.1e308,
+                              "max_relative_rtol": 1.1e308}}
+        native = mock.Mock(return_value=expected.clone())
+        result, = RUNNER._compare(actual, expected, policy, native=native)
+        self.assertEqual(result["stage"], 1)
+        self.assertEqual(result["mere"], result["mare"])
+        self.assertLess(result["mere"], policy["float64"]["rtol"])
+        native.assert_not_called()
 
     def test_misplaced_staged_options_fail_preflight_and_comparison(self):
         for extra in [{"reference_mode": "native"}, {"error_ratio_limit": .5}, {"unknown": 1}]:
@@ -500,7 +672,7 @@ class StagedRelativeTests(unittest.TestCase):
             self.assertEqual(path.read_bytes(), before)
 
     def test_default_policy_crosses_spec_validator_golden_and_official_runner(self):
-        spec_skill = ROOT.parent / "ops-spec-gen"
+        spec_skill = ROOT.parent / "cannbot-dsl-spec-gen"
         if not spec_skill.is_dir():
             self.skipTest("cross-skill regression requires the repository checkout")
         with tempfile.TemporaryDirectory() as tmp:

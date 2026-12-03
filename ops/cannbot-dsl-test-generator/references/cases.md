@@ -12,6 +12,17 @@ CSV 使用 `csv.DictWriter` 等标准 CSV 序列化器写入，JSON 单元格先
 
 `synthesize.dtype` 支持两种形式：`dtype: float16` 要求当前用例所有已提供的张量（含 TensorList 成员）使用该 dtype，不作用于标量属性或未提供的可选输入；`dtype: {query: float16, mask: float32}` 只约束列出的输入。混合 dtype 使用映射。缺省不追加 dtype 约束，仍遵守 spec 输入类型校验。字符串形式可直接绑定相应 spec 路径，无需通过 excluded 绕过。
 
+## 输入填充
+
+填充须同时满足：值落在给定值域内、承载输入语义、使判据在该用例上可分辨。按 runner 支持的 fill 选择：
+
+- 随机（浮点 `normal`，整数/布尔 `randint` 及其 low/high）：数据张量的默认；标准正态不自动兑现值域，写入前须缩放或截断到值域。复现性由 seed 列保证。
+- 显式值（`values`）：需要精确输入数组时使用。
+- 结构化（`arange`、`zeros`、`ones`、`constant`）：仅用于携带明确语义的输入（索引、单调序列、边界与退化值）并在 note 写明意图；不填充参与求和或比较的数值张量——对称值域上的线性序列会系统性制造大数相消，使相对误差判据不可分辨。
+- 特殊值（`nan_one`、`pos_inf_one`、`neg_inf_one`、`pos_inf`、`neg_inf`）：仅用于特殊值传播语义的用例，且须与 expected 的 NaN/Inf 声明一致；普通用例不注入非有限值。
+
+跨输入存在语义关系时按关系生成，不各自独立随机；生成后核对值域与 dtype 表示边界。
+
 ## 黑盒
 
 先运行 `build_blackbox_cases.py --inventory` 读取标准输出的必需 spec 路径及因子目标。每个 active 行用 `BB-...` ID，`design_ref` 以逗号分隔真实 spec 路径，`condition` 写 `L0`、`L1` 或 `L2`，`note` 写用例目的，`inputs_json` 写公开输入配方，`expected` 写 `match_golden`、`match_golden_nan` 或 `raises_error:<spec 错误码>`。属性输入与 spec 声明的 `list[...]` 类型一致时可写 JSON 数组（元素为标量）。L2 只能对应 spec 声明的异常；NaN 比较须回指相应语义。无法执行的必需 spec 路径写单独 excluded 行，`design_ref` 只写该路径并说明理由。校验器验证所有必需路径均被覆盖或排除，并可用 `--coverage` 在标准输出重算取值、成对组合和未命中目标。路径被引用不等于取值覆盖。
@@ -24,7 +35,7 @@ CSV 使用 `csv.DictWriter` 等标准 CSV 序列化器写入，JSON 单元格先
 
 无法执行的 DESIGN 分支写 excluded 行及理由，`expected` 可留空。白盒校验器直接核对 DESIGN 引用、输入、输出及执行判定，拒绝 active 行的空白或不支持的 `expected`；脚本只校验 CSV，不代填判定或创建分支图副本。已有数值白盒行缺少 `expected` 时，由测试设计者核对规格后补写 `match_golden`，重新校验并执行固定入口。
 
-固定 runner 沿用非空 `output_json` 识别目标缓冲区调用；本例全部输出均合法缺省、没有缓冲区时，使用已有 `note=dst_args` 明确调用方式，TDD 行也适用。缺省输出不分配缓冲区、不向目标接口强塞该关键字，返回值按声明顺序保留 `None` 位置。Tensor 与 TensorList 成员的目标缓冲区在每次调用前递归清零，不能依赖配方生成的随机初值。
+固定 runner 沿用非空 `output_json` 识别目标缓冲区调用；本例全部输出均合法缺省、没有缓冲区时，使用已有 `note=dst_args` 明确调用方式，TDD 行也适用。缺省输出不分配缓冲区、不向目标接口强塞该关键字，runner 收集目标缓冲区时按声明顺序保留 `None` 位置。直接返回结果的接口按规格调用；若当前分支只返回一个 Tensor，就直接接收该 Tensor。Tensor 与 TensorList 成员的目标缓冲区在每次调用前递归清零，不能依赖配方生成的随机初值。
 
 ## 实现单元 TDD
 
@@ -34,13 +45,13 @@ CSV 使用 `csv.DictWriter` 等标准 CSV 序列化器写入，JSON 单元格先
 
 TDD 义务类型与判定必须对应：`semantic` 至少包含 output_shape、output_dtype、output_equals_input 或 input_unchanged；`device` 包含 output_device。旧 `structural`、`performance` 与未知类型拒绝进入 TDD，性能目标须另有实际测量条件与判据。数值判定与输出/输入不变性断言可由同一次调用共同承担；不以普通 Golden 比较覆盖非数值义务。错误码行为使用黑盒的 raises_error 用例。
 
-输出类断言（output_shape、output_dtype、output_device、output_equals_input）作用于算子全部返回值；算子返回元组/列表时可加 `index`（非负整数）定位单个输出，返回字典时可加 `output`（非空字符串）按名定位；未定位时同一断言须对每个输出元素成立。属性输入与 spec 声明的 `list[...]` 类型一致时可写 JSON 数组（元素为标量）。
+输出类断言（output_shape、output_dtype、output_device、output_equals_input）作用于算子返回值。元组或列表用 `index`（非负整数）按返回位置定位，字典用 `output`（非空字符串）按名定位。直接返回单个 Tensor 时省略 `index`；如果 spec 声明了多个输出，可以用 `output` 指定本次返回的输出名。未指定位置或名字时，断言须对每个实际返回的输出元素成立。属性输入与 spec 声明的 `list[...]` 类型一致时可写 JSON 数组（元素为标量）。
 
 实际触发条件、确定性值配方、输入不变性及连续调用使用 [TDD 证据契约](evidence.md)。CSV 列保持不变，扩展均写入 assertions_json；新增条件必须由实际输入触发。
 
 ## 用户性能用例
 
-使用 `PERF-...` ID，sheet/source 均为 performance，status 为 active；沿用公开输入/输出 JSON 配方、seed，expected 为 match_golden（规格明确非有限值语义时可用 match_golden_nan）。design_ref 填与黑盒相同规则的真实 spec 路径，condition 描述用户场景，note 记录原始来源；不填写 branch_ids、unit_id、obligation_ids。沿用 assertions_json 的公开断言及调用序列契约，不新增计时字段。
+使用 `PERF-...` ID，sheet/source 均为 performance，status 为 active；沿用公开输入/输出 JSON 配方、seed，expected 默认写 `match_golden`。规格要求该用例的输出含 NaN 时写 `match_golden_nan`。design_ref 填与黑盒相同规则的真实 spec 路径，condition 描述用户场景，note 记录原始来源；不填写 branch_ids、unit_id、obligation_ids。沿用 assertions_json 的公开断言及调用序列契约，不新增计时字段。
 
 使用 build_performance_cases.py 校验输入与引用，不套用黑盒覆盖率或 L0/L1/L2 条件，不要求 DESIGN 或 Unit。用户未提供时允许零行，不用 excluded 表示未提供或输入不足。完整测试生成仍复用同一 Golden、CPU 检查与缓存；正确性结果不等于性能结果。
 

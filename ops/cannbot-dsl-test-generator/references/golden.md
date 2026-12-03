@@ -7,7 +7,7 @@
 - `OP_NAME`、`INPUT_NAMES`、`OPTIONAL_INPUT_NAMES`、`OUTPUT_NAMES`、`ATTR_DEFAULTS`、`REQUIRED_ATTR_NAMES`、`TOLERANCE`：与当前 spec 一致的字面量元数据。
 - `GOLDEN_FUNCTION = <op>_golden`、`make_inputs`、`simulate`：固定测试入口需要的公共接口。
 
-多输出按 spec.outputs 顺序返回，也可使用以声明输出名为键的映射；单个 Tensor 输出可直接返回 Tensor。固定辅助模块绑定既有 spec 的输出声明，在数值缓存准备、缓存命中及实际比较时核对返回数量、名称、Tensor/TensorList 类型、适用的输入输出 dtype 组合，以及已有明确输出 rank 和输出缓冲区配方的 shape/dtype。可选输出及其存在性条件、TensorList 长度沿用现有声明；不能用空容器代替必需 Tensor。合法零元素 Tensor 仍检查 shape/dtype 并产生比较记录，契约允许的缺省输出或空 TensorList 留下对应检查记录，不以空记录宣布数值通过。符号形状规则按既有 spec 和 DESIGN 核对；上述结构检查不作为数值等价证明，Golden 准备阶段不额外构造 CPU 样例、手算答案或独立数值对照。
+多输出按 spec.outputs 顺序返回，也可使用以声明输出名为键的映射；单输出可直接返回 Tensor。多输出算子的规格写明某个参数取值只返回一个 Tensor 时，Golden 在该分支直接返回这个 Tensor，不补空槽或套字典。测试器按该次调用的必需输出名对齐；若全是可选项，则必须能唯一确定哪个 Tensor 输出可以出现。固定辅助模块绑定既有 spec 的输出声明，在数值缓存准备、缓存命中及实际比较时核对返回数量、名称、Tensor/TensorList 类型、适用的输入输出 dtype 组合，以及已有明确输出 rank 和输出缓冲区配方的 shape/dtype。可选输出及其存在性条件、TensorList 长度沿用现有声明；不能用空容器代替必需 Tensor。合法零元素 Tensor 仍检查 shape/dtype 并产生比较记录，契约允许的缺省输出或空 TensorList 留下对应检查记录，不以空记录宣布数值通过。符号形状规则按既有 spec 和 DESIGN 核对；上述结构检查不作为数值等价证明，Golden 准备阶段不额外构造 CPU 样例、手算答案或独立数值对照。
 
 Golden 不导入目标算子、CANNBotDSL 或设备库，不复制设备调度。重要数值阶段在注释中回指 spec 字段与 DESIGN ID。运行 `prepare_golden.py --spec SPEC --design DESIGN --test-dir TEST_DIR` 检查函数、元数据、CPU 独立性和容差指标，并安装固定测试入口；脚本不重写 Golden，也不提前执行目标算子。
 
@@ -23,10 +23,14 @@ make_inputs 必须执行 CSV 的真实配方，包含 values/arange 等当前使
 
 | metric | 执行语义 |
 |---|---|
+| `max_absolute` | 逐元素绝对误差不超过 `atol`，包含边界；`rtol` 可省略或设为 0。支持普通整数、布尔、float16/bfloat16/float32/float64 和 complex64/complex128。整数比较按原值计算，复数取差的模。使用量化存储类型的输出时，预检会拒绝此策略。 |
+| `cosine_similarity` | 将 float16、bfloat16、float32 或 float64 输出张量整体展平，与对应 Golden 计算一个余弦相似度。分数大于或等于 `min_similarity` 时通过。空张量、零向量或含 NaN/Inf 的张量无法按该规则计分，runner 会报告原因并判失败。 |
 | `max_relative` | 保持已有行为：逐元素 `abs(actual-golden) <= atol + rtol*abs(golden)`；不要按名称误认成 MARE 公式 |
 | `bitwise_equal` | 输出存储位完全相等，包含有符号零 |
 | `staged_relative`（浮点默认），`backend: native` | 第一阶段 MERE/MARE；失败后使用独立同精度参考执行小值域、相消与正常域判定，三域均通过才通过 |
 | `mean_relative`（显式单阶段），`backend: native` | `e=abs(actual-golden)/(abs(golden)+epsilon)`；**同时**要求 `mean(e) < rtol` 与 `max(e) < max_relative_rtol`，严格小于 |
+
+如果算子要求“float32 输出的余弦相似度至少为 0.99”，在 `numerical_tolerance.per_dtype` 中写 `float32: {metric: cosine_similarity, min_similarity: 0.99}`。门槛取自当前算子要求，范围为 `[-1, 1]`。如果要求用 `1 - 相似度` 表示距离，则用 `1 - 最大允许距离` 得到相似度下限。
 
 默认完整两阶段示例（数值仅示范字段，应取当前任务的权威标准；明确单阶段标准才选 mean_relative）：
 
@@ -48,6 +52,19 @@ numerical_tolerance:
 
 只支持内置 `backend: native`（可省略）；其他 backend 明确失败，不能将旧配置静默改为内置策略。指标、阈值及 NaN/Inf 语义须有已确认依据；该单阶段指标不附加小值域或相消错误点比例；完整分域标准显式选 staged_relative。未支持的判据报告能力缺口，不能近似替代或放宽标准。`prepare_golden.py` 复用同一预检，仅采用已冻结策略或统一内置默认值。
 
+## 多解输出
+
+输出存在合法多解（top-k 或排序并列、等价索引选取）时，逐位比对只对已确定化的参考成立。二选一并写入输出契约：
+
+- Golden 内确定化：以稳定排序声明并列取序（如 `torch.argsort(..., stable=True)` 固定并列取最小索引），使参考成为单解。
+- 声明精度比对规则：该输出不参与逐位比对，按取值集合或隶属关系校验。
+
+不允许对未确定化的多解输出默认逐位比对。
+
+## 用例数值自查
+
+冻结数值用例前，用既有两套参考互相对照：主参考与同精度参考的差异超过该 dtype 判据的用例，其参考自身不可分辨，先修正输入配方或调整精度比对规则，再冻结。多解输出的两套参考允许顺序不同，按已声明的精度比对规则判定。自查评估的是用例与判据的良态组合，不新增生产准入门槛，也不评估实现。
+
 ## 完整两阶段比较
 
 规则核对来源：cann-bench 提交 `e90a053df93997e026d19fd4fd42fc03cbf2b2fd` 的 `docs/spec/benchmark_spec.md`、`src/kernel_eval/utils/compare.py` 与 `thresholds.py`，许可证为 CANN Open Software License Agreement Version 2.0。复用本 Skill 内置实现，不依赖外部仓库安装路径。保留有限值溢出的缩放计算保护，不沿用误差溢出后排除比较点的行为。
@@ -64,9 +81,9 @@ numerical_tolerance:
 | bfloat16 | 2^-8 | 2^-16 | 2^-3 |
 | float32 / float64 | 2^-14 | 2^-30 | 2^-8 |
 
-`error_ratio_limit` 默认 2。`reference_mode` 默认 `native`，准备和缓存加载时必须存在独立 `NATIVE_REFERENCE_FUNCTION`；准备缓存时计算并保存，执行时按需读取同一缓存条目；缺失或计算失败明确失败，不自动替换为主参考截断。显式兼容策略 `native_or_truncated` 有参考时调用它，否则使用主参考已转换到输出 dtype 的结果；`native` 强制独立同精度参考存在，`truncated` 明确仅采用主参考截断。截断输出不是同精度计算；只有已确认的显式 `truncated` / `native_or_truncated` 契约允许采用该替代，默认完整两阶段不允许；显式契约要求同精度计算时必须选 native 并提供绑定；参考存在但调用失败时明确失败，不降级。Golden 可增加 `NATIVE_REFERENCE_FUNCTION = <独立的具名CPU函数>`，不能绑定主参考或候选。固定 runner 在实际需要阶段二时，使用本次同一份物化输入与属性的隔离副本调用，按原输出契约校验；同一调用的多个输出共享该次参考计算，不重物化输入，不缓存候选或阶段二通过状态。
+`error_ratio_limit` 默认 2。`reference_mode` 默认 `native`，准备和缓存加载时必须存在独立 `NATIVE_REFERENCE_FUNCTION`；准备缓存时计算并保存，执行时按需读取同一缓存条目；缺失或计算失败明确失败，不自动替换为主参考截断。显式兼容策略 `native_or_truncated` 有参考时调用它，否则使用主参考已转换到输出 dtype 的结果；`native` 强制独立同精度参考存在，`truncated` 明确仅采用主参考截断。截断输出不是同精度计算；只有已确认的显式 `truncated` / `native_or_truncated` 契约允许采用该替代，默认完整两阶段不允许；显式契约要求同精度计算时必须选 native 并提供绑定；参考存在但调用失败时明确失败，不降级。Golden 可增加 `NATIVE_REFERENCE_FUNCTION = <独立的具名参考函数>`，不能绑定主参考或候选。准备或重建缓存时，用同一份物化输入与属性的隔离副本计算同精度参考，并按原输出契约校验后保存。阶段二读取缓存里的同精度参考，与原始 Golden 单独比较。同一调用的多个输出共享该次参考计算，不重物化输入，不缓存候选或阶段二通过状态。
 
-两阶段数值比较支持连续和非连续 Tensor，布局/连续性限制仅在输出契约明确要求时单独验收；有限输入的误差中间运算溢出采用缩放计算，不能删除该位置或当作空集合通过，无法可靠判定时明确失败。该策略的 NaN 按位置一致匹配（显式 match_golden_nan 仍须实际触发预期 NaN），双侧同号 Inf 排除比较、异号失败，单侧 Inf 用目标 dtype 最大有限值替换后继续判断；无有效点或合法空张量按原输出契约处理。两阶段函数从已转换到输出 dtype 的主参考计算误差，不能以最终输出 dtype 相同推断参考中间精度。
+两阶段比较对 float64 输出保留 float64 精度，其他受支持的浮点输出使用 float32。算子输出、Golden 和独立同精度参考均使用同一比较精度。两阶段数值比较支持连续和非连续 Tensor，布局/连续性限制仅在输出契约明确要求时单独验收；有限输入的差值、分母或 float64 误差求和溢出时采用缩放计算，不能删除该位置或当作空集合通过，无法可靠判定时明确失败。该策略的 NaN 按位置一致匹配（显式 match_golden_nan 仍须实际触发预期 NaN），双侧同号 Inf 排除比较、异号失败，单侧 Inf 用目标 dtype 最大有限值替换后继续判断；无有效点或合法空张量按原输出契约处理。两阶段函数从已转换到输出 dtype 的主参考计算误差，不能以最终输出 dtype 相同推断参考中间精度。
 
 未指定时的 T 默认值：float16=2^-10、bfloat16=2^-7、float32/float64=2^-13，max_relative_rtol=10*T，epsilon=1e-7；整数/布尔默认 bitwise_equal。输出 dtype 未知或无受支持默认值时报告缺口，不猜测。规格阶段先区分用户/目标规格的明确标准与生成器或示例的初始默认值。无明确要求时，可用 check_tolerance.py --spec SPEC --defaults 只读取得统一默认提案（mode=default_proposal），将 source/per_dtype 写入待冻结 spec 后重新运行普通预检及完整规格校验；提案通过不代表当前 spec 已校验，不覆盖明确标准。规格阶段将实际默认策略及依据写入 spec 的 per_dtype；check_tolerance 在缺省契约时计算并报告同一默认值，仍只读磁盘文件。已有明确策略优先，部分或不受支持的显式契约报错，不能被默认值覆盖。
 
@@ -97,7 +114,7 @@ numerical_tolerance:
 
 需要独立交叉核验或高精度误差诊断时，按既有任务范围记录来源、实际比较范围和结果；诊断参考不自动成为生产准入门槛，也不替换主参考。设计舍入链模拟只能说明对应路径与输入，不单独证明完整算子正确。实现与参考不一致时先核对实际输入、参考职责及数值契约，不直接归咎设计或擅自增加补偿。
 
-CPU 缓存 v4 保存同一配方对应的输入、主参考结果及输出模板；Golden 源码、绑定的既有输出契约、PyTorch 版本、配方、seed、调用序列和断言共同决定身份。旧版本缓存不复用，避免沿用通过 `simulate()` 生成的期望值；格式不符、参考或绑定契约变化后重建，命中时仍检查输出契约，不给旧测试结果补签。已有运行保持其冻结 runner、契约和缓存工具，新生成资产使用本版本；不自动迁移旧运行或冻结规格。
+CPU 缓存 v5 保存同一配方对应的输入、主参考结果、适用时的同精度参考结果及输出模板。Golden 源码、绑定的输出契约、PyTorch 版本、同精度参考的运行设备、配方、seed、调用序列和断言共同决定缓存身份。旧版本缓存不复用，避免沿用通过 `simulate()` 生成的期望值；格式不符、参考或绑定契约变化后重建，命中时仍检查输出契约，不给旧测试结果补签。已有运行保持其冻结 runner、契约和缓存工具，新生成资产使用本版本；不自动迁移旧运行或冻结规格。
 
 
 ## Native reference 执行设备

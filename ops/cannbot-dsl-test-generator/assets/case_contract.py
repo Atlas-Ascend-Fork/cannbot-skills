@@ -13,6 +13,13 @@
 """Shared contracts for generated inputs and observable operator behavior."""
 
 import math
+import sys
+
+_FLOAT_DTYPES = {"float16", "bfloat16", "float32", "float64"}
+_MAX_ABSOLUTE_DTYPES = _FLOAT_DTYPES | {
+    "bool", "int8", "int16", "int32", "int64", "uint8", "uint16", "uint32", "uint64",
+    "complex64", "complex128",
+}
 
 
 def validate_tolerance(tolerance):
@@ -24,7 +31,8 @@ def validate_tolerance(tolerance):
         if not isinstance(limits, dict):
             raise ValueError(f"{prefix}: expected a mapping")
         metric = limits.get("metric")
-        if metric not in ("max_relative", "bitwise_equal", "mean_relative", "staged_relative"):
+        if metric not in ("max_absolute", "max_relative", "bitwise_equal", "mean_relative", "staged_relative",
+                          "cosine_similarity"):
             raise ValueError(f"{prefix}: unsupported metric {metric!r}")
         if metric == "staged_relative":
             allowed = {"metric", "backend", "rtol", "max_relative_rtol", "atol", "epsilon", "fallback"}
@@ -37,13 +45,37 @@ def validate_tolerance(tolerance):
         backend = limits.get("backend", "native")
         if backend != "native":
             raise ValueError(f"{prefix}: unsupported backend {backend!r}")
+        if metric == "cosine_similarity":
+            unknown = set(limits) - {"metric", "min_similarity", "backend"}
+            if unknown:
+                raise ValueError(f"{prefix}: unexpected cosine_similarity fields {sorted(map(str, unknown))}")
+            threshold = limits.get("min_similarity")
+            if type(threshold) not in (int, float) or not -1 <= threshold <= 1:
+                raise ValueError(f"{prefix}.min_similarity: expected a number from -1 to 1")
+            if dtype not in _FLOAT_DTYPES:
+                raise ValueError(f"{prefix}: cosine_similarity requires a supported floating dtype")
+            continue
         if "fallback" in limits and metric != "staged_relative":
             raise ValueError(f"{prefix}: fallback requires staged_relative")
         if metric == "bitwise_equal":
             continue
-        fields = ("rtol", "atol") if metric == "max_relative" else (
-            "rtol", "max_relative_rtol"
-        )
+        if metric == "max_absolute":
+            if dtype not in _MAX_ABSOLUTE_DTYPES:
+                raise ValueError(f"{prefix}: max_absolute requires a supported unquantized dtype")
+            unknown = set(limits) - {"metric", "backend", "rtol", "atol"}
+            if unknown:
+                raise ValueError(f"{prefix}: unexpected max_absolute fields {sorted(map(str, unknown))}")
+            rtol = limits.get("rtol", 0)
+            if type(rtol) not in (int, float) or rtol != 0:
+                raise ValueError(f"{prefix}.rtol: max_absolute requires zero or omitted rtol")
+            atol = limits.get("atol")
+            if type(atol) not in (int, float) or not 0 <= atol <= sys.float_info.max:
+                raise ValueError(f"{prefix}.atol: expected a representable finite nonnegative number")
+            continue
+        elif metric == "max_relative":
+            fields = ("rtol", "atol")
+        else:
+            fields = ("rtol", "max_relative_rtol")
         for key in fields:
             value = limits.get(key)
             if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
@@ -52,7 +84,7 @@ def validate_tolerance(tolerance):
                 raise ValueError(f"{prefix}.{key}: strict relative limits must be positive")
         if metric not in ("mean_relative", "staged_relative"):
             continue
-        if dtype not in ("float16", "bfloat16", "float32", "float64"):
+        if dtype not in _FLOAT_DTYPES:
             raise ValueError(f"{prefix}: relative policy requires a supported floating dtype")
         epsilon = limits.get("epsilon", 1e-7)
         if type(epsilon) not in (int, float) or not math.isfinite(epsilon) or epsilon <= 0:

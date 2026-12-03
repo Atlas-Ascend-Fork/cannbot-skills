@@ -26,7 +26,7 @@ metadata:
 
 生成器和示例的初始容差不构成明确契约；`--defaults` 只读输出统一默认提案，不验证或改写当前精度配置。写回待冻结 spec 后须重新普通预检和完整规格校验，不能用提案结果替代。
 
-固定 runner 使用内置 `max_relative`、`bitwise_equal`、`mean_relative` 和 `staged_relative`，按已确认的数值契约比较独立主参考。未指定数值契约时，支持的浮点 dtype 默认 staged_relative 完整两阶段，整数/布尔默认 bitwise_equal；用户明确要求的其他策略优先；资料仅列 MERE/MARE 和阈值不等于要求单阶段，须核对完整判定流程。默认两阶段必须绑定独立同精度参考，缺失或异常明确失败，不自动采用主参考截断。`mean_relative` 保留单阶段平均/最大相对误差，staged_relative 在阶段一失败后执行完整分域兜底，所有正式模式使用同一比较器；`backend` 省略或为 `native`，其他值明确失败，不自动切换策略。主参考可按契约采用同精度或高精度计算，不能由输出 dtype、资料来源或候选结果自动决定。公式、参考职责及非有限值语义见 [Golden 契约](references/golden.md#精度判定契约)。预检只证明工具可消费配置，不证明数值算法正确；来源、参考路径、公式和阈值仍须独立核对。
+固定 runner 使用内置 `max_absolute`、`max_relative`、`bitwise_equal`、`mean_relative`、`staged_relative` 和 `cosine_similarity`，按已确认的数值契约比较独立主参考。未指定数值契约时，支持的浮点 dtype 默认 staged_relative 完整两阶段，整数/布尔默认 bitwise_equal；用户明确要求的其他策略优先；资料仅列 MERE/MARE 和阈值不等于要求单阶段，须核对完整判定流程。默认两阶段必须绑定独立同精度参考，缺失或异常明确失败，不自动采用主参考截断。`mean_relative` 保留单阶段平均/最大相对误差，staged_relative 在阶段一失败后执行完整分域兜底，所有正式模式使用同一比较器；`backend` 省略或为 `native`，其他值明确失败，不自动切换策略。主参考可按契约采用同精度或高精度计算，不能由输出 dtype、资料来源或候选结果自动决定。公式、参考职责及非有限值语义见 [Golden 契约](references/golden.md#精度判定契约)。预检只证明工具可消费配置，不证明数值算法正确；来源、参考路径、公式和阈值仍须独立核对。
 
 ## 按任务读取与分批写入
 
@@ -35,7 +35,7 @@ metadata:
 完整测试生成按以下产物顺序推进；已有有效产物先检查并复用：
 
 1. 黑盒：读取 inventory 后，在正式 `TEST_DIR/testcase.csv` 创建固定表头并写入已确认的 L0 核心用例，再分批补 L1/L2；已有 CSV 只更新 blackbox 行，使用分组安全更新入口保留其他分组。
-2. Golden 与入口：只读 spec 和设计中相关数学/接口章节，保存完整可解析的 Golden，运行 `prepare_golden.py` 校验并安装固定入口，核对接口、输出结构及已声明的 shape/dtype。完成这一步后再展开白盒和全部 Unit。
+2. Golden 与入口：只读 spec 和设计中相关数学/接口章节，保存完整可解析的 Golden，运行 `prepare_golden.py` 校验并安装固定入口，核对接口、输出结构及已声明的 shape/dtype。仅交付本模块时，到此结束。完整流程再展开白盒和全部 Unit。
 3. 白盒：按设计索引逐个读取真实执行分支，完成一批即写入 whitebox 行；每个 active 行显式填写 `expected`，判定选择见[用例契约](references/cases.md#白盒)；无需预读 Unit。
 4. TDD：按 Unit 依赖顺序逐份读取 YAML，逐批保存相应义务的 tdd 行；最后执行全量义务、依赖与关联检查。
 
@@ -59,7 +59,9 @@ metadata:
 
 ## 独立 Golden 与固定入口
 
-依据 spec 和 DESIGN 直接编写 `TEST_DIR/<op>_golden.py`。其中包含 `DESIGN_REFS`、与 spec 参数一致的 `<op>_golden`、公开接口元数据；CPU 实现不得导入被测算子或设备库。主参考的精度与计算方法遵循 [Golden 契约](references/golden.md#独立主参考与计算精度)。运行 `scripts/prepare_golden.py --spec SPEC --design DESIGN --test-dir TEST_DIR` 校验最终 Golden，并安装固定 `test_<op>.py` 与三个结果目录。Golden 准备阶段仅检查接口、元数据、输出数量/结构及已声明的 shape/dtype，不额外构造 CPU 样例、手算答案或独立数值对照。既定参考缓存准备及目标算子的正式精度比较照常执行；结构检查不作为数值正确的证明。
+依据 spec 和 DESIGN 直接编写 `TEST_DIR/<op>_golden.py`。其中包含 `DESIGN_REFS`、与 spec 参数一致的 `<op>_golden`、公开接口元数据；CPU 实现不得导入被测算子或设备库。主参考的精度与计算方法遵循 [Golden 契约](references/golden.md#独立主参考与计算精度)。运行 `scripts/prepare_golden.py --spec SPEC --design DESIGN --test-dir TEST_DIR` 校验最终 Golden，并安装固定 `test_<op>.py`、辅助模块与四个结果目录。
+
+Golden 准备阶段只检查接口、元数据、输出数量/结构及已声明的 shape/dtype。交付时报告生成的文件和结构校验结果。此阶段禁止另写脚本或临时 Python 命令自造输入后检查输出数值，即使只是验证一个普通值或 NaN 传播。后续既定参考缓存准备及目标算子的正式精度比较照常执行，数值与设备验证结果由正式测试报告。
 
 若 spec 声明了 `op.aicpu_kernel`，算子实现模块须提供 `_aicpu_preprocess(inputs)` 钩子：NPU 测试时固定入口自动调用该钩子对输入做 AICPU 前置处理，再执行主算子；CPU Golden 不感知此流程，保持纯 CPU 实现。
 
