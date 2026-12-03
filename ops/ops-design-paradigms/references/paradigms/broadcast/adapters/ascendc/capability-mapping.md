@@ -16,8 +16,8 @@
 | `CONVERT_INPLACE` | **false（当前独立 b16↔fp32 转换模板）** | 物化路径保留不重叠的源/目标空间；不用于判定是否物化，不意味着纯寄存器转换要加槽，见 [Cast 转换与物化](../../../common/vf-split-fusion-rules.md#cast-转换与物化) |
 | `COMPUTE_PRECISION` | **FP32（4 字节）** | VF 函数始终以 `<float>` 实例化；`perBufElems = perBufBytes / 4` |
 | `BUFFER_MODEL` | **TBuf 显式单缓冲**（禁 TQue） | Broadcast 算子一律 TBuf 管理 UB，禁止 TQue 和裸指针 |
-| `SYNC_PRIMITIVE` | `SetFlag<HardEvent::XXX>` / `WaitFlag<HardEvent::XXX>`，成对使用 | eventID 经 `GetTPipePtr()->FetchEventID()` 获取，不可硬编码；Atlas 训练系列 0–3，其他 0–7，6/7 不可用 |
-| `EXEC_UNITS` | MTE2（搬入）/ V（计算）/ MTE3（搬出） | 事件命名 `源流水_目标流水`，如 `MTE2_V` = V 等 MTE2 |
+| `SYNC_PRIMITIVE` | `AscendC::Mutex::Lock<PIPE_XXX>(mutexId)` / `Unlock<PIPE_XXX>(mutexId)` 成对使用；`mutexId` 经 `AscendC::AllocMutexID()` 获取、`ReleaseMutexID()` 释放，不可硬编码；同一 kernel 禁止与 SetFlag/WaitFlag 混用 | [kernel-template.md](kernel-template.md) §7.1 |
+| `EXEC_UNITS` | MTE2（搬入）/ V（计算）/ MTE3（搬出） | Mutex 临界区按 `PIPE_MTE2` / `PIPE_V` / `PIPE_MTE3` 选择 |
 
 ## 2 通用术语 → AscendC 实体对照
 
@@ -30,7 +30,7 @@
 | 硬件融合指令 | `MulAddDst` 等（`CAP_FUSED_ARITH` 表） |
 | 精度转换 | `Cast(dst, src, roundMode, count)`，第 4 参数不可省略 |
 | 单缓冲管理 | `TBuf<TPosition::VECCALC>` + `pipe_.InitBuffer` |
-| 正向/反向同步 | `SetFlag`/`WaitFlag`（MTE2_V / V_MTE3 / V_MTE2 / MTE3_MTE2） |
+| 正向/反向同步 | `Mutex::Lock/Unlock`（`PIPE_MTE2` / `PIPE_V` / `PIPE_MTE3` 临界区） |
 | 编译期特化（RANK 分档） | `ASCENDC_TPL_*` 模板参数（禁 `TILING_KEY_IS`） |
 | dtype 注入 | `DTYPE_IN0` 编译宏（不进 TilingKey） |
 

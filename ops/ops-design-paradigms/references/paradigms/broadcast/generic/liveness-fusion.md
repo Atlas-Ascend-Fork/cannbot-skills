@@ -111,7 +111,7 @@ CopyOut(B1, out);          // 执行前=[B1]；执行中=[B1]；执行后=[]
   搬出 B2 → GM
 ```
 
-**适用前提**：上述示意要求 `CAP_BROADCAST_IN_TRANSFER=true` 且 `CAP_REG_CHAIN_FUSION=true`，并实际采用对应实现；否则按适配层的广播物化与计算路径重新分析。
+**适用前提**：上述示意要求 `CAP_BROADCAST_IN_TRANSFER=true` 且 `CAP_REG_CHAIN_FUSION=true`，并实际采用对应实现；否则按适配层的广播物化与计算路径重新分析。若 `CAP_BROADCAST_IN_TRANSFER=false`，段 1 退化为独立广播步骤（片上或寄存器级），按适配层真值与实际广播路径重推 P。
 
 ### 5.1 融合穷举判据
 
@@ -157,7 +157,7 @@ A+B+C+D = E
 
 - **本范式 standard 路径固定单缓冲**：搬入与计算串行，由显式同步保序（见 [sync-model.md](sync-model.md)）
 - 单缓冲是精控 buffer 复用的核心优势——每个 buffer 就是片上一块固定大小的空间，先做搬入、再做中间结果、最后做搬出，动态复用；buffer 数 = N_slots（实际分配槽数，不自动等于峰值 P），每块 perBufBytes 最大化 tile 大小
-- 队列式管理（`BUFFER_MODEL`=队列）自带双缓冲，P 个队列会变成 2P 个 buffer，perBufBytes 减半、每轮处理数据量砍半——因此本范式不采用
+- 队列式管理（`BUFFER_MODEL`=队列）自带双缓冲，N_slots 个队列会变成 2N_slots 个 buffer，perBufBytes 减半、每轮处理数据量砍半——因此本范式不采用
 - 单缓冲无自动同步：所有跨单元同步手动插入（约束落地见各适配层）
 
 ## 8 buffer 划分产出
@@ -176,7 +176,7 @@ A+B+C+D = E
 3. 删除 golden，agent 读取本文档可以产出同样的 buffer 划分；产出不了则不断改进范式质量，直到成功
 4. 样例随本文档上库
 
-**golden 样例（Adam: 5 输入 3 输出, fp32, P=5）**：
+**golden 样例（Adam: 5 输入 3 输出, fp32, N_slots=P=5, 保留区=0）**：
 
 Adam 计算流：`square=IN0*IN0 → mul_1=square*MUL1 → mul_0=MUL*IN2+mul_1(融合乘加) → mul_3=square*mul_0*MUL3 → mul_4=mul_3*IN1(融合乘加) → sqrt=sqrt(mul_4) → add_2=sqrt+ADD2 → truediv=1/add_2 → mul_4=truediv*IN4 → output2=IN3-mul_4`
 
@@ -185,7 +185,7 @@ P trace 峰值出现在 S7b(Add) 和 S9b(Mul) / S10b(Sub)，持有=[UB0, UB1, UB
 | 类别 | dtype | 双缓冲 | 份数 | 用途 |
 |------|-------|----|------|------|
 | buf_[0..4] | 计算精度 | 关 | 5 × 1 | 5 个 buffer 槽位，动态复用（搬入/中间结果/搬出角色轮转） |
-| perBufBytes | — | — | — | (262144 / 5) & ~31 = 52416 bytes（32B 对齐粒度下） |
+| perBufBytes | — | — | — | ((262144 - 0) / 5) & ~31 = 52416 bytes（保留区=0，32B 对齐粒度下） |
 | perBufElems | — | — | — | 52416 / 4 = 13104（按 4 字节计算精度算） |
 
 完整计算流伪码见 [compute-flow.md](compute-flow.md) §6.2。

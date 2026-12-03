@@ -12,7 +12,7 @@
 
 ## 2 能力映射
 
-本语言对通用层能力谓词的真值与 DSL 实体见 [capability-mapping.md](capability-mapping.md)。通用层算法中引用的谓词（对齐粒度、随路广播能力、融合链长等）一律以该文件填值为准；标注**待验证**的谓词不得当作已验证真值使用，须在产出中显式声明假设。
+本语言对通用层能力谓词的真值与 DSL 实体见 [capability-mapping.md](capability-mapping.md)。通用层算法中引用的谓词（对齐粒度、随路广播能力、融合链长等）一律以该文件填值为准；设计直接使用该表真值，不自行推导默认分支；仅标注**待确认**的窄项须在产出中显式声明假设与验证义务。
 
 ## 3 阅读路径
 
@@ -29,5 +29,5 @@
 
 1. 语言路由命中本适配层后，**只读本适配层 + 通用层**，不加载 ascendc 适配层、不参考其 API 与代码模板
 2. 单个子问题最多展开 5 个叶子文档；仍未闭环则拆分子问题
-3. 能力谓词以 [capability-mapping.md](capability-mapping.md) 为准；**待验证**谓词支撑的设计结论必须在产出中声明假设并给出验证义务，禁止写成已验证事实
+3. 能力谓词以 [capability-mapping.md](capability-mapping.md) 的真值为准，不自行推导默认分支；仅**待确认**窄项支撑的设计结论必须在产出中声明假设并给出验证义务，禁止写成已验证事实
 4. **设计文档生成**：使用 `references/paradigms/general-methodology-dsl.md` 通用方法与通用层知识，并按 [capability-mapping.md](capability-mapping.md) §4 和 [implementation-guide.md](implementation-guide.md) 补充 DSL 实现约束。

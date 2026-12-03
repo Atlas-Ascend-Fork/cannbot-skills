@@ -31,14 +31,14 @@
 | NDDMA UB 溢出 | [17,7,13,24,29,6] 6 维，RANK=8 | ND=5 写死，NDDMA 覆盖范围与 flat loop / outer loop 三层重叠 | `nddmaDims = min(RANK-k, ND)`，三层不重叠 |
 | CalcOffset bytes vs elements | Tiling 正确，device 仍错 | `CalcOffset` 末尾 `* sizeof(T)` 返回 bytes，`gmIn_[bytes]` 当元素索引用 | CalcOffset 返回元素数 |
 | loopLpSize/loopRpSize 未初始化 | device 结果随机错误，同输入多次跑结果不同 | `NdDmaLoopInfo` 的 `loopLpSize`/`loopRpSize` 是随机值 | Init 循环内加 `loopLpSize[nd]=0; loopRpSize[nd]=0` |
-| 缺 V_MTE2 | 精度失败，怀疑同步 | S5c Vector 读 UB2 毕，S7a MTE2 写 UB2，中间 S6 无 V_MTE2 保护 | S6 后加 `SetFlag V_MTE2 + WaitFlag V_MTE2` |
+| 缺 V→MTE2 同步 | 精度失败，怀疑同步 | S5c Vector 读 UB2 毕，S7a MTE2 写 UB2，中间 S6 无 V→MTE2 保护 | S6 处的 V/MTE2 临界区经同一 mutexId 互斥，覆盖 WAR |
 
 ## 4 问题定位 4 步法
 
 1. **Tiling 日志 × 设计文档**：逐字段对照设计文档预期值，从 `tiling->` struct 数组打印（R 维全量含 padding），禁止从中间 vector 打印
 2. **Python 交叉验证**：计算流序列 / 循环 count / 地址偏移 / NDDMA 参数，4 块纯逻辑各出 Python 对比，随机 case 100 次（harness 见 [../../generic/verification.md](../../generic/verification.md)）
 3. **API 接口契约检查**：每个 `DataCopy`/`DataCopyPad`/NDDMA 调用点，逐项对照约束速查表（方向、count 约束、入参单位、结构体字段，见 [kernel-template.md](kernel-template.md) §5.3）
-4. **持有法则 sync 推导**：按持有法则格式标注每步三态持有 → 推导 RAW/WAR → 和代码 SetFlag/WaitFlag 逐项对照
+4. **持有法则 sync 推导**：按持有法则格式标注每步三态持有 → 推导 RAW/WAR → 和代码 Mutex 临界区（Lock/Unlock 逐对）逐项对照
 
 ## 5 Tiling 维测关键字段（日志对照用）
 

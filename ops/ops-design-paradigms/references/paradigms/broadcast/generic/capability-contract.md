@@ -26,7 +26,9 @@
 | `COMPUTE_PRECISION` | type | 范式统一采用的计算精度类型 | splitting perBufElems 公式；liveness-fusion 转换策略 |
 | `BUFFER_MODEL` | enum | 片上 buffer 管理模型（显式单缓冲 / 队列式管理） | sync-model 手动同步需求；liveness-fusion 单缓冲策略 |
 | `SYNC_PRIMITIVE` | desc | 跨执行单元同步原语及其事件管理规则 | sync-model 同步点落地方式 |
-| `EXEC_UNITS` | desc | 执行单元划分（搬入单元 / 计算单元 / 搬出单元） | sync-model RAW/WAR 事件对 |
+| `EXEC_UNITS` | desc | 执行单元划分（搬入单元 / 计算单元 / 搬出单元） | sync-model RAW/WAR 同步关系与临界区选择 |
+
+> **转换相关谓词的联合语义**：转换可串链（`CONVERT_BREAKS_CHAIN`=false 且 `CAP_REG_CHAIN_FUSION`=true）时不额外占片上 buffer，`CONVERT_INPLACE` 不影响 buffer 计数；链不成立（`CAP_REG_CHAIN_FUSION`=false）或断开（`CONVERT_BREAKS_CHAIN`=true）时才由 `CONVERT_INPLACE` 决定是否需要另配 src/dst（false 需转换中转 buffer，true 可原地复用）。三者不可脱离对方单独用于推导转换 buffer 数。
 
 ## 3 谓词使用示例
 

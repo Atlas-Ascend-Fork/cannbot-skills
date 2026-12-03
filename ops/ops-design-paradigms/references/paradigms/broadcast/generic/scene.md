@@ -43,8 +43,8 @@
 [段 3: 搬出]             每个输出: 片上 buffer → GM，独立搬出
 ```
 
-- 随路广播依赖谓词 `CAP_BROADCAST_IN_TRANSFER`：广播在搬入阶段完成，不占额外 buffer，不产生独立的广播步骤
-- buffer 采用**单缓冲按 P 均分**策略：buffer 数 = P，每块 `perBufBytes = floor(片上容量/P)` 按 `ALIGN_GRANULARITY` 对齐；角色在搬入 / 中间结果 / 搬出之间轮转复用（详见 [liveness-fusion.md](liveness-fusion.md)）
+- 随路广播依赖谓词 `CAP_BROADCAST_IN_TRANSFER`：为 true 时广播在搬入阶段完成，不占额外 buffer，不产生独立的广播步骤；为 false 时退化为独立的广播步骤（片上广播或寄存器级广播），按适配层真值选择并重推 P
+- buffer 采用**单缓冲按实际槽数均分**策略：buffer 数 = `N_slots`，每块 `perBufBytes = floor((片上容量 - 独立保留区及固定空间) / N_slots)` 按 `ALIGN_GRANULARITY` 对齐；角色在搬入 / 中间结果 / 搬出之间轮转复用（详见 [liveness-fusion.md](liveness-fusion.md)）
 
 ## 4 编译期特化
 

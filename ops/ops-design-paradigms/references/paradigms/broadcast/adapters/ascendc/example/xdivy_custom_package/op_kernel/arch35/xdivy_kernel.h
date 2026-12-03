@@ -150,12 +150,10 @@ public:
     }
 
     // Process: 主循环 — 逐 tile { 解码 tile → 搬入 → 计算 → 搬出 }，
-    // 事件同步 MTE2/V/MTE3 三级流水，FP32/FP16 按编译期分发
+    // Mutex 临界区保护 MTE2/V/MTE3 三级流水，FP32/FP16 按编译期分发
     __aicore__ inline void Process()
     {
-        event_t evMTE2toV = static_cast<event_t>(GetTPipePtr()->FetchEventID(AscendC::HardEvent::MTE2_V));
-        event_t evVtoMTE3 = static_cast<event_t>(GetTPipePtr()->FetchEventID(AscendC::HardEvent::V_MTE3));
-        event_t evMTE3toMTE2 = static_cast<event_t>(GetTPipePtr()->FetchEventID(AscendC::HardEvent::MTE3_MTE2));
+        uint8_t mutexId = AscendC::AllocMutexID();
 
         int64_t start = 0;
         int64_t end = 0;
@@ -174,61 +172,58 @@ public:
             FlatToEffectiveCoord(flat, td_->maxBroShape, RANK, td_->split.ubSplitIdx, td_->split.ubFactor,
                                  td_->split.ubOuter, coord);
 
-            if (flat != start) {
-                AscendC::WaitFlag<AscendC::HardEvent::MTE3_MTE2>(evMTE3toMTE2);
-            }
-
             constexpr int32_t inX1 = 0;
             constexpr int32_t inX2 = 1;
             constexpr int32_t outY = 0;
 
             if constexpr (NEED_CAST) {
-                ProcessFP16(coord, inX1, inX2, outY, ubBlockLength, count, evMTE2toV, evVtoMTE3);
+                ProcessFP16(coord, inX1, inX2, outY, ubBlockLength, count, mutexId);
             } else {
-                ProcessFP32(coord, inX1, inX2, outY, ubBlockLength, count, evMTE2toV, evVtoMTE3);
-            }
-
-            if (flat != end - 1) {
-                AscendC::SetFlag<AscendC::HardEvent::MTE3_MTE2>(evMTE3toMTE2);
+                ProcessFP32(coord, inX1, inX2, outY, ubBlockLength, count, mutexId);
             }
         }
+
+        AscendC::ReleaseMutexID(mutexId);
     }
 
 private:
     // ProcessFP32: FP32 路径 — 搬入两输入 → VF 计算 → 搬出
     __aicore__ inline void ProcessFP32(const int64_t* coord, int32_t inX1, int32_t inX2, int32_t outY,
-                                       int64_t ubBlockLength, int64_t count, event_t evMTE2toV, event_t evVtoMTE3)
+                                       int64_t ubBlockLength, int64_t count, uint8_t mutexId)
     {
         constexpr int32_t bX1 = 0;
         constexpr int32_t bX2 = 1;
         constexpr int32_t bY = 2;
 
+        AscendC::Mutex::Lock<PIPE_MTE2>(mutexId);
         CopyInOne(coord, inX1, bX1, ubBlockLength);
         CopyInOne(coord, inX2, bX2, ubBlockLength);
-        AscendC::SetFlag<AscendC::HardEvent::MTE2_V>(evMTE2toV);
-        AscendC::WaitFlag<AscendC::HardEvent::MTE2_V>(evMTE2toV);
+        AscendC::Mutex::Unlock<PIPE_MTE2>(mutexId);
 
+        AscendC::Mutex::Lock<PIPE_V>(mutexId);
         CallXdivyVF(bY, bX1, bX2, count);
-        AscendC::SetFlag<AscendC::HardEvent::V_MTE3>(evVtoMTE3);
-        AscendC::WaitFlag<AscendC::HardEvent::V_MTE3>(evVtoMTE3);
+        AscendC::Mutex::Unlock<PIPE_V>(mutexId);
 
+        AscendC::Mutex::Lock<PIPE_MTE3>(mutexId);
         CopyOutOne(coord, outY, bY, ubBlockLength);
+        AscendC::Mutex::Unlock<PIPE_MTE3>(mutexId);
     }
 
     // ProcessFP16: FP16/BF16 路径 — Cast 到 FP32 计算后再 Cast 回原 dtype
     __aicore__ inline void ProcessFP16(const int64_t* coord, int32_t inX1, int32_t inX2, int32_t outY,
-                                       int64_t ubBlockLength, int64_t count, event_t evMTE2toV, event_t evVtoMTE3)
+                                       int64_t ubBlockLength, int64_t count, uint8_t mutexId)
     {
         constexpr int32_t bTempX1 = 0;
         constexpr int32_t bX1 = 1;
         constexpr int32_t bX2 = 2;
         constexpr int32_t bTempX2 = 3;
 
+        AscendC::Mutex::Lock<PIPE_MTE2>(mutexId);
         CopyInOne(coord, inX1, bTempX1, ubBlockLength);
         CopyInOne(coord, inX2, bTempX2, ubBlockLength);
-        AscendC::SetFlag<AscendC::HardEvent::MTE2_V>(evMTE2toV);
-        AscendC::WaitFlag<AscendC::HardEvent::MTE2_V>(evMTE2toV);
+        AscendC::Mutex::Unlock<PIPE_MTE2>(mutexId);
 
+        AscendC::Mutex::Lock<PIPE_V>(mutexId);
         AscendC::Cast(buf_[bX1].template Get<float>(), buf_[bTempX1].template Get<T>(), AscendC::RoundMode::CAST_NONE,
                       count);
         AscendC::Cast(buf_[bX2].template Get<float>(), buf_[bTempX2].template Get<T>(), AscendC::RoundMode::CAST_NONE,
@@ -238,10 +233,11 @@ private:
 
         AscendC::Cast(buf_[bTempX1].template Get<T>(), buf_[bTempX2].template Get<float>(),
                       AscendC::RoundMode::CAST_RINT, count);
-        AscendC::SetFlag<AscendC::HardEvent::V_MTE3>(evVtoMTE3);
-        AscendC::WaitFlag<AscendC::HardEvent::V_MTE3>(evVtoMTE3);
+        AscendC::Mutex::Unlock<PIPE_V>(mutexId);
 
+        AscendC::Mutex::Lock<PIPE_MTE3>(mutexId);
         CopyOutOne(coord, outY, bTempX1, ubBlockLength);
+        AscendC::Mutex::Unlock<PIPE_MTE3>(mutexId);
     }
 
     // CallXdivyVF: 调用寄存器级 VF 完成 (x1==0)?0:(x1/x2)，按 repeat 分批

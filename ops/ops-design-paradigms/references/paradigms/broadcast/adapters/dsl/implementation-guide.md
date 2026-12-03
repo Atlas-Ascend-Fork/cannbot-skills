@@ -10,8 +10,8 @@
 
 | 通用层阶段 | DSL 落地 | 关键约束 |
 |------|------|------|
-| 段 1 搬入（随路广播） | Host launcher 分配输出/workspace 后，kernel 内经数据搬运类目 API 完成 GM → 片上 | 随路广播依赖 `CAP_BROADCAST_IN_TRANSFER`（待验证）；为 false 时退化为独立广播步骤，P 值 +1，按 [../../generic/liveness-fusion.md](../../generic/liveness-fusion.md) 重推 buffer 布局 |
-| 段 2 计算 | `@kernel` 内寄存器运算（`ops.reg`）逐元素计算 | 链式中间值驻留寄存器依赖 `CAP_REG_CHAIN_FUSION`（待验证）；为 false 时中间值落 Buffer，按通用层存活节点模型重推 P 值 |
+| 段 1 搬入 | Host launcher 分配输出/workspace 后，kernel 内经 `mem_copy` 完成 GM → 片上 | `CAP_BROADCAST_IN_TRANSFER=true`（需显式 `engine="nddma"`；默认 `auto` 不选 NDDMA）：零步长广播随搬入展开，不额外占 buffer；也可按设计选择 VF 内 `vload_broadcast`/寄存器复制 |
+| 段 2 计算 | `@kernel` 内寄存器运算（`ops.reg`）逐元素计算 | `CAP_REG_CHAIN_FUSION=true`（已确认）；链式中间值留寄存器，不落 Buffer |
 | 段 3 搬出 | kernel 内片上 → GM 独立搬出 | 有效行数写入，不把无效尾行写入输出 |
 
 ## 2 代码组织（三层职责）
@@ -24,21 +24,48 @@
 
 ## 3 Buffer/RingBuffer 规划
 
-1. buffer 数量按通用层 [../../generic/liveness-fusion.md](../../generic/liveness-fusion.md) 的 P 值推导：Broadcast standard 路径 P = 输入数 + 输出数 + 融合压缩后的中间值数
+1. buffer 数量按通用层 [../../generic/liveness-fusion.md](../../generic/liveness-fusion.md) 的 P 值推导（单缓冲口径）：Broadcast standard 路径 P = 输入数 + 输出数 + 融合压缩后的中间值数；物理槽位数按实际分配槽数 `N_slots` 计，多槽流水的额外槽位已包含在 `N_slots` 内
 2. 阶段内中间量用 Buffer（无交接语义不建 RingBuffer）；仅真实生产/消费交接处用 RingBuffer，`next_write()/next_read()` 选槽位置成对、不越生命周期
-3. RingBuffer 深度按在飞任务数与资源预算核定（depth=1/2/3 均为合法样例选择，非规范）
-4. 单 buffer 容量按通用层 [../../generic/splitting.md](../../generic/splitting.md) 公式：`perBufBytes = floor(片上容量/P)`，对齐粒度以 [capability-mapping.md](capability-mapping.md) `ALIGN_GRANULARITY` 真值为准（待验证，代入时声明假设）
+3. RingBuffer 深度按在飞任务数与资源预算核定（depth=1/2/3 均为合法样例选择，非规范）；depth=1 等价单缓冲
+4. **单缓冲与多槽的衔接**：单 buffer 容量按 `perBufBytes = floor((片上容量 - 独立保留区及固定空间) / N_slots)` 计算；启用 RingBuffer 多槽流水时，`N_slots` 必须计入 depth 带来的额外槽位，再重算 `perBufBytes`/`perBufElems`。**禁止先按单槽均分再叠加多槽**
+5. 对齐粒度以 [capability-mapping.md](capability-mapping.md) `ALIGN_GRANULARITY` 真值为准（已确认 32 B；Buffer/RingBuffer 构造若另有约束，按映射表来源核实）
 
 ## 4 shape 归一化与切分的 DSL 落地
 
 1. 补 1 / 去 1 / 归一 / 合轴四步算法（[../../generic/shape-preprocessing.md](../../generic/shape-preprocessing.md)）在 Host launcher 侧用纯元数据操作完成（shape 运算、视图建立），不触发设备计算
-2. 片上单切分与多核切分（[../../generic/splitting.md](../../generic/splitting.md)）的切分参数由 Host 计算后传入 kernel，或经 tiler 表达；具体机制以 DSL API 实际支持为准（待验证）
+2. 片上单切分与多核切分（[../../generic/splitting.md](../../generic/splitting.md)）的切分参数由 Host 计算后传入 kernel，或经 tiler 表达；具体机制以目标 DSL API 资料为准；未证实前按 Host 计算切分参数传入
 3. 多核切分的核数经架构/平台信息类目 API 获取，严禁写死
 
 ## 5 尾块与同步
 
 1. 尾块处理（掩码/有效行）在 kernel 内完成；不把无效尾行写入输出
-2. Buffer/RingBuffer 交接遵守 `next_write()/next_read()` 选槽与真实访问依赖：选槽本身不等待、不搬运，跨执行单元事件的配对规则依赖 `SYNC_PRIMITIVE` / `EXEC_UNITS` 真值（待验证），就位前同步设计按编译器由 Tensor 访问推导的依赖保守设计并标注假设
+2. Buffer/RingBuffer 交接遵守 `next_write()/next_read()` 选槽与真实访问依赖：选槽本身不等待、不搬运，跨执行单元事件以 [capability-mapping.md](capability-mapping.md) 的 `SYNC_PRIMITIVE` / `EXEC_UNITS` 真值为准；搬出方向的 PIPE 枚举按 §5.1 残余验证确认。多输出场景不得套用“搬出顺序执行、CopyOut 之间免同步”的结论，除非 `EXEC_UNITS` 已确认搬出为单一顺序执行单元（见 [../../generic/compute-flow.md](../../generic/compute-flow.md) §3.4）
+
+## 5.1 谓词真值与残余验证
+
+谓词真值统一以 [capability-mapping.md](capability-mapping.md) 为准；设计直接使用该表真值，不再从本指南推导默认分支。
+
+已确认的关键真值（摘要，完整依据见映射表）：
+
+- `CAP_REG_CHAIN_FUSION=true`（官方编程模型）；`CONVERT_BREAKS_CHAIN=false` / `CONVERT_INPLACE=true` 为 `vcast` API 层结论，端到端链式行为保留验证；
+- `CAP_FUSED_ARITH` 可用 `vmadd`/`vmula`/`vaxpy` 等融合指令，按实际运算与舍入契约选用；
+- `ALIGN_GRANULARITY=32 B`（访存对齐；Buffer/RingBuffer 分配粒度待确认）；`COMPUTE_PRECISION` 待确认，由算子规格/数值契约决定；
+- `FUSION_CHAIN_MAX_LEN` 待确认，按寄存器压力/VF 作用域拆分；
+- `BUFFER_MODEL=Buffer+RingBuffer`，多槽位 depth 计入容量；
+- `SYNC_PRIMITIVE` / `EXEC_UNITS` 按官方 `vec_sync_intra_arrive/wait`、`vec_sync_block_arrive/wait`、`global_sync_all`、`cube_sync_*` 落地；`vec_sync_notify/wait` 仅见于 patterns，使用前核对版本。
+
+剩余验证义务（至少包括以下项；证据到位后回填映射表并重算受影响预算）：
+
+| 项 | 当前处理 | 验证义务 |
+|------|------|------|
+| `CAP_BROADCAST_IN_TRANSFER` 默认 `auto` 路径 | 按 false（仅显式 `engine="nddma"` 支持 replicated 布局） | 若目标版本普通 DMA 也支持，回填并简化数据流 |
+| `FUSION_CHAIN_MAX_LEN` | 待确认，按寄存器压力/VF 作用域拆分 | 实测收敛固定链长上限 |
+| `COMPUTE_PRECISION` | 待确认，由算子规格/数值契约决定 | 按规格确认计算精度并在 `perBufElems` 中声明字节宽 |
+| `ALIGN_GRANULARITY` 的 Buffer/RingBuffer 分配粒度 | 按 32B 访存对齐假设；分配粒度待确认 | 核对 Buffer/RingBuffer 构造/分配 API 的对齐约束；若不同则重算 `perBufBytes`/`perBufElems` |
+| `CONVERT_BREAKS_CHAIN` / `CONVERT_INPLACE` 端到端链式行为 | API 层按 `vcast` 寄存器转换处理 | 目标版本实测链式融合/转换路径；若断链且不可原地，按 `CONVERT_INPLACE=false` 增加转换中转 buffer |
+| `EXEC_UNITS` 搬出方向 | 按搬运流水处理 | 确认搬出方向的 PIPE 枚举/事件配对 |
+
+⛔ 禁止在设计中自造“默认分支”替代映射表真值；新出现的未定案谓词按 [capability-mapping.md](capability-mapping.md) §3 记录假设与验证义务。
 
 ## 6 产出与验证义务
 
@@ -49,4 +76,4 @@
 ```
 
 - 数学语义与形状以当前算子规格为准，Buffer 容量、RingBuffer 深度和同步关系按实际数据流及资源预算推导。
-- 引用待验证谓词的结论，按 [capability-mapping.md](capability-mapping.md) §3 声明假设并给出验证义务
+- 引用待确认窄项的结论，按 [capability-mapping.md](capability-mapping.md) §3 声明假设并给出验证义务

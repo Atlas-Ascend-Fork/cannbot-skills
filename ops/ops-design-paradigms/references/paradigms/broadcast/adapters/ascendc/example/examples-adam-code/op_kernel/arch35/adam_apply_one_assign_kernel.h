@@ -144,10 +144,7 @@ public:
 
     __aicore__ inline void Process()
     {
-        event_t evMTE2toV = static_cast<event_t>(GetTPipePtr()->FetchEventID(AscendC::HardEvent::MTE2_V));
-        event_t evVtoMTE2 = static_cast<event_t>(GetTPipePtr()->FetchEventID(AscendC::HardEvent::V_MTE2));
-        event_t evVtoMTE3 = static_cast<event_t>(GetTPipePtr()->FetchEventID(AscendC::HardEvent::V_MTE3));
-        event_t evMTE3toMTE2 = static_cast<event_t>(GetTPipePtr()->FetchEventID(AscendC::HardEvent::MTE3_MTE2));
+        uint8_t mutexId = AscendC::AllocMutexID();
 
         int64_t start = 0;
         int64_t end = 0;
@@ -190,84 +187,88 @@ public:
             FlatToEffectiveCoord(flat, td_->maxBroShape, RANK, td_->split.ubSplitIdx, td_->split.ubFactor,
                                  td_->split.ubOuter, coord);
 
-            if (flat != start) {
-                AscendC::WaitFlag<AscendC::HardEvent::MTE3_MTE2>(evMTE3toMTE2);
-            }
-
+            AscendC::Mutex::Lock<PIPE_MTE2>(mutexId);
             CopyInBrc(coord, inInput0, ubLoadData, ubBlockLength);
-            AscendC::SetFlag<AscendC::HardEvent::MTE2_V>(evMTE2toV);
-            AscendC::WaitFlag<AscendC::HardEvent::MTE2_V>(evMTE2toV);
+            AscendC::Mutex::Unlock<PIPE_MTE2>(mutexId);
+
+            AscendC::Mutex::Lock<PIPE_V>(mutexId);
             AscendC::Mul(buf_[ubMid].Get<T>(), buf_[ubLoadData].Get<T>(), buf_[ubLoadData].Get<T>(), count);
+            AscendC::Mutex::Unlock<PIPE_V>(mutexId);
 
+            AscendC::Mutex::Lock<PIPE_MTE2>(mutexId);
             CopyInBrc(coord, inMul1X, ubLoadMulX, ubBlockLength);
-            AscendC::SetFlag<AscendC::HardEvent::MTE2_V>(evMTE2toV);
-            AscendC::WaitFlag<AscendC::HardEvent::MTE2_V>(evMTE2toV);
-            AscendC::Mul(buf_[ubOutM].Get<T>(), buf_[ubLoadData].Get<T>(), buf_[ubLoadMulX].Get<T>(), count);
-            AscendC::SetFlag<AscendC::HardEvent::V_MTE2>(evVtoMTE2);
-            AscendC::WaitFlag<AscendC::HardEvent::V_MTE2>(evVtoMTE2);
+            AscendC::Mutex::Unlock<PIPE_MTE2>(mutexId);
 
+            AscendC::Mutex::Lock<PIPE_V>(mutexId);
+            AscendC::Mul(buf_[ubOutM].Get<T>(), buf_[ubLoadData].Get<T>(), buf_[ubLoadMulX].Get<T>(), count);
+            AscendC::Mutex::Unlock<PIPE_V>(mutexId);
+
+            AscendC::Mutex::Lock<PIPE_MTE2>(mutexId);
             CopyInBrc(coord, inInput2, ubLoadData, ubBlockLength);
             CopyInBrc(coord, inMul0X, ubLoadMulX, ubBlockLength);
-            AscendC::SetFlag<AscendC::HardEvent::MTE2_V>(evMTE2toV);
-            AscendC::WaitFlag<AscendC::HardEvent::MTE2_V>(evMTE2toV);
+            AscendC::Mutex::Unlock<PIPE_MTE2>(mutexId);
+
+            AscendC::Mutex::Lock<PIPE_V>(mutexId);
             uint16_t repeatTimesS3 = AscendC::CeilDivision(count, VL);
             asc_vf_call<MulAddVF<T>>((__ubuf__ T*)buf_[ubOutM].Get<T>().GetPhyAddr(),
                                      (__ubuf__ T*)buf_[ubLoadMulX].Get<T>().GetPhyAddr(),
                                      (__ubuf__ T*)buf_[ubLoadData].Get<T>().GetPhyAddr(), count, VL, repeatTimesS3);
+            AscendC::Mutex::Unlock<PIPE_V>(mutexId);
 
+            AscendC::Mutex::Lock<PIPE_MTE2>(mutexId);
             CopyInBrc(coord, inMul3X, ubOutV, ubBlockLength);
-            AscendC::SetFlag<AscendC::HardEvent::MTE2_V>(evMTE2toV);
-            AscendC::WaitFlag<AscendC::HardEvent::MTE2_V>(evMTE2toV);
-            AscendC::Mul(buf_[ubOutV].Get<T>(), buf_[ubMid].Get<T>(), buf_[ubOutV].Get<T>(), count);
-            AscendC::SetFlag<AscendC::HardEvent::V_MTE2>(evVtoMTE2);
-            AscendC::WaitFlag<AscendC::HardEvent::V_MTE2>(evVtoMTE2);
+            AscendC::Mutex::Unlock<PIPE_MTE2>(mutexId);
 
+            AscendC::Mutex::Lock<PIPE_V>(mutexId);
+            AscendC::Mul(buf_[ubOutV].Get<T>(), buf_[ubMid].Get<T>(), buf_[ubOutV].Get<T>(), count);
+            AscendC::Mutex::Unlock<PIPE_V>(mutexId);
+
+            AscendC::Mutex::Lock<PIPE_MTE2>(mutexId);
             CopyInBrc(coord, inInput1, ubLoadData, ubBlockLength);
             CopyInBrc(coord, inMul2X, ubMid, ubBlockLength);
-            AscendC::SetFlag<AscendC::HardEvent::MTE2_V>(evMTE2toV);
-            AscendC::WaitFlag<AscendC::HardEvent::MTE2_V>(evMTE2toV);
+            AscendC::Mutex::Unlock<PIPE_MTE2>(mutexId);
+
+            AscendC::Mutex::Lock<PIPE_V>(mutexId);
             uint16_t repeatTimesS5 = AscendC::CeilDivision(count, VL);
             asc_vf_call<MulAddVF<T>>((__ubuf__ T*)buf_[ubOutV].Get<T>().GetPhyAddr(),
                                      (__ubuf__ T*)buf_[ubLoadData].Get<T>().GetPhyAddr(),
                                      (__ubuf__ T*)buf_[ubMid].Get<T>().GetPhyAddr(), count, VL, repeatTimesS5);
-
             AscendC::Sqrt(buf_[ubLoadData].Get<T>(), buf_[ubOutV].Get<T>(), count);
-            AscendC::SetFlag<AscendC::HardEvent::V_MTE2>(evVtoMTE2);
-            AscendC::WaitFlag<AscendC::HardEvent::V_MTE2>(evVtoMTE2);
+            AscendC::Mutex::Unlock<PIPE_V>(mutexId);
 
+            AscendC::Mutex::Lock<PIPE_MTE2>(mutexId);
             CopyInBrc(coord, inAdd2Y, ubMid, ubBlockLength);
-            AscendC::SetFlag<AscendC::HardEvent::MTE2_V>(evMTE2toV);
-            AscendC::WaitFlag<AscendC::HardEvent::MTE2_V>(evMTE2toV);
+            AscendC::Mutex::Unlock<PIPE_MTE2>(mutexId);
+
+            AscendC::Mutex::Lock<PIPE_V>(mutexId);
             AscendC::Add(buf_[ubLoadMulX].Get<T>(), buf_[ubLoadData].Get<T>(), buf_[ubMid].Get<T>(), count);
-
-            AscendC::Muls(buf_[ubOutM].Get<T>(), buf_[ubOutM].Get<T>(), T(1.0), count);
             AscendC::Div(buf_[ubMid].Get<T>(), buf_[ubOutM].Get<T>(), buf_[ubLoadMulX].Get<T>(), count);
-            AscendC::SetFlag<AscendC::HardEvent::V_MTE2>(evVtoMTE2);
-            AscendC::WaitFlag<AscendC::HardEvent::V_MTE2>(evVtoMTE2);
+            AscendC::Mutex::Unlock<PIPE_V>(mutexId);
 
+            AscendC::Mutex::Lock<PIPE_MTE2>(mutexId);
             CopyInBrc(coord, inInput4, ubLoadData, ubBlockLength);
-            AscendC::SetFlag<AscendC::HardEvent::MTE2_V>(evMTE2toV);
-            AscendC::WaitFlag<AscendC::HardEvent::MTE2_V>(evMTE2toV);
+            AscendC::Mutex::Unlock<PIPE_MTE2>(mutexId);
+
+            AscendC::Mutex::Lock<PIPE_V>(mutexId);
             AscendC::Mul(buf_[ubLoadMulX].Get<T>(), buf_[ubMid].Get<T>(), buf_[ubLoadData].Get<T>(), count);
-            AscendC::SetFlag<AscendC::HardEvent::V_MTE2>(evVtoMTE2);
-            AscendC::WaitFlag<AscendC::HardEvent::V_MTE2>(evVtoMTE2);
+            AscendC::Mutex::Unlock<PIPE_V>(mutexId);
 
+            AscendC::Mutex::Lock<PIPE_MTE2>(mutexId);
             CopyInBrc(coord, inInput3, ubLoadData, ubBlockLength);
-            AscendC::SetFlag<AscendC::HardEvent::MTE2_V>(evMTE2toV);
-            AscendC::WaitFlag<AscendC::HardEvent::MTE2_V>(evMTE2toV);
+            AscendC::Mutex::Unlock<PIPE_MTE2>(mutexId);
+
+            AscendC::Mutex::Lock<PIPE_V>(mutexId);
             AscendC::Sub(buf_[ubMid].Get<T>(), buf_[ubLoadData].Get<T>(), buf_[ubLoadMulX].Get<T>(), count);
+            AscendC::Mutex::Unlock<PIPE_V>(mutexId);
 
-            AscendC::SetFlag<AscendC::HardEvent::V_MTE3>(evVtoMTE3);
-            AscendC::WaitFlag<AscendC::HardEvent::V_MTE3>(evVtoMTE3);
-
+            AscendC::Mutex::Lock<PIPE_MTE3>(mutexId);
             CopyOutOne(coord, out0, ubOutV, ubBlockLength);
             CopyOutOne(coord, out1, ubOutM, ubBlockLength);
             CopyOutOne(coord, out2, ubMid, ubBlockLength);
-
-            if (flat != end - 1) {
-                AscendC::SetFlag<AscendC::HardEvent::MTE3_MTE2>(evMTE3toMTE2);
-            }
+            AscendC::Mutex::Unlock<PIPE_MTE3>(mutexId);
         }
+
+        AscendC::ReleaseMutexID(mutexId);
     }
 
 private:

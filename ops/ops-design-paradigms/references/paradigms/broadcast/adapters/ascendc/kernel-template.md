@@ -6,7 +6,7 @@
 
 **范式 kernel 约束**:
 - 统一使用TBuf，不使用TQue，TQue隐藏的同步操作增加模型理解复杂度
-- 同步必须配套使用，一个 SetFlag 就必须有一个 WaitFlag  -- bufid
+- 同步统一使用 Mutex 串行化：Lock/Unlock 成对、同一对同 PIPE；`AllocMutexID`/`ReleaseMutexID` 成对；禁止与 SetFlag/WaitFlag 混用
 - VF 统一使用 `asc_vf_call` 调用, 不使用 `__VEC_SCOPE__`
 
 ## 1 kernel 概述
@@ -128,7 +128,7 @@ CopyInBrc(coord, IN0, B0, ubBlockLength);
 asc_vf_call<MyVF<T>>(buf_[B2], buf_[B0], buf_[B1], count, ...);
 ```
 
-**多输出处理**：若算子有 >1 个输出，Process 中每个输出需独立 CopyOutOne 调用，按 P trace 中写明的 buffer 和顺序执行。多个 CopyOut 可连续排列（MTE3 顺序执行），所有计算完成后、第一个 CopyOut 前需 V_MTE3 sync。输出 buffer 在 CopyOut 前不可被覆写。
+**多输出处理**：若算子有 >1 个输出，Process 中每个输出需独立 CopyOutOne 调用，按 P trace 中写明的 buffer 和顺序执行。多个 CopyOut 连续放在同一段 `Mutex::Lock/Unlock<PIPE_MTE3>` 临界区内（MTE3 顺序执行）。输出 buffer 在 CopyOut 前不可被覆写。
 
 **Buffer 复用推导**：从 P trace 的持有法则分析中识别每个 buffer 的角色变化点（何时释放、何时重新分配）。Process 代码中 buffer 角色变更须标注 `// UBx 释放` / `// UBx 重新分配为{新角色}`。
 
@@ -485,10 +485,10 @@ AscendC::DataCopyPad(gmOut_[outputIdx][off], buf_[buffer].Get<T>(), extParams);
 
 ## 7 流水同步
 
-> **通用同步机制见 [sync-and-consistency.md](../../../common/sync-and-consistency.md)**：`SyncAll` 核间同步、四条流水线、`SetFlag`/`WaitFlag` 四事件、Event ID 池管理、持有法则三态标注、`PipeBarrier` 单流水同步、VF `LocalMemBar`、不需要同步的场景表。本节只讲 Broadcast 范式特有的同步点，底层规则不再展开。
+> **通用同步机制见 [sync-and-consistency.md](../../../common/sync-and-consistency.md)**：`SyncAll` 核间同步、四条流水线、持有法则三态标注、`PipeBarrier` 单流水同步、VF `LocalMemBar`、不需要同步的场景表。本节只讲 Broadcast 范式特有的同步机制（Mutex 串行化），底层规则不再展开。
 
-**参考案例**: `example/examples-adam-design/adam_apply_one_assign_design.md` §6.4.3（Process — 主循环同步版）
-**参考源码**: `example/examples-adam-code/op_kernel/arch35/adam_apply_one_assign_kernel.h`
+**参考案例**: `example/examples-adam-design/adam_apply_one_assign_design.md` §6.4.3（Process — 主循环，Mutex 临界区）
+**参考源码**: `example/examples-adam-code/op_kernel/arch35/adam_apply_one_assign_kernel.h`（Process 内 Mutex 临界区，同步机制以此为准）
 
 ### 7.1 Sync 知识
 
@@ -496,68 +496,73 @@ AscendC::DataCopyPad(gmOut_[outputIdx][off], buf_[buffer].Get<T>(), extParams);
 
 TBuf 无自动同步，所有同步手动插入。同步 = 跨流水线的数据依赖。同一个 buffer，流水线 A 写、流水线 B 读（RAW），或流水线 A 读、流水线 B 写（WAR）——就必须同步。
 
-| 依赖类型 | 含义 | 事件 | 方向 |
+| 依赖类型 | 含义 | 涉及流水线 | 方向 |
 |---------|------|------|------|
-| RAW | 生产者写 buffer → 消费者读 buffer | MTE2_V（搬→算）、V_MTE3（算→搬） | 正向 |
-| WAR | 消费者在读 buffer → 生产者要覆盖 buffer | V_MTE2（V在读→MTE2覆盖）、MTE3_MTE2（MTE3在读→下轮MTE2覆盖） | 反向 |
+| RAW | 生产者写 buffer → 消费者读 buffer | MTE2→V（搬→算）、V→MTE3（算→搬） | 正向 |
+| WAR | 消费者在读 buffer → 生产者要覆盖 buffer | V→MTE2（计算读→搬入覆盖）、MTE3→MTE2（上轮搬出读→下轮搬入覆盖） | 反向 |
 
 同流水线内自动串行（RAR/WAW 同流水线不需同步）。不同 buffer 互不干扰。无跨流水线数据依赖时仅同流水线内依赖由编译器/硬件自动保证。
 
-**SetFlag / WaitFlag API**：
+**范式同步机制 = Mutex 串行化**。参考源 Kernel 已统一用 Mutex 取代事件对（SetFlag/WaitFlag）做跨流水线保序：同一 `mutexId` 的互斥使“上一段流水线访问完 buffer，下一段流水线才能覆盖/读取”天然成立，四类依赖（MTE2→V、V→MTE3、V→MTE2、跨迭代 MTE3→MTE2）一次性覆盖，无须逐点推导事件对，也避免了 WAR 场景下 SetFlag/WaitFlag 首/末轮跳过条件的心智负担。
+
+**Mutex API**：
 
 ```cpp
-template <HardEvent event>
-__aicore__ inline void SetFlag(int32_t eventID);
+// 申请/释放：Process 开头申请（每核一个），循环结束后释放
+uint8_t mutexId = AscendC::AllocMutexID();
+...
+AscendC::ReleaseMutexID(mutexId);
 
-template <HardEvent event>
-__aicore__ inline void WaitFlag(int32_t eventID);
+// 临界区：模板参数为流水线类型，Lock/Unlock 必须成对
+template <pipe_t pipe> static __aicore__ inline void Lock(MutexID id);    // AscendC::Mutex::Lock
+template <pipe_t pipe> static __aicore__ inline void Unlock(MutexID id);  // AscendC::Mutex::Unlock
 ```
 
-- `event`：模板参数，HardEvent 枚举值，命名规则 `源流水_目标流水`（如 `MTE2_V` = MTE2 是源，V 是目标——V 等 MTE2）
-- `eventID`：事件 ID。Atlas 训练系列 0–3，其他 0–7。必须通过 `GetTPipePtr()->FetchEventID(HardEvent::XXX)` 获取，不可硬编码
-- **SetFlag/WaitFlag 必须成对出现**
-
-**Event ID 管理规则**：
-- 同类型事件（如多个 `MTE2_V`）可以共用 1 个 eventID——前一个 WaitFlag 清零后后一个 SetFlag 可复用
-- 不同类型事件必须用不同 eventID
-- eventID 6、7 不可用（可能与内部冲突）
-- 通过 `FetchEventID()` 获取，在 `Init()` 或 `Process()` 开头统一获取
+- `mutexId`：互斥 ID。必须通过 `AscendC::AllocMutexID()` 获取，不可硬编码；返回 `uint8_t`，同一 Process 内全部临界区共用一个 id，用完经 `AscendC::ReleaseMutexID(mutexId)` 释放
+- `pipe`：模板参数，取 `PIPE_MTE2`（CopyIn）/ `PIPE_V`（计算）/ `PIPE_MTE3`（CopyOut）
+- **Lock/Unlock 必须成对出现，且同一对必须同 PIPE**
 
 **调用模式代码示例**：
 
 ```cpp
-// Init 或 Process 开头获取 eventID
-// event_t: 框架事件 ID 类型（官方模式，SetFlag/WaitFlag 接受其隐式转换）
-event_t evMTE2toV = static_cast<event_t>(
-    GetTPipePtr()->FetchEventID(HardEvent::MTE2_V));
+__aicore__ inline void Process() {
+    uint8_t mutexId = AscendC::AllocMutexID();
+    for (int64_t flat = start; flat < end; flat++) {
+        // MTE2 临界区：CopyIn（NDDMA 广播搬运，相邻 CopyInBrc 可合并同一段）
+        AscendC::Mutex::Lock<PIPE_MTE2>(mutexId);
+        CopyInBrc(coord, inInput0, ubLoadData, ubBlockLength);
+        AscendC::Mutex::Unlock<PIPE_MTE2>(mutexId);
 
-// 正向同步（循环内）：生产者操作后 SetFlag，消费者操作前 WaitFlag
-DataCopy(buf, gm, count);                // MTE2 写 UB
-SetFlag<HardEvent::MTE2_V>(evMTE2toV);  // MTE2→V
-WaitFlag<HardEvent::MTE2_V>(evMTE2toV);
-AscendC::Mul(dst, src0, src1, count);   // V 读 UB
+        // V 临界区：Vector 计算 / Cast / asc_vf_call（相邻计算可合并同一段）
+        AscendC::Mutex::Lock<PIPE_V>(mutexId);
+        Compute(coord, ubBlockLength);
+        AscendC::Mutex::Unlock<PIPE_V>(mutexId);
 
-// 反向同步（循环间）：末轮跳过 SetFlag
-if (flat != end - 1) SetFlag<HardEvent::MTE3_MTE2>(evMTE3toMTE2);
-
-// 反向同步（循环间）：首轮跳过 WaitFlag
-if (flat != start) WaitFlag<HardEvent::MTE3_MTE2>(evMTE3toMTE2);
+        // MTE3 临界区：CopyOut（多输出连续排列，MTE3 顺序执行）
+        AscendC::Mutex::Lock<PIPE_MTE3>(mutexId);
+        CopyOutOne(coord, out0, ubOutV, ubBlockLength);
+        AscendC::Mutex::Unlock<PIPE_MTE3>(mutexId);
+    }
+    AscendC::ReleaseMutexID(mutexId);
+}
 ```
 
 ### 7.2 范式特殊的同步
 
 > 如多核同步
 
-**四种同步场景**：
+**四类依赖 → Mutex 临界区映射**：
 
-1. **RAW → MTE2_V**：MTE2 写完 UB → V 要读该 UB
-2. **WAR → V_MTE2**：V 正在读 UB → MTE2 要覆盖该 UB
-3. **RAW → V_MTE3**：V 写完 UB → MTE3 要读该 UB
-4. **跨迭代 WAR → MTE3_MTE2**：上轮 MTE3 读 UB → 下轮 MTE2 要覆盖该 UB
+1. **RAW（MTE2→V）**：MTE2 写完 UB → V 要读该 UB —— V 临界区与 MTE2 临界区经同一 mutexId 互斥
+2. **WAR（V→MTE2）**：V 正在读 UB → MTE2 要覆盖该 UB —— 同上，互斥天然覆盖
+3. **RAW（V→MTE3）**：V 写完 UB → MTE3 要读该 UB —— MTE3 临界区与 V 临界区互斥
+4. **跨迭代 WAR（MTE3→MTE2）**：上轮 MTE3 读 UB → 下轮 MTE2 要覆盖该 UB —— 循环内全部临界区共用一个 mutexId，跨迭代同样互斥
 
-**多输出同步**：V_MTE3 的 SetFlag 应在所有计算完成后、第一个 CopyOut 之前。后续各 CopyOut 之间不需要额外同步（MTE3 顺序执行）。若某输出 buffer 在下一轮迭代中被覆写，需确保该 CopyOut 在 MTE3_MTE2 sync 之前完成。
+**多输出同步**：多个 CopyOut 连续放在同一段 `Mutex::Lock/Unlock<PIPE_MTE3>` 临界区内（MTE3 顺序执行，CopyOut 之间不需要额外同步）。若某输出 buffer 在下一轮迭代中被覆写，MTE2 临界区与本轮 MTE3 临界区经同一 mutexId 互斥，天然保序。
 
-**与持有法则的关系**：持有法则的每行动作注释直接暴露依赖——遍历每个 buffer 的生命周期，标记每一次跨流水线的 RAW/WAR，即为同步点。
+**与事件对的关系**：`SetFlag`/`WaitFlag` 事件对是通用底层机制（详见 [sync-and-consistency.md](../../../common/sync-and-consistency.md)），Broadcast 范式统一使用 Mutex，同一 kernel 内禁止两种机制混用。
+
+**与持有法则的关系**：持有法则的每行动作注释直接暴露依赖——遍历每个 buffer 的生命周期，标记每一次跨流水线的 RAW/WAR，即为需要 Mutex 临界区保护的访问。
 
 ## 8 kernel 产出校验
 
@@ -610,10 +615,10 @@ for (int64_t flat = start; flat < end; flat++) {
 | NDDMA UB 溢出 | [17,7,13,24,29,6] 6 维，RANK=8 | ND=5 写死，NDDMA 覆盖范围与 flat loop / outer loop 三层重叠 | `nddmaDims = min(RANK-k, ND)`，三层不重叠 |
 | CalcOffset bytes vs elements | Tiling 正确，device 仍错 | `CalcOffset` 末尾 `* sizeof(T)` 返回 bytes，`gmIn_[bytes]` 当元素索引用 | CalcOffset 返回元素数 |
 | loopLpSize/loopRpSize 未初始化 | device 结果随机错误，同输入多次跑结果不同 | `NdDmaLoopInfo` 的 `loopLpSize`/`loopRpSize` 是随机值 | Init 循环内加 `loopLpSize[nd]=0; loopRpSize[nd]=0` |
-| 缺 V_MTE2 | 精度失败，怀疑同步 | S5c Vector 读 UB2 毕，S7a MTE2 写 UB2，中间 S6 无 V_MTE2 保护 | S6 后加 `SetFlag V_MTE2 + WaitFlag V_MTE2` |
+| 缺 V→MTE2 同步 | 精度失败，怀疑同步 | S5c Vector 读 UB2 毕，S7a MTE2 写 UB2，中间 S6 无 V→MTE2 保护 | S6 处的 V/MTE2 临界区经同一 mutexId 互斥，覆盖 WAR |
 
 **问题定位 4 步法**：
 1. **Tiling 日志 × 设计文档**：逐字段对照设计文档预期值，从 `tiling->` struct 数组打印（R 维全量含 padding），禁止从中间 vector 打印
 2. **Python 交叉验证**：计算流序列 / 循环 count / 地址偏移 / NDDMA 参数，4 块纯逻辑各出 Python 对比，随机 case 100 次
 3. **API 接口契约检查**：每个 `DataCopy`/`DataCopyPad`/NDDMA 调用点，逐项对照约束速查表（方向、count 约束、入参单位、结构体字段）
-4. **持有法则 sync 推导**：按持有法则格式标注每步三态持有 → 推导 RAW/WAR → 和代码 SetFlag/WaitFlag 逐项对照
+4. **持有法则 sync 推导**：按持有法则格式标注每步三态持有 → 推导 RAW/WAR → 和代码 Mutex 临界区（Lock/Unlock 逐对）逐项对照

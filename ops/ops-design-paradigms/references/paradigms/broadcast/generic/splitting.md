@@ -67,6 +67,7 @@ for k from n-1 down to 0:
 
 - `perBufBytes = floor((片上容量 - 独立保留区及固定空间) / N_slots)` 按 `ALIGN_GRANULARITY` 向下对齐；N_slots 为实际申请槽数，不自动等于峰值 P。此公式仅适用于等大单缓冲槽，其他情况按真实分配大小和份数求和；先检查槽数、剩余容量与最小 tile
 - `perBufElems = perBufBytes / sizeof(COMPUTE_PRECISION)`——**永远按统一计算精度算**，不随输入 dtype 变化（原因：低精度输入搬入后立即转换到计算精度，真正填满 buffer 的是计算精度数据；即使输入本身就是计算精度，也按同一公式保持 TilingData 统一）
+- 多槽流水或非等大槽位按真实分配大小、份数与保留区求和；不得沿用按 `N_slots` 均分的容量再叠加额外槽位
 
 ## 3 多核均衡切分
 
@@ -124,13 +125,13 @@ GetCoreRange(coreId, mainTiles, mainCoreNum) → [start, end):
 2. 删除 golden，agent 读取本文档可以产出所有的切分可能；产出不了则不断改进范式质量，直到成功
 3. golden 随本文档上库
 
-**golden 样例（Adam: fp32, N_slots=P=5, 片上容量=262144B, 对齐粒度=32B, coreNum=24）**：
+**golden 样例（Adam: fp32, N_slots=P=5, 片上容量=262144B, 保留区=0, 对齐粒度=32B, coreNum=24）**：
 
 输入 shape 全同 `(256, 128, 64)`，归一化后 `maximumBroShape=(256,128,64)`, rank=3 → 落入低档 RANK=4。
 
 | 参数 | 值 | 计算 |
 |------|-----|------|
-| perBufBytes | 52416 | `(262144 / 5) & ~31` |
+| perBufBytes | 52416 | `((262144 - 0) / 5) & ~31`（保留区=0） |
 | perBufElems | 13104 | `52416 / 4`（按 4 字节计算精度） |
 | split.ubSplitIdx | 1 → 修正为 0 | d=2(64): 64×1=64 ≤ 13104 ✓; d=1(128): 128×64=8192 ≤ 13104 ✓; d=0(256): 256×8192 > 13104 ✗ → split at 0 |
 

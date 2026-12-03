@@ -1064,8 +1064,6 @@ ubBlockIdx = flat % ubOuter
 文件归属：Kernel
 作用：每核 flatten 迭代范围，前 mainCoreNum 核各处理 mainTiles 块，其余核各处理 mainTiles-1 块
 in：   coreId      当前核编号
-in：   usedCoreNum    总核数
-in：   totalTiles  总 tile 数
 in：   mainTiles   每核主块 tile 数
 in：   mainCoreNum   主核数
 out：  start, end   该核 [start, end) tile 区间
@@ -1074,8 +1072,6 @@ out：  start, end   该核 [start, end) tile 区间
 ```cpp
 inline void GetCoreRange(
     int64_t  coreId,
-    int64_t  usedCoreNum,
-    int64_t  totalTiles,
     int64_t  mainTiles,
     int64_t  mainCoreNum,
     int64_t& start,
@@ -1122,7 +1118,7 @@ inline int64_t GetUBSplitRange(
 // 入参：SplitResult + MultiCoreResult
 
 int64_t start, end;
-GetCoreRange(coreId, usedCoreNum, totalTiles, mainTiles, mainCoreNum, start, end);
+GetCoreRange(coreId, mainTiles, mainCoreNum, start, end);
 
 for (int64_t flat = start; flat < end; flat++) {
     int64_t ubBlockIdx  = flat % ubOuter;
@@ -1147,7 +1143,7 @@ for (int64_t flat = start; flat < end; flat++) {
 输入：maximumBroShape=(4, 7), ubSplitIdx=1, ubOuter=3, ubFactor=3, ubTail=1
       totalTiles=4×3=12, mainTiles=ceil(12/5)=3, mainCoreNum=12-(3-1)×5=2, usedCoreNum=5, coreId=0
 
-GetCoreRange(0, 5, 12, 3, 2):
+GetCoreRange(0, 3, 2):
   coreId=0 < mainCoreNum=2 → start=0×3=0, end=3
   该核跑 flat ∈ [0, 3)
 
@@ -1363,7 +1359,7 @@ int64_t CalcTransferCount(
 // strides 已在 Tiling 侧预计算好
 
 int64_t start, end;
-GetCoreRange(coreId, usedCoreNum, totalTiles, mainTiles, mainCoreNum, start, end);
+GetCoreRange(coreId, mainTiles, mainCoreNum, start, end);
 
 for (int64_t flat = start; flat < end; flat++) {
     int64_t ubBlockIdx  = flat % ubOuter;
@@ -1924,14 +1920,14 @@ Kernel 设计不是一步写出完整代码，是按以下顺序逐层推进、�
     ↓
 6.4.2 无同步版                    ← 先把业务写对, 持有法则验证 P 不超
     ↓  (持有注释暴露 RAW/WAR)
-6.4.3 同步版                      ← 从持有注释推导同步点, 精准插入 SetFlag/WaitFlag
+6.4.3 同步版                      ← 从持有注释推导同步点, 精准插入 Mutex 临界区
     ↓  (抽函数, 看 API 契约)
 6.4.4 函数模块                    ← NDDMA 接口契约, VF 融合, 基础版→优化版推演
     ↓  (取各节最优版本)
 6.4.5 kernel.h 完全体             ← 收束, 前面小毛病在此统一修掉
 ```
 
-每层只解决一个问题。遇到未知 API（NDDMA、RegBase、SetFlag）先学官方文档落知识文件，再回设计文档应用。
+每层只解决一个问题。遇到未知 API（NDDMA、RegBase、Mutex）先学官方文档落知识文件，再回设计文档应用。
 
 **4. 代码生成流程**
 
@@ -2058,6 +2054,8 @@ __aicore__ inline void Init(
 
 #### 6.4.2 Process — 主循环（无同步版）
 
+> 本节与 §6.4.3 为讲解同步演进的骨架片段，省略 `ubBlockLength`、`repeatTimes` 等参数；完整签名与调用以 §6.4.5 和参考 kernel 为准。
+
 **本节目标**：
 1. **实现** — 基于 §3 计算流伪码实现 Kernel 主循环
 2. **标注** — 基于持有法则，每个执行动作标注执行前/中/后 buffer 持有列表（详见 `knowledge/coding/hold-law.md`）
@@ -2068,9 +2066,7 @@ __aicore__ inline void Init(
 ```cpp
 __aicore__ inline void Process() {
     int64_t start, end;
-    GetCoreRange(GetBlockIdx(), td_->multicore.usedCoreNum,
-                 td_->multicore.totalTiles, td_->multicore.mainTiles,
-                 td_->multicore.mainCoreNum, start, end);
+    GetCoreRange(GetBlockIdx(), td_->multicore.mainTiles, td_->multicore.mainCoreNum, start, end);
 
     constexpr int32_t UB0 = 0, UB1 = 1, UB2 = 2, UB3 = 3, UB4 = 4;
     constexpr int32_t IN0 = 0, IN1 = 1, IN2 = 2, IN3 = 3, IN4 = 4;
@@ -2220,34 +2216,27 @@ __aicore__ inline void Process() {
 
 验证：持有行 ≤3 ≤ P=5 ✓；峰值 S7/S9/S10 达到 5，与 §2 一致 ✓；释放时机与 §3 一致 ✓。
 
-#### 6.4.3 Process — 主循环（同步版）
+#### 6.4.3 Process — 主循环（Mutex 同步版）
 
-**本节目标**：在 6.4.2 无同步版基础上，基于持有法则暴露的 RAW/WAR 依赖，插入 SetFlag/WaitFlag（详见 `knowledge/coding/sync.md`）。
+**本节目标**：在 6.4.2 无同步版基础上，基于持有法则暴露的 RAW/WAR 依赖，用同一 `mutexId` 的 MTE2/V/MTE3 临界区覆盖跨流水线访问（详见 [kernel-template.md §7](../../kernel-template.md)）。
 
-**同步点推导**（从 6.4.2 持有注释逐行分析）：
+**依赖 → 临界区映射**：
 
-| 事件 | 依赖 | 次数 | 触发条件（持有注释直接可见） |
-|------|------|------|---------------------------|
-| MTE2_V | RAW | 8 | CopyIn 后执行后含某 buffer → 下一 Compute 执行中含该 buffer（S1/S2/S3/S4+S5/S7/S9/S10） |
-| V_MTE2 | WAR | 4 | V 执行后持有某 buffer → 后续 CopyIn 要覆盖该 buffer（S2→S3 覆盖 UB0,UB1 / S4→S5 覆盖 UB2 / S8→S9 覆盖 UB0 / S9→S10 覆盖 UB0） |
-| V_MTE3 | RAW | 1 | S10 执行后持有 [UB2,UB3,UB4] → CopyOut 的 MTE3 要读这些 buffer |
-| MTE3_MTE2 | WAR 跨迭代 | 1 | 上轮 CopyOut 读 UB2 → 下轮 S5 CopyIn 写 UB2 |
+| 依赖 | 临界区 | 覆盖方式 |
+|------|------|------|
+| RAW MTE2→V（8 处） | 搬入段 `Lock/Unlock<PIPE_MTE2>` → 计算段 `Lock/Unlock<PIPE_V>` | 同一 mutexId 互斥，MTE2 写完才进入 V |
+| WAR V→MTE2（4 处） | 计算段 `Lock/Unlock<PIPE_V>` → 下一搬入段 `Lock/Unlock<PIPE_MTE2>` | 同上，V 读完才允许 MTE2 覆盖 |
+| RAW V→MTE3（1 处） | 计算段 `Lock/Unlock<PIPE_V>` → 搬出段 `Lock/Unlock<PIPE_MTE3>` | 同上，V 写完才进入 MTE3 |
+| 跨迭代 WAR MTE3→MTE2（1 处） | 循环内全部临界区共用同一 mutexId | 跨迭代天然互斥，无需首末轮特判 |
+
+**Process 骨架**（完整实现见 `example/examples-adam-code/op_kernel/arch35/adam_apply_one_assign_kernel.h`）：
 
 ```cpp
 __aicore__ inline void Process() {
-    event_t evMTE2toV    = static_cast<event_t>(
-        GetTPipePtr()->FetchEventID(HardEvent::MTE2_V));
-    event_t evVtoMTE2    = static_cast<event_t>(
-        GetTPipePtr()->FetchEventID(HardEvent::V_MTE2));
-    event_t evVtoMTE3    = static_cast<event_t>(
-        GetTPipePtr()->FetchEventID(HardEvent::V_MTE3));
-    event_t evMTE3toMTE2 = static_cast<event_t>(
-        GetTPipePtr()->FetchEventID(HardEvent::MTE3_MTE2));
+    uint8_t mutexId = AscendC::AllocMutexID();
 
     int64_t start, end;
-    GetCoreRange(GetBlockIdx(), td_->multicore.usedCoreNum,
-                 td_->multicore.totalTiles, td_->multicore.mainTiles,
-                 td_->multicore.mainCoreNum, start, end);
+    GetCoreRange(GetBlockIdx(), td_->multicore.mainTiles, td_->multicore.mainCoreNum, start, end);
 
     constexpr int32_t UB0 = 0, UB1 = 1, UB2 = 2, UB3 = 3, UB4 = 4;
     constexpr int32_t IN0 = 0, IN1 = 1, IN2 = 2, IN3 = 3, IN4 = 4;
@@ -2262,16 +2251,17 @@ __aicore__ inline void Process() {
         FlatToEffectiveCoord(flat, td_->maxBroShape, RANK,
                              td_->split.ubSplitIdx, td_->split.ubFactor, td_->split.ubOuter, coord);
 
-        // MTE3→MTE2: 等上一轮 CopyOut 读完 UB (首轮跳过)
-        if (flat != start) WaitFlag<HardEvent::MTE3_MTE2>(evMTE3toMTE2);
+        // MTE3→MTE2: 跨迭代 WAR 由同一 mutexId 互斥覆盖，无需首轮特判
 
         // ═══ S1: in0 → square ═══
         // 执行前: 持有=[]
         // 执行中: 持有=[UB0]
         // 执行后: 持有=[UB0]
+        AscendC::Mutex::Lock<PIPE_MTE2>(mutexId);
         CopyInBrc(coord, IN0, UB0);
         // MTE2→V: MTE2 写完 UB0, V 可以读
-        SetFlag<HardEvent::MTE2_V>(evMTE2toV); WaitFlag<HardEvent::MTE2_V>(evMTE2toV);
+        AscendC::Mutex::Unlock<PIPE_MTE2>(mutexId);
+        AscendC::Mutex::Lock<PIPE_V>(mutexId);
         // 执行前: 持有=[UB0]
         // 执行中: 持有=[UB0, UB2]
         // 执行后: 持有=[UB0, UB2]
@@ -2281,27 +2271,32 @@ __aicore__ inline void Process() {
         // 执行前: 持有=[UB0, UB2]
         // 执行中: 持有=[UB0, UB1, UB2]
         // 执行后: 持有=[UB0, UB1, UB2]
+        AscendC::Mutex::Unlock<PIPE_V>(mutexId);
+        AscendC::Mutex::Lock<PIPE_MTE2>(mutexId);
         CopyInBrc(coord, MUL1, UB1);
         // MTE2→V
-        SetFlag<HardEvent::MTE2_V>(evMTE2toV); WaitFlag<HardEvent::MTE2_V>(evMTE2toV);
+        AscendC::Mutex::Unlock<PIPE_MTE2>(mutexId);
+        AscendC::Mutex::Lock<PIPE_V>(mutexId);
         // 执行前: 持有=[UB0, UB1, UB2]
         // 执行中: 持有=[UB0, UB1, UB2, UB3]
         // 执行后: 持有=[UB2, UB3]
         AscendC::Mul(buf_[UB3].Get<T>(), buf_[UB0].Get<T>(), buf_[UB1].Get<T>(), count);
         // V→MTE2: V 读完 UB0,UB1, MTE2 可覆盖 (S3 将写 UB0,UB1)
-        SetFlag<HardEvent::V_MTE2>(evVtoMTE2); WaitFlag<HardEvent::V_MTE2>(evVtoMTE2);
+        AscendC::Mutex::Unlock<PIPE_V>(mutexId);
 
         // ═══ S3: MulAddDst(mul1, dataM, mul0_x) → output1 ═══
         // 执行前: 持有=[UB2, UB3]
         // 执行中: 持有=[UB0, UB2, UB3]
         // 执行后: 持有=[UB0, UB2, UB3]
+        AscendC::Mutex::Lock<PIPE_MTE2>(mutexId);
         CopyInBrc(coord, IN2, UB0);
         // 执行前: 持有=[UB0, UB2, UB3]
         // 执行中: 持有=[UB0, UB1, UB2, UB3]
         // 执行后: 持有=[UB0, UB1, UB2, UB3]
         CopyInBrc(coord, MUL, UB1);
         // MTE2→V
-        SetFlag<HardEvent::MTE2_V>(evMTE2toV); WaitFlag<HardEvent::MTE2_V>(evMTE2toV);
+        AscendC::Mutex::Unlock<PIPE_MTE2>(mutexId);
+        AscendC::Mutex::Lock<PIPE_V>(mutexId);
         // 执行前: 持有=[UB0, UB1, UB2, UB3]
         // 执行中: 持有=[UB0, UB1, UB2, UB3]
         // 执行后: 持有=[UB2, UB3]
@@ -2311,27 +2306,32 @@ __aicore__ inline void Process() {
         // 执行前: 持有=[UB2, UB3]
         // 执行中: 持有=[UB2, UB3, UB4]
         // 执行后: 持有=[UB2, UB3, UB4]
+        AscendC::Mutex::Unlock<PIPE_V>(mutexId);
+        AscendC::Mutex::Lock<PIPE_MTE2>(mutexId);
         CopyInBrc(coord, MUL3, UB4);
         // MTE2→V
-        SetFlag<HardEvent::MTE2_V>(evMTE2toV); WaitFlag<HardEvent::MTE2_V>(evMTE2toV);
+        AscendC::Mutex::Unlock<PIPE_MTE2>(mutexId);
+        AscendC::Mutex::Lock<PIPE_V>(mutexId);
         // 执行前: 持有=[UB2, UB3, UB4]
         // 执行中: 持有=[UB2, UB3, UB4]
         // 执行后: 持有=[UB3, UB4]
         AscendC::Mul(buf_[UB4].Get<T>(), buf_[UB2].Get<T>(), buf_[UB4].Get<T>(), count);
         // V→MTE2: V 读完 UB2, MTE2 可覆盖 (S5 将写 UB2)
-        SetFlag<HardEvent::V_MTE2>(evVtoMTE2); WaitFlag<HardEvent::V_MTE2>(evVtoMTE2);
+        AscendC::Mutex::Unlock<PIPE_V>(mutexId);
 
         // ═══ S5: MulAddDst(mul3, dataV, mul2_x) → output0 ═══
         // 执行前: 持有=[UB3, UB4]
         // 执行中: 持有=[UB0, UB3, UB4]
         // 执行后: 持有=[UB0, UB3, UB4]
+        AscendC::Mutex::Lock<PIPE_MTE2>(mutexId);
         CopyInBrc(coord, IN1, UB0);
         // 执行前: 持有=[UB0, UB3, UB4]
         // 执行中: 持有=[UB0, UB2, UB3, UB4]
         // 执行后: 持有=[UB0, UB2, UB3, UB4]
         CopyInBrc(coord, MUL2, UB2);
         // MTE2→V
-        SetFlag<HardEvent::MTE2_V>(evMTE2toV); WaitFlag<HardEvent::MTE2_V>(evMTE2toV);
+        AscendC::Mutex::Unlock<PIPE_MTE2>(mutexId);
+        AscendC::Mutex::Lock<PIPE_V>(mutexId);
         // 执行前: 持有=[UB0, UB2, UB3, UB4]
         // 执行中: 持有=[UB0, UB2, UB3, UB4]
         // 执行后: 持有=[UB3, UB4]
@@ -2347,9 +2347,12 @@ __aicore__ inline void Process() {
         // 执行前: 持有=[UB0, UB3, UB4]
         // 执行中: 持有=[UB0, UB2, UB3, UB4]
         // 执行后: 持有=[UB0, UB2, UB3, UB4]
+        AscendC::Mutex::Unlock<PIPE_V>(mutexId);
+        AscendC::Mutex::Lock<PIPE_MTE2>(mutexId);
         CopyInBrc(coord, ADD2, UB2);
         // MTE2→V
-        SetFlag<HardEvent::MTE2_V>(evMTE2toV); WaitFlag<HardEvent::MTE2_V>(evMTE2toV);
+        AscendC::Mutex::Unlock<PIPE_MTE2>(mutexId);
+        AscendC::Mutex::Lock<PIPE_V>(mutexId);
         // 执行前: 持有=[UB0, UB2, UB3, UB4]
         // 执行中: 持有=[UB0, UB1, UB2, UB3, UB4]
         // 执行后: 持有=[UB1, UB3, UB4]
@@ -2365,36 +2368,41 @@ __aicore__ inline void Process() {
         // 执行后: 持有=[UB2, UB3, UB4]
         AscendC::Div(buf_[UB2].Get<T>(), buf_[UB3].Get<T>(), buf_[UB1].Get<T>(), count);
         // V→MTE2: V 读完 UB0 (S7 Add), MTE2 可覆盖 (S9 将写 UB0)
-        SetFlag<HardEvent::V_MTE2>(evVtoMTE2); WaitFlag<HardEvent::V_MTE2>(evVtoMTE2);
+        AscendC::Mutex::Unlock<PIPE_V>(mutexId);
 
         // ═══ S9: truediv·input4 → mul4 ═══
         // 执行前: 持有=[UB2, UB3, UB4]
         // 执行中: 持有=[UB0, UB2, UB3, UB4]
         // 执行后: 持有=[UB0, UB2, UB3, UB4]
+        AscendC::Mutex::Lock<PIPE_MTE2>(mutexId);
         CopyInBrc(coord, IN4, UB0);
         // MTE2→V
-        SetFlag<HardEvent::MTE2_V>(evMTE2toV); WaitFlag<HardEvent::MTE2_V>(evMTE2toV);
+        AscendC::Mutex::Unlock<PIPE_MTE2>(mutexId);
+        AscendC::Mutex::Lock<PIPE_V>(mutexId);
         // 执行前: 持有=[UB0, UB2, UB3, UB4]
         // 执行中: 持有=[UB0, UB1, UB2, UB3, UB4]
         // 执行后: 持有=[UB1, UB3, UB4]
         AscendC::Mul(buf_[UB1].Get<T>(), buf_[UB2].Get<T>(), buf_[UB0].Get<T>(), count);
         // V→MTE2: V 读完 UB0, MTE2 可覆盖 (S10 将写 UB0)
-        SetFlag<HardEvent::V_MTE2>(evVtoMTE2); WaitFlag<HardEvent::V_MTE2>(evVtoMTE2);
+        AscendC::Mutex::Unlock<PIPE_V>(mutexId);
 
         // ═══ S10: dataVar − mul4 → output2 ═══
         // 执行前: 持有=[UB1, UB3, UB4]
         // 执行中: 持有=[UB0, UB1, UB3, UB4]
         // 执行后: 持有=[UB0, UB1, UB3, UB4]
+        AscendC::Mutex::Lock<PIPE_MTE2>(mutexId);
         CopyInBrc(coord, IN3, UB0);
         // MTE2→V
-        SetFlag<HardEvent::MTE2_V>(evMTE2toV); WaitFlag<HardEvent::MTE2_V>(evMTE2toV);
+        AscendC::Mutex::Unlock<PIPE_MTE2>(mutexId);
+        AscendC::Mutex::Lock<PIPE_V>(mutexId);
         // 执行前: 持有=[UB0, UB1, UB3, UB4]
         // 执行中: 持有=[UB0, UB1, UB2, UB3, UB4]
         // 执行后: 持有=[UB2, UB3, UB4]
         AscendC::Sub(buf_[UB2].Get<T>(), buf_[UB0].Get<T>(), buf_[UB1].Get<T>(), count);
 
         // V→MTE3: V 写完 UB2,UB3,UB4 → MTE3 可搬
-        SetFlag<HardEvent::V_MTE3>(evVtoMTE3); WaitFlag<HardEvent::V_MTE3>(evVtoMTE3);
+        AscendC::Mutex::Unlock<PIPE_V>(mutexId);
+        AscendC::Mutex::Lock<PIPE_MTE3>(mutexId);
 
         // ═══ CopyOut ═══
         // 执行前: 持有=[UB2, UB3, UB4]
@@ -2410,11 +2418,14 @@ __aicore__ inline void Process() {
         // 执行后: 持有=[]
         CopyOutOne(coord, OUT2, UB2);
 
-        // MTE3→MTE2: MTE3 读完, 通知下轮 MTE2 (末轮跳过)
-        if (flat != end - 1) SetFlag<HardEvent::MTE3_MTE2>(evMTE3toMTE2);
+        // MTE3→MTE2: 同一 mutexId 覆盖跨迭代 WAR，无需末轮特判
+        AscendC::Mutex::Unlock<PIPE_MTE3>(mutexId);
     }
+    AscendC::ReleaseMutexID(mutexId);
 }
 ```
+
+**注意**：Lock/Unlock 必须成对且同 PIPE；全部临界区共用一个 mutexId，跨迭代 WAR 由互斥天然覆盖，不再需要首/末轮 SetFlag/WaitFlag 跳过条件。
 
 #### 6.4.4 函数模块
 
@@ -2613,7 +2624,7 @@ __aicore__ inline void CopyOutOne(
 
 取各节最优版本，统一修掉前面的小毛病，产出完整可用的 `adam_apply_one_assign_kernel.h`。
 
-**取法**：Init = 6.4.1 + 6.4.4 优化版，Process = 6.4.3 同步版 + 6.4.4 函数模块，私有方法 = 6.4.4 优化版，MulAddVF = 见 6.4.4。
+**取法**：Init = 6.4.1 + 6.4.4 优化版，Process = 6.4.3 Mutex 同步版 + 6.4.4 函数模块，私有方法 = 6.4.4 优化版，MulAddVF = 见 6.4.4。
 
 ```cpp
 template <typename T, int64_t RANK>
@@ -2660,21 +2671,11 @@ public:
         }
     }
 
-    __aicore__ inline void Process()
-    {
-        event_t evMTE2toV    = static_cast<event_t>(
-            GetTPipePtr()->FetchEventID(HardEvent::MTE2_V));
-        event_t evVtoMTE2    = static_cast<event_t>(
-            GetTPipePtr()->FetchEventID(HardEvent::V_MTE2));
-        event_t evVtoMTE3    = static_cast<event_t>(
-            GetTPipePtr()->FetchEventID(HardEvent::V_MTE3));
-        event_t evMTE3toMTE2 = static_cast<event_t>(
-            GetTPipePtr()->FetchEventID(HardEvent::MTE3_MTE2));
+    __aicore__ inline void Process() {
+        uint8_t mutexId = AscendC::AllocMutexID();
 
         int64_t start, end;
-        GetCoreRange(GetBlockIdx(), td_->multicore.usedCoreNum,
-                     td_->multicore.totalTiles, td_->multicore.mainTiles,
-                     td_->multicore.mainCoreNum, start, end);
+        GetCoreRange(GetBlockIdx(), td_->multicore.mainTiles, td_->multicore.mainCoreNum, start, end);
 
         constexpr int32_t UB0 = 0, UB1 = 1, UB2 = 2, UB3 = 3, UB4 = 4;
         constexpr int32_t IN0 = 0, IN1 = 1, IN2 = 2, IN3 = 3, IN4 = 4;
@@ -2693,30 +2694,55 @@ public:
             FlatToEffectiveCoord(flat, td_->maxBroShape, RANK,
                                  td_->split.ubSplitIdx, td_->split.ubFactor, td_->split.ubOuter, coord);
 
-            if (flat != start) WaitFlag<HardEvent::MTE3_MTE2>(evMTE3toMTE2);
+            // MTE3→MTE2: 跨迭代 WAR 由同一 mutexId 互斥覆盖，无需首轮特判
 
             // ═══ S1: in0 → square ═══
-            // 执行前: 持有=[]  执行中: 持有=[UB0]  执行后: 持有=[UB0]
+            // 执行前: 持有=[]
+            // 执行中: 持有=[UB0]
+            // 执行后: 持有=[UB0]
+            AscendC::Mutex::Lock<PIPE_MTE2>(mutexId);
             CopyInBrc(coord, IN0, UB0, ubBlockLength);
-            SetFlag<HardEvent::MTE2_V>(evMTE2toV); WaitFlag<HardEvent::MTE2_V>(evMTE2toV);
-            // 执行前: 持有=[UB0]  执行中: 持有=[UB0,UB2]  执行后: 持有=[UB0,UB2]
+            // MTE2→V: MTE2 写完 UB0, V 可以读
+            AscendC::Mutex::Unlock<PIPE_MTE2>(mutexId);
+            AscendC::Mutex::Lock<PIPE_V>(mutexId);
+            // 执行前: 持有=[UB0]
+            // 执行中: 持有=[UB0, UB2]
+            // 执行后: 持有=[UB0, UB2]
             AscendC::Mul(buf_[UB2].Get<T>(), buf_[UB0].Get<T>(), buf_[UB0].Get<T>(), count);
 
             // ═══ S2: in0·mul1_x → mul1 ═══
-            // 执行前: 持有=[UB0,UB2]  执行中: 持有=[UB0,UB1,UB2]  执行后: 持有=[UB0,UB1,UB2]
+            // 执行前: 持有=[UB0, UB2]
+            // 执行中: 持有=[UB0, UB1, UB2]
+            // 执行后: 持有=[UB0, UB1, UB2]
+            AscendC::Mutex::Unlock<PIPE_V>(mutexId);
+            AscendC::Mutex::Lock<PIPE_MTE2>(mutexId);
             CopyInBrc(coord, MUL1, UB1, ubBlockLength);
-            SetFlag<HardEvent::MTE2_V>(evMTE2toV); WaitFlag<HardEvent::MTE2_V>(evMTE2toV);
-            // 执行前: 持有=[UB0,UB1,UB2]  执行中: 持有=[UB0,UB1,UB2,UB3]  执行后: 持有=[UB2,UB3]
+            // MTE2→V
+            AscendC::Mutex::Unlock<PIPE_MTE2>(mutexId);
+            AscendC::Mutex::Lock<PIPE_V>(mutexId);
+            // 执行前: 持有=[UB0, UB1, UB2]
+            // 执行中: 持有=[UB0, UB1, UB2, UB3]
+            // 执行后: 持有=[UB2, UB3]
             AscendC::Mul(buf_[UB3].Get<T>(), buf_[UB0].Get<T>(), buf_[UB1].Get<T>(), count);
-            SetFlag<HardEvent::V_MTE2>(evVtoMTE2); WaitFlag<HardEvent::V_MTE2>(evVtoMTE2);
+            // V→MTE2: V 读完 UB0,UB1, MTE2 可覆盖 (S3 将写 UB0,UB1)
+            AscendC::Mutex::Unlock<PIPE_V>(mutexId);
 
-            // ═══ S3: MulAddDst → output1 ═══
-            // 执行前: 持有=[UB2,UB3]  执行中: 持有=[UB0,UB2,UB3]  执行后: 持有=[UB0,UB2,UB3]
+            // ═══ S3: MulAddDst(mul1, dataM, mul0_x) → output1 ═══
+            // 执行前: 持有=[UB2, UB3]
+            // 执行中: 持有=[UB0, UB2, UB3]
+            // 执行后: 持有=[UB0, UB2, UB3]
+            AscendC::Mutex::Lock<PIPE_MTE2>(mutexId);
             CopyInBrc(coord, IN2, UB0, ubBlockLength);
-            // 执行前: 持有=[UB0,UB2,UB3]  执行中: 持有=[UB0,UB1,UB2,UB3]  执行后: 持有=[UB0,UB1,UB2,UB3]
+            // 执行前: 持有=[UB0, UB2, UB3]
+            // 执行中: 持有=[UB0, UB1, UB2, UB3]
+            // 执行后: 持有=[UB0, UB1, UB2, UB3]
             CopyInBrc(coord, MUL, UB1, ubBlockLength);
-            SetFlag<HardEvent::MTE2_V>(evMTE2toV); WaitFlag<HardEvent::MTE2_V>(evMTE2toV);
-            // 执行前: 持有=[UB0,UB1,UB2,UB3]  执行中: 持有=[UB0,UB1,UB2,UB3]  执行后: 持有=[UB2,UB3]
+            // MTE2→V
+            AscendC::Mutex::Unlock<PIPE_MTE2>(mutexId);
+            AscendC::Mutex::Lock<PIPE_V>(mutexId);
+            // 执行前: 持有=[UB0, UB1, UB2, UB3]
+            // 执行中: 持有=[UB0, UB1, UB2, UB3]
+            // 执行后: 持有=[UB2, UB3]
             uint16_t repeatTimesS3 = AscendC::CeilDivision(count, VL);
             asc_vf_call<MulAddVF<T>>((__ubuf__ T*)buf_[UB3].Get<T>().GetPhyAddr(),
                                      (__ubuf__ T*)buf_[UB1].Get<T>().GetPhyAddr(),
@@ -2724,20 +2750,38 @@ public:
                                      count, VL, repeatTimesS3);
 
             // ═══ S4: square·mul3_x → mul3 ═══
-            // 执行前: 持有=[UB2,UB3]  执行中: 持有=[UB2,UB3,UB4]  执行后: 持有=[UB2,UB3,UB4]
+            // 执行前: 持有=[UB2, UB3]
+            // 执行中: 持有=[UB2, UB3, UB4]
+            // 执行后: 持有=[UB2, UB3, UB4]
+            AscendC::Mutex::Unlock<PIPE_V>(mutexId);
+            AscendC::Mutex::Lock<PIPE_MTE2>(mutexId);
             CopyInBrc(coord, MUL3, UB4, ubBlockLength);
-            SetFlag<HardEvent::MTE2_V>(evMTE2toV); WaitFlag<HardEvent::MTE2_V>(evMTE2toV);
-            // 执行前: 持有=[UB2,UB3,UB4]  执行中: 持有=[UB2,UB3,UB4]  执行后: 持有=[UB3,UB4]
+            // MTE2→V
+            AscendC::Mutex::Unlock<PIPE_MTE2>(mutexId);
+            AscendC::Mutex::Lock<PIPE_V>(mutexId);
+            // 执行前: 持有=[UB2, UB3, UB4]
+            // 执行中: 持有=[UB2, UB3, UB4]
+            // 执行后: 持有=[UB3, UB4]
             AscendC::Mul(buf_[UB4].Get<T>(), buf_[UB2].Get<T>(), buf_[UB4].Get<T>(), count);
-            SetFlag<HardEvent::V_MTE2>(evVtoMTE2); WaitFlag<HardEvent::V_MTE2>(evVtoMTE2);
+            // V→MTE2: V 读完 UB2, MTE2 可覆盖 (S5 将写 UB2)
+            AscendC::Mutex::Unlock<PIPE_V>(mutexId);
 
-            // ═══ S5: MulAddDst → output0 ═══
-            // 执行前: 持有=[UB3,UB4]  执行中: 持有=[UB0,UB3,UB4]  执行后: 持有=[UB0,UB3,UB4]
+            // ═══ S5: MulAddDst(mul3, dataV, mul2_x) → output0 ═══
+            // 执行前: 持有=[UB3, UB4]
+            // 执行中: 持有=[UB0, UB3, UB4]
+            // 执行后: 持有=[UB0, UB3, UB4]
+            AscendC::Mutex::Lock<PIPE_MTE2>(mutexId);
             CopyInBrc(coord, IN1, UB0, ubBlockLength);
-            // 执行前: 持有=[UB0,UB3,UB4]  执行中: 持有=[UB0,UB2,UB3,UB4]  执行后: 持有=[UB0,UB2,UB3,UB4]
+            // 执行前: 持有=[UB0, UB3, UB4]
+            // 执行中: 持有=[UB0, UB2, UB3, UB4]
+            // 执行后: 持有=[UB0, UB2, UB3, UB4]
             CopyInBrc(coord, MUL2, UB2, ubBlockLength);
-            SetFlag<HardEvent::MTE2_V>(evMTE2toV); WaitFlag<HardEvent::MTE2_V>(evMTE2toV);
-            // 执行前: 持有=[UB0,UB2,UB3,UB4]  执行中: 持有=[UB0,UB2,UB3,UB4]  执行后: 持有=[UB3,UB4]
+            // MTE2→V
+            AscendC::Mutex::Unlock<PIPE_MTE2>(mutexId);
+            AscendC::Mutex::Lock<PIPE_V>(mutexId);
+            // 执行前: 持有=[UB0, UB2, UB3, UB4]
+            // 执行中: 持有=[UB0, UB2, UB3, UB4]
+            // 执行后: 持有=[UB3, UB4]
             uint16_t repeatTimesS5 = AscendC::CeilDivision(count, VL);
             asc_vf_call<MulAddVF<T>>((__ubuf__ T*)buf_[UB4].Get<T>().GetPhyAddr(),
                                      (__ubuf__ T*)buf_[UB0].Get<T>().GetPhyAddr(),
@@ -2745,52 +2789,88 @@ public:
                                      count, VL, repeatTimesS5);
 
             // ═══ S6: sqrt(output0) → sqrt ═══
-            // 执行前: 持有=[UB3,UB4]  执行中: 持有=[UB0,UB3,UB4]  执行后: 持有=[UB0,UB3,UB4]
+            // 执行前: 持有=[UB3, UB4]
+            // 执行中: 持有=[UB0, UB3, UB4]
+            // 执行后: 持有=[UB0, UB3, UB4]
             AscendC::Sqrt(buf_[UB0].Get<T>(), buf_[UB4].Get<T>(), count);
 
             // ═══ S7: sqrt + add2_y → add2 ═══
-            // 执行前: 持有=[UB0,UB3,UB4]  执行中: 持有=[UB0,UB2,UB3,UB4]  执行后: 持有=[UB0,UB2,UB3,UB4]
+            // 执行前: 持有=[UB0, UB3, UB4]
+            // 执行中: 持有=[UB0, UB2, UB3, UB4]
+            // 执行后: 持有=[UB0, UB2, UB3, UB4]
+            AscendC::Mutex::Unlock<PIPE_V>(mutexId);
+            AscendC::Mutex::Lock<PIPE_MTE2>(mutexId);
             CopyInBrc(coord, ADD2, UB2, ubBlockLength);
-            SetFlag<HardEvent::MTE2_V>(evMTE2toV); WaitFlag<HardEvent::MTE2_V>(evMTE2toV);
-            // 执行前: 持有=[UB0,UB2,UB3,UB4]  执行中: 持有=[UB0,UB1,UB2,UB3,UB4]  执行后: 持有=[UB1,UB3,UB4]
+            // MTE2→V
+            AscendC::Mutex::Unlock<PIPE_MTE2>(mutexId);
+            AscendC::Mutex::Lock<PIPE_V>(mutexId);
+            // 执行前: 持有=[UB0, UB2, UB3, UB4]
+            // 执行中: 持有=[UB0, UB1, UB2, UB3, UB4]
+            // 执行后: 持有=[UB1, UB3, UB4]
             AscendC::Add(buf_[UB1].Get<T>(), buf_[UB0].Get<T>(), buf_[UB2].Get<T>(), count);
 
             // ═══ S8: output1(*1) / add2 → truediv ═══
-            // 执行前: 持有=[UB1,UB3,UB4]  执行中: 持有=[UB1,UB3,UB4]  执行后: 持有=[UB1,UB3,UB4]
-            AscendC::Muls(buf_[UB3].Get<T>(), buf_[UB3].Get<T>(), T(1.0), count);
-            // 执行前: 持有=[UB1,UB3,UB4]  执行中: 持有=[UB1,UB2,UB3,UB4]  执行后: 持有=[UB2,UB3,UB4]
+            // *1.0 为恒等操作，最终 kernel 省略该 Muls
+            // 执行前: 持有=[UB1, UB3, UB4]
+            // 执行中: 持有=[UB1, UB2, UB3, UB4]
+            // 执行后: 持有=[UB2, UB3, UB4]
             AscendC::Div(buf_[UB2].Get<T>(), buf_[UB3].Get<T>(), buf_[UB1].Get<T>(), count);
-            SetFlag<HardEvent::V_MTE2>(evVtoMTE2); WaitFlag<HardEvent::V_MTE2>(evVtoMTE2);
+            // V→MTE2: V 读完 UB0 (S7 Add), MTE2 可覆盖 (S9 将写 UB0)
+            AscendC::Mutex::Unlock<PIPE_V>(mutexId);
 
             // ═══ S9: truediv·input4 → mul4 ═══
-            // 执行前: 持有=[UB2,UB3,UB4]  执行中: 持有=[UB0,UB2,UB3,UB4]  执行后: 持有=[UB0,UB2,UB3,UB4]
+            // 执行前: 持有=[UB2, UB3, UB4]
+            // 执行中: 持有=[UB0, UB2, UB3, UB4]
+            // 执行后: 持有=[UB0, UB2, UB3, UB4]
+            AscendC::Mutex::Lock<PIPE_MTE2>(mutexId);
             CopyInBrc(coord, IN4, UB0, ubBlockLength);
-            SetFlag<HardEvent::MTE2_V>(evMTE2toV); WaitFlag<HardEvent::MTE2_V>(evMTE2toV);
-            // 执行前: 持有=[UB0,UB2,UB3,UB4]  执行中: 持有=[UB0,UB1,UB2,UB3,UB4]  执行后: 持有=[UB1,UB3,UB4]
+            // MTE2→V
+            AscendC::Mutex::Unlock<PIPE_MTE2>(mutexId);
+            AscendC::Mutex::Lock<PIPE_V>(mutexId);
+            // 执行前: 持有=[UB0, UB2, UB3, UB4]
+            // 执行中: 持有=[UB0, UB1, UB2, UB3, UB4]
+            // 执行后: 持有=[UB1, UB3, UB4]
             AscendC::Mul(buf_[UB1].Get<T>(), buf_[UB2].Get<T>(), buf_[UB0].Get<T>(), count);
-            SetFlag<HardEvent::V_MTE2>(evVtoMTE2); WaitFlag<HardEvent::V_MTE2>(evVtoMTE2);
+            // V→MTE2: V 读完 UB0, MTE2 可覆盖 (S10 将写 UB0)
+            AscendC::Mutex::Unlock<PIPE_V>(mutexId);
 
             // ═══ S10: dataVar − mul4 → output2 ═══
-            // 执行前: 持有=[UB1,UB3,UB4]  执行中: 持有=[UB0,UB1,UB3,UB4]  执行后: 持有=[UB0,UB1,UB3,UB4]
+            // 执行前: 持有=[UB1, UB3, UB4]
+            // 执行中: 持有=[UB0, UB1, UB3, UB4]
+            // 执行后: 持有=[UB0, UB1, UB3, UB4]
+            AscendC::Mutex::Lock<PIPE_MTE2>(mutexId);
             CopyInBrc(coord, IN3, UB0, ubBlockLength);
-            SetFlag<HardEvent::MTE2_V>(evMTE2toV); WaitFlag<HardEvent::MTE2_V>(evMTE2toV);
-            // 执行前: 持有=[UB0,UB1,UB3,UB4]  执行中: 持有=[UB0,UB1,UB2,UB3,UB4]  执行后: 持有=[UB2,UB3,UB4]
+            // MTE2→V
+            AscendC::Mutex::Unlock<PIPE_MTE2>(mutexId);
+            AscendC::Mutex::Lock<PIPE_V>(mutexId);
+            // 执行前: 持有=[UB0, UB1, UB3, UB4]
+            // 执行中: 持有=[UB0, UB1, UB2, UB3, UB4]
+            // 执行后: 持有=[UB2, UB3, UB4]
             AscendC::Sub(buf_[UB2].Get<T>(), buf_[UB0].Get<T>(), buf_[UB1].Get<T>(), count);
 
-            SetFlag<HardEvent::V_MTE3>(evVtoMTE3); WaitFlag<HardEvent::V_MTE3>(evVtoMTE3);
+            // V→MTE3: V 写完 UB2,UB3,UB4 → MTE3 可搬
+            AscendC::Mutex::Unlock<PIPE_V>(mutexId);
+            AscendC::Mutex::Lock<PIPE_MTE3>(mutexId);
 
             // ═══ CopyOut ═══
-            // 执行前: 持有=[UB2,UB3,UB4]  执行后: 持有=[UB2,UB3]
+            // 执行前: 持有=[UB2, UB3, UB4]
+            // 执行中: 持有=[UB2, UB3, UB4]
+            // 执行后: 持有=[UB2, UB3]
             CopyOutOne(coord, OUT0, UB4, ubBlockLength);
-            // 执行前: 持有=[UB2,UB3]  执行后: 持有=[UB2]
+            // 执行前: 持有=[UB2, UB3]
+            // 执行中: 持有=[UB2, UB3]
+            // 执行后: 持有=[UB2]
             CopyOutOne(coord, OUT1, UB3, ubBlockLength);
-            // 执行前: 持有=[UB2]  执行后: 持有=[]
+            // 执行前: 持有=[UB2]
+            // 执行中: 持有=[UB2]
+            // 执行后: 持有=[]
             CopyOutOne(coord, OUT2, UB2, ubBlockLength);
 
-            if (flat != end - 1) SetFlag<HardEvent::MTE3_MTE2>(evMTE3toMTE2);
+            // MTE3→MTE2: 同一 mutexId 覆盖跨迭代 WAR，无需末轮特判
+            AscendC::Mutex::Unlock<PIPE_MTE3>(mutexId);
         }
+        AscendC::ReleaseMutexID(mutexId);
     }
-
 private:
     __aicore__ inline void CopyInBrc(
         const int64_t* coord, int32_t inputIdx, int32_t buffer, int64_t ubBlockLength)

@@ -177,7 +177,7 @@ A+B+C+D = E
 
 ### 1.4 Double Buffer 决策
 
-- **不开启 DB**：Broadcast 算子使用 TBuf 单缓冲，Copy 和 Compute 串行，由 SetFlag/WaitFlag 保序
+- **不开启 DB**：Broadcast 算子使用 TBuf 单缓冲，Copy 和 Compute 串行，由 Mutex 临界区串行化保序
 - TBuf 无自动同步，所有同步手动插入。单缓冲是 TBuf 相比 TQue 的核心优势——每个 buffer 就是 UB 上一块固定大小的空间，先做 CopyIn、再做中间结果、最后做 CopyOut，动态复用
 - TBuf vs TQue 对比：
 
@@ -185,14 +185,14 @@ A+B+C+D = E
 |----|------|------|
 | 缓冲 | 单缓冲 | 双/多缓冲 |
 | 角色锁定 | 无 | EnQue/DeQue 锁定读写角色 |
-| 同步 | 手动 SetFlag/WaitFlag | 自动（TQue 内部管理） |
+| 同步 | 手动 Mutex Lock/Unlock | 自动（TQue 内部管理） |
 | 生命周期 | 程序员控制 | EnQue 提交, DeQue 消费后 FreeTensor |
 | 适用场景 | 精控 buffer 复用（P 约束紧） | 流水线简单、不需精控 |
 
 - Adam 为何用 TBuf：P=5 约束下需要精确复用 5 个 buffer。TQue 自带双缓冲，5 个 TQue 会变成 10 个 buffer，`perBufBytes` 减半，每轮处理数据量砍半。TBuf 单缓冲让 `perBufBytes = UB/5`（对齐 32B 后）最大化 tile 大小
 
 **TBuf 关键约束**：
-- **无自动同步**：TBuf 只是一块裸 UB，MTE2/V/MTE3 三流水线访问它必须手动 SetFlag/WaitFlag
+- **无自动同步**：TBuf 只是一块裸 UB，MTE2/V/MTE3 三流水线访问它必须手动 Mutex 临界区同步
 - **单缓冲覆盖风险**：同一个 TBuf 多次 Get，旧数据会被新操作覆盖。必须通过持有法则确保覆盖不发生冲突
 - **配对数固定**：通过 InitBuffer 分配的 TBuf 数量在 Init 阶段确定，不能运行时增减
 

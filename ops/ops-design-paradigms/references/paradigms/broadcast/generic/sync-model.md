@@ -2,7 +2,7 @@
 
 > **层级**：通用知识层（generic/），语言中立。
 >
-> 来源：adapters/ascendc/kernel-template.md §7（原 broadcast-standard-kernel-template.md）、dag-buffers.md 持有法则。同步原语实体（AscendC: SetFlag/WaitFlag/HardEvent/eventID）在适配层。
+> 来源：adapters/ascendc/kernel-template.md §7（原 broadcast-standard-kernel-template.md）、dag-buffers.md 持有法则。同步原语实体（AscendC: Mutex Lock/Unlock + AllocMutexID/ReleaseMutexID）在适配层。
 
 ## 1 同步的本质
 
@@ -12,7 +12,7 @@
 - 不同 buffer 互不干扰
 - 无跨执行单元数据依赖时，不需要任何显式同步
 
-## 2 执行单元与事件对
+## 2 执行单元与同步关系
 
 执行单元划分由谓词 `EXEC_UNITS` 定义。本范式涉及三个单元：
 
@@ -22,9 +22,9 @@
 | 计算单元 | V | 片上计算 |
 | 搬出单元 | MTE3 | 片上 → GM |
 
-依赖类型与事件对：
+依赖类型与同步关系：
 
-| 依赖类型 | 含义 | 事件对（源→目标） | 方向 |
+| 依赖类型 | 含义 | 同步关系（生产者→消费者） | 方向 |
 |---------|------|------|------|
 | RAW | 生产者写 buffer → 消费者读 buffer | 搬入→计算、计算→搬出 | 正向 |
 | WAR | 消费者在读 buffer → 生产者要覆盖 buffer | 计算→搬入（覆盖）、搬出→搬入（跨迭代覆盖） | 反向 |
@@ -36,7 +36,7 @@
 3. **RAW → 计算_搬出**：计算写完片上 → 搬出要读该片上
 4. **跨迭代 WAR → 搬出_搬入**：上轮搬出读片上 → 下轮搬入要覆盖该片上
 
-不是每条搬入后都插一对同步——同步点必须由依赖推导而来，不是模板化插入。
+不是每条搬入后都插一次同步——同步点必须由依赖推导而来，不是模板化插入。
 
 ## 4 同步点推导方法
 
@@ -44,36 +44,36 @@
 
 1. 遍历每个 buffer 的生命周期，逐步标注三态持有
 2. 标记每一次跨执行单元的 RAW/WAR——持有注释中"上一动作写、本动作读（跨单元）"即 RAW，"上一动作读、本动作写（跨单元）"即 WAR
-3. 每个标记点即一个同步点：正向同步在生产者操作后 Set、消费者操作前 Wait；反向同步在覆盖者操作前 Wait、被覆盖读完成后 Set
+3. 每个标记点即一个同步点：正向同步在生产者操作后建立、消费者操作前等待；反向同步在覆盖者操作前等待、被覆盖读完成后释放。具体原语由 `SYNC_PRIMITIVE` 决定（AscendC 用同一 mutexId 的 Lock/Unlock 临界区覆盖）
 
 **循环间的反向同步**：
-- 末轮迭代跳过 Set（后面没有下一轮消费者）
-- 首轮迭代跳过 Wait（前面没有上一轮生产者）
+- Mutex 模式：循环内全部临界区共用一个 mutexId，跨迭代 WAR 由互斥天然覆盖，**不需要首/末轮特判**
+- 事件对模式（若适配层选用）：末轮跳过 Set、首轮跳过 Wait
 
 ## 5 多输出同步原则
 
 - 所有计算完成后、**第一次搬出之前**，插入一次 计算→搬出 的正向同步
-- 后续各搬出之间不需要额外同步（搬出单元顺序执行）
-- 若某输出 buffer 在下一轮迭代中被覆写，需确保该次搬出在 跨迭代反向同步（搬出→搬入）完成之前结束
+- 后续各搬出之间是否需要同步，取决于 `EXEC_UNITS`：仅当适配层确认所有输出共用同一搬出单元且该单元顺序执行时，才可不加额外同步；若搬出可并发，必须为每个输出 buffer 单独推导搬出→搬出 / 搬出→覆写依赖并插入同步。Mutex 模式把多个 CopyOut 放在同一 `PIPE_MTE3` 临界区，顺序执行自然成立
+- 若某输出 buffer 在下一轮迭代中被覆写，需确保该次搬出在 跨迭代反向同步（搬出→搬入）完成之前结束；当搬出可并发时，该结论必须按每个输出 buffer 的实际读写依赖重新核对
 
 ## 6 退出前屏障
 
 Kernel 退出前必须排空所有执行单元（屏障/等待全部流水线），防止搬出未完成即退出。
 
-## 7 事件管理通用约束
+## 7 同步原语管理通用约束
 
 （由谓词 `SYNC_PRIMITIVE` 承载，各适配层填值）
 
-- 同步原语必须**成对使用**：一次 Set 必须有对应的一次 Wait
-- 同类型事件可共用一个事件 ID（前一个 Wait 清零后可复用）；不同类型事件必须用不同事件 ID
-- 事件 ID 通过框架接口获取，不可硬编码；部分事件 ID 可能被内部占用而不可用
-- 在 Init 或 Process 开头统一获取事件 ID
+- 同步原语必须**成对使用**：Mutex 的一次 Lock 必须有对应的一次 Unlock，且同一对必须同 PIPE/作用域；事件对的一次 Set 必须有对应的一次 Wait
+- 同一 kernel 内只使用一种同步机制：Mutex 与 SetFlag/WaitFlag 禁止混用
+- 互斥 ID / 事件 ID 通过框架接口获取，不可硬编码；部分 ID 可能被内部占用而不可用
+- 在 Init 或 Process 开头统一申请/获取，末尾释放
 
 ## 8 适配层落地
 
 | 事项 | 位置 |
 |------|------|
-| SetFlag/WaitFlag API 签名与 HardEvent 枚举 | adapters/ascendc/kernel-template.md §7.1 |
-| eventID 获取（FetchEventID）与Event ID 池管理 | 同上 |
-| 调用模式代码示例（正向/反向同步） | 同上 |
+| Mutex Lock/Unlock API 签名与 PIPE 模板参数 | adapters/ascendc/kernel-template.md §7.1 |
+| mutexId 申请/释放（AllocMutexID/ReleaseMutexID） | 同上 |
+| 调用模式代码示例（MTE2/V/MTE3 三段临界区） | 同上 |
 | 持有法则完整定义（读/写/原地规则） | paradigms/common/sync-and-consistency.md §2.2.2（AscendC 公共知识） |
