@@ -8,7 +8,9 @@ description: Use when independently checking and timing a CATLASS Python DSL sol
 > **入口**：本阶段开始前先加载 `catlass-python-workflow` 并输出阶段卡。
 
 > **入口门禁**：作为工作流阶段执行时，`python3 <workflow>/scripts/gate.py benchmark
-> --workspace <ws>` 必须通过。它要求 optimize 已按模式 A/B 完成并落账，且当前 kernel 已有
+> --workspace <ws>` 必须通过。它要求 optimize 已按模式 A/B 完成并落账、已有
+> `Stage=quality-review` 的 passed 记录且其 Evidence 路径存在（独立任务须先按
+> `catlass-python-code-review` 执行一次质量审查并落账），且当前 kernel 已有
 > 全量测试 passed 记录：优化采纳改动了 kernel 时必须重跑 `full test #3`（无融合阶段时记
 > `full test #2`），全部未采纳、kernel 未变化时可复用最近一次全量测试（有融合时 `#2`，
 > 无融合时 `#1`）；只有 optimize 自测结果的不得开始工作流内的

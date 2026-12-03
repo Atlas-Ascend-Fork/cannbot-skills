@@ -81,6 +81,7 @@ CATLASS Python 知识位于 cannbot-knowledge 仓库的 `knowledge/ops/catlass-d
 | 独立正确性校验与性能测量 | `catlass-python-bench` | 已有 `solution.json` / `workload.jsonl` / `definition.json` |
 | 已通过算子的性能优化 | `catlass-python-optimize` | 已有可运行的实现、`solution.json` 与冻结的 `workload_dev.jsonl` |
 | 知识查询与记录 | `catlass-python-knowledge` | 无 |
+| 交付代码质量审查 | `catlass-python-code-review` | 作为工作流阶段：optimize 收口后（须先有 optimize 账本，`gate.py qualityreview` 以 `check_optimize` 为前置）；用户单独要求审查交付代码时按同一 skill 执行，但**不跑该门禁**（独立审查不属于工作流阶段） |
 
 - 一次只在一个阶段工作：同一时刻只做当前阶段的动作、只按当前阶段的口径记录；阶段切换由
   实际产物和门禁决定，不因“感觉可以了”或用户催促而切换。
@@ -98,7 +99,7 @@ CATLASS Python 知识位于 cannbot-knowledge 仓库的 `knowledge/ops/catlass-d
 主流程固定为：
 
 ```text
-design → develop → full test #1 → merge → full test #2 → optimize → full test #3 → [benchmark] → finish
+design → develop → full test #1 → merge → full test #2 → optimize → quality-review → full test #3 → [benchmark] → finish
 ```
 
 `merge` 是条件阶段：`DESIGN.md` 声明 `merge_required: true` 时执行融合并进入 `full test #2`；
@@ -117,8 +118,9 @@ finish。
 | fulltest | `python3 <SKILL_DIR>/scripts/gate.py fulltest --workspace <ws>` | 当前 kernel 的 full test passed 记录与证据（#1 / #2 / #3 任一） |
 | merge | `python3 <SKILL_DIR>/scripts/gate.py merge --workspace <ws>` | 验收门禁，在融合版 `focused test` 与 `full test #2` 之后执行：当前 kernel 的 `merge`、`focused test`、`full test #2` 均 passed 且有证据；`merge_required: false` 时接受 `not_applicable` 记录 |
 | optimize | `python3 <SKILL_DIR>/scripts/gate.py optimize --workspace <ws>` | full test #1 或 #2 通过（`merge_required: true` 时应为融合版 #2，由 merge 门禁保证）；模式 A ≥1 轮或模式 B 2~3 轮的完整账本；`early_stop`（`skeleton_ratio ≥ 0.80`）记 0 轮 |
+| qualityreview | `python3 <SKILL_DIR>/scripts/gate.py qualityreview --workspace <ws>` | `Stage=quality-review` passed 记录存在且其 `Evidence` 路径存在（只核流程走过，不校验 SHA 绑定与报告内容）。模式 A（target）、模式 B（explore）与 `early_stop` 三种收尾路径都必须执行（按 `catlass-python-code-review` skill：子 Agent 审查 → 主 Agent 裁决修复 → delta 复审 → 落账）|
 | benchmark | `python3 <SKILL_DIR>/scripts/gate.py benchmark --workspace <ws>` | 当前 kernel 有全量测试 passed（优化改动了 kernel 时须为 full test #3）；`性能要求：requested` 时还要求当前 kernel 的 benchmark passed；`none` 时跳过 benchmark 与 profiling |
-| finish | `python3 <SKILL_DIR>/scripts/gate.py finish --workspace <ws>` | `性能要求：requested` 时 benchmark 已通过；`merge_required: true` 时存在 `merge` passed 记录及其对应 SHA 的 `full test #2`；final review passed；Final Verdict 存在 |
+| finish | `python3 <SKILL_DIR>/scripts/gate.py finish --workspace <ws>` | `性能要求：requested` 时 benchmark 已通过；`merge_required: true` 时存在 `merge` passed 记录及其对应 SHA 的 `full test #2`；quality-review 已有 passed 记录（不要求 SHA 与当前源码一致）且 final review 为当前源码的 passed 记录；Final Verdict 存在 |
 
 `gate.py` 是只读脚本：只检查产物和 `ITERATIONS.md`，不执行算子，也不写状态文件。
 `PASS` 只代表记录齐备，结果真实性仍由 §4 约束；`FAIL` 是硬阻断，不得绕过或手改记录蒙混。
@@ -161,7 +163,8 @@ finish。
 ```text
 skeleton → implement（自然多 kernel）→ focused test → full test #1 →
 merge（仅 merge_required: true）→ full test #2 → optimize →
-targeted review（high risk）/ final review → full test #3（优化改动 kernel 时）→ [benchmark] → finish
+quality-review（[catlass-python-code-review](../catlass-python-code-review/SKILL.md) skill，gate.py qualityreview 硬门禁）→
+targeted review（high risk）/ final review → full test #3（optimize 或 quality-review 改动 kernel 时）→ [benchmark] → finish
 ```
 
 - `merge` 是独立阶段：以 `full test #1` 通过的多 kernel 版为基线，按 DESIGN 边界清单融合

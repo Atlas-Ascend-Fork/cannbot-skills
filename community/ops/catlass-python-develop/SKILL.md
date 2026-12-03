@@ -496,7 +496,8 @@ UB 内按索引累加、重复下标按槽位顺序），优先按它实现；�
 ```text
 skeleton → implement（自然多 kernel）→ focused test → full test #1 →
 merge（仅 merge_required: true）→ full test #2 → optimize →
-targeted review（high risk）/ final review → full test #3（优化改动 kernel 时）→ [benchmark] → finish
+quality-review（[catlass-python-code-review](../catlass-python-code-review/SKILL.md) skill，gate.py qualityreview 硬门禁）→
+targeted review（high risk）/ final review → full test #3（optimize 或 quality-review 改动 kernel 时）→ [benchmark] → finish
 ```
 
 - `merge` 是独立阶段，只在 DESIGN 声明 `merge_required: true` 时执行；否则在
@@ -512,7 +513,7 @@ targeted review（high risk）/ final review → full test #3（优化改动 ker
 - `benchmark` 只在 `DESIGN.md` 声明 `性能要求：requested` 时执行；`none` 时当前 kernel
   全量测试通过后直接 finish，不采集性能、不写 benchmark 里程碑。
 - 每完成一个里程碑，在 `ITERATIONS.md` 追加一行；进入下一阶段前先跑
-  `gate.py develop / fulltest / merge / optimize / benchmark / finish`，未通过不得继续。
+  `gate.py develop / fulltest / merge / optimize / qualityreview / benchmark / finish`，未通过不得继续。
   唯一例外：`remote-detached` 的 focused test 补跑后，原地把该行 `deferred` 改为
   `passed` 并补上证据。
 
@@ -562,7 +563,7 @@ targeted review（high risk）/ final review → full test #3（优化改动 ker
 融合阶段的产物必须满足 `single_kernel` 的交付定义：只声明一个 `@tla.kernel`、每次 `run`
 只 launch 一次；profiling 确认每次 run 只有一行目标 kernel。
 
-optimize 采纳改动导致 kernel SHA 变化时，补跑 `full test #3` 即可：`gate.py merge` 在
+optimize 或 quality-review 采纳改动导致 kernel SHA 变化时，补跑 `full test #3` 即可：`gate.py merge` 在
 当前 SHA 没有 merge 记录但历史 merge 已通过 FT#2、且当前 SHA 已有 FT#3 passed 时按
 optimize 复验继承，不再报缺 merge 记录。
 
@@ -666,7 +667,7 @@ stride、有效区必须一一对应；代数等价不等于数值等价。然�
 - focused test 通过后先跑 `full test #1`；`merge_required: true` 时再进入 merge 阶段融合为
   单 kernel 并跑 `full test #2`，然后进入 `catlass-python-optimize`，继承融合策略
   与 design 冻结的 `workload_dev.jsonl`。optimize 完成后按 targeted review / final
-  review → 全量测试重新验收：采纳改动导致 kernel 变化时补跑 `full test #3`（无融合记 `#2`），
+  review → 全量测试重新验收：optimize 或 quality-review 采纳改动导致 kernel 变化时补跑 `full test #3`（无融合记 `#2`；quality-review 的 `safe` 类修复同样算改动），
   全部未采纳、kernel 未变化时复用最近一次全量测试。`性能要求：requested` 时继续 benchmark，
   `none` 时当前 kernel 全量测试通过即 finish。
 - 选择空闲 NPU，执行前 source 项目 `env.sh`。candidate profiler 每轮重新采集；普通 trace
@@ -714,7 +715,7 @@ stride、有效区必须一一对应；代数等价不等于数值等价。然�
 
 - `ITERATIONS.md` 包含 skeleton 到 finish 的完整里程碑行，kernel SHA 与当前源码一致；
 - full test #1（optimize 前；有融合时是 `full test #2` 的融合版）覆盖全部 required cases；
-  优化采纳改动了 kernel 时 `full test #3`（无融合记 `#2`）也要覆盖全部 required cases，
+  optimize 或 quality-review 采纳改动了 kernel 时 `full test #3`（无融合记 `#2`）也要覆盖全部 required cases，
   失败重跑记录齐全；
 - `gate.py finish --workspace <ws>` 通过，确认 optimize 轮次、当前 kernel 的全量测试、
   final review 与 Final Verdict 都已落账；`性能要求：requested` 时还包含 benchmark；

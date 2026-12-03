@@ -6,10 +6,10 @@
 |------|-------|---------------|---------|--------|----------|
 
 `Stage` 按主流程记录：`skeleton` → `implement` → `focused test` → `full test #1` →
-`merge` → `full test #2` → `optimize` → `final review` → `full test #3` → `benchmark`。
+`merge` → `full test #2` → `optimize` → `quality-review` → `final review` → `full test #3` → `benchmark`。
 `merge` 只有在 DESIGN 声明 `merge_required: true` 时才是真实融合记录（同时补一行融合版的
 `focused test`）；否则追加一行 `Stage=merge`、`Result=passed`、Command 注明
-`not_applicable`。`full test #3` 只在 optimize 采纳改动、kernel 变化时补跑。
+`not_applicable`。`full test #3` 在 optimize 或 quality-review 采纳改动、kernel 变化时必须补跑（quality-review 的 `safe` 类修复同样算改动）。
 
 ## Run Log（每次上板必填）
 

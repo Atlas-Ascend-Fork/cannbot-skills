@@ -42,7 +42,16 @@ DESIGN_FILES = (
 )
 DEV_MIN = 30
 DEV_MAX = 40
-ORDER = ("design", "develop", "fulltest", "merge", "optimize", "benchmark", "finish")
+ORDER = (
+    "design",
+    "develop",
+    "fulltest",
+    "merge",
+    "optimize",
+    "qualityreview",
+    "benchmark",
+    "finish",
+)
 MODES = ("remote-detached", "remote-connected", "local")
 REMOTE_DETACHED = "remote-detached"
 MODE_PATTERN = re.compile(r"执行模式[\s*`]*[:：][\s*`]*([A-Za-z\-]+)")
@@ -619,9 +628,10 @@ MERGE_DECLARED = re.compile(
 
 def merge_is_fused(cells):
     """Result passed 且未在 Command/Result 里标注 not_applicable 才算真正做过融合。"""
-    return status_of(cells) == "passed" and "not_applicable" not in (
-        cells[3] + " " + cells[4]
-    ).lower()
+    return (
+        status_of(cells) == "passed"
+        and "not_applicable" not in (cells[3] + " " + cells[4]).lower()
+    )
 
 
 def check_merge(ws):
@@ -720,7 +730,11 @@ def check_merge(ws):
                     "多 kernel 版通过 full test #1，并在 merge 行的 Command 列用 baseline=<sha> "
                     "注明基线 SHA，否则无法证明融合版与已验证基线一致"
                 )
-        return "{}；融合版 merge、focused、full test #2 与基线 full test #1 齐备".format(note)
+        return (
+            "{}；融合版 merge、focused、full test #2 与基线 full test #1 齐备".format(
+                note
+            )
+        )
 
     history = [
         (index, cells)
@@ -873,15 +887,38 @@ def check_optimize(ws):
     return "{}；模式 {} 已记录 {} 轮".format(note, opt_mode, len(rounds))
 
 
-def check_benchmark(ws):
+def check_qualityreview(ws):
     note = check_optimize(ws)
+    _, sections = read_iterations(ws)
+    rows = milestone_rows(sections)
+
+    qr_rows = [
+        (index, cells)
+        for index, cells in rows
+        if normalize_stage(cells[1]).startswith(
+            ("qualityreview", "quality-review", "quality review")
+        )
+        and status_of(cells) == "passed"
+    ]
+    if not qr_rows:
+        fail(
+            "缺少 quality-review passed 记录；模式 A（target）、模式 B（explore）与 "
+            "early_stop 收尾都必须执行代码质量审查（catlass-python-code-review skill："
+            "子 Agent 审查、主 Agent 裁决修复、delta 复审后落账）"
+        )
+    require_evidence(ws, qr_rows[-1][1][5], "quality-review")
+    return "{}；代码质量审查已执行".format(note)
+
+
+def check_benchmark(ws):
+    note = check_qualityreview(ws)
     _, digest = kernel_info(ws)
     _, sections = read_iterations(ws)
     rows = milestone_rows(sections)
     if not fulltest_rows(rows, digest, ALL_FULLTEST):
         fail(
             "缺少当前源码（{}）的全量测试 passed 记录（full test #1 / #2 / #3）；优化未采纳、"
-            "kernel 未变化时可复用最近一次记录，采纳优化改动了 kernel 的必须补跑 full test #3"
+            "kernel 未变化时可复用最近一次记录，采纳优化或质量修复改动了 kernel 的必须补跑 full test #3"
             "（无融合阶段时记全量测试 full test #2）".format(digest[:8])
         )
 
@@ -933,6 +970,16 @@ def check_finish(ws):
     ]
     if not reviews:
         fail("缺少当前源码（{}）的 final review passed 记录".format(digest[:8]))
+    qr_rows = [
+        (index, cells)
+        for index, cells in rows
+        if normalize_stage(cells[1]).startswith(
+            ("qualityreview", "quality-review", "quality review")
+        )
+        and status_of(cells) == "passed"
+    ]
+    if not qr_rows:
+        fail("缺少 quality-review passed 记录；finish 前必须完成代码质量审查")
     if "final verdict" not in text.lower():
         fail("ITERATIONS.md 缺少 Final Verdict 结论")
     return "{}；{}；可以交付".format(note, merge_note)
@@ -944,13 +991,16 @@ CHECKS = {
     "fulltest": check_fulltest,
     "merge": check_merge,
     "optimize": check_optimize,
+    "qualityreview": check_qualityreview,
     "benchmark": check_benchmark,
     "finish": check_finish,
 }
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="catlass-python 工作流门禁检查（只读）")
+    parser = argparse.ArgumentParser(
+        description="catlass-python 工作流门禁检查（只读）"
+    )
     parser.add_argument("stage", choices=ORDER + ("status",))
     parser.add_argument("--workspace", default=".")
     args = parser.parse_args(argv)

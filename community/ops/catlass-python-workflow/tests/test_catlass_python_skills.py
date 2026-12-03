@@ -27,6 +27,8 @@ def catlass_rglob(pattern):
         for p in ROOT.rglob(pattern)
         if p.relative_to(ROOT).parts[0].startswith("catlass-python-")
     )
+
+
 SKILLS = (
     "catlass-python-workflow",
     "catlass-python-design",
@@ -176,17 +178,17 @@ def test_develop_skill_prescreens_tiles_before_measuring():
     assert "--dry-run" in text
     assert "有效 MTE2 带宽" in text
 
-    template = (
-        ROOT / "catlass-python-develop/templates/gemm_pipelined.md"
-    ).read_text(encoding="utf-8")
+    template = (ROOT / "catlass-python-develop/templates/gemm_pipelined.md").read_text(
+        encoding="utf-8"
+    )
     assert "预测比值" in template
     assert "至少扫 3 组" not in template
 
 
 def test_skeleton_template_uses_explicit_mutex():
-    template = (
-        ROOT / "catlass-python-develop/templates/gemm_pipelined.md"
-    ).read_text(encoding="utf-8")
+    template = (ROOT / "catlass-python-develop/templates/gemm_pipelined.md").read_text(
+        encoding="utf-8"
+    )
     assert "tla.mutex" in template
     assert 'auto_sync="v0"' not in template
     assert "matmul_exp_scale_ub" in template
@@ -224,9 +226,9 @@ def test_templates_for_text_workflow_exist():
 
 
 def test_skeleton_runner_is_shipped_as_template():
-    runner = (
-        ROOT / "catlass-python-develop/templates/skeleton_profile.py"
-    ).read_text(encoding="utf-8")
+    runner = (ROOT / "catlass-python-develop/templates/skeleton_profile.py").read_text(
+        encoding="utf-8"
+    )
     assert "--dry-run" in runner
     assert "--ledger-row" in runner
     assert "skeleton_spec.json" in runner
@@ -331,7 +333,8 @@ def test_knowledge_paths_referenced_by_skills_exist():
             root = _kb_root()
             if root is None:
                 pytest.skip("cannbot-knowledge not found; set CANNBOT_KNOWLEDGE_ROOT")
-            path = root / target[len("knowledge/"):]
+            prefix_len = len("knowledge/")
+            path = root / target[prefix_len:]
             assert path.exists() or path.with_suffix(".md").exists(), (name, target)
             seen += 1
     assert seen > 0
@@ -511,6 +514,21 @@ def add_rounds(workspace, rounds=3, mode="explore", decision="adopted"):
         )
     path = workspace / "ITERATIONS.md"
     write(path, path.read_text(encoding="utf-8") + "\n" + text)
+
+
+def add_quality_review(workspace, sha=None, report=True, p0_safe=0):
+    kernel = sha or digest(workspace / "solution.py")
+    add_milestone(
+        workspace,
+        "| 9 | quality-review | {} | subagent review | passed | "
+        "evidence/code-quality/review-report.md | 2026-01-01 00:00 |".format(kernel),
+    )
+    if report:
+        write(
+            workspace / "evidence" / "code-quality" / "review-report.md",
+            "# 代码质量审查报告\n\n"
+            "<!-- quality-review: p0_safe={} p1=0 p2=0 abstain=0 -->\n".format(p0_safe),
+        )
 
 
 def test_gate_design_requires_deliverables(tmp_path):
@@ -997,6 +1015,7 @@ def test_gate_merge_accepts_not_applicable_when_not_declared(tmp_path):
 def test_gate_benchmark_exempts_fulltest_when_kernel_unchanged(tmp_path):
     kernel = build_workspace(tmp_path)
     add_rounds(tmp_path, rounds=3, decision="rejected")
+    add_quality_review(tmp_path, sha=kernel)
     add_milestone(
         tmp_path,
         "| 4 | benchmark | {} | run | passed | evidence/bench.json |".format(kernel),
@@ -1010,6 +1029,7 @@ def test_gate_benchmark_requires_fulltest_after_kernel_change(tmp_path):
     build_workspace(tmp_path)
     add_rounds(tmp_path, rounds=3)
     kernel = rewrite_kernel(tmp_path)
+    add_quality_review(tmp_path, sha=kernel)
 
     result = run_gate("benchmark", tmp_path)
     assert result.returncode == 1
@@ -1045,6 +1065,7 @@ def test_gate_finish_requires_merge_when_declared(tmp_path):
             kernel
         ),
     )
+    add_quality_review(tmp_path, sha=kernel)
     add_milestone(
         tmp_path,
         "| 5 | final review | {} | review | passed | evidence/review.md |".format(
@@ -1070,6 +1091,7 @@ def test_gate_finish_requires_merge_when_declared(tmp_path):
 def test_gate_finish_reuses_fulltest1_when_kernel_unchanged(tmp_path):
     kernel = build_workspace(tmp_path, perf="none")
     add_rounds(tmp_path, rounds=3, decision="rejected")
+    add_quality_review(tmp_path, sha=kernel)
     add_milestone(
         tmp_path,
         "| 4 | final review | {} | review | passed | evidence/review.md |".format(
@@ -1255,6 +1277,7 @@ def test_gate_design_requires_merge_required_declaration(tmp_path):
 def test_gate_benchmark_skipped_when_perf_not_requested(tmp_path):
     kernel = build_workspace(tmp_path, perf="none")
     add_rounds(tmp_path, rounds=3)
+    add_quality_review(tmp_path, sha=kernel)
     add_milestone(
         tmp_path,
         "| 4 | full test #2 | {} | run | passed | evidence/fulltest2.json |".format(
@@ -1285,6 +1308,7 @@ def test_gate_benchmark_skipped_when_perf_not_requested(tmp_path):
 def test_gate_benchmark_required_when_perf_requested(tmp_path):
     kernel = build_workspace(tmp_path, perf="requested")
     add_rounds(tmp_path, rounds=3)
+    add_quality_review(tmp_path, sha=kernel)
     add_milestone(
         tmp_path,
         "| 4 | full test #2 | {} | run | passed | evidence/fulltest2.json |".format(
@@ -1335,6 +1359,7 @@ def test_gate_non_deferred_modes_reject_deferred(tmp_path, mode):
 def test_gate_finish_requires_final_review_and_verdict(tmp_path):
     kernel = build_workspace(tmp_path)
     add_rounds(tmp_path, rounds=3)
+    add_quality_review(tmp_path, sha=kernel)
     add_milestone(
         tmp_path,
         "| 4 | full test #2 | {} | run | passed | evidence/fulltest2.json |".format(
@@ -1359,4 +1384,121 @@ def test_gate_finish_requires_final_review_and_verdict(tmp_path):
     path = tmp_path / "ITERATIONS.md"
     write(path, path.read_text(encoding="utf-8") + "\n## Final Verdict\n\nconverged\n")
     result = run_gate("finish", tmp_path)
+    assert result.returncode == 0, result.stdout
+
+
+def test_gate_qualityreview_requires_passed_record(tmp_path):
+    kernel = build_workspace(tmp_path)
+    add_rounds(tmp_path, rounds=2)
+
+    result = run_gate("qualityreview", tmp_path)
+    assert result.returncode == 1
+    assert "quality-review" in result.stdout
+
+    add_quality_review(tmp_path, sha=kernel)
+    result = run_gate("qualityreview", tmp_path)
+    assert result.returncode == 0, result.stdout
+
+
+def test_gate_qualityreview_accepts_record_without_sha_binding(tmp_path):
+    build_workspace(tmp_path)
+    add_rounds(tmp_path, rounds=2)
+    add_quality_review(tmp_path, sha="0" * 64)
+
+    result = run_gate("qualityreview", tmp_path)
+    assert result.returncode == 0, result.stdout
+
+
+def test_gate_qualityreview_requires_report_file(tmp_path):
+    kernel = build_workspace(tmp_path)
+    add_rounds(tmp_path, rounds=2)
+    add_quality_review(tmp_path, sha=kernel, report=False)
+
+    result = run_gate("qualityreview", tmp_path)
+    assert result.returncode == 1
+    assert "证据路径不存在" in result.stdout
+
+
+def test_gate_qualityreview_ignores_p0_counts(tmp_path):
+    kernel = build_workspace(tmp_path)
+    add_rounds(tmp_path, rounds=2)
+    add_quality_review(tmp_path, sha=kernel, p0_safe=2)
+
+    result = run_gate("qualityreview", tmp_path)
+    assert result.returncode == 0, result.stdout
+
+
+def test_gate_qualityreview_covers_early_stop(tmp_path):
+    kernel = build_workspace(tmp_path)
+    add_rounds(tmp_path, rounds=0, mode="explore")
+    path = tmp_path / "ITERATIONS.md"
+    write(
+        path,
+        path.read_text(encoding="utf-8") + "\n- early_stop: skeleton_ratio >= 0.80\n",
+    )
+
+    result = run_gate("qualityreview", tmp_path)
+    assert result.returncode == 1
+    assert "quality-review" in result.stdout
+
+    add_quality_review(tmp_path, sha=kernel)
+    result = run_gate("qualityreview", tmp_path)
+    assert result.returncode == 0, result.stdout
+
+
+def test_gate_finish_requires_quality_review_for_current_kernel(tmp_path):
+    kernel = build_workspace(tmp_path, perf="none")
+    add_rounds(tmp_path, rounds=3, decision="rejected")
+    add_milestone(
+        tmp_path,
+        "| 4 | final review | {} | review | passed | evidence/review.md |".format(
+            kernel
+        ),
+    )
+    path = tmp_path / "ITERATIONS.md"
+    write(path, path.read_text(encoding="utf-8") + "\n## Final Verdict\n\nconverged\n")
+
+    result = run_gate("finish", tmp_path)
+    assert result.returncode == 1
+    assert "quality-review" in result.stdout
+
+    add_quality_review(tmp_path, sha=kernel)
+    result = run_gate("finish", tmp_path)
+    assert result.returncode == 0, result.stdout
+
+
+@pytest.mark.parametrize(
+    "mode,rounds,early_stop",
+    [
+        ("target", 1, False),
+        ("explore", 2, False),
+        ("explore", 0, True),
+    ],
+)
+def test_gate_qualityreview_covers_all_optimize_modes(
+    tmp_path, mode, rounds, early_stop
+):
+    kernel = build_workspace(tmp_path)
+    add_rounds(tmp_path, rounds=rounds, mode=mode)
+    if early_stop:
+        path = tmp_path / "ITERATIONS.md"
+        write(
+            path,
+            path.read_text(encoding="utf-8")
+            + "\n- early_stop: skeleton_ratio >= 0.80\n",
+        )
+
+    result = run_gate("optimize", tmp_path)
+    assert result.returncode == 0, result.stdout
+
+    result = run_gate("qualityreview", tmp_path)
+    assert result.returncode == 1
+    assert "quality-review" in result.stdout
+
+    result = run_gate("benchmark", tmp_path)
+    assert result.returncode == 1
+    assert "quality-review" in result.stdout
+
+    add_quality_review(tmp_path, sha=kernel)
+    result = run_gate("qualityreview", tmp_path)
     assert result.returncode == 0, result.stdout
