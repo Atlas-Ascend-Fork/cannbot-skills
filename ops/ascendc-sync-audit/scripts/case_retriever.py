@@ -24,7 +24,6 @@ import logging
 import os
 import re
 import sqlite3
-import sys
 from dataclasses import dataclass
 from typing import List, Dict, Tuple, Optional
 
@@ -117,7 +116,7 @@ def extract_features(filepath: str) -> Dict:
     content_lower = content.lower()
     
     apis = [api for api in SYNC_APIS if api.lower() in content_lower]
-    vars_found = list(set(VAR_PATTERN.findall(content)))[:20]
+    vars_found = list(dict.fromkeys(VAR_PATTERN.findall(content)))[:20]
 
     keywords = _extract_keywords(content_lower)
     return {
