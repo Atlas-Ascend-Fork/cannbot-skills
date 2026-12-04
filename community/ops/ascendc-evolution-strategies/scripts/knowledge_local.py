@@ -8,7 +8,7 @@
 # INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
 # See LICENSE in the root of the software repository for the full text of the License.
 #
-# -----------------------------------------------------------------------------------------------------------
+# ----------------------------------------------------------------------------------------------------------
 """本地知识库（local-first）— 自进化知识先落本地，再决定是否提 PR。
 
 目录布局（默认 ``<project>/.cannbot/knowledge-local/``）::
@@ -379,15 +379,223 @@ def _update_okf_compat(entry: dict, src: Path) -> None:
     print(f"updated okf_compat.json: {fid}")
 
 
-def _pr_commands(
-    root: Path, entries: list[dict], knowledge_root: Path
-) -> tuple[list[list[str]], list[list[str]]]:
-    """返回 (自动执行命令, 人工执行命令)。
+def _classify_failure(data: dict) -> str | None:
+    if data.get("compilation_success") is False:
+        return "build_failure"
+    if data.get("precision_passed") is False:
+        return "precision_failure"
+    speedup = data.get("speedup")
+    if isinstance(speedup, (int, float)):
+        if speedup <= 0:
+            return "performance_negative"
+        if speedup < 1.0:
+            return "performance_negative"
+    if data.get("error") or data.get("error_message"):
+        return "runtime_failure"
+    return None
 
-    均为 argv 列表，用 shell=False 执行，防注入/空格断链。failure_pattern
-    的目标目录为 failure_patterns/，其余仍写 discovered/。
+
+def _strategy_ids(text: str) -> list[str]:
+    ids = _STRATEGY_ID_RE.findall(text or "")
+    seen: list[str] = []
+    for item in ids:
+        item = item.upper()
+        if item not in seen:
+            seen.append(item)
+    return seen[:12]
+
+
+def _failure_card_text(
+    *,
+    op: str,
+    node: str,
+    phenomenon: str,
+    detail: str,
+    source: Path,
+    strategies: list[str],
+    platforms: list[str] | None = None,
+) -> str:
+    now = _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds")
+    title = f"F-candidate: {op} {node} — {phenomenon}"
+    description = f"{node}: {detail}".replace("\n", " ")[:300]
+    failed = json.dumps(strategies, ensure_ascii=False)
+    platform_lines = "\n".join(f"- {item}" for item in (platforms or ["a2"]))
+    return (
+        "---\n"
+        "type: FailurePattern\n"
+        f"title: {json.dumps(title, ensure_ascii=False)}\n"
+        f"description: {json.dumps(description, ensure_ascii=False)}\n"
+        "tags:\n"
+        "- task.failure_pattern\n"
+        "- status.candidate\n"
+        "status: draft\n"
+        "sources:\n"
+        f"- resource: {source}\n"
+        "  role: primary\n"
+        f"created_at: '{now}'\n"
+        f"updated_at: '{now}'\n"
+        "platforms:\n"
+        f"{platform_lines}\n"
+        "---\n\n"
+        f"# {title}\n\n"
+        f"> key: {op}-{node.replace('/', '-')}-{phenomenon}\n"
+        f"> phenomenon: {phenomenon}\n"
+        "> severity: candidate\n"
+        f"> failed_combination: {failed}\n"
+        "> occurrences: 1\n\n"
+        "## 现象\n\n"
+        f"{detail}\n\n"
+        "## 触发条件 / 失败原因\n\n"
+        "由会话结束自动从 evaluation_results / implementation_note 提取；"
+        "人工审核时补全触发 shape、dtype、平台和最小复现。\n\n"
+        "## 失败组合\n\n"
+        f"{', '.join(strategies) if strategies else '未识别到策略 ID；按实现说明补全'}\n\n"
+        "## 规避 / 待验证\n\n"
+        "- 若为精度失败：先拆分策略，定位是哪一个变换改变了归约/舍入顺序。\n"
+        "- 若为性能负收益：记录同 shape 的 ref/asc 与父内核对比，避免重复尝试。\n"
+        "- 审核通过后 promote，并走 `knowledge_local.py pr --kind failure_pattern`。\n"
+    )
+
+
+def stage_failures(
+    project: str | Path,
+    evo_dir: str | Path,
+    *,
+    op: str = "",
+    force: bool = False,
+    include_notes: bool = True,
+) -> list[dict]:
+    """Turn observed failures into draft F cards under local staging.
+
+    Sources:
+      * ``round_*/parallel_*/evaluation_results.json`` — precision/build/
+        negative-speedup/error outcomes;
+      * ``round_*/parallel_*/implementation_note.txt`` — prose lines that
+        record an observed negative direction (e.g. "X9 3-plane 重读是硬墙、
+        att2→final 融合两次实测均亏"), even when the variant itself passed.
+
+    The output is deliberately ``status: draft`` and local-only.  Promotion
+    and PR remain the human review gate (local-first contract).
     """
+    project_path = Path(project).expanduser().resolve()
+    evo = Path(evo_dir).expanduser().resolve()
+    if not evo.is_dir():
+        raise SystemExit(f"EVO_DIR 不存在: {evo}")
+    root = init_local(project_path)
+    entries = _read_manifest(root)
+    staged: list[dict] = []
+    op_name = op or evo.name
+
+    candidates: list[dict] = []
+    for path in sorted(evo.glob("round_*/parallel_*/evaluation_results.json")):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        phenomenon = _classify_failure(data)
+        if not phenomenon:
+            continue
+        node = str(path.parent.relative_to(evo))
+        detail = data.get("implementation_note") or data.get("error") or ""
+        if isinstance(detail, (dict, list)):
+            detail = json.dumps(detail, ensure_ascii=False)
+        if not detail:
+            detail = f"speedup={data.get('speedup')} precision_passed={data.get('precision_passed')}"
+        candidates.append(
+            {
+                "node": node,
+                "phenomenon": phenomenon,
+                "detail": str(detail)[:800],
+                "source": path,
+                "strategies": _strategy_ids(json.dumps(data, ensure_ascii=False)),
+                "metrics": {
+                    "speedup": str(data.get("speedup")),
+                    "precision_passed": str(data.get("precision_passed")),
+                },
+            }
+        )
+
+    if include_notes:
+        for path in sorted(evo.glob("round_*/parallel_*/implementation_note.txt")):
+            try:
+                text = path.read_text(encoding="utf-8", errors="ignore")
+            except OSError:
+                continue
+            hits = [
+                line.strip()
+                for line in text.splitlines()
+                if _FAILURE_NOTE_RE.search(line)
+                and not _GENERIC_FAILURE_RE.search(line)
+            ]
+            if not hits:
+                continue
+            node = str(path.parent.relative_to(evo))
+            candidates.append(
+                {
+                    "node": node,
+                    "phenomenon": "direction_failure",
+                    "detail": " | ".join(hits)[:1200],
+                    "source": path,
+                    # Only IDs mentioned on the failure line(s): the whole
+                    # note also contains the successful strategy combination.
+                    "strategies": _strategy_ids(" ".join(hits)),
+                    "metrics": {"direction_hits": str(len(hits))},
+                }
+            )
+
+    for candidate in candidates:
+        entry_id = "FCAND_" + re.sub(
+            r"[^A-Za-z0-9]+",
+            "_",
+            f"{op_name}_{candidate['node']}_{candidate['phenomenon']}",
+        )
+        target = root / "staging" / f"{entry_id.lower()}.md"
+        if target.exists() and force:
+            target.unlink()
+            entries = [
+                item
+                for item in entries
+                if str(item.get("id", "")).lower() != entry_id.lower()
+            ]
+            _write_manifest(root, entries)
+        if not force and (target.exists() or _find_entry(entries, entry_id)):
+            continue
+        text = _failure_card_text(
+            op=op_name,
+            node=candidate["node"],
+            phenomenon=candidate["phenomenon"],
+            detail=candidate["detail"],
+            source=candidate["source"],
+            strategies=candidate["strategies"],
+        )
+        temp = root / f".{entry_id.lower()}.tmp.md"
+        temp.write_text(text, encoding="utf-8")
+        try:
+            entry = add_entry(
+                project_path,
+                entry_id,
+                temp,
+                kind="failure_pattern",
+                op=op_name,
+                run_id=evo.name,
+                metrics=candidate["metrics"],
+            )
+            staged.append(entry)
+            entries = _read_manifest(root)
+        finally:
+            temp.unlink(missing_ok=True)
+    return staged
+
+
+def _pr_commands(root: Path, entries: list[dict], knowledge_root: Path) -> list[str]:
+    commands: list[str] = []
     branch = "knowledge/evolution-local"
+    commands.append(f"git -C {knowledge_root} checkout -B {branch}")
+    for entry in entries:
+        src = root / entry["path"]
+        dst = knowledge_root / _dest_rel(entry) / src.name
+        commands.append(f"mkdir -p {dst.parent}")
+        commands.append(f"cp {src} {dst}")
     index_py = (
         knowledge_root
         / ".agents"
@@ -396,40 +604,23 @@ def _pr_commands(
         / "scripts"
         / "knowledge_index.py"
     )
-    auto: list[list[str]] = [
-        ["git", "-C", str(knowledge_root), "checkout", "-B", branch],
-    ]
-    for entry in entries:
-        src = root / entry["path"]
-        dst = knowledge_root / _dest_rel(entry) / src.name
-        auto.append(["mkdir", "-p", str(dst.parent)])
-        auto.append(["cp", str(src), str(dst)])
-    auto.append(["python3", str(index_py), "build"])
-    auto.append(
-        ["python3", str(GENERATE_INDEX_PY), "--knowledge-root", str(knowledge_root)]
-    )
-    auto.append(["bash", str(knowledge_root / "check.sh")])
-    manual: list[list[str]] = [
-        ["git", "-C", str(knowledge_root), "add"]
-        + [
-            str(
-                (knowledge_root / _dest_rel(e) / (root / e["path"]).name).relative_to(
-                    knowledge_root
-                )
+    commands.append(f"python3 {index_py} build")
+    commands.append(f"python3 {GENERATE_INDEX_PY} --knowledge-root {knowledge_root}")
+    commands.append(f"bash {knowledge_root}/check.sh")
+    add_paths = " ".join(
+        str(
+            (knowledge_root / _dest_rel(e) / (root / e["path"]).name).relative_to(
+                knowledge_root
             )
-            for e in entries
-        ],
-        [
-            "git",
-            "-C",
-            str(knowledge_root),
-            "commit",
-            "-m",
-            "knowledge(ascendc): add local evolution discoveries",
-        ],
-        ["git", "-C", str(knowledge_root), "push", "-u", "origin", branch],
-    ]
-    return auto, manual
+        )
+        for e in entries
+    )
+    commands.append(f"git -C {knowledge_root} add {add_paths}")
+    commands.append(
+        f'git -C {knowledge_root} commit -m "knowledge(ascendc): add local evolution discoveries"'
+    )
+    commands.append(f"git -C {knowledge_root} push -u origin {branch}")
+    return commands
 
 
 def _format_argv(argv: list[str]) -> str:

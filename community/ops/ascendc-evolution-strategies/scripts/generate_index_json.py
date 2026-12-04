@@ -136,6 +136,49 @@ SKILL = "ascendc-evolution-strategies"
 OKF_SKILL = "ascendc-evolution-knowledge"
 
 
+# 知识卡 enrich 元数据（description/tags/platforms/cann_versions/aliases/title/context）
+# 的快照。正文在 cannbot-knowledge 仓，但 INDEX.json 必须在 CI 无知识仓环境下也可
+# 确定性复现——与 okf_compat.json 同一模式：生成时从本快照 enrich，运行时再被
+# resolve_knowledge_root() 的 live frontmatter 覆盖/扩展。
+KNOWLEDGE_COMPAT_PATH = (
+    Path(__file__).resolve().parent.parent / "references" / "knowledge_card_compat.json"
+)
+
+
+def _load_knowledge_compat() -> dict:
+    """读取知识卡 enrich 快照；缺失时返回空表（enrich 降级为 no-op）。"""
+    try:
+        data = json.loads(KNOWLEDGE_COMPAT_PATH.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        LOGGER.warning(
+            "WARN: knowledge_card_compat.json 不可读（%s），跳过 compat enrich", exc
+        )
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def enrich_cards_with_compat(cards: list[dict]) -> list[dict]:
+    """用仓内快照补 description/tags/aliases/context，保证 INDEX.json 可复现。"""
+    compat = _load_knowledge_compat().get("cards", {})
+    for card in cards:
+        doc_path = card.get("doc_path") or ""
+        entry = compat.get(doc_path)
+        if not entry:
+            continue
+        for key in ("description", "tags", "platforms", "cann_versions", "context"):
+            if key in entry:
+                card[key] = entry[key]
+        if entry.get("title"):
+            card["title"] = entry["title"]
+        aliases = list(card.get("aliases") or [])
+        for alias in entry.get("aliases") or []:
+            if alias not in aliases:
+                aliases.append(alias)
+        if aliases:
+            card["aliases"] = aliases
+    return cards
+
+
 def _load_okf_compat() -> dict:
     """读取旧 OKF 结构化元数据（cards / failure_patterns）；缺失时返回空表。"""
     try:
@@ -256,6 +299,92 @@ def parse_strategy_meta(text: str) -> dict | None:
     return meta
 
 
+def _parse_card_frontmatter(text: str) -> dict:
+    """轻量解析知识卡 frontmatter 的 description/tags/aliases（无 PyYAML 依赖）。"""
+    if not text.startswith("---"):
+        return {}
+    end = text.find("\n---", 3)
+    if end < 0:
+        return {}
+    block = text[3:end]
+    lines = block.splitlines()
+    data: dict = {}
+    i = 0
+    while i < len(lines):
+        m = re.match(r"^([a-zA-Z_]+):\s*(.*)$", lines[i])
+        if not m:
+            i += 1
+            continue
+        key, value = m.group(1), m.group(2).strip()
+        if key in ("tags", "aliases", "platforms", "cann_versions") and not value:
+            values = []
+            i += 1
+            while i < len(lines) and re.match(r"^\s*-\s+", lines[i]):
+                values.append(re.sub(r"^\s*-\s+", "", lines[i]).strip().strip("'\""))
+                i += 1
+            data[key] = values
+            continue
+        if key in ("description", "title") and value in ("|", ">", "|-", ">-"):
+            parts = []
+            i += 1
+            while i < len(lines) and (
+                lines[i].startswith("  ") or not lines[i].strip()
+            ):
+                parts.append(lines[i].strip())
+                i += 1
+            data[key] = " ".join(part for part in parts if part)
+            continue
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+            value = value[1:-1]
+        data[key] = value
+        i += 1
+    return data
+
+
+def enrich_cards_from_knowledge(cards: list[dict], knowledge_root) -> list[dict]:
+    """用 cannbot-knowledge 卡片 frontmatter 补 description/tags/aliases/context。"""
+    root = Path(knowledge_root)
+    for card in cards:
+        doc_path = card.get("doc_path") or ""
+        if not doc_path:
+            continue
+        path = root / doc_path
+        if not path.is_file():
+            continue
+        try:
+            fm = _parse_card_frontmatter(
+                path.read_text(encoding="utf-8", errors="ignore")
+            )
+        except OSError:
+            continue
+        for key in ("description", "tags", "platforms", "cann_versions"):
+            if fm.get(key):
+                card[key] = fm[key]
+        aliases = list(card.get("aliases") or [])
+        for alias in fm.get("aliases") or []:
+            if alias not in aliases:
+                aliases.append(alias)
+        if aliases:
+            card["aliases"] = aliases
+        if not card.get("title") and fm.get("title"):
+            card["title"] = fm["title"]
+        context_parts = [
+            str(card.get("title") or ""),
+            str(card.get("description") or ""),
+            " ".join(str(x) for x in (card.get("op_families") or [])),
+            " ".join(
+                str(x)
+                for x in ((card.get("triggers") or {}).get("bottleneck_labels") or [])
+            ),
+            " ".join(str(x) for x in (card.get("tags") or [])),
+            " ".join(str(x) for x in (card.get("aliases") or [])),
+        ]
+        context = " ".join(part for part in context_parts if part)
+        if context:
+            card["context"] = context
+    return cards
+
+
 def discover_cards() -> list[dict]:
     entries = []
     for p in sorted(PRECOND_DIR.glob("*.yaml")):
@@ -268,6 +397,8 @@ def discover_cards() -> list[dict]:
         entry = {
             "source_key": f"{SKILL}#card/{slug}",
             "id": sid,
+            "kind": "proven_solution",
+            "status": "deprecated" if meta.get("deprecated", False) else "active",
             "title": meta.get("title", slug),
             "doc_repo": meta.get("doc_repo", "cannbot-knowledge"),
             "doc_path": meta.get("doc_path", ""),
@@ -281,24 +412,73 @@ def discover_cards() -> list[dict]:
             "requires": meta.get("requires", []),
             "has_preconditions": meta.get("has_preconditions", False),
             "has_playbook": meta.get("has_playbook", False),
+            "playbook_path": meta.get("playbook_path", ""),
+            "aliases": [sid],
+            "platforms": [],
+            "cann_versions": [],
             "quantified_gain": meta.get("quantified_gain", []),
         }
         if meta.get("deprecated", False):
             entry["deprecated"] = True
             entry["deprecated_reason"] = meta.get("deprecated_reason", "")
         entries.append(entry)
-    return entries
+    return enrich_cards_with_compat(entries)
+
+
+def _top_level_scalar(text: str, key: str) -> str:
+    """Read a scalar before ``strategy_meta:`` (e.g. the applicability description)."""
+    for line in text.splitlines():
+        if line.strip().startswith("strategy_meta:"):
+            break
+        match = re.match(rf"^{re.escape(key)}\s*:\s*(.*)$", line)
+        if match:
+            return match.group(1).strip().strip("'\"")
+    return ""
 
 
 def discover_preconditions() -> list[dict]:
+    """Index the applicability checks as first-class, retrievable entries.
+
+    The 180 ``preconditions/*.yaml`` files were previously counted in
+    ``stats`` but never exposed to query.py, so an agent could retrieve a
+    strategy card without its "does this operator actually match?" checks.
+    """
     entries = []
     for p in sorted(PRECOND_DIR.glob("*.yaml")):
-        sid = p.stem
+        text = p.read_text(encoding="utf-8", errors="ignore")
+        meta = parse_strategy_meta(text) or {}
+        sid = meta.get("id", p.stem)
+        title = meta.get("title") or f"{sid} applicability preconditions"
+        description = _top_level_scalar(text, "description") or str(
+            meta.get("description", "")
+        )
+        context = " ".join(
+            str(part)
+            for part in (
+                title,
+                description,
+                " ".join(str(x) for x in (meta.get("op_families") or [])),
+                " ".join(str(x) for x in (meta.get("bottlenecks") or [])),
+                sid,
+            )
+            if part
+        )
         entries.append(
             {
                 "source_key": f"{SKILL}#preconditions/{sid}",
                 "id": sid,
+                "kind": "precondition",
+                "doc_repo": "cannbot-skills",
+                "title": title,
+                "description": description,
+                "status": "deprecated" if meta.get("deprecated", False) else "active",
                 "doc_path": f"preconditions/{p.name}",
+                "op_families": meta.get("op_families", []),
+                "bottlenecks": meta.get("bottlenecks", []),
+                "aliases": [sid],
+                "platforms": [],
+                "tags": ["task.precondition"],
+                "context": context,
             }
         )
     return entries
@@ -319,6 +499,9 @@ def discover_playbooks(cli_root: str | None = None) -> list[dict]:
             {
                 "source_key": f"{SKILL}#playbook/{slug}",
                 "id": sid,
+                "kind": "playbook",
+                "title": meta.get("title", slug),
+                "status": "active",
                 "doc_repo": meta.get("doc_repo", "cannbot-knowledge"),
                 "doc_path": doc_path,
             }
@@ -610,6 +793,11 @@ def main(argv: list[str] | None = None) -> int:
     cards = discover_cards()
     okf = discover_okf()
     cards = cards + okf
+    try:
+        root, _source = resolve_knowledge_root(args.knowledge_root)
+        cards = enrich_cards_from_knowledge(cards, root)
+    except Exception as exc:  # 知识根不可用时保持原索引
+        LOGGER.warning("knowledge card enrichment skipped: %s", exc)
     preconds = discover_preconditions()
     playbooks = discover_playbooks(args.knowledge_root)
     families = discover_families()

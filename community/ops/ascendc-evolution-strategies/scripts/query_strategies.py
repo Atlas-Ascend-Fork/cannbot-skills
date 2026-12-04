@@ -55,7 +55,15 @@ import logging
 import os
 import re
 import sys
+import time
+import uuid
 from dataclasses import dataclass
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+try:  # 旁路依赖：缺失时查询仍可用，只是不记事件
+    from knowledge_events import append_event, event_log_path, make_query_event
+except Exception:  # pragma: no cover
+    append_event = event_log_path = make_query_event = None
 
 
 LOGGER = logging.getLogger(__name__)
@@ -496,6 +504,8 @@ def main():
     parser.add_argument("--limit", type=int, default=20, help="返回候选数量上限")
     parser.add_argument("--output", default="-", help="输出 JSON 路径（- 表示 stdout）")
     parser.add_argument("--validate-all", action="store_true", help="校验所有卡片")
+    parser.add_argument("--event-log", default=None, help="JSONL query event log")
+    parser.add_argument("--no-event-log", action="store_true")
 
     args = parser.parse_args()
 
@@ -523,6 +533,7 @@ def main():
     raw_conflicts = args.exclude_conflicts_of.split(",")
     exclude_conflicts_of = [x.strip() for x in raw_conflicts if x.strip()]
 
+    started = time.perf_counter()
     result = query(
         QueryFilter(
             cards_dir=args.cards_dir,
@@ -534,6 +545,36 @@ def main():
             limit=args.limit,
         )
     )
+
+    log_path = None
+    if not args.no_event_log and event_log_path is not None:
+        log_path = event_log_path(args.event_log)
+    if log_path:
+        query_id = uuid.uuid4().hex
+        result["query_id"] = query_id
+        event = make_query_event(
+            tool="ascendc-evolution-strategies.query_strategies",
+            args=sys.argv[1:],
+            results=[
+                {"id": item.get("id"), "score": item.get("score"), "source": "matched"}
+                for item in result.get("scored", [])
+            ],
+            index_path=str(args.cards_dir),
+            filters={
+                "bottleneck": args.bottleneck,
+                "op_family": args.op_family,
+                "complexity_max": args.complexity_max,
+                "exclude_ids": exclude_ids,
+                "exclude_conflicts_of": exclude_conflicts_of,
+            },
+            baseline_count=result.get("total_after_filter"),
+            latency_ms=(time.perf_counter() - started) * 1000.0,
+            query_id=query_id,
+        )
+        try:
+            append_event(log_path, event)
+        except OSError:
+            pass
 
     out = json.dumps(result, indent=2, ensure_ascii=False)
     if args.output == "-":

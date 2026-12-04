@@ -70,6 +70,18 @@ def _find_kernel_files(variant_dir, op_name, mode):
             os.path.join(variant_dir, "modified_files", "op_kernel", "*.{ext}"),
             os.path.join(variant_dir, "modified_files", "op_kernel", "**", "*.{ext}"),
         ]
+    elif mode == "source-specialized":
+        # 自定义多 kernel AscendC（build.sh + cann_bench + ctypes .so）：kernel
+        # 布局不定，散落在 kernel/ / op_kernel/ / src/ 或变体根。
+        base_patterns = [
+            os.path.join(variant_dir, "kernel", "*.{ext}"),
+            os.path.join(variant_dir, "kernel", "**", "*.{ext}"),
+            os.path.join(variant_dir, "op_kernel", "*.{ext}"),
+            os.path.join(variant_dir, "op_kernel", "**", "*.{ext}"),
+            os.path.join(variant_dir, "src", "*.{ext}"),
+            os.path.join(variant_dir, "src", "**", "*.{ext}"),
+            os.path.join(variant_dir, "*.{ext}"),
+        ]
     else:
         # TileLang flow: kernel files in kernel/ directory
         # Also check legacy DSL path for backward compatibility
@@ -92,6 +104,16 @@ def _find_shared_kernels(shared_dir, op_name, mode):
         base_patterns = [
             os.path.join(shared_dir, "original", "op_kernel", "*.{ext}"),
             os.path.join(shared_dir, "original", "op_kernel", "**", "*.{ext}"),
+        ]
+    elif mode == "source-specialized":
+        base_patterns = [
+            os.path.join(shared_dir, "kernel", "*.{ext}"),
+            os.path.join(shared_dir, "kernel", "**", "*.{ext}"),
+            os.path.join(shared_dir, "op_kernel", "*.{ext}"),
+            os.path.join(shared_dir, "op_kernel", "**", "*.{ext}"),
+            os.path.join(shared_dir, "src", "*.{ext}"),
+            os.path.join(shared_dir, "src", "**", "*.{ext}"),
+            os.path.join(shared_dir, "*.{ext}"),
         ]
     else:
         # TileLang flow: kernel files in kernel/ directory
@@ -130,6 +152,24 @@ def _check_kernel_changed(kernel_files, shared_dir, op_name, mode):
     return {"changed": False, "reason": "all_identical_to_baseline"}
 
 
+def _read_timing_method(variant_dir):
+    """读取 performance.json 的 timing_method（口径审计用）；缺失/解析失败返回 None。
+
+    quick 口径写 "msprof.quick.Task_Duration[.batch]"，compare 口径写
+    "msprof.op_summary.Task_Duration"——两者绝对值不可比，混口径即失真。
+    """
+    perf_path = os.path.join(variant_dir, "performance.json")
+    if not os.path.isfile(perf_path):
+        return None
+    try:
+        with open(perf_path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except (json.JSONDecodeError, OSError):
+        return None
+    tm = data.get("timing_method")
+    return tm if isinstance(tm, str) else None
+
+
 def _check_eval_json(variant_dir):
     """Check evaluation_results.json existence and field completeness."""
     eval_path = os.path.join(variant_dir, "evaluation_results.json")
@@ -145,17 +185,191 @@ def _check_eval_json(variant_dir):
     result = normalize_eval_result(data)
     if result is None:
         return {"exists": True, "valid": False, "reason": "invalid_evaluation_result"}
+    comp = {
+        "compilation_success": result["compile"],
+        "precision_passed": result["precision"],
+        "speedup": result["speedup"],
+    }
+
+    # Pipeline presence (profiling evidence for wm_ops.refine). Under the
+    # single quick-batch caliber, routine evaluations legitimately have no
+    # pipeline: partials write {"pipeline": null, "pipeline_mode":
+    # "quick-batch"} — compare 瓶颈数据 only exists for W1/W2/W3 deep-dived
+    # parents. Not fatal either way — msprof can legitimately fail or be
+    # skipped when compilation/precision fail. Only report a warning signal
+    # so downstream diagnose can tell "no evidence" apart from "evidence
+    # says nothing interesting".
+    evolved = data.get("evolved") if isinstance(data.get("evolved"), dict) else {}
+    pipeline = evolved.get("pipeline") if isinstance(evolved, dict) else None
+    pipeline_missing = not (isinstance(pipeline, dict) and pipeline)
+    # quick 口径（quick-batch / 旧 quick）：timing 证据就是 performance.json
+    # 的 Task_Duration，pipeline 缺失属预期常态；仅 compare 口径（W1/W2/W3
+    # 深采）才要求 pipeline 落盘。
+    quick_mode = (
+        evolved.get("pipeline_mode") in ("quick", "quick-batch")
+        or (evolved.get("pipeline") is None and evolved.get("profile_mode") == "quick")
+        or data.get("profile_mode") == "quick"
+        or data.get("profiling_mode") == "quick"
+    )
+    # 口径审计：timing_method 必须与口径声明一致（quick 口径 ↔ msprof.quick.*；
+    # 历史 compare 绝对值与 quick 不可比，混口径会让跨轮 score 失真）。
+    # performance.json 缺失/字段缺失时留 None（评估可能合理失败，只报告不强判）。
+    timing_method = _read_timing_method(variant_dir)
+    src_timing = bool(timing_method and timing_method.startswith("cann_bench."))
+    timing_caliber_consistent = (
+        timing_method is None
+        or src_timing
+        or quick_mode == timing_method.startswith("msprof.quick.")
+    )
+
+    # Only flag missing when compilation+precision both passed — otherwise
+    # skipping msprof is expected behavior. Quick caliber is exempt by design
+    # (pipeline is W1/W2/W3-only deep-dive evidence, not routine output).
+    # source-specialized（cann_bench.* 口径）走自定义 harness，本就不产 msprof
+    # pipeline 产物，同样豁免，避免误报 pipeline_missing。
+    compile_ok = bool(comp.get("compilation_success"))
+    precision_ok = bool(comp.get("precision_passed"))
+    pipeline_should_exist = (
+        compile_ok and precision_ok and not quick_mode and not src_timing
+    )
+
     return {
         "exists": True,
         "valid": True,
         "reason": "ok",
-        "compilation_success": result["compile"],
-        "precision_passed": result["precision"],
-        "speedup": result["speedup"],
-        "measurement_quality": result["measurement_quality"],
-        "evaluation_source": result["_source"],
-        "pipeline_present": bool(result["pipeline"]),
-        "pipeline_expected": result["compile"] and result["precision"],
+        "compilation_success": compile_ok,
+        "precision_passed": precision_ok,
+        "speedup": comp.get("speedup"),
+        "pipeline_present": not pipeline_missing,
+        "pipeline_expected": pipeline_should_exist,
+        "quick_mode": quick_mode,
+        "timing_method": timing_method,
+        "timing_caliber_consistent": timing_caliber_consistent,
+    }
+
+
+def _check_implementation_review(variant_dir):
+    """Check the mandatory reviewer implementation-review block.
+
+    只做产物层检查（块存在性/verdict/证据文件），数值复核归 wm_ops.refine
+    （它会从 performance.json / shape_results 重算 gate2/gate3）。
+    """
+    eval_path = os.path.join(variant_dir, "evaluation_results.json")
+    try:
+        with open(eval_path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except (json.JSONDecodeError, OSError):
+        return {"present": False, "overall": None, "issues": []}
+
+    block = data.get("implementation_review")
+    if not isinstance(block, dict) or not block:
+        return {
+            "present": False,
+            "overall": None,
+            "issues": ["implementation_review_missing"],
+        }
+
+    issues = []
+    overall = str(block.get("overall") or "missing")
+    reviewer = str(block.get("reviewer") or "")
+    if overall not in ("accept", "accept_unverified"):
+        issues.append("implementation_review_rejected")
+    if overall == "accept_unverified":
+        issues.append("implementation_review_unverified")
+    if not reviewer:
+        issues.append("implementation_review_rejected(reviewer_missing)")
+    elif overall == "accept" and "claude" not in reviewer.lower():
+        issues.append("implementation_review_rejected(reviewer_not_claude)")
+
+    for gate_key, label in (
+        ("gate1", "review_gate1_fail"),
+        ("gate2", "review_gate2_fail"),
+        ("gate3", "review_gate3_fail"),
+    ):
+        gate = block.get(gate_key) if isinstance(block.get(gate_key), dict) else {}
+        if gate.get("verdict") != "pass":
+            issues.append(label)
+
+    evidence_path = block.get("evidence_path")
+    if overall in ("accept", "accept_unverified"):
+        if not isinstance(evidence_path, str) or not evidence_path:
+            issues.append("implementation_review_evidence_missing")
+        elif not os.path.isfile(os.path.join(variant_dir, evidence_path)):
+            issues.append("implementation_review_evidence_missing")
+        feedback = block.get("feedback")
+        per_case = feedback.get("per_case") if isinstance(feedback, dict) else None
+        by_case_path = (
+            feedback.get("by_case_table_path") if isinstance(feedback, dict) else None
+        )
+        has_by_case = bool(isinstance(per_case, list) and per_case)
+        if (
+            not has_by_case
+            and isinstance(by_case_path, str)
+            and by_case_path
+            and os.path.isfile(os.path.join(variant_dir, by_case_path))
+        ):
+            has_by_case = True
+        if not isinstance(feedback, dict) or not has_by_case:
+            issues.append("implementation_review_feedback_missing")
+
+    return {
+        "present": True,
+        "overall": overall,
+        "reviewer": reviewer,
+        "gate1": (block.get("gate1") or {}).get("verdict"),
+        "gate2": (block.get("gate2") or {}).get("verdict"),
+        "gate3": (block.get("gate3") or {}).get("verdict"),
+        "issues": issues,
+    }
+
+
+def _check_param_sweep_snapshots(variant_dir):
+    """Check param_sweep snapshot dirs against the declared block (Phase 2.0).
+
+    evaluation_results.json 顶层 param_sweep 块声明 rounds_executed=k 时，
+    param_sweep/config_0..config_{k}/ 快照目录应齐全（config_0 = 初始配置，
+    config_1..k = M 次调整；失败配置也有快照——kernel/ + params.json +
+    失败日志，无 performance.json）。best_config_index 指向的目录必须存在。
+    块缺失 → present=False，不报 issue（declared 轮数告警归 wm_ops refine）。
+    """
+    eval_path = os.path.join(variant_dir, "evaluation_results.json")
+    try:
+        with open(eval_path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except (json.JSONDecodeError, OSError):
+        return {"present": False}
+    sweep = data.get("param_sweep")
+    if not isinstance(sweep, dict):
+        return {"present": False}
+
+    executed = sweep.get("rounds_executed")
+    if not isinstance(executed, int) or executed < 0:
+        return {
+            "present": True,
+            "rounds_executed": executed,
+            "missing": [],
+            "best_dir_ok": True,
+            "note": "rounds_executed 非法，快照核对跳过",
+        }
+
+    # config_0..config_{rounds_executed} 共 executed+1 个快照目录
+    missing = [
+        f"config_{i}"
+        for i in range(executed + 1)
+        if not os.path.isdir(os.path.join(variant_dir, "param_sweep", f"config_{i}"))
+    ]
+    best_idx = sweep.get("best_config_index")
+    best_dir_ok = True
+    if isinstance(best_idx, int) and best_idx >= 0:
+        best_dir_ok = os.path.isdir(
+            os.path.join(variant_dir, "param_sweep", f"config_{best_idx}")
+        )
+
+    return {
+        "present": True,
+        "rounds_executed": executed,
+        "missing": missing,
+        "best_dir_ok": best_dir_ok,
     }
 
 
@@ -206,6 +420,14 @@ def check_variant(variant_dir, shared_dir, op_name, mode):
     # 3. evaluation_results.json completeness
     result["checks"]["eval_json"] = _check_eval_json(variant_dir)
 
+    # 3a. 实现审查门禁块（review-implementation）
+    result["checks"]["implementation_review"] = _check_implementation_review(
+        variant_dir
+    )
+
+    # 3b. param_sweep 快照核对（Phase 2.0 产物；块缺失不报，归 refine 告警）
+    result["checks"]["param_sweep"] = _check_param_sweep_snapshots(variant_dir)
+
     # 4. Build artifact check
     build_artifacts = _find_build_artifacts(variant_dir, op_name, mode)
     result["checks"]["build_artifacts"] = {
@@ -220,12 +442,35 @@ def check_variant(variant_dir, shared_dir, op_name, mode):
         result["issues"].append("kernel_unchanged")
     if not result["checks"]["eval_json"].get("valid", False):
         result["issues"].append("eval_invalid")
-    # Pipeline was expected (compile+precision both ok) but not written —
-    # profiling_insight will be empty this round, decision tree degrades.
+    # 实现审查门禁：编译+精度通过的候选必须带 reviewer 三门禁证据；失败候选
+    # 不要求（审查只面向成功实现）。
+    review_check = result["checks"].get("implementation_review") or {}
+    if (
+        result["checks"]["eval_json"].get("valid", False)
+        and result["checks"]["eval_json"].get("compilation_success")
+        and result["checks"]["eval_json"].get("precision_passed")
+    ):
+        result["issues"].extend(review_check.get("issues") or [])
+    # Pipeline was expected (compare 口径 + compile+precision both ok) but not
+    # written — profiling_insight will be empty this round, decision tree
+    # degrades. quick 口径 pipeline 缺失属预期，不在此列。
     if result["checks"]["eval_json"].get("pipeline_expected") and not result["checks"][
         "eval_json"
     ].get("pipeline_present"):
         result["issues"].append("pipeline_missing")
+    # 口径不一致：声明 quick 但 timing_method 是 compare（或反之）——跨轮
+    # score 会失真，必须在 refine 前暴露（历史 compare 绝对值 ~4× 虚高）。
+    if result["checks"]["eval_json"].get("valid") and not result["checks"][
+        "eval_json"
+    ].get("timing_caliber_consistent", True):
+        result["issues"].append("timing_caliber_mismatch")
+    # param_sweep 快照缺失：声明 rounds_executed=k>0 但 config_0..config_k
+    # 快照目录不齐 / best_config_index 指向的目录不存在——扫描历史不可追溯。
+    ps_check = result["checks"].get("param_sweep") or {}
+    if ps_check.get("present") and (
+        ps_check.get("missing") or not ps_check.get("best_dir_ok", True)
+    ):
+        result["issues"].append("param_sweep_snapshot_missing")
     if not result["checks"]["build_artifacts"]["found"]:
         result["issues"].append("no_build_artifacts")
 
@@ -245,7 +490,9 @@ def main():
         "--parallel-map", required=True, help='JSON: {"0":"n1","1":"n2","2":"x0"}'
     )
     parser.add_argument("--op-name", required=True)
-    parser.add_argument("--mode", default="lingxi", choices=["lingxi", "ops"])
+    parser.add_argument(
+        "--mode", default="lingxi", choices=["lingxi", "ops", "source-specialized"]
+    )
     args = parser.parse_args()
 
     parallel_map = json.loads(args.parallel_map)

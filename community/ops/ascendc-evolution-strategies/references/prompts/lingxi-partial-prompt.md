@@ -20,6 +20,16 @@ Shared files (DO NOT regenerate or modify): model.py, design/, <op_name>.json, <
   策略组合: {strategy_combination}
   模式: {mode}
 
+[KNOWLEDGE RETRIEVAL / ADOPTION — MANDATORY]
+本变体模式: {mode}；策略组合: {strategy_combination}
+若 mode == open_exploration：跳过本节（按 [Optimization Approach] 从第一原理推理，不读策略卡）。
+否则：
+1) 开始实现前，先检索（组合非空时用 --sig；--recall-expand 会做结构扩展；事件写入 variant 目录）：
+   CANNBOT_KNOWLEDGE_EVENT_LOG="{output_dir}/knowledge_events.jsonl" python3 .claude/skills/ascendc-evolution-knowledge/scripts/query.py --query "<当前瓶颈/机制关键词>" --sig "{strategy_combination}" --recall-expand --limit 20
+2) 读取返回 top-3 的 `path` 卡片对应章节（至少一张与本方向最相关）；若结果带 `playbook_path`，同时读取该 Playbook 的 Step 1-3（可执行步骤以 Playbook 为准）。
+   若结果 `kind=precondition` 且 `doc_repo=cannbot-skills`，`path` 相对于 `ascendc-evolution-strategies/references/` 解析；优先核对其 `checks` 段，任何一条 fail 就不要把该策略当主方向。
+3) 在 implementation_note.txt 中引用至少一条读到的 card/Playbook 要点（策略 ID + 机制 + 适用边界）；无命中写 `knowledge: no-hit`，不要伪造。
+
 [WARNING] 你必须严格按此方向实现优化。
 - 禁止偏离到其他方向（如仅调整 tiling 阈值等简单参数修改不算"实现策略"）
 - 你的修改必须体现上述方向描述中的核心优化思路
@@ -28,6 +38,14 @@ Shared files (DO NOT regenerate or modify): model.py, design/, <op_name>.json, <
 
 同轮其他变体的方向（禁止重复）:
 {other_variants_summary}
+
+[ARCH-RESTRUCTURE — 仅当方向描述以 `[ARCH-RESTRUCTURE]` 开头]
+- 从父内核的**干净副本**开始（shared/kernel 或 parent_solution_ref 的 kernel），不要复用父变体的增量补丁。
+- 至少做一类**结构级重写**：单 persistent kernel/减少 launch、conv/GEMM/attention/softmax/epilogue 链式融合、implicit GEMM/Winograd/FFT 等算法替换、Cube/Vector 计算单元切换、并行分解/核间协作重构、消除中间矩阵 GM 物化。
+- **只改 tile 大小、常量、循环展开等参数微调不算架构重塑**。
+- 先保证 build + 官方 batch_verify 全量 50/50 精度 PASS，再做全量性能；父内核 diff 必须非空（NOOP 无效）。
+- 在 implementation_note 中给出 changed_files/diff、与 best 的同口径全量 50 对比，以及 GM 流量、launch 数、关键路径/资源占用的变化。
+- 结构重写构建/精度失败时，允许在同一干净副本内退一步做更小的结构改动，但不回到纯参数微调；禁止修改算子输入/输出/参数接口。
 
 [Profiling Context]
 Baseline:  bn={baseline_bottleneck_type} | recommended={baseline_suggested_strategies} | anti={baseline_anti_strategies}
@@ -58,6 +76,9 @@ Steps:
 3. Functional verification - evaluate_ascendc.sh (accuracy) + 性能评测用 ops-profiling `msprof_profile_run.sh --quick --output-dir={output_dir} --device={npu}`（产出 performance.json / performance.log / perf_report.md）
    [禁止] 禁止手写自定义计时脚本（自造 measure_perf.py / event_timing.py / op_only_timing.py 等）替代标准评测——性能数据一律以 ops-profiling quick 模式产出的 performance.json / performance.log 为准
    [评估基准约束] evaluation_results.json 的 comparison 必须含 `ref_base: "pytorch"`；`base_time_ms` 必须是 `shared/model.py`（PyTorch 参考实现）测得的时间，`gen_time_ms` 是变体内核时间。**禁止**用父内核/基线内核作 base（否则 speedup 变成"变体 vs 父内核"，污染世界模型 score，导致最优判定错误）。缺 `ref_base` 或 base_time_ms 非 PyTorch 时间视为评估不合格。
+   [精度判定标准] 全量 case 精度以 batch_verify_ascendc_ops.py 的生态开源标准为准（matched_ratio>=0.99 且逐元素绝对上限；50/50 PASS 才合格）：
+     PYTHONPATH=.claude/skills/ops-profiling/scripts:$PYTHONPATH python3 .claude/skills/tilelang2ascend-translator/scripts/batch_verify_ascendc_ops.py --tasks-path {output_dir} --devices {npu} --stages verify
+   若 evaluate_ascendc.sh 的 NPU Benchmark 三项门（MERE/rel_thr）与 batch_verify 结论不一致，以 batch_verify 为准，不得据此判废变体。
    On failure: Conductor analysis (A/B/C classification) → targeted fix → retry (max 3 iterations)
 4. Local Refinement (MANDATORY):
    If Max Improve Rounds > 0 AND compilation_success=true AND precision_passed=true → execute inner refinement loop (see [Config])

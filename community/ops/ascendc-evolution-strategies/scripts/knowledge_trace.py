@@ -8,7 +8,7 @@
 # INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
 # See LICENSE in the root of the software repository for the full text of the License.
 #
-# -----------------------------------------------------------------------------------------------------------
+# ----------------------------------------------------------------------------------------------------------
 """knowledge_trace.py — 生成"知识使用 trace"：知识仓检索利用 + local-first 本地知识库。
 
 用于进化 agent 链路：在每个 round checkpoint 与会话完成时落盘 knowledge_trace.md，
@@ -180,6 +180,46 @@ def scan_evo_dir(evo_dir):
         except Exception:
             pass
     return ids, evals
+
+
+def _git_worktree_writes(knowledge_root):
+    """Uncommitted writes under the knowledge repo, or None if not a git tree.
+
+    mtime is not a write signal: a branch checkout / rebase touches every file
+    and made the 79 trace report 178 "writes" for a clean consumer checkout.
+    """
+    try:
+        completed = subprocess.run(
+            [
+                "git",
+                "-C",
+                knowledge_root,
+                "status",
+                "--porcelain",
+                "--untracked-files=all",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if completed.returncode != 0:
+        return None
+    paths = []
+    for line in completed.stdout.splitlines():
+        path = line[3:].strip()
+        if " -> " in path:
+            path = path.split(" -> ")[-1]
+        if not path:
+            continue
+        if path.startswith((".git/", "logs/", "artifacts/")) or any(
+            marker in path for marker in ("/__pycache__/", "/.ruff_cache/")
+        ):
+            continue
+        paths.append(path)
+    return paths
 
 
 def count_knowledge_writes(knowledge_root, since_ts):

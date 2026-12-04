@@ -45,6 +45,14 @@ CLI subcommands:
                  Remove <name> from must_run_before_next_round.
   validate       --evo-dir <dir> [--check-stage-artifacts]
                  Sanity-check schema + (optionally) cross-check stage vs disk.
+  run-config     --evo-dir <dir> --set <json>
+                 Merge runtime config (backend/task_type/improve rounds/
+                 stagnation windows) into state.run_config.
+                 Read mode (no --set): print state.run_config as JSON.
+  set-counter    --evo-dir <dir> --name <counter> --value <int>
+                 Persist a round-loop counter (supervisor_used_count /
+                 last_supervisor_round / last_deep_profiling_round) so it
+                 survives context compaction and sub-agent delegation.
 
 Stage state machine (allowed values, single source of truth):
   init → shared_prep → [baseline_build] → wm_init
@@ -174,6 +182,8 @@ def cmd_init(args: argparse.Namespace) -> None:
         "drift_status": "normal",
         "must_run_before_next_round": [],
         "read_keys": [],  # v3.2 Phase D2: do-not-reread 集合（source_key 列表）
+        "run_config": {},  # v3.3: 会话运行配置（backend/task_type 等）
+        "counters": {},  # v3.3: 轮内计数器（supervisor/深 profiling 冷却等）
         "last_updated_at": None,
     }
     _write_state(evo_dir, state)
@@ -361,6 +371,80 @@ def cmd_clear_read_keys(args: argparse.Namespace) -> None:
     state["read_keys"] = []
     _write_state(evo_dir, state)
     LOGGER.info("state_ops clear-read-keys: cleared %d keys", n_before)
+
+
+# ═══════════════════════════════════════════════════════════════════
+# v3.3 run_config / counters：会话配置与轮内计数器持久化
+# （防上下文压缩/sub-agent 委派后信息丢失；state.json 是唯一事实源）
+# ═══════════════════════════════════════════════════════════════════
+
+# 合法的轮内计数器名（主循环变量持久化白名单）
+VALID_COUNTERS = (
+    "supervisor_used_count",
+    "last_supervisor_round",
+    "last_deep_profiling_round",
+    "profiling_extension_used",  # 0/1 语义
+    "stagnation_window",
+)
+
+
+def cmd_run_config(args: argparse.Namespace) -> None:
+    """合并写入（--set）或读取 state.run_config。
+
+    --set '{"backend":"local","task_type":"vector",...}' 深度合并到现有
+    run_config（嵌套 dict 递归 merge，标量覆盖）。不带 --set 时打印 run_config
+    对象本体 JSON（无外层 "run_config" 嵌套、不含 counters）。
+    """
+    evo_dir = os.path.abspath(args.evo_dir)
+    state = _read_state(evo_dir)
+
+    if not args.set:
+        DATA_LOGGER.info(
+            "%s",
+            json.dumps(state.get("run_config") or {}, indent=2, ensure_ascii=False),
+        )
+        return
+
+    try:
+        patch = json.loads(args.set)
+    except json.JSONDecodeError as e:
+        _abort(f"--set is not valid JSON: {e}")
+    if not isinstance(patch, dict):
+        _abort("--set must be a JSON object")
+
+    def _deep_merge(base: dict, upd: dict) -> dict:
+        for k, v in upd.items():
+            if isinstance(v, dict) and isinstance(base.get(k), dict):
+                _deep_merge(base[k], v)
+            else:
+                base[k] = v
+        return base
+
+    merged = _deep_merge(state.get("run_config") or {}, patch)
+    state["run_config"] = merged
+    _write_state(evo_dir, state)
+    LOGGER.info("state_ops run-config: merged %d top-level key(s)", len(patch))
+    DATA_LOGGER.info("%s", json.dumps(merged, indent=2, ensure_ascii=False))
+
+
+def cmd_set_counter(args: argparse.Namespace) -> None:
+    """写一个轮内计数器到 state.counters（白名单校验）。"""
+    evo_dir = os.path.abspath(args.evo_dir)
+    state = _read_state(evo_dir)
+
+    if args.name not in VALID_COUNTERS:
+        _abort(f"counter must be one of {VALID_COUNTERS}, got {args.name}")
+
+    # 0/1 语义计数器强制取值校验（防误写 2+ 破坏门控语义）
+    if args.name == "profiling_extension_used" and args.value not in (0, 1):
+        _abort(f"profiling_extension_used is 0/1-semantics, got {args.value}")
+
+    counters = state.get("counters") or {}
+    counters[args.name] = args.value
+    state["counters"] = counters
+    _write_state(evo_dir, state)
+    LOGGER.info("state_ops set-counter: %s = %d", args.name, args.value)
+    DATA_LOGGER.info("%s", json.dumps({args.name: args.value}))
 
 
 def _check_partial_artifact(
@@ -1018,6 +1102,34 @@ def _register_keys_infer_commands(sub):
     p = sub.add_parser("clear-read-keys", help="Clear state.read_keys (drift breaker)")
     p.add_argument("--evo-dir", required=True)
     p.set_defaults(func=cmd_clear_read_keys)
+
+    # v3.3: run_config / counters
+    p = sub.add_parser(
+        "run-config", help="Merge/read state.run_config (session runtime config)"
+    )
+    p.add_argument("--evo-dir", required=True)
+    p.add_argument(
+        "--set",
+        default=None,
+        help="JSON object to deep-merge into run_config, e.g. "
+        '\'{"backend":"local","task_type":"vector"}\'; omit to read',
+    )
+    p.set_defaults(func=cmd_run_config)
+
+    p = sub.add_parser(
+        "set-counter", help="Persist a round-loop counter to state.counters"
+    )
+    p.add_argument("--evo-dir", required=True)
+    p.add_argument(
+        "--name",
+        required=True,
+        choices=VALID_COUNTERS,
+        help="supervisor_used_count / last_supervisor_round / "
+        "last_deep_profiling_round / profiling_extension_used / "
+        "stagnation_window",
+    )
+    p.add_argument("--value", type=int, required=True)
+    p.set_defaults(func=cmd_set_counter)
 
     p = sub.add_parser(
         "infer",

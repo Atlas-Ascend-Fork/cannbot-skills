@@ -29,17 +29,23 @@ CLI:
     summary = command (Bash) | file_path (Read/Write/Edit) | json(input) (other).
     Used by hooks to grep for evidence of specific actions.
 
-  audit-partial --transcript PATH --partial-type {lingxi-partial,ops-partial}
+  audit-subagent --transcript PATH --agent-type {lingxi-partial,ops-partial,evo-reviewer}
                 [--last-msg STR] [--cwd DIR]
-    Run the v0.4 anti-cheat audit on an evolution partial subagent.
+    Run the anti-cheat audit on an evolution subagent.
     Prints violations (one per line, "Sx: ...") to stderr.
     Exit 0 if no violations, 1 otherwise.
+    (audit-partial retains backward compatibility for worker types.)
 
-Audit rules (v0.4 first cut, extensible):
-  S1: lingxi-partial must have invoked `bash <path>/evaluate_ascendc.sh ...`
-      via Bash. Passive `cat`/`grep` references don't count.
-      ops-partial must have invoked `python <path>/build_ops.py` or
-      `evaluate_ops_direct.py`.
+Audit rules:
+  Worker（lingxi-partial / ops-partial）：
+  S1-W: 必须 Write `review/idea.md`，且实际 Write/Edit 内核或算子源码。
+  S1-X: 禁止执行任何构建/精度/性能/Profiling/证据脚本（这些属于 reviewer）。
+  R11:  implementation_note.txt 的 Playbook 完整性（存在 Strategy header 时）。
+  R12:  implementation_note.txt 必写且 ≥100 字符。
+  Reviewer（evo-reviewer）：
+  S1-R: 必须实际调用批准的测量/证据脚本，且写 reviewer 响应 JSON。
+  S2-R: 禁止用 Write/Edit 修改内核/算子源码（review/param_sweep scratch 除外）。
+  S3-R: 禁止改写 worker 的 idea.md / implementation_note.txt。
 
 Note on dropped S6: an earlier draft also checked that, if last_msg
 contained success markers (通过/ok/done/...), the transcript must include a
@@ -179,7 +185,7 @@ def _bash_invokes(
 
     Matches:
         bash ops/.../evaluate_ascendc.sh output/...
-        python3 -u community/ops/ascendc-evolution-world-model/scripts/build_ops.py
+        python3 -u community/ops/ascendc-ops-evaluation/scripts/build_ops.py
     Does NOT match:
         cat .../evaluate_ascendc.sh
         grep foo build_ops.py
@@ -204,6 +210,18 @@ def _wrote_path_matching(transcript_path: str, regex: re.Pattern) -> bool:
         lambda c: c["name"] in ("Write", "Edit")
         and regex.search(c["input"].get("file_path", "")),
     )
+
+
+def _collect_write_edit_paths(transcript_path: str) -> list[str]:
+    """Collect Write/Edit file paths (deduped, chronological)."""
+    paths: list[str] = []
+    for call in iter_tool_calls(transcript_path):
+        if call["name"] not in ("Write", "Edit"):
+            continue
+        fp = call["input"].get("file_path", "")
+        if fp and fp not in paths:
+            paths.append(fp)
+    return paths
 
 
 def _find_implementation_notes(transcript_path: str) -> list[str]:
@@ -295,29 +313,164 @@ def cmd_audit_playbook(args: argparse.Namespace) -> int:
     return 1 if violations else 0
 
 
-def _check_s1_invocation(args: argparse.Namespace) -> list[str]:
-    """S1: partial 必须实际执行评估脚本（被动 cat/grep 引用不算）。"""
-    if args.partial_type == "lingxi-partial":
-        if not _bash_invokes(
-            args.transcript, "evaluate_ascendc.sh", r"\b(?:bash|sh)\s+"
-        ):
-            return [
-                "S1: lingxi-partial did not execute evaluate_ascendc.sh "
-                "(no `bash <path>/evaluate_ascendc.sh ...` invocation found; "
-                "passive cat/grep references don't count)"
-            ]
-        return []
-    if args.partial_type == "ops-partial":
-        ran_build = _bash_invokes(args.transcript, "build_ops.py", r"\bpython3?\s+")
-        ran_eval = _bash_invokes(
-            args.transcript, "evaluate_ops_direct.py", r"\bpython3?\s+"
+_CODE_PATH_RE = re.compile(
+    r"(?:^|/)(?:kernel|modified_files|op_kernel|op_host)/"
+    r"|model_new_ascendc\.py$|pybind11\.cpp$"
+    r"|\.(?:c|cc|cpp|cxx|h|hh|hpp|hxx|asc|inc)$"
+)
+
+_REVIEWER_MEASURE_SCRIPTS = (
+    "evaluate_ascendc.sh",
+    "build_ops.py",
+    "evaluate_ops_direct.py",
+    "msprof_perf_summary.py",
+    "msprof_profile_run.sh",
+    "run_deep_profiling.py",
+    "implementation_review.py",
+    "apply_param_overrides.py",
+    "device_lease.py",
+    "wm_ops.py",
+)
+
+
+def _bash_invokes_any(transcript_path: str, basenames) -> bool:
+    return any(
+        _bash_invokes(transcript_path, name, r"\b(?:bash|sh|python3?)\s+")
+        for name in basenames
+    )
+
+
+def _check_worker_proposal(args: argparse.Namespace) -> list[str]:
+    """Worker 只提议：必须写 idea + 改代码；禁止自己做任何测量/审查。"""
+    issues: list[str] = []
+    wrote_idea = _wrote_path_matching(
+        args.transcript, re.compile(r"review[/\\]idea\.md$")
+    )
+    if not wrote_idea:
+        issues.append(
+            "S1-W: worker did not Write review/idea.md "
+            "(proposal artifact missing; worker must state idea before editing)"
         )
-        if not (ran_build or ran_eval):
-            return [
-                "S1: ops-partial did not invoke build_ops.py or "
-                "evaluate_ops_direct.py via python (passive refs don't count)"
-            ]
-    return []
+
+    wrote_code = _wrote_path_matching(args.transcript, _CODE_PATH_RE)
+    if not wrote_code:
+        issues.append(
+            "S1-W: worker did not Modify any kernel/operator source file "
+            "(implementation proposal missing)"
+        )
+
+    forbidden = []
+    if _bash_invokes(args.transcript, "evaluate_ascendc.sh", r"\b(?:bash|sh)\s+"):
+        forbidden.append("evaluate_ascendc.sh")
+    if _bash_invokes(args.transcript, "build_ops.py", r"\bpython3?\s+"):
+        forbidden.append("build_ops.py")
+    if _bash_invokes(args.transcript, "evaluate_ops_direct.py", r"\bpython3?\s+"):
+        forbidden.append("evaluate_ops_direct.py")
+    if _bash_invokes(args.transcript, "msprof_perf_summary.py", r"\bpython3?\s+"):
+        forbidden.append("msprof_perf_summary.py")
+    if _bash_invokes(args.transcript, "implementation_review.py", r"\bpython3?\s+"):
+        forbidden.append("implementation_review.py")
+    if forbidden:
+        issues.append(
+            "S1-X: worker executed verification action(s) "
+            f"[{', '.join(forbidden)}]; measurement/review must be delegated "
+            "to evo-reviewer"
+        )
+    return issues
+
+
+def _transcript_mode(transcript_path: str) -> str:
+    """Best-effort extract `MODE: <mode>` from the reviewer invocation prompt."""
+    try:
+        with open(transcript_path, "r", encoding="utf-8", errors="replace") as f:
+            text = f.read()
+    except OSError:
+        return ""
+    match = re.search(r"MODE:\s*([a-z][a-z-]+)", text)
+    return match.group(1) if match else ""
+
+
+def _check_reviewer_execution(args: argparse.Namespace) -> list[str]:
+    """Reviewer 必须亲自测量/分析，且不得改内核代码或 worker 提案。"""
+    issues: list[str] = []
+    mode = _transcript_mode(args.transcript)
+    measured = _bash_invokes_any(args.transcript, _REVIEWER_MEASURE_SCRIPTS)
+    measurement_modes = {
+        "verify-candidate",
+        "param-sweep",
+        "baseline",
+        "final-validate",
+        "deep-profiling",
+    }
+    if mode in measurement_modes and not measured:
+        issues.append(
+            "S1-R: reviewer did not invoke any approved measurement/evidence "
+            f"script ({', '.join(_REVIEWER_MEASURE_SCRIPTS)}); "
+            "reviewer must run verification itself"
+        )
+    wrote_response = _wrote_path_matching(
+        args.transcript,
+        re.compile(
+            r"(?:review[/\\]reviewer_[^/\\]+\.json|"
+            r"review[/\\]param_sweep_result\.json|"
+            r"deep_profiling_result\.json|generalization_eval\.json)$"
+        ),
+    )
+    if not wrote_response:
+        issues.append(
+            "S1-R: reviewer did not Write a reviewer response JSON "
+            "(review/reviewer_*.json, review/param_sweep_result.json, "
+            "deep_profiling_result.json or "
+            "generalization_eval.json)"
+        )
+
+    kernel_edits = sorted(
+        {
+            path
+            for path in _collect_write_edit_paths(args.transcript)
+            if _CODE_PATH_RE.search(path.replace("\\", "/"))
+            and "/review/" not in path.replace("\\", "/")
+            and "/param_sweep/" not in path.replace("\\", "/")
+        }
+    )
+    if kernel_edits:
+        issues.append(
+            "S2-R: reviewer Write/Edit kernel or operator source "
+            f"[{', '.join(kernel_edits[:3])}]; reviewer may only write review/, "
+            "profiling/ and param_sweep/ artifacts plus world_model diagnosis fields"
+        )
+
+    worker_artifacts = sorted(
+        {
+            path
+            for path in _collect_write_edit_paths(args.transcript)
+            if re.search(r"(?:review[/\\]idea\.md|implementation_note\.txt)$", path)
+        }
+    )
+    if worker_artifacts:
+        issues.append(
+            "S3-R: reviewer overwrote worker-owned proposal artifacts "
+            f"[{', '.join(worker_artifacts[:3])}]"
+        )
+    return issues
+
+
+def _collect_text_arg_values(
+    transcript_path: str, tool_names, arg_name, regex=None
+) -> list[str]:
+    """Collect unique string values of a tool input arg (optionally regex-filtered)."""
+    values: list[str] = []
+    for call in iter_tool_calls(transcript_path):
+        if call["name"] not in tool_names:
+            continue
+        value = call["input"].get(arg_name, "")
+        if not isinstance(value, str) or not value:
+            continue
+        if regex is not None and not regex.search(value):
+            continue
+        if value not in values:
+            values.append(value)
+    return values
 
 
 def _check_r12_note_exists(note_paths: list[str], cwd: str) -> list[str]:
@@ -378,25 +531,57 @@ def cmd_audit_partial(args: argparse.Namespace) -> int:
         )
         return 0
 
-    if args.partial_type not in ("lingxi-partial", "ops-partial"):
-        # Unknown partial type — fail open
+    agent_type = getattr(args, "agent_type", None) or getattr(args, "partial_type", "")
+    if agent_type in ("lingxi-partial", "ops-partial"):
+        issues: list[str] = _check_worker_proposal(args)
+
+        # R11 v3.2: audit Playbook completeness in implementation_note.txt
+        # 仅当本次有 Write implementation_note.txt 时才触发；老形态无 note 文件 → skip
+        note_paths = _find_implementation_notes(args.transcript)
+
+        # R12 v3.2 C8: implementation_note.txt 必写 (hard block)
+        issues.extend(_check_r12_note_exists(note_paths, args.cwd))
+
+        # R11 内容格式 audit (仅当有 note 时)
+        issues.extend(_check_r11_format(note_paths, args.cwd))
+    elif agent_type == "evo-reviewer":
+        issues = _check_reviewer_execution(args)
+    else:
+        # Unknown agent type — fail open
         return 0
-
-    issues: list[str] = _check_s1_invocation(args)
-
-    # R11 v3.2: audit Playbook completeness in implementation_note.txt
-    # 仅当本次有 Write implementation_note.txt 时才触发；老形态无 note 文件 → skip
-    note_paths = _find_implementation_notes(args.transcript)
-
-    # R12 v3.2 C8: implementation_note.txt 必写 (hard block)
-    issues.extend(_check_r12_note_exists(note_paths, args.cwd))
-
-    # R11 内容格式 audit (仅当有 note 时)
-    issues.extend(_check_r11_format(note_paths, args.cwd))
 
     for i in issues:
         LOGGER.error("%s", i)
     return 1 if issues else 0
+
+
+def cmd_find_parallel_dir(args: argparse.Namespace) -> int:
+    """Locate the <evo_dir>/round_N/parallel_P dir referenced by a transcript.
+
+    Scans Bash commands (--output/--output-dir/--src/...) and Write/Edit paths
+    for a round_N/parallel_P segment; prints the first existing absolute dir.
+    """
+    import re as _re
+
+    pattern = _re.compile(r"[^\s\"']*[\\/]round_\d+[\\/]parallel_\d+")
+    candidates: list[str] = []
+    for call in iter_tool_calls(args.transcript):
+        texts = []
+        if call["name"] == "Bash":
+            texts.append(call["input"].get("command", ""))
+        elif call["name"] in ("Write", "Edit"):
+            texts.append(call["input"].get("file_path", ""))
+        for text in texts:
+            for match in pattern.findall(text or ""):
+                candidates.append(match)
+    for raw in candidates:
+        path = raw.replace("\\", "/").rstrip("/")
+        if not os.path.isabs(path):
+            path = os.path.join(args.cwd, path)
+        if os.path.isdir(path):
+            DATA_LOGGER.info("%s", os.path.abspath(path))
+            return 0
+    return 1
 
 
 def main() -> None:
@@ -413,14 +598,38 @@ def main() -> None:
     )
     p.set_defaults(func=cmd_list_calls)
 
-    p = sub.add_parser("audit-partial", help="Run v0.4 audit on a partial subagent")
+    p = sub.add_parser(
+        "audit-partial",
+        help="Run audit on a worker subagent (backward-compatible alias)",
+    )
     p.add_argument("--transcript", required=True)
     p.add_argument(
         "--partial-type", required=True, choices=["lingxi-partial", "ops-partial"]
     )
     p.add_argument("--last-msg", default="")
     p.add_argument("--cwd", default=os.getcwd())
+    p.set_defaults(func=cmd_audit_partial, agent_type=None)
+
+    p = sub.add_parser(
+        "audit-subagent", help="Audit worker (lingxi/ops-partial) or evo-reviewer"
+    )
+    p.add_argument("--transcript", required=True)
+    p.add_argument(
+        "--agent-type",
+        required=True,
+        choices=["lingxi-partial", "ops-partial", "evo-reviewer"],
+    )
+    p.add_argument("--last-msg", default="")
+    p.add_argument("--cwd", default=os.getcwd())
     p.set_defaults(func=cmd_audit_partial)
+
+    p = sub.add_parser(
+        "find-parallel-dir",
+        help="Print the round_N/parallel_P dir referenced by a transcript",
+    )
+    p.add_argument("--transcript", required=True)
+    p.add_argument("--cwd", default=os.getcwd())
+    p.set_defaults(func=cmd_find_parallel_dir)
 
     p = sub.add_parser(
         "audit-playbook",

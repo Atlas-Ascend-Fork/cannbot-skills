@@ -1,6 +1,6 @@
 ---
 name: ops-profiling
-description: NPU 性能采集与分析，支持 msprof application 标准可比较计时（每例 10 组 warmup→target 取中位数）、msprof 深度指标采集与算子级瓶颈定位、kernel-level 对比测试（--compare/--quick/--batch）和交互式可视化。核心工具：collect_perf_application.py（标准可比较计时）、msprof_profile_run.sh（标准采集 / --compare 对比测试 / --quick 快速对比 / --batch 批量并行）、msprof_perf_summary.py（瓶颈分析、对比报告）与 compute_efficiency.py（MBU/MFU/瓶颈类型/理论上限）。加速比对比用 msprof_profile_run.sh 的 compare/quick 模式，输出 performance.json 和 markdown 对比报告即完成，无需可视化；quick/compare 均支持 --keep-prof 保留默认会清理的原始 PROF 目录。另含 msopprof-visualization 子技能，用于用户明确要求的交互式 HTML 性能报告：支持含 collection_manifest.json 的采集目录以 visualize 模式重渲染，也支持算子工程经 run_pipeline.py 采集并生成报告；不直接接收 msprof_profile_run.sh 的 PROF_GROUP_* 归档，不用于加速比对比场景。当用户在算子开发过程中提到"上板性能"、"算子性能测试"、"硬件性能验证"、"NPU性能采集"、"NPU profiling"、"性能对比"、"加速比"、"性能可视化"、"性能报告"等场景时触发。
+description: NPU 性能采集与分析，支持 msprof application 标准可比较计时（每例 10 组 warmup→target 取中位数）、msprof 深度指标采集与算子级瓶颈定位、kernel-level 对比测试（--compare/--quick/--batch）和交互式可视化。核心工具：collect_perf_application.py（标准可比较计时）、msprof_profile_run.sh（标准采集 / --compare 对比测试 / --quick 快速对比 / --batch 批量并行）、msprof_perf_summary.py（瓶颈分析、对比报告）与 compute_efficiency.py（MBU/MFU/瓶颈类型/理论上限）。加速比对比用 msprof_profile_run.sh 的 compare/quick 模式，输出 performance.json、performance.log 和 markdown 对比报告（perf_report.md）三件套即完成，无需可视化；quick/compare 均支持 --keep-prof 保留默认会清理的原始 PROF 目录。另含 msopprof-visualization 子技能，用于用户明确要求的交互式 HTML 性能报告：支持含 collection_manifest.json 的采集目录以 visualize 模式重渲染，也支持算子工程经 run_pipeline.py 采集并生成报告；不直接接收 msprof_profile_run.sh 的 PROF_GROUP_* 归档，不用于加速比对比场景。当用户在算子开发过程中提到"上板性能"、"算子性能测试"、"硬件性能验证"、"NPU性能采集"、"NPU profiling"、"性能对比"、"加速比"、"性能可视化"、"性能报告"等场景时触发。
 ---
 
 # 上板性能采集与调优
@@ -16,7 +16,7 @@ description: NPU 性能采集与分析，支持 msprof application 标准可比�
 | compare 模式下用例文件加载优先级？ | ① `<op>_perf_cases.jsonl`（标准命名）→ ② 任意 `*.jsonl` → ③ 任意 `*.json`（非 `.bak`）→ ④ `model.py` 的 `get_input_groups()`。同时存在时**选①**（详见下文「用例加载优先级」） |
 | 怎么做标准可比较计时？ | `collect_perf_application.py`：一次 `msprof application` 覆盖完整 case 集，每例固定 10 组 `warmup → target`，取 target 中位数；大 case 集按会话上限自动拆分（详见「使用方式 1」与 [application_runner_contract.md](references/application_runner_contract.md)） |
 | 怎么生成交互式 HTML 性能报告？ | 使用 [msopprof-visualization](msopprof-visualization/SKILL.md)：已有含 `collection_manifest.json` 的采集目录用 `run_pipeline.py --mode visualize` 重渲染；有算子工程用其 `run_pipeline.py` 采集并生成报告。`msprof_profile_run.sh` 的 `PROF_GROUP_*` 归档不能直接用于此渲染链路。 |
-| 怎么做加速比对比？ | `msprof_profile_run.sh --compare`（全量）/ `--quick`（1 轮快速），输出 `performance.json` + markdown 报告即完成，**不**走可视化子技能 |
+| 怎么做加速比对比？ | `msprof_profile_run.sh --compare`（全量）/ `--quick`（1 轮快速），输出 `performance.json` + `performance.log` + markdown 报告三件套即完成，**不**走可视化子技能 |
 | quick / compare 如何保留原始 PROF？ | 推荐 `--keep-prof` 选项（quick 与 compare 模式均支持透传），作用是保留 msprof 原始 PROF 目录（默认在采集后清理），供后续深度分析或可视化工具导入；**不需要手工备份 PROF 目录，也不需要切换标准模式重新采集**。保留已有数据与补采缺失指标是不同需求，不能把重采作为保留目录的前提，也不能承诺标准模式可提供未经确认的逐指令流水数据。 |
 | MC² / 多 rank（fork）算子用什么采集？ | **必须 `msprof`**，禁止 `msprof op`（详见 msprof-guide.md「MC² 多 rank 算子采集」） |
 | 采集结果如何判定瓶颈？ | 用 `msprof_perf_summary.py` 解析 `PROF_GROUP_*`，输出瓶颈类型与各 pipe 占比，判定规则见 `references/msprof-guide.md`；需要 MBU/MFU/理论上限量化时用 `compute_efficiency.py`（[cost-model-contract.md](references/cost-model-contract.md)） |
@@ -174,6 +174,8 @@ csrc/ops/<op>/test/
 
 ## 输出格式（对比模式）
 
+`--compare` 与 `--quick` 模式的标准产物均为三件套：`performance.json`、`performance.log`、markdown 报告（`perf_report.md`）。
+
 Markdown 报告包含：
 - **对比表**：`Case | Shape | DType | 自定义算子(us) | 标杆(us) | 加速比`
 - **全量汇总**：用例数、平均加速比、自定义/标杆更优条数
@@ -183,7 +185,7 @@ Markdown 报告包含：
 
 额外输出：
 - `performance.json` — 结构化数据（含 geomean/mean/median/min/max 加速比）
-- `performance.log` — 屏显日志
+- `performance.log` — 屏显日志（与 markdown 报告同属标准产物，答复用途说明时必须一并列出）
 
 ---
 
@@ -204,7 +206,7 @@ Markdown 报告包含：
 
 以下场景**不加载**可视化子技能：
 
-- 加速比对比（compare / quick / batch）：输出 `performance.json` + markdown 即完成；
+- 加速比对比（compare / quick / batch）：输出 `performance.json` + `performance.log` + markdown 报告三件套即完成；
 - MC² / fork 多进程算子：子技能基于 `msprof op`，该场景对 `msprof op` 禁用；
 - 纯瓶颈分析或 CSV 指标解读且用户未提及可视化。
 

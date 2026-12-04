@@ -71,6 +71,18 @@ try:
 except ImportError:
     _compute_expected_gain = None
 
+# 实现审查门禁复核：refine 不信 evaluation_results.json 里 reviewer 写的数字，
+# 从磁盘原始性能产物重算 gate2/gate3；模块与本文件同目录，测试/post-subagent
+# 场景下均可直接 import。
+try:
+    from implementation_review import (
+        ReviewEvidenceError as _ReviewEvidenceError,
+        recompute_review_gates as _recompute_review_gates,
+    )
+except ImportError:
+    _ReviewEvidenceError = RuntimeError
+    _recompute_review_gates = None
+
 
 # ---------------------------------------------------------------------------
 # Multi-shape gating helpers
@@ -1614,10 +1626,21 @@ class _RefineContext:
     round_best_speedup: float = 0.0
     worst_quality: str = "good"
     expected_cases: int | None = None
+    # Param sweep：run_config.param_tuning_rounds 声明值（>0 时 partial 应产出
+    # param_sweep 块，缺块触发 param_sweep_missing 告警；0 = 特性关闭）
+    param_tuning_rounds: int = 0
     # P8: canonical PyTorch 参考时间（baseline_evaluation.base_time_ms_avg），
     # 用于统一 score 基准；score_scale_alerts 记录 base 异常需归一的变体。
     pytorch_time_ms: float = 0.0
     score_scale_alerts: list = None
+    # 实现审查门禁（review-implementation）：run_config 声明是否强制，
+    # agent_path 决定复核模式（lingxi=performance.json / ops=shape_results）。
+    # eval_flow=source-specialized 时复核改用 cann_bench 口径的
+    # performance.json（自定义多 kernel AscendC，非 msprof）。
+    implementation_review_required: bool = False
+    agent_path: str = "lingxi"
+    eval_flow: str = "tilelang"
+    review_warnings: list = None
 
 
 def _expected_case_count(results_dir: str) -> int | None:
@@ -1678,6 +1701,193 @@ def _variant_case_count(eval_result: dict) -> int | None:
         if isinstance(n, int) and n > 0:
             return n
     return None
+
+
+def _declared_param_rounds(results_dir: str) -> int:
+    """Param sweep 声明轮数（state.run_config.param_tuning_rounds）。
+
+    refine 的 param_sweep 缺块告警基准：>0 时 partial 应产出顶层 param_sweep
+    块。results_dir = <evo_dir>/round_N，state.json 是其兄弟文件。
+    读不到 state.json / 字段缺失/非法 → 0（特性关闭，不告警）。
+    """
+    state_path = os.path.join(
+        os.path.dirname(os.path.abspath(results_dir.rstrip(os.sep))), "state.json"
+    )
+    try:
+        with open(state_path, "r", encoding="utf-8") as f:
+            rc = json.load(f).get("run_config") or {}
+        val = rc.get("param_tuning_rounds", 0)
+        # 非整数（2.5）/负数/bool/非数值均为配置错误 → 0（静默关闭）
+        if (
+            isinstance(val, bool)
+            or not isinstance(val, (int, float))
+            or val < 0
+            or val != int(val)
+        ):
+            return 0
+        return int(val)
+    except (OSError, json.JSONDecodeError, ValueError, AttributeError, TypeError):
+        return 0
+
+
+def _review_settings(results_dir: str) -> tuple:
+    """读取 run_config 的实现审查配置：(required, agent_path, eval_flow)。
+
+    旧会话 / state.json 缺失 → (False, "lingxi", "tilelang")（向后兼容，
+    不启用门禁）；新会话由 lingxi-evo / ops-evo 在 run-config 显式写 true。
+    """
+    state_path = os.path.join(
+        os.path.dirname(os.path.abspath(results_dir.rstrip(os.sep))), "state.json"
+    )
+    try:
+        with open(state_path, "r", encoding="utf-8") as f:
+            rc = json.load(f).get("run_config") or {}
+    except (OSError, json.JSONDecodeError, ValueError, AttributeError, TypeError):
+        return False, "lingxi", "tilelang"
+    required = rc.get("implementation_review_required") is True
+    agent_path = "ops" if str(rc.get("agent_path", "")).lower() == "ops" else "lingxi"
+    eval_flow = str(rc.get("eval_flow", "") or "tilelang")
+    return required, agent_path, eval_flow
+
+
+def _check_implementation_review(
+    variant_dir: str,
+    eval_result: dict,
+    ctx: "_RefineContext",
+    before_eval_results: str = None,
+) -> dict:
+    """校验 reviewer 的实现审查块，并从磁盘重算确定性门禁。
+
+    Returns:
+        {"ok": bool, "blocking_reason": str|None, "warning": str|None}
+    """
+    if not ctx.implementation_review_required:
+        return {"ok": True, "blocking_reason": None, "warning": None}
+
+    block = eval_result.get("implementation_review")
+    if not isinstance(block, dict) or not block:
+        return {
+            "ok": False,
+            "blocking_reason": "implementation_review_missing",
+            "warning": None,
+        }
+
+    overall = str(block.get("overall") or "")
+    reviewer = str(block.get("reviewer") or "")
+    if overall not in ("accept", "accept_unverified"):
+        return {
+            "ok": False,
+            "blocking_reason": f"implementation_review_rejected(overall={overall or 'missing'})",
+            "warning": None,
+        }
+    if not reviewer:
+        return {
+            "ok": False,
+            "blocking_reason": "implementation_review_rejected(reviewer missing)",
+            "warning": None,
+        }
+    if overall == "accept" and "claude" not in reviewer.lower():
+        return {
+            "ok": False,
+            "blocking_reason": "implementation_review_rejected(accept 但 reviewer 非 claude)",
+            "warning": None,
+        }
+    if overall == "accept_unverified" and not reviewer.startswith("fallback"):
+        return {
+            "ok": False,
+            "blocking_reason": "implementation_review_rejected(accept_unverified 但 reviewer 非 fallback)",
+            "warning": None,
+        }
+
+    for gate_key in ("gate1", "gate2", "gate3"):
+        gate = block.get(gate_key) if isinstance(block.get(gate_key), dict) else {}
+        if gate.get("verdict") != "pass":
+            return {
+                "ok": False,
+                "blocking_reason": f"implementation_review_rejected({gate_key}="
+                f"{gate.get('verdict') or 'missing'})",
+                "warning": None,
+            }
+
+    # reviewer → worker 的反馈必须包含 mean/geomean + by-case 证据（用户硬性要求）；
+    # 缺反馈的实现即使门禁 pass 也不得进入世界模型。
+    feedback = block.get("feedback")
+    if not isinstance(feedback, dict):
+        return {
+            "ok": False,
+            "blocking_reason": "implementation_review_feedback_missing",
+            "warning": None,
+        }
+    has_stats = ("geomean_speedup" in feedback) or ("avg_speedup" in feedback)
+    per_case = feedback.get("per_case")
+    by_case_path = feedback.get("by_case_table_path")
+    has_by_case = bool(isinstance(per_case, list) and per_case)
+    if not has_by_case and isinstance(by_case_path, str) and by_case_path:
+        has_by_case = os.path.isfile(os.path.join(variant_dir, by_case_path))
+    if not has_stats or not has_by_case:
+        return {
+            "ok": False,
+            "blocking_reason": "implementation_review_feedback_missing"
+            "(mean/geomean 或 by-case 证据缺失)",
+            "warning": None,
+        }
+
+    if _recompute_review_gates is None:
+        return {
+            "ok": False,
+            "blocking_reason": "implementation_review_evidence_missing(recompute module unavailable)",
+            "warning": None,
+        }
+    try:
+        review_mode = (
+            "source-specialized"
+            if ctx.eval_flow == "source-specialized"
+            else ctx.agent_path
+        )
+        recomputed = _recompute_review_gates(
+            variant_dir,
+            mode=review_mode,
+            expected_cases=ctx.expected_cases,
+            before_eval_results=before_eval_results,
+        )
+    except _ReviewEvidenceError as exc:
+        return {
+            "ok": False,
+            "blocking_reason": f"implementation_review_evidence_missing({exc})",
+            "warning": None,
+        }
+    except Exception as exc:  # noqa: BLE001 - 复核失败必须阻断，不能静默放行
+        return {
+            "ok": False,
+            "blocking_reason": f"implementation_review_evidence_missing({exc})",
+            "warning": None,
+        }
+
+    for gate_key in ("gate1", "gate2", "gate3"):
+        actual = (recomputed.get(gate_key) or {}).get("verdict")
+        claimed = (block.get(gate_key) or {}).get("verdict")
+        if actual != "pass":
+            return {
+                "ok": False,
+                "blocking_reason": f"review_gate{gate_key[-1]}_fail"
+                f"(recomputed={actual}, claimed={claimed})",
+                "warning": None,
+            }
+        if claimed != "pass":
+            return {
+                "ok": False,
+                "blocking_reason": f"implementation_review_evidence_mismatch({gate_key}: "
+                f"claimed={claimed}, recomputed={actual})",
+                "warning": None,
+            }
+
+    warning = None
+    if overall == "accept_unverified":
+        warning = (
+            f"implementation_review_unverified: reviewer={reviewer}；"
+            "该实现未经独立语义审核（确定性门禁已通过）"
+        )
+    return {"ok": True, "blocking_reason": None, "warning": warning}
 
 
 def _reset_stale_in_progress(nodes: dict, current_node_ids: set) -> list:
@@ -2021,6 +2231,46 @@ def _inject_shape_spec_into_children(node: dict, nodes: dict):
             ch["description"] = (base_desc + " | " if base_desc else "") + note
 
 
+def _inject_param_tuning_note_into_children(node: dict, nodes: dict):
+    """Param sweep 提示注入：父节点已完成参数调优时，引导子节点聚焦结构性优化。
+
+    父节点 param_tuning 非 null（Phase 2.0 已跑且校验通过）→ 本轮新生子节点
+    description 追加提示，防止子节点重复扫描同一参数空间。open_exploration
+    子节点同样注入（仅 description 层，不动 strategy_combination）。
+    """
+    pt = node.get("param_tuning")
+    if not isinstance(pt, dict):
+        return
+    best = pt.get("best_speedup")
+    init = pt.get("initial_speedup")
+    gain = (
+        best / init
+        if isinstance(best, (int, float))
+        and isinstance(init, (int, float))
+        and init > 0
+        else None
+    )
+    params_note = ""
+    best_params = pt.get("best_params")
+    if isinstance(best_params, dict) and best_params:
+        params_note = ",".join(f"{k}={v}" for k, v in list(best_params.items())[:6])
+    note = (
+        "父节点已完成参数调优"
+        + (f"（最优 {params_note}）" if params_note else "")
+        + (f"，sweep 收益 ×{gain:.3f}" if gain else "")
+        + "，子节点聚焦结构性优化，勿重复扫描同参数空间"
+    )
+    for cid in node.get("children", []):
+        ch = nodes.get(cid)
+        if not ch or ch.get("status") != "open":
+            continue
+        if ch.get("score") is not None:
+            continue
+        base_desc = ch.get("description", "")
+        if note not in base_desc:
+            ch["description"] = (base_desc + " | " if base_desc else "") + note
+
+
 @dataclass
 class _VariantEvalInput:
     """单个变体评估输入封装。"""
@@ -2052,6 +2302,122 @@ def _note_infeasible_hits(note_text: str) -> list:
     return hits
 
 
+def _parse_param_sweep(eval_result: dict) -> tuple:
+    """解析并校验 evaluation_results.json 的顶层 param_sweep 块（Phase 2.0 产物）。
+
+    返回 (node.param_tuning dict | None, issues list)。issues 非空 = 契约不一致，
+    不回填节点字段（score 仍走 P8 canonical，不受影响）。校验项：
+    - rounds_executed ≤ rounds_declared
+    - best_config_index 指向存在的 config 条目
+    - best_speedup == max(全部 passed speedup ∪ initial_speedup)（±5% 容差）
+
+    向后兼容：块缺失 → (None, [])（缺块告警由 _backfill_param_tuning 按
+    declared 轮数单独触发，与本函数无关）。
+    """
+    sweep = eval_result.get("param_sweep")
+    if not isinstance(sweep, dict):
+        return None, []
+    issues = []
+
+    declared = sweep.get("rounds_declared")
+    executed = sweep.get("rounds_executed")
+    if isinstance(declared, int) and isinstance(executed, int):
+        if executed < 0 or executed > declared:
+            issues.append(
+                f"param_sweep_rounds_overflow: rounds_executed={executed} "
+                f"超出 rounds_declared={declared}"
+            )
+    configs = sweep.get("configs")
+    if not isinstance(configs, list) or not configs:
+        return None, issues + ["param_sweep_configs_missing: configs 为空或非列表"]
+
+    best_idx = sweep.get("best_config_index")
+    if not isinstance(best_idx, int) or not (0 <= best_idx < len(configs)):
+        return None, issues + [
+            f"param_sweep_best_index_invalid: best_config_index={best_idx} "
+            f"不指向存在的 config（共 {len(configs)} 条）"
+        ]
+
+    # best_speedup == argmax(全部 passed ∪ initial)（±5% 容差，与 P8 重算容差一致）
+    candidates = []
+    initial = sweep.get("initial_speedup")
+    if isinstance(initial, (int, float)) and initial > 0:
+        candidates.append(float(initial))
+    for c in configs:
+        if isinstance(c, dict) and c.get("status") == "passed":
+            s = c.get("speedup")
+            if isinstance(s, (int, float)) and s > 0:
+                candidates.append(float(s))
+    best = sweep.get("best_speedup")
+    if not isinstance(best, (int, float)) or best <= 0:
+        issues.append(f"param_sweep_best_missing: best_speedup={best} 非法")
+    elif not candidates:
+        issues.append(
+            "param_sweep_no_passed: 无任何 passed 配置且 initial 非法，无法校验 argmax"
+        )
+    else:
+        expected_max = max(candidates)
+        if abs(float(best) - expected_max) > 0.05 * max(expected_max, 1e-9):
+            issues.append(
+                f"param_sweep_best_mismatch: best_speedup={best} != "
+                f"max(passed ∪ initial)={expected_max:.4f}"
+            )
+
+    if issues:
+        return None, issues
+
+    sweep_compact = []
+    for c in configs:
+        if isinstance(c, dict):
+            sweep_compact.append(
+                {
+                    "i": c.get("i"),
+                    "status": c.get("status"),
+                    "speedup": round(float(c["speedup"]), 4)
+                    if isinstance(c.get("speedup"), (int, float))
+                    else None,
+                }
+            )
+    best_config = configs[best_idx] if isinstance(configs[best_idx], dict) else {}
+    parsed = {
+        "rounds": executed if isinstance(executed, int) else len(configs) - 1,
+        "initial_speedup": round(float(initial), 4)
+        if isinstance(initial, (int, float))
+        else None,
+        "best_speedup": round(float(best), 4),
+        "best_params": sweep.get("best_params") or best_config.get("params"),
+        "sweep": sweep_compact,
+    }
+    return parsed, []
+
+
+def _backfill_param_tuning(
+    node: dict, node_id: str, p_idx: int, eval_result: dict, ctx: "_RefineContext"
+):
+    """Param sweep 回填：param_sweep 块存在且校验通过 → node.param_tuning。
+
+    declared param_tuning_rounds>0 但块缺失 → summary 追加 param_sweep_missing
+    告警（非阻断，模式对齐 R10：节点 score/状态不受影响）。
+    """
+    sweep = eval_result.get("param_sweep") if isinstance(eval_result, dict) else None
+    if sweep is None:
+        if ctx.param_tuning_rounds > 0:
+            ctx.summary_lines.append(
+                f"  p{p_idx} [{node_id}]: [alert] param_sweep_missing — "
+                f"declared param_tuning_rounds={ctx.param_tuning_rounds} 但 "
+                f"evaluation_results.json 无顶层 param_sweep 块（非阻断）"
+            )
+        return
+    parsed, issues = _parse_param_sweep(eval_result)
+    if issues:
+        ctx.summary_lines.append(
+            f"  p{p_idx} [{node_id}]: [alert] param_sweep_inconsistent — "
+            + "; ".join(issues)
+        )
+        return
+    node["param_tuning"] = parsed
+
+
 def _process_passed_variant(vei: _VariantEvalInput, ctx: _RefineContext):
     """处理 PASSED 变体：填字段、profiling_insight、evidence、子节点。"""
     node, node_id, p_idx, eval_result, speedup = (
@@ -2064,6 +2430,16 @@ def _process_passed_variant(vei: _VariantEvalInput, ctx: _RefineContext):
     node["status"] = "passed"
     node["score"] = round(speedup, 4)
     node["solution_ref"] = f"round_{ctx.round_num}/parallel_{p_idx}"
+    review_block = eval_result.get("implementation_review")
+    if isinstance(review_block, dict):
+        node["implementation_review"] = {
+            "reviewer": review_block.get("reviewer"),
+            "overall": review_block.get("overall"),
+            "gate1": (review_block.get("gate1") or {}).get("verdict"),
+            "gate2": (review_block.get("gate2") or {}).get("verdict"),
+            "gate3": (review_block.get("gate3") or {}).get("verdict"),
+            "evidence_path": review_block.get("evidence_path"),
+        }
     ctx.round_passed += 1
     if speedup > ctx.round_best_speedup:
         ctx.round_best_speedup = speedup
@@ -2071,6 +2447,9 @@ def _process_passed_variant(vei: _VariantEvalInput, ctx: _RefineContext):
     # Multi-shape fields (only when eval came from multi-shape pipeline)
     ms_active = _is_multi_shape_eval(eval_result)
     _fill_multi_shape_fields(node, eval_result, ms_active)
+
+    # Param sweep 回填（Phase 2.0 产物 → node.param_tuning；declared>0 缺块时告警）
+    _backfill_param_tuning(node, node_id, p_idx, eval_result, ctx)
 
     # Extract profiling_insight from evaluation_results.json
     # ops-evo 写的是 {"evolved": {...}} 嵌套结构；lingxi-evo/lingxi-partial
@@ -2096,6 +2475,7 @@ def _process_passed_variant(vei: _VariantEvalInput, ctx: _RefineContext):
     )
     _merge_evidence_into_children(node, node_id, ctx.nodes)
     _inject_shape_spec_into_children(node, ctx.nodes)
+    _inject_param_tuning_note_into_children(node, ctx.nodes)
 
     # P5: passed 节点若 implementation_note 记录"验证不可行"判断，也进 pending_diagnosis
     # （供 4.4.2 按 failure_pattern 沉淀，避免可复用失败教训因节点 passed 而丢失）。
@@ -2355,6 +2735,69 @@ def _process_one_variant(node_id: str, p_idx_str: str, ctx: _RefineContext):
                 }
             )
 
+    # 门禁 2 的 ops 修改前锚点：父变体在同卡 session 上的 evolved_time_us。
+    # 根节点无父 → None（脚本回退 baseline_time_us）。
+    before_eval_results = None
+    if ctx.agent_path == "ops":
+        parent_id = node.get("parent_id")
+        if parent_id and parent_id != "root":
+            parent_ref = (ctx.nodes.get(parent_id) or {}).get("solution_ref")
+            if parent_ref:
+                evo_dir = os.path.dirname(
+                    os.path.abspath(ctx.results_dir.rstrip(os.sep))
+                )
+                before_eval_results = os.path.join(
+                    evo_dir, parent_ref, "evaluation_results.json"
+                )
+
+    # ── 实现审查门禁（review-implementation）：pass 前必须 reviewer 验证 ──
+    # 用户要求：每个 worker idea/实现都要 reviewer 亲自测量并审查（门禁1 idea落地 /
+    # 门禁2 相对修改前事实性提速 / 门禁3 by-case 健康）。refine 不只信
+    # evaluation_results.json 的结论，还要从磁盘原始 perf 产物重算 gate2/3。
+    review_check = (
+        _check_implementation_review(
+            os.path.join(ctx.results_dir, f"parallel_{p_idx}"),
+            eval_result,
+            ctx,
+            before_eval_results=before_eval_results,
+        )
+        if (compilation_ok and precision_ok and speedup > 0)
+        else {"ok": True, "blocking_reason": None, "warning": None}
+    )
+    if not review_check["ok"]:
+        reason = review_check["blocking_reason"]
+        node["status"] = "failed"
+        node["failure_reason"] = str(reason)[:300]
+        node["implementation_review"] = eval_result.get("implementation_review")
+        ctx.round_failed += 1
+        ctx.pending_diagnosis.append(
+            {
+                "node_id": node_id,
+                "parallel_index": p_idx,
+                "compilation_success": compilation_ok,
+                "precision_passed": precision_ok,
+                "error": f"[review-implementation] {reason}",
+                "implementation_note_path": os.path.join(
+                    ctx.results_dir, f"parallel_{p_idx}", "implementation_note.txt"
+                ),
+                "review_feedback_path": os.path.join(
+                    ctx.results_dir,
+                    f"parallel_{p_idx}",
+                    "review",
+                    "review_feedback_final.md",
+                ),
+            }
+        )
+        ctx.summary_lines.append(
+            f"  p{p_idx} [{node_id}]: REVIEW_FAIL ({str(reason)[:160]})"
+        )
+        return
+    if review_check.get("warning"):
+        node["implementation_review_unverified"] = True
+        if ctx.review_warnings is None:
+            ctx.review_warnings = []
+        ctx.review_warnings.append(f"p{p_idx} [{node_id}]: {review_check['warning']}")
+
     if compilation_ok and precision_ok and speedup > 0:
         _process_passed_variant(
             _VariantEvalInput(node, node_id, p_idx, eval_result, speedup), ctx
@@ -2434,6 +2877,7 @@ def refine(
     stale_reset = _reset_stale_in_progress(nodes, set(parallel_map.values()))
 
     best_score_before = wm.get("best_score", 1.0) or 1.0
+    review_required, agent_path, eval_flow = _review_settings(results_dir)
     ctx = _RefineContext(
         nodes=nodes,
         round_num=round_num,
@@ -2441,6 +2885,11 @@ def refine(
         summary_lines=[],
         pending_diagnosis=[],
         expected_cases=_expected_case_count(results_dir),
+        param_tuning_rounds=_declared_param_rounds(results_dir),
+        implementation_review_required=review_required,
+        agent_path=agent_path,
+        eval_flow=eval_flow,
+        review_warnings=[],
     )
     # P8: 读取 baseline_evaluation.json 的 canonical PyTorch 参考时间
     # (base_time_ms_avg = ref 平均耗时, 单位 ms)，用于统一 score 基准。
@@ -2483,8 +2932,17 @@ def refine(
         if stale_reset
         else ""
     )
+    review_line = ""
+    if ctx.review_warnings:
+        review_line = (
+            "  [review] implementation_review_unverified:\n"
+            + "\n".join(f"    - {w}" for w in ctx.review_warnings)
+            + "\n"
+        )
     round_summary = (
-        stale_line + f"Round {round_num}: {ctx.round_passed}/{round_total} passed, "
+        stale_line
+        + review_line
+        + f"Round {round_num}: {ctx.round_passed}/{round_total} passed, "
         f"{ctx.round_failed}/{round_total} failed, "
         f"best={ctx.round_best_speedup:.2f}x, "
         f"global_best={best_score_after:.2f}x, "
@@ -2499,6 +2957,7 @@ def refine(
         "best_score_after": best_score_after,
         "worst_quality": ctx.worst_quality,
         "score_scale_alerts": ctx.score_scale_alerts,
+        "implementation_review_warnings": ctx.review_warnings or [],
     }
 
 
@@ -2557,17 +3016,18 @@ def _run_deep_profiling_script(args) -> tuple:
 
     Returns (evidence, error_msg)；成功时 error_msg 为 None。
     """
-    script_path = os.path.join(
-        os.path.dirname(__file__),
-        "..",
-        "..",
-        ".claude",
-        "skills",
-        "ascendc-profiling-analysis",
-        "scripts",
-        "run_deep_profiling.py",
+    # 三仓分离后，深度 profiler 由 cannbot-skills 的 ops-profile-pipeline 承载：
+    # community/ops/ops-profile-pipeline/scripts/run_deep_profiling.py
+    script_path = os.path.abspath(
+        os.path.join(
+            os.path.dirname(__file__),
+            "..",
+            "..",
+            "ops-profile-pipeline",
+            "scripts",
+            "run_deep_profiling.py",
+        )
     )
-    script_path = os.path.abspath(script_path)
     result_path = os.path.join(args.work_dir, "deep_profiling_result.json")
 
     if not os.path.exists(script_path):
@@ -2585,6 +3045,8 @@ def _run_deep_profiling_script(args) -> tuple:
         "--output",
         result_path,
     ]
+    if getattr(args, "wm_path", None):
+        cmd.extend(["--wm-path", args.wm_path])
     proc = subprocess.run(cmd, capture_output=True, text=True, timeout=900)  # nosec B603
     if proc.returncode != 0:
         return None, f"deep-profiling: run_deep_profiling.py failed:\n{proc.stderr}"

@@ -19,9 +19,9 @@ SKILL.md 只保留协议摘要，脚本用法、目录契约、验收方法都�
 <root>/knowledge/index.md
 <root>/governance/schemas/registries.yaml
 <root>/knowledge/contrib/ascendc/index.md
-<root>/knowledge/contrib/ascendc/runbooks/performance/            # Playbook（156）
+<root>/knowledge/contrib/ascendc/runbooks/performance/            # Playbook（157）
 <root>/knowledge/contrib/ascendc/optimizations/evolution_strategies/cards/       # 策略卡（175）
-<root>/knowledge/contrib/ascendc/optimizations/evolution_strategies/discovered/  # X 发现（117）
+<root>/knowledge/contrib/ascendc/optimizations/evolution_strategies/discovered/  # X 发现（143）
 ```
 
 ---
@@ -109,7 +109,7 @@ bash <plugin>/init.sh project claude \
   "source": "cli|env|project_env|sibling",
   "knowledge_root": "...",
   "git_commit": "...",
-  "counts": {"cards": 175, "playbooks": 157, "discovered": 117, "preconditions": 180},
+  "counts": {"cards": 175, "playbooks": 157, "discovered": 143, "preconditions": 180},
   "index_stats": {"...": "..."},
   "negative_test": {"returncode": 3, "passed": true},
   "checks": {
