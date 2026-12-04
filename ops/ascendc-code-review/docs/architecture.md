@@ -431,6 +431,7 @@ Step 2: 逐文件匹配：语言 → 侧别 → 默认启用 → 领域触发
 | `ascendc` | AscendC算子 | ops-transformer, ops-math, ops-nn, ops-cv | ascendc-kernel-rules.md, ascendc-sunset-api.md, ascendc-topk.md |
 | `mc2` | MC²通算融合 | ops-transformer | mc2-specific.md |
 | `simt` | SIMT编程 | ops-transformer | ascendc-simt.md |
+| `gmm` | GMM operator integration | ops-tensor, ops-transformer | gmm_integration.md |
 | `blaze` | Blaze矩阵乘框架 | ops-tensor | blaze-specific.md |
 | `ops-math` | 数学算子仓专用 | ops-math | *预留* |
 | `ops-nn` | 神经网络仓专用 | ops-nn | *预留* |
@@ -462,6 +463,7 @@ Step 2: 逐文件匹配：语言 → 侧别 → 默认启用 → 领域触发
 | `RED` | ascendc-red-line.md | 红线问题（必须触发） |
 | `SIMT` | ascendc-simt.md | SIMT API转换 |
 | `MC2` | mc2-specific.md | MC²领域 |
+| `GMM` | gmm_integration.md | GMM operator integration |
 | `BLAZE` | blaze-specific.md | Blaze矩阵乘框架（ops-tensor） |
 | `HCCL` | hccl_code-review.md | HCCL与Ascend C协同 |
 | `HCA` | hca_architecture-rules.md | HCCL/HCOMM代码分层依赖 |

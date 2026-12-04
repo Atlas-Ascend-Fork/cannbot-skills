@@ -386,6 +386,8 @@ for (int64_t i = 0; (i < blockLen) && (startIdx + i < totalLen); i++) {
 }
 ```
 
+对于上述共享 Tensor 提前复用的场景，检视结论应标注规则 `RED-7`，并在「问题分析」或 `problem_desc` 中写明 **问题级别：lv3 / 同步/事件时序**。判断依据是 Fixpipe 可能在最后一组 MTE3 搬出完成前覆盖共享 Tensor。快速索引中的「资源管理」用于规则分组，问题级别及细粒度根因按 [问题级别与细粒度根因](problem-levels.md) 填写。
+
 共享 Tensor 的通知必须同时满足“所有组都已处理”和“最后一次搬运已完成”：
 
 ```text
