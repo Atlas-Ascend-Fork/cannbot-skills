@@ -1,5 +1,8 @@
 # 全部允许的产品名称列表
 
+- Ascend 960PR&960DT系列产品
+- Ascend 960PR系列产品
+- Ascend 960DT系列产品
 - Ascend 950PR&950DT系列产品
 - Ascend 950PR系列产品
 - Ascend 950DT系列产品

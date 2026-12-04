@@ -270,6 +270,7 @@ metadata:
 - 按 `references/rules.md` 第 1 节"句末标点检查"规则，对全文的列表项（有序/无序）、表格单元格、引用块内容逐项判定：术语/短语句末不加标点；完整句子句末加句号；同一列表/同一表格列内混合时统一加句号；前分号后句号可接受
 - 检出的问题按"质检结果统一 JSON 格式"追加写入 `<项目根目录绝对路径>/output/punctuation-markdown-check-result.json`（rule_name 固定为"句末标点检查"）
 - 文档中无列表、表格、引用块时本步骤无检出，直接输出检查点
+- 步骤完成时（CHECKPOINT 之前）输出一行触发留痕：`[LLM-COVERED] 句末标点检查 | 触发（列表/表格/引用块存在）` 或 `[LLM-COVERED] 句末标点检查 | 未触发（无列表/表格/引用块）`；未触发不计问题、只记判定，用于区分"没触发"与"没查出"
 
 完成后必须在对话中输出 [CHECKPOINT: 句末标点检查完成]
 
@@ -279,6 +280,7 @@ metadata:
   命令格式：`node <技能目录绝对路径>/scripts/unit_checker.js <md文件绝对路径> <项目根目录绝对路径>/output/punctuation-markdown-check-result.json`
 - LLM 部分：按 `references/rules.md` 第 1 节"单位符号检查"规则，对全文单位符号逐行判定 SI 标准表达与中英文单位混用问题，检出的问题按"质检结果统一 JSON 格式"追加写入结果文件（rule_name 固定为"单位符号检查"）
 - 双源结果均须保留：禁止以脚本未检出为由删除 LLM 检出的真实问题，反之亦然
+- LLM 部分完成时（CHECKPOINT 之前）输出一行触发留痕：`[LLM-COVERED] 单位符号检查 | 触发（存在单位符号行）` 或 `[LLM-COVERED] 单位符号检查 | 未触发（全文无单位符号）`；未触发不计问题、只记判定
 
 完成后必须在对话中输出 [CHECKPOINT: 单位符号检查完成]
 
@@ -288,6 +290,7 @@ metadata:
 - 例外（不报）：代码块/命令/行内代码中的感叹号、URL 查询参数中的感叹号、引用块告警标记语法本身
 - 检出的问题按"质检结果统一 JSON 格式"追加写入 `<项目根目录绝对路径>/output/punctuation-markdown-check-result.json`（rule_name 固定为"感叹号使用检查"）
 - 文档中无任何感叹号时本步骤无检出，直接输出检查点
+- 步骤完成时（CHECKPOINT 之前）输出一行触发留痕：`[LLM-COVERED] 感叹号使用检查 | 触发（正文存在感叹号）` 或 `[LLM-COVERED] 感叹号使用检查 | 未触发（全文无正文感叹号）`；未触发不计问题、只记判定
 
 完成后必须在对话中输出 [CHECKPOINT: 感叹号使用检查完成]
 

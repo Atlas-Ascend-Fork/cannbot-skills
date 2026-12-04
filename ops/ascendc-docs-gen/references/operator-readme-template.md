@@ -58,10 +58,10 @@
 >
 > **写作目标**：阐明算子定义的参数含义、作用、规格等信息。
 >
-> **写作规范**：采用表格形式，一般包括如下维度：
+> **写作规范**：采用表格形式（推荐md原生语法），一般包括如下维度：
 >
 > - 参数名（必选）：解释算子目录下`op_host/add_example_def.cpp`定义的参数规格，参数名和参数顺序保持一致。
-> - 输入/输出/属性（必选）：明确参数定位，默认是必选；若为可选一般为可选输入/可选输出/可选属性。
+> - 输入/输出/属性（必选）：明确参数定位，分类以`*_def.cpp`（如`op_host/add_example_def.cpp`）中Input/Output/Attr声明为准，Input/Output/Attr分别对应输入/输出/属性；Required为必选，Optional为可选输入/可选输出/可选属性。不按调用样例或既有文档归类。
 > - 描述（必选）：
 >   - ①按[参数语义完整性](source-extraction-guide.md#参数语义完整性)提供参数含义、使用场景及公式变量映射；五列表的描述中合并必要的取值含义和当前行为，不能只留“控制”“提示”等泛称。
 >   - ②可选的参数/属性需要给出默认值。
@@ -75,59 +75,12 @@
 > - 参数说明表里不允许出现产品差异化描述，例如“Atlas A2系列产品：仅支持取1”。
 > - 参数表里阐述所有产品并集描述，差异化内容请在参数表就近下方或[约束说明](#约束说明)章节阐述，样式一般以“产品1、产品2：数据类型不支持xxx。”呈现，差异化描述尽量采用反向“不支持”的描述。
 
-<table style="table-layout: fixed; width: 1576px">
-<colgroup>
-<col style="width: 170px">
-<col style="width: 170px">
-<col style="width: 200px">
-<col style="width: 200px">
-<col style="width: 170px">
-</colgroup>
-<thead>
-  <tr>
-    <th>参数名</th>
-    <th>输入/输出/属性</th>
-    <th>描述</th>
-    <th>数据类型</th>
-    <th>数据格式</th>
-  </tr>
-</thead>
-<tbody>
-  <tr>
-    <td>x1</td>
-    <td>输入</td>
-    <td>公式中的输入x1。</td>
-    <td>FLOAT、FLOAT16、INT32、INT64、INT16、INT8、UINT8、BOOL、COMPLEX128、COMPLEX64、BFLOAT16</td>
-    <td>ND</td>
-  </tr>
-  <tr>
-    <td>x2</td>
-    <td>输入</td>
-    <td>公式中的输入x2。</td>
-    <td>FLOAT、FLOAT16、INT32、INT64、INT16、INT8、UINT8、BOOL、COMPLEX128、COMPLEX64、BFLOAT16</td>
-    <td>ND</td>
-  </tr>
-  <tr>
-    <td>alpha</td>
-    <td>可选属性</td>
-    <td>
-      <ul>
-      <li>alpha的描述xxx。</li>
-      <li>默认值为1.0。</li>
-      </ul>
-    </td>
-    <td>FLOAT</td>
-    <td>-</td>
-  </tr>
-  <tr>
-    <td>y</td>
-    <td>输出</td>
-    <td>公式中的y。</td>
-    <td>FLOAT、FLOAT16、INT32、INT64、INT16、INT8、UINT8、BOOL、COMPLEX128、COMPLEX64、BFLOAT16</td>
-    <td>ND</td>
-  </tr>
-</tbody>
-</table>
+| 参数名 | 输入/输出/属性 | 描述 | 数据类型 | 数据格式 |
+| ------ | -------------- | ---- | -------- | -------- |
+| x1 | 输入 | 公式中的输入x1。 | FLOAT、FLOAT16、INT32、INT64、INT16、INT8、UINT8、BOOL、COMPLEX128、COMPLEX64、BFLOAT16 | ND |
+| x2 | 输入 | 公式中的输入x2。 | FLOAT、FLOAT16、INT32、INT64、INT16、INT8、UINT8、BOOL、COMPLEX128、COMPLEX64、BFLOAT16 | ND |
+| alpha | 可选属性 | alpha的描述xxx。默认值为1.0。 | FLOAT | - |
+| y | 输出 | 公式中的y。 | FLOAT、FLOAT16、INT32、INT64、INT16、INT8、UINT8、BOOL、COMPLEX128、COMPLEX64、BFLOAT16 | ND |
 
 - <term>Atlas训练系列产品</term>：不支持BFLOAT16。
 
@@ -158,7 +111,7 @@
 | 图模式调用 | {实际对应GE样例链接或-} | 通过{IR文档或原型链接}构图方式调用{算子名}算子。 |
 | PyTorch API | {实际对应Python样例链接或-} | 通过{PyTorch接口文档链接}接口调用{算子目录名}算子。 |
 
-> 仅保留已核验的实际入口；上表不表示三种方式都支持。多个独立API分别列行，两段式合为一组。每行链接实际接口文档及对应样例，共用样例时也逐行列出。图模式必须有独立构图及执行链，仅OpDef、proto或converter不能证明。沿用同一PyTorch入口的torchair归PyTorch行。样例缺失填“-”。本提示及占位文字不输出到成品；调用说明成品仅有表格，不追加安装、默认值或其他段落。具体判定见[调用说明规则](source-extraction-guide.md#调用说明)。
+> 调用说明须列全源码中发现的全部aclnn接口，逐接口一行；多个独立API分别列行，两段式合为一组。仅保留已核验的实际入口，上表不表示三种方式都支持。每行链接实际接口文档及对应样例，共用样例时也逐行列出。图模式必须有独立构图及执行链，仅OpDef、proto或converter不能证明。沿用同一PyTorch入口的torchair归PyTorch行。样例缺失填“-”。本提示及占位文字不输出到成品；调用说明成品仅有表格，不追加安装、默认值或其他段落。具体判定见[调用说明规则](source-extraction-guide.md#调用说明)。
 
 ## 参考资源（可选）
 
@@ -205,7 +158,7 @@
 - README 参数名不附加 C/C++ 类型，并与 `*_def.cpp` 名称一致。
 - 数据类型不带 `DT_` 前缀，数据格式不带 `FORMAT_` 前缀；多类型使用中文顿号分隔。
 - Attr 类型映射：`.Int()` 为 INT64，`.Float()` 为 FLOAT32，`.Bool()` 为 BOOL，`.ListInt()` 为 INT64。
-- 可选属性在描述列中使用 `<ul><li>` 同时说明语义和默认值。
+- 可选属性在描述列中同时说明语义和默认值，例如“alpha的描述xxx。默认值为1.0。”。
 - 调用说明列出源码中发现的全部 aclnn 接口；一个算子有多个接口时，每个接口单独一行。
 - 反向算子在功能说明中引用前向算子 README，参数名仍使用 `*_def.cpp` 中的实际名称。
 - README 核心章节按模板组织；函数原型、返回值和完整调用代码放在对应 API 文档中。自定义章节仅按实际需要补充，避免重复。

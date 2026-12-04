@@ -110,8 +110,8 @@ OP_TYPE_REGISTER 底层算子的 `_def.cpp`、proto header 和直属 tiling 分�
 **规则1：AddConfig 注册声明**
 `AddConfig("芯片名", config)` 是算子注册支持芯片的声明机制。注意逐条独立映射：相邻的多行 AddConfig 即使共用同一个 config 变量，也对应不同产品——config 相同只是说明支持的数据类型/格式相同。例如：
 ```
-AddConfig("ascend910b", config)    // → Atlas A2 系列
-AddConfig("ascend910_93", config)  // → Atlas A3 系列
+AddConfig("ascend910b", config)    // → Atlas A2系列产品
+AddConfig("ascend910_93", config)  // → Atlas A3系列产品
 ```
 
 **规则2：运行时 NpuArch/SocVersion 分支**
