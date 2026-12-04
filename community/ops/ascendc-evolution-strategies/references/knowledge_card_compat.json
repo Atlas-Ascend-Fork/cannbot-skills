@@ -2942,6 +2942,204 @@
         "topic.compute.composite"
       ],
       "title": "R8: Mutex 细粒度同步"
+    },
+    "knowledge/contrib/ascendc/optimizations/evolution_strategies/cards/p162_decode_kv_tile_head_reuse.md": {
+      "description": "decode / 小 M attention 中 H 个 query head 共享同一份 K/V 行；按 (b,h) 发射 task 会把同一份 K/V gather H 遍，KV 流量被放大 H 倍，且每个 tile 的 gather→cast→vector 链堆满逐 head barrier。把 task 改为 (b, KV 分片)，每个 tile 只 gather 一次、G 个 head 在 UB 内复用，再用 split/merge 补并行度。",
+      "tags": [
+        "task.optimization",
+        "topic.attention",
+        "topic.kv_cache",
+        "topic.data_movement.memory_access",
+        "topic.implementation.tiling"
+      ],
+      "platforms": [
+        "a2"
+      ],
+      "aliases": [
+        "P162"
+      ],
+      "title": "P162: Decode KV-Tile 任务粒度 + Head 级 KV 复用（(b,h) → (b, kv-split) + split/merge）",
+      "context": "P162: Decode KV-Tile 任务粒度 + Head 级 KV 复用（(b,h) → (b, kv-split) + split/merge） decode / 小 M attention 中 H 个 query head 共享同一份 K/V 行；按 (b,h) 发射 task 会把同一份 K/V gather H 遍，KV 流量被放大 H 倍，且每个 tile 的 gather→cast→vector 链堆满逐 head barrier。把 task 改为 (b, KV 分片)，每个 tile 只 gather 一次、G 个 head 在 UB 内复用，再用 split/merge 补并行度。 attention flash_attention mte2_stall memory_bound task.optimization topic.attention topic.kv_cache topic.data_movement.memory_access topic.implementation.tiling P162"
+    },
+    "knowledge/contrib/ascendc/optimizations/evolution_strategies/cards/p163_attention_staged_launch_cv.md": {
+      "description": "CV 融合 attention 若用 CrossCore flag 做单核内 AIC/AIV 流水，flag credit 会跨 launch 残留，同进程多次调用出现错乱；把 QK^T/PV 与 softmax 拆成 4 个独立 entry 顺序 launch，QK/PV 走 Cube Mmad、softmax 留 AIV、阶段间只靠同 stream 顺序同步，可获得稳定的 CV 分工。",
+      "tags": [
+        "task.optimization",
+        "topic.attention",
+        "topic.programming_model.execution_unit.cube",
+        "topic.programming_model.execution_unit.vector",
+        "topic.implementation.pipeline"
+      ],
+      "platforms": [
+        "a2"
+      ],
+      "aliases": [
+        "P163"
+      ],
+      "title": "P163: Attention 分阶段 Launch 的 Cube/AIV 分工（QK/PV 上 Cube、softmax 留 AIV、stream 顺序同步）",
+      "context": "P163: Attention 分阶段 Launch 的 Cube/AIV 分工（QK/PV 上 Cube、softmax 留 AIV、stream 顺序同步） CV 融合 attention 若用 CrossCore flag 做单核内 AIC/AIV 流水，flag credit 会跨 launch 残留，同进程多次调用出现错乱；把 QK^T/PV 与 softmax 拆成 4 个独立 entry 顺序 launch，QK/PV 走 Cube Mmad、softmax 留 AIV、阶段间只靠同 stream 顺序同步，可获得稳定的 CV 分工。 attention flash_attention no_overlap mte2_stall task.optimization topic.attention topic.programming_model.execution_unit.cube topic.programming_model.execution_unit.vector topic.implementation.pipeline P163"
+    },
+    "knowledge/contrib/ascendc/optimizations/evolution_strategies/cards/p164_static_prep_host_offload.md": {
+      "description": "算子每次 forward 都重复做静态权重/掩码的 pad、cat、permute、contiguous 与 mask 构建，几十个 aten 小 kernel 可占 task-time 的 35-40%；把这些\"只由配置和 shape 决定\"的准备在 host 侧一次性构建（逐字节等价、单次 H2D），或至少把 per-head 的 narrow+copy 合批，可把每个 shape 一次的静态开销移出热路径。",
+      "tags": [
+        "task.optimization",
+        "topic.data_movement.memory_access",
+        "topic.implementation",
+        "topic.compute.composite"
+      ],
+      "platforms": [
+        "a2"
+      ],
+      "aliases": [
+        "P164"
+      ],
+      "title": "P164: 静态权重/掩码的 Forward 外预处理（host 侧字节等价预构建 + 小 copy 合批）",
+      "context": "P164: 静态权重/掩码的 Forward 外预处理（host 侧字节等价预构建 + 小 copy 合批） 算子每次 forward 都重复做静态权重/掩码的 pad、cat、permute、contiguous 与 mask 构建，几十个 aten 小 kernel 可占 task-time 的 35-40%；把这些\"只由配置和 shape 决定\"的准备在 host 侧一次性构建（逐字节等价、单次 H2D），或至少把 per-head 的 narrow+copy 合批，可把每个 shape 一次的静态开销移出热路径。 attention datapath mte3_stall scalar_loading memory_bound task.optimization topic.data_movement.memory_access topic.implementation topic.compute.composite P164"
+    },
+    "knowledge/contrib/ascendc/optimizations/evolution_strategies/cards/p165_pure_pipe_multikernel_orchestration.md": {
+      "description": "把整条 attention-backward 链拆成若干只含一种执行单元的 launch：GEMM 全部走 ASCENDC_CUBE_ONLY（AIV 立即退出），pack/面板/scale/unpack 全部走纯 AIV；host 顺序编排，kernel 边界提供同步，不用 MIX 跨核握手。",
+      "tags": [
+        "task.optimization",
+        "topic.implementation.pipeline",
+        "topic.programming_model.execution_unit.cube",
+        "topic.attention"
+      ],
+      "platforms": [
+        "a2"
+      ],
+      "aliases": [
+        "P165"
+      ],
+      "title": "P165: 纯 Cube / 纯 AIV 分段多 kernel 编排（launch 边界即同步）",
+      "context": "P165: 纯 Cube / 纯 AIV 分段多 kernel 编排（launch 边界即同步） 把整条 attention-backward 链拆成若干只含一种执行单元的 launch：GEMM 全部走 ASCENDC_CUBE_ONLY（AIV 立即退出），pack/面板/scale/unpack 全部走纯 AIV；host 顺序编排，kernel 边界提供同步，不用 MIX 跨核握手。 attention matmul no_overlap scalar_loading task.optimization topic.implementation.pipeline topic.programming_model.execution_unit.cube topic.attention P165"
+    },
+    "knowledge/contrib/ascendc/optimizations/evolution_strategies/cards/p166_bit_exact_reference_order_contract.md": {
+      "description": "当正确性门槛是逐元素 MARE 而不是全局 MERE 时，“数值更优”的改写会被近零元素放大成失败；本策略把参考实现的 DAG 顺序、归约树和分段精度当成硬约束逐条复现——fp32 全 K、scale 后置、面板 fp32、dterm 交给 torch 自身归约。",
+      "tags": [
+        "task.optimization",
+        "topic.attention",
+        "topic.compute.composite",
+        "topic.optimizer"
+      ],
+      "platforms": [
+        "a2"
+      ],
+      "aliases": [
+        "P166"
+      ],
+      "title": "P166: 位级精确参考序契约（在严格逐元素 gate 下，按参考的算子顺序与精度复现）",
+      "context": "P166: 位级精确参考序契约（在严格逐元素 gate 下，按参考的算子顺序与精度复现） 当正确性门槛是逐元素 MARE 而不是全局 MERE 时，“数值更优”的改写会被近零元素放大成失败；本策略把参考实现的 DAG 顺序、归约树和分段精度当成硬约束逐条复现——fp32 全 K、scale 后置、面板 fp32、dterm 交给 torch 自身归约。 attention matmul compute_bound task.optimization topic.attention topic.compute.composite topic.optimizer P166"
+    },
+    "knowledge/contrib/ascendc/optimizations/evolution_strategies/cards/p167_row_batched_vector_softmax.md": {
+      "description": "把 softmax 的循环粒度从“一行一次”改成“R 行一批”：一次连续搬运 R 行、用 Pattern::Reduce::AR 一次算出 R 行的 max/sum，逐行只保留 mask/减 max/归一化等必要标量项，把每行的 barrier 与 GetValue 往返摊薄 R 倍。",
+      "tags": [
+        "task.optimization",
+        "topic.compute.normalization",
+        "paradigm.elementwise",
+        "topic.data_movement.memory_access"
+      ],
+      "platforms": [
+        "a2"
+      ],
+      "aliases": [
+        "P167"
+      ],
+      "title": "P167: 行批量化向量 softmax（R 行一次搬入 + 2D AR reduce）",
+      "context": "P167: 行批量化向量 softmax（R 行一次搬入 + 2D AR reduce） 把 softmax 的循环粒度从“一行一次”改成“R 行一批”：一次连续搬运 R 行、用 Pattern::Reduce::AR 一次算出 R 行的 max/sum，逐行只保留 mask/减 max/归一化等必要标量项，把每行的 barrier 与 GetValue 往返摊薄 R 倍。 attention softmax flash_attention scalar_loading mte3_stall mte2_stall task.optimization topic.compute.normalization paradigm.elementwise topic.data_movement.memory_access P167"
+    },
+    "knowledge/contrib/ascendc/optimizations/evolution_strategies/cards/p168_tilelang_gemm_basic_tiles_persistent.md": {
+      "description": "TileLang 在 Ascend 上写 GEMM 的基础配方：A/B 分块进 L1（T.alloc_L1）、累加器进 L0C（T.alloc_L0C，fp32），K 维按 K_L1=64 分段，T.gemm_v0 用 init=(k==0) 在首段清 L0C；grid 用 m_num*n_num 一核一块，或用 T.Persistent 在 24 核上静态派发任意块数；开启 TL_ASCEND_AUTO_SYNC 与 TL_ASCEND_MEMORY_PLANNING 后无需手写 barrier，且支持任意非整除 M/N/K 的尾块。",
+      "tags": [
+        "task.design",
+        "task.implementation",
+        "topic.implementation.tiling",
+        "topic.memory",
+        "topic.programming_model.execution_unit.cube"
+      ],
+      "platforms": [
+        "a2",
+        "a3"
+      ],
+      "aliases": [
+        "P168"
+      ],
+      "title": "P168: TileLang GEMM 三级缓冲基础 Tile 配方 + Persistent 静态分核（alloc_L1/alloc_L0C/gemm_v0 + AUTO_SYNC 尾块）",
+      "context": "P168: TileLang GEMM 三级缓冲基础 Tile 配方 + Persistent 静态分核（alloc_L1/alloc_L0C/gemm_v0 + AUTO_SYNC 尾块） TileLang 在 Ascend 上写 GEMM 的基础配方：A/B 分块进 L1（T.alloc_L1）、累加器进 L0C（T.alloc_L0C，fp32），K 维按 K_L1=64 分段，T.gemm_v0 用 init=(k==0) 在首段清 L0C；grid 用 m_num*n_num 一核一块，或用 T.Persistent 在 24 核上静态派发任意块数；开启 TL_ASCEND_AUTO_SYNC 与 TL_ASCEND_MEMORY_PLANNING 后无需手写 barrier，且支持任意非整除 M/N/K 的尾块。 matmul compute_bound parallelism_underutil task.design task.implementation topic.implementation.tiling topic.memory topic.programming_model.execution_unit.cube P168"
+    },
+    "knowledge/contrib/ascendc/optimizations/evolution_strategies/cards/p169_tilelang_int4_quant_matmul.md": {
+      "description": "TileLang 在 Ascend 上写量化 GEMM 的配方：int4 只能走默认 ascendc target（pto target 不支持），且 s4 的 L1→L0 加载指令无转置模式，transpose_A/transpose_B 一律禁用；GM 上 int4 是 nibble 打包（低 nibble=偶元素、高 nibble=奇元素），量化用 T.tile.cast(mode=\"CAST_RINT\") 在 device 上完成；int8×int8 在 L0C 以 int32 累积后 copy 到 workspace，再由 Vector 核按 VEC_NUM=2 切 block_M，在 UB 内做 fp32 per-channel scale 乘法并 CAST_RINT 出 fp16。",
+      "tags": [
+        "task.implementation",
+        "topic.precision",
+        "topic.implementation.tiling",
+        "topic.programming_model.execution_unit.cube"
+      ],
+      "platforms": [
+        "a2",
+        "a3"
+      ],
+      "aliases": [
+        "P169"
+      ],
+      "title": "P169: TileLang int4/int8 量化 GEMM（ascendc-only nibble 打包 + int32 L0C 累积 + UB per-channel scale + CAST_RINT）",
+      "context": "P169: TileLang int4/int8 量化 GEMM（ascendc-only nibble 打包 + int32 L0C 累积 + UB per-channel scale + CAST_RINT） TileLang 在 Ascend 上写量化 GEMM 的配方：int4 只能走默认 ascendc target（pto target 不支持），且 s4 的 L1→L0 加载指令无转置模式，transpose_A/transpose_B 一律禁用；GM 上 int4 是 nibble 打包（低 nibble=偶元素、高 nibble=奇元素），量化用 T.tile.cast(mode=\"CAST_RINT\") 在 device 上完成；int8×int8 在 L0C 以 int32 累积后 copy 到 workspace，再由 Vector 核按 VEC_NUM=2 切 block_M，在 UB 内做 fp32 per-channel scale 乘法并 CAST_RINT 出 fp16。 matmul quantization mte2_stall memory_bound task.implementation topic.precision topic.implementation.tiling topic.programming_model.execution_unit.cube P169"
+    },
+    "knowledge/contrib/ascendc/optimizations/evolution_strategies/cards/p170_tilelang_sfa_gqa_replicate_h.md": {
+      "description": "TileLang 写稀疏 FlashAttention GQA 的配方：head_kv 超过 64 时设 REPLICATE_H = head_kv//64 把同一批 Q head 复制到多核、每核只算 H_per_block=64 个 head，Vector 侧再按 v_block=H_per_block/2 分两半；UB 分配按 32B 对齐（ub_len=max(32/elem_bytes, v_block)）；任务网格是 batch×seq×REPLICATE_H×kv_group 四维压一维；L1 存 q/kv/acc_s、L0C 存 acc_s 与 acc_o 两个累加器、UB 存 online softmax 状态（m_i/sumexp/acc_o 的 v_block 份）；中间量全部外置 4 块 workspace。",
+      "tags": [
+        "task.design",
+        "task.implementation",
+        "topic.attention",
+        "topic.memory",
+        "topic.alignment"
+      ],
+      "platforms": [
+        "a2",
+        "a3"
+      ],
+      "aliases": [
+        "P170"
+      ],
+      "title": "P170: TileLang SFA GQA 的 REPLICATE_H 头拆分（64 头/块 Cube M 舒适区 + v_block=H/2 双 AIV + ub_len 32B 对齐 + 4 外部 workspace）",
+      "context": "P170: TileLang SFA GQA 的 REPLICATE_H 头拆分（64 头/块 Cube M 舒适区 + v_block=H/2 双 AIV + ub_len 32B 对齐 + 4 外部 workspace） TileLang 写稀疏 FlashAttention GQA 的配方：head_kv 超过 64 时设 REPLICATE_H = head_kv//64 把同一批 Q head 复制到多核、每核只算 H_per_block=64 个 head，Vector 侧再按 v_block=H_per_block/2 分两半；UB 分配按 32B 对齐（ub_len=max(32/elem_bytes, v_block)）；任务网格是 batch×seq×REPLICATE_H×kv_group 四维压一维；L1 存 q/kv/acc_s、L0C 存 acc_s 与 acc_o 两个累加器、UB 存 online softmax 状态（m_i/sumexp/acc_o 的 v_block 份）；中间量全部外置 4 块 workspace。 attention flash_attention parallelism_underutil tiling_imbalance task.design task.implementation topic.attention topic.memory topic.alignment P170"
+    },
+    "knowledge/contrib/ascendc/optimizations/evolution_strategies/cards/p171_tilelang_lightning_indexer_cv_split.md": {
+      "description": "TileLang 写 Lightning Indexer 的配方：Cube 侧 with T.Scope(\"C\") 内 Q_L1/K_L1 进 L1、T.gemm_v0(Q, K, C_L0, transpose_B=True, init=True) 打分，T.copy(C_L0, out, enable_relu=True) 在搬运路上融合 ReLU 激活，随后 T.set_cross_flag(\"FIX\", 0) 发完成信号；Vector 侧 with T.Scope(\"V\") 内 T.wait_cross_flag(0) 等 Cube 结果，做 reduce/weight 加权/topk 选择；pass_configs 开 TL_ASCEND_MEMORY_PLANNING 让生命周期不重叠的 UB buffer 复用同段地址，压 UB 占用。",
+      "tags": [
+        "task.design",
+        "task.implementation",
+        "topic.attention",
+        "topic.implementation.synchronization",
+        "topic.programming_model.execution_unit.cube",
+        "topic.programming_model.execution_unit.vector"
+      ],
+      "platforms": [
+        "a2",
+        "a3"
+      ],
+      "aliases": [
+        "P171"
+      ],
+      "title": "P171: TileLang Lightning Indexer 手动 C/V Scope 分离（T.Scope(\\\"C\\\") gemm_v0(transpose_B) + copy(enable_relu) + set/wait cross_flag(\\\"FIX\\\",0) + MEMORY_PLANNING）",
+      "context": "P171: TileLang Lightning Indexer 手动 C/V Scope 分离（T.Scope(\\\"C\\\") gemm_v0(transpose_B) + copy(enable_relu) + set/wait cross_flag(\\\"FIX\\\",0) + MEMORY_PLANNING） TileLang 写 Lightning Indexer 的配方：Cube 侧 with T.Scope(\"C\") 内 Q_L1/K_L1 进 L1、T.gemm_v0(Q, K, C_L0, transpose_B=True, init=True) 打分，T.copy(C_L0, out, enable_relu=True) 在搬运路上融合 ReLU 激活，随后 T.set_cross_flag(\"FIX\", 0) 发完成信号；Vector 侧 with T.Scope(\"V\") 内 T.wait_cross_flag(0) 等 Cube 结果，做 reduce/weight 加权/topk 选择；pass_configs 开 TL_ASCEND_MEMORY_PLANNING 让生命周期不重叠的 UB buffer 复用同段地址，压 UB 占用。 attention no_overlap partial_overlap task.design task.implementation topic.attention topic.implementation.synchronization topic.programming_model.execution_unit.cube topic.programming_model.execution_unit.vector P171"
+    },
+    "knowledge/contrib/ascendc/optimizations/evolution_strategies/cards/p172_tilelang_manual_flags_pipeline.md": {
+      "description": "TileLang Developer 级手工流水范式：UB buffer 按 stages=2 开成三维 (stages, sub_M/VEC_NUM, block_N)，循环外用 set_flag(\"mte3\",\"mte2\",0/1) 预启动两个 stage；循环内按 cur=mm%stages、nxt=(mm+1)%stages 交替——wait mte3→mte2(nxt) 预取下一块并 set mte2→v(nxt)，wait mte2→v(cur) 后计算，set v→mte3(cur) 通知搬出，wait v→mte3(cur) 后 copy 回 GM，最后 set mte3→mte2(cur) 释放该 stage；事件按 pipe 对独立编号，set/wait 数量必须严格配平。",
+      "tags": [
+        "task.optimization",
+        "topic.implementation.pipeline",
+        "topic.implementation.synchronization",
+        "topic.data_movement"
+      ],
+      "platforms": [
+        "a2",
+        "a3"
+      ],
+      "aliases": [
+        "P172"
+      ],
+      "title": "P172: TileLang Developer 手工流水（stages=2 三维 UB buffer + mte2→v→mte3 set/wait_flag 事件链 + 预发射 credit + set/wait 严格配对）",
+      "context": "P172: TileLang Developer 手工流水（stages=2 三维 UB buffer + mte2→v→mte3 set/wait_flag 事件链 + 预发射 credit + set/wait 严格配对） TileLang Developer 级手工流水范式：UB buffer 按 stages=2 开成三维 (stages, sub_M/VEC_NUM, block_N)，循环外用 set_flag(\"mte3\",\"mte2\",0/1) 预启动两个 stage；循环内按 cur=mm%stages、nxt=(mm+1)%stages 交替——wait mte3→mte2(nxt) 预取下一块并 set mte2→v(nxt)，wait mte2→v(cur) 后计算，set v→mte3(cur) 通知搬出，wait v→mte3(cur) 后 copy 回 GM，最后 set mte3→mte2(cur) 释放该 stage；事件按 pipe 对独立编号，set/wait 数量必须严格配平。 datapath elementwise no_overlap mte2_stall task.optimization topic.implementation.pipeline topic.implementation.synchronization topic.data_movement P172"
     }
   }
 }
