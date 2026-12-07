@@ -1,17 +1,28 @@
 ---
 name: ascendc-registry-invoke-template
-description: 完整自定义算子工程模板。通过提供标准工程结构、代码模板、UT/ST 样例和多芯片架构参考，帮助快速搭建并实现 registry-invoke 方式的自定义算子工程。当需要创建完整自定义算子工程、参考标准目录结构、补齐 UT/ST、适配多芯片架构或查找工程样例时使用。
+description: 完整自定义算子工程模板，支持 Ascend C 与 CANNBot-DSL 两种实现语言。通过提供标准工程结构、代码模板、UT/ST 样例和多芯片架构参考，帮助快速搭建并实现 registry-invoke 方式的自定义算子工程。当需要创建完整自定义算子工程、参考标准目录结构、补齐 UT/ST、适配多芯片架构、查找工程样例，或用 CANNBot-DSL 编写设备侧 Kernel 并接入 aclnn 时使用。
 ---
 
-# Ascend C 自定义算子增强
+# Ascend C / CANNBot-DSL 自定义算子增强
 
-知识库类技能，为算子开发者提供高级开发技术和完整示例参考。
+工程模板类技能，为算子开发者提供标准工程结构、可运行的参考实现和开发指南。
 
 ## 核心能力
 
 - **完整示例参考** - 提供完整的、独立自包含的 AddExample 算子实现（ascend910b/ascend910_93/ascend950等多芯片架构支持、UT/ST完整测试用例）
 - **高级开发技巧** - Tiling模板编程、多架构隔离
 - **开发指南精要** - 从基础到进阶的开发流程和最佳实践
+
+## 框架选择（先路由再动手）
+
+| 需求 | 实现语言 | 参考模板 | 说明 |
+|------|----------|----------|------|
+| 需要 op_host 注册、Tiling/TilingKey、GE 图模式、多芯片（910B/A3/950）、Host/API UT | **Ascend C** | `references/add_example/`、`references/matmul_blaze_example/` | 完整 registry-invoke 工程（op_host + op_kernel + op_api + op_graph + UT/ST） |
+| 设备逻辑用 CANNBot-DSL 表达（SIMT/SIMD、搬运、同步），只暴露 aclnn 接口 | **CANNBot-DSL** | 见下方「CANNBot-DSL 样例」5 个模板 | DSL 写 Kernel，`op_api/` 为 ACLNN Host 层，ST 端到端验证；**不提供** GE 图模式/Tiling |
+| 不确定选哪种 | — | — | 需要图模式或 Host Tiling 选 Ascend C；设备逻辑可用 DSL 表达、只走 aclnn 直调选 CANNBot-DSL |
+
+CANNBot-DSL 的编译目标为 `dav-3510`（Ascend 950PR/950DT），DSL 样例仅覆盖 `ascend950`；
+环境要求与诊断见 `cannbot-dsl-env-check` / `cannbot-dsl-best-practice` 技能。
 
 ## 使用场景
 
@@ -32,6 +43,7 @@ description: 完整自定义算子工程模板。通过提供标准工程结构�
 | 多芯片开发 | `references/npu-arch-adapt.md`。发起时提供：芯片名、SOC version、NpuArch 值、等价于哪个已有芯片（同架构/不同架构）、算子目录路径、待适配算子列表 |
 | 平台注册与架构 helper | `references/arch-registration.md`；核对工程注册方式、helper 版本、目标展开配置与链接依赖 |
 | SIMT 算子开发 | `references/simt-engineering-guide.md` |
+| 用 CANNBot-DSL 写设备 Kernel（逐元素/归约/广播/矩阵乘/attention） | 下方「CANNBot-DSL 样例」对应模板 + `cannbot-dsl-best-practice` 技能 |
 
 ### ACLNN 接口开发指南
 
@@ -165,6 +177,62 @@ ST 测试开发指南，包含：
 - 适配清单（_def.cpp、CMakeLists、build.sh 等）
 - 编译配置两种模式（列表声明 / 条件分支）
 - 常见陷阱与预防
+
+### CANNBot-DSL 样例（`references/<type>_dsl_example/`）
+
+5 个可独立构建、安装、跑通 aclnn 示例的 CANNBot-DSL 工程模板，分别覆盖典型算子类型。
+工程形态相同：`op_dsl/` 写 DSL Kernel 并经 `cannbotdsl.aot.build` 发布 `provider.so`
+（Host ABI v9），`op_api/` 是 ACLNN Host 层，`build.sh` 完成 publish → 编译 aclnn 层 →
+打包 `.run` → 安装 → 运行示例，`tests/st/run.sh` 做端到端验收。
+
+| 样例 | 类型 | 公式 / 说明 | 参考来源 |
+|------|------|-------------|----------|
+| `references/add_dsl_example/` | 逐元素（动态 N） | `y[i] = x1[i] + x2[i]`，N ∈ [1, 16Mi] | cannbot-dsl `samples/vector/add` |
+| `references/reduce_dsl_example/` | 归约 | `y[m] = sum_n x[m, n]`，`vreduce_sum` 行归约 | cannbot-dsl `samples/vector/cross_entropy` |
+| `references/broadcast_dsl_example/` | 广播 | `y[m, n] = x[m, n] + bias[n]` | cannbot-dsl `samples/vector/add` 扩展 |
+| `references/matmul_dsl_example/` | 矩阵乘 | 固定 64×64×64 `C = A·B`（SIMT 参考实现） | cannbot-dsl `samples/matmul/matmul`（Cube 生产实现） |
+| `references/attention_dsl_example/` | attention | 固定 64×64 单头 `softmax(Q·Kᵀ/√D)·V` | cannbot-dsl `samples/attention/flash_attn` |
+
+**初始化一个 DSL 工程**：复制对应样例目录到目标路径，再全局替换算子名
+（`add_dsl`→`<op>`、`AddDsl`→`<Op>`、`ADD_DSL`→`<OP>`；reduce/broadcast/matmul/attention
+同理替换各自前缀），然后按样例 README 执行：
+
+```bash
+# 1) 复制样例内容到目标目录（用 /. 避免多一层嵌套）
+mkdir -p <op>_dsl_example
+cp -r references/add_dsl_example/. <op>_dsl_example/
+
+# 2) 只重命名目录内的文件、替换文件内容，项目根目录名保持不变
+find <op>_dsl_example -type f | while IFS= read -r f; do
+  d=$(dirname "$f"); b=$(basename "$f")
+  nb=${b//add_dsl/<op>}; nb=${nb//AddDsl/<Op>}; nb=${nb//ADD_DSL/<OP>}
+  [ "$nb" != "$b" ] && mv -- "$f" "$d/$nb"
+done
+find <op>_dsl_example -type f \
+  -exec sed -i 's/add_dsl/<op>/g; s/AddDsl/<Op>/g; s/ADD_DSL/<OP>/g' {} +
+
+# 3) 构建与验证
+cd <op>_dsl_example
+source <cann>/set_env.sh && pip install cannbot-dsl==0.8.5
+bash build.sh --example          # 发布 provider + 编译 aclnn + 打包安装 + 运行示例（RESULT: PASS）
+bash tests/st/run.sh             # ST 全流程
+# PATH 上的 python3 不是安装 cannbot-dsl 的解释器时：PYTHON=/path/to/python3 bash build.sh --example
+```
+
+其中 `<op>`/`<Op>`/`<OP>` 为 snake/Camel/UPPER 三种写法（如 `my_add`/`MyAdd`/`MY_ADD`）；
+reduce/broadcast/matmul/attention 样例把命令里的 `add_dsl`/`AddDsl`/`ADD_DSL` 换成
+对应样例的前缀即可。替换后可用 `grep -rn 'aclnn<Op>GetWorkspaceSize'` 确认新符号存在，并确认没有 `ADD_DSL_` 这类旧宏残留（新算子名本身可能带 `AddDsl` 子串，属正常）。
+
+安装 `.run` 后可用 **ops-test-kit** 的 ACLNN 通路复验（每个样例的 `tests/ttk/` 带
+`cases.csv`、自定义 `golden.py` 与 `run.sh`）：
+
+```bash
+OP_PKG=<install-root>/vendors/<op> TTK_REPO=<ops-test-kit checkout> bash tests/ttk/run.sh
+```
+
+限制：DSL 样例仅走 aclnn 直调（无 op_host Tiling、无 op_graph GE 图模式），编译目标
+`dav-3510`（Ascend 950PR/950DT）；matmul/attention 样例为固定尺寸的参考实现，生产实现见
+cannbot-dsl 仓对应 samples 与 `cannbot-dsl-best-practice` 技能。
 
 ## 快速参考
 
