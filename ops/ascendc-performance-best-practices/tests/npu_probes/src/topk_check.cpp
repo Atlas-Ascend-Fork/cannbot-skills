@@ -182,6 +182,11 @@ int test(ProbeCase c, int pattern, aclrtStream stream, uint32_t cores, uint64_t 
                     !same(value, read(x, (o * c.d + index) * c.inner + n, c.dtype))) {
                     std::cerr << "FAIL at=" << at << " value=" << value << " expected=" << gold[k] << " index=" << index
                               << "\n";
+                    ACL(aclrtFree(dx));
+                    ACL(aclrtFree(dy));
+                    ACL(aclrtFree(di));
+                    if (ws)
+                        ACL(aclrtFree(ws));
                     return 2;
                 }
             }
@@ -189,12 +194,22 @@ int test(ProbeCase c, int pattern, aclrtStream stream, uint32_t cores, uint64_t 
     for (size_t i = outbytes; i < y.size(); i++)
         if (y[i] != 0xa5) {
             std::cerr << "value output overrun\n";
+            ACL(aclrtFree(dx));
+            ACL(aclrtFree(dy));
+            ACL(aclrtFree(di));
+            if (ws)
+                ACL(aclrtFree(ws));
             return 3;
         }
     auto ib = (uint8_t*)idx.data();
     for (size_t i = ibytes; i < ibytes + 64; i++)
         if (ib[i] != 0xa5) {
             std::cerr << "index output overrun\n";
+            ACL(aclrtFree(dx));
+            ACL(aclrtFree(dy));
+            ACL(aclrtFree(di));
+            if (ws)
+                ACL(aclrtFree(ws));
             return 3;
         }
     ACL(aclrtFree(dx));
@@ -219,8 +234,12 @@ int main(int argc, char** argv)
         if (argc > 1 && i != size_t(std::atoi(argv[1])))
             continue;
         for (int pattern = 0; pattern < 3; pattern++) {
-            if (test(all[i], pattern, stream, p->GetCoreNumAiv(), ub))
+            if (test(all[i], pattern, stream, p->GetCoreNumAiv(), ub)) {
+                ACL(aclrtDestroyStream(stream));
+                ACL(aclrtResetDevice(0));
+                ACL(aclFinalize());
                 return 2;
+            }
             count++;
         }
     }
