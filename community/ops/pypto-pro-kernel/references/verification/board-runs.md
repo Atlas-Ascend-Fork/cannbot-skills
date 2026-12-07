@@ -1,12 +1,87 @@
 # Device runs and measurement
 
-Before remote operations, read the target project’s external environment and execution configuration. It must identify machines, paths, device selection and environment scripts. Keep these machine-specific settings outside the skill. NPU resources may be shared; this skill does not require device locks or exclusive allocation for Host work, device validation or timing.
+## Select and prepare the execution host
 
-After sourcing an SDK environment, verify that the resolved library and profiler paths exist and that the actual interpreter can import its runtime. A copied setup script can retain an unavailable installation prefix. Correct that prefix in trial-local environment configuration before diagnosing a kernel failure; preserve the selected runtime and matching framework source.
+Start with the project's current profile for the selected target. A supplied SSH command and environment notes can provide the profile. When the inventory also contains historical entries for that machine, verify their details on the target before using them to fill gaps. Resolve the target, writable task root, Linux environment entry or launcher, interpreter, framework source path when needed, and device selection. Keep machine-specific values in the project or in a task-local configuration. Leave credentials with the client's SSH authentication mechanism.
+
+### Linux local
+
+Use a task directory on the Linux execution host. Load the selected environment or use its launcher, then follow [Run on Linux](#run-on-linux). Resolve the framework checkout and runtime on this host. Keep the compiled artifacts and logs in the task's configured writable location.
+
+### Linux over SSH
+
+Open an SSH session to inspect the environment and choose or create a task directory within the project's writable root. Use the project checkout or copy the skill bundle if the target needs it. If you edit on the client, transfer the explicit candidate package, tests and necessary local dependencies. Preserve the package layout and source bytes. Compare SHA256 before running the staged copy using `sha256sum` on Linux or Git Bash and `Get-FileHash -Algorithm SHA256` on PowerShell. For a non-interactive run, initialize the project environment in that invocation or use its configured launcher. Login-shell initialization can differ from non-interactive SSH.
+
+Use the examples below from the client with the target and port from the project configuration. Prepare the remote task directory and `run.sh` during the initial session before transferring and running the candidate. Use the task-local Bash script from [Run on Linux](#run-on-linux) or the equivalent project entry point. The example uses a remote script path without a single quote. Use an interactive session to pass more complex shell arguments, or place those arguments in the script on the target.
+
+#### Bash client
+
+```bash
+ssh_target='user@linux-host'
+ssh_port=22
+task_dir='/path/to/your/task'
+
+ssh -p "$ssh_port" "$ssh_target"
+scp -P "$ssh_port" -r ./submission_package ./test.py "${ssh_target}:${task_dir}/"
+# Compare the staged source hashes before running.
+ssh_exit=0
+ssh -T -p "$ssh_port" "$ssh_target" "bash '${task_dir}/run.sh'" || ssh_exit=$?
+scp -P "$ssh_port" "${ssh_target}:${task_dir}/run.log" .
+```
+
+#### Windows PowerShell client
+
+Use Windows OpenSSH from PowerShell. Resolve Windows source paths on the client and Linux paths on the target. Run the Linux steps after logging in, or invoke the staged script over SSH.
+
+```powershell
+$sshTarget = 'user@linux-host'
+$sshPort = 22
+$taskDir = '/path/to/your/task'
+
+ssh -p $sshPort $sshTarget
+scp -P $sshPort -r '.\submission_package' '.\test.py' "${sshTarget}:${taskDir}/"
+# Compare the staged source hashes before running.
+ssh -T -p $sshPort $sshTarget "bash '${taskDir}/run.sh'"
+$sshExit = $LASTEXITCODE
+scp -P $sshPort "${sshTarget}:${taskDir}/run.log" .
+```
+
+The first `ssh` opens the Linux shell. The later lines run from the client after that session returns. Fetch `feedback.json` and any raw profiler artifacts the same way when they exist. Inspect the saved SSH status and the `run_exit` recorded by the Linux script in the original log. To read a UTF-8 log in PowerShell, use `Get-Content -LiteralPath .\run.log -Encoding UTF8`. If the connection dropped, [check the job on the target](#track-remote-job-completion) before resubmitting.
+
+#### Windows Git Bash client
+
+`uname -s` returning `MINGW*` or `MSYS*` identifies a Windows shell. Use Git Bash's `ssh`, `scp`, `tar` and `sha256sum` with the [Bash commands above](#bash-client). For a complete skill install, archive the directory contents with `tar -czf "$archive" -C "$skill_dir" .` before transfer, including when the install path is a Windows directory junction. Place multi-command probes in LF-terminated scripts on the target.
+
+Git Bash can rewrite Linux paths passed to native Windows executables such as Node. Use the orchestrator's Bash entry point when available. For other calls that pass Linux arguments to a native executable, put `MSYS2_ARG_CONV_EXCL='*'` on that call and use `cygpath -am` for any local path the executable needs. Git Bash's bundled OpenSSH can be invoked as `/usr/bin/ssh` or `/usr/bin/scp` when the PATH also contains Windows OpenSSH.
+
+### Run on Linux
+
+Load the selected CANN environment, then verify the interpreter and actual imports before the run. Check the profiler and compiler paths when using those tools. If the environment has a stale installation prefix, correct it in task-local configuration. Establish the device through the project configuration and honor its physical-to-logical mapping.
+
+This Bash example can be saved as an LF-terminated `run.sh` in the task directory. Substitute the Linux paths and the actual evaluator command. For a configured project launcher, use its environment setup and interpreter in the same execution context.
+
+```bash
+task_dir='/path/to/your/task'
+skill_dir='/path/to/pypto-pro-kernel'
+env_script='/path/to/project-env.sh'
+pypto_source='/path/to/pypto-source'
+
+run_exit=0
+(
+    cd -- "$task_dir" || exit
+    source "$env_script" || exit
+    python -c 'import sys, pypto, pypto_pro, torch_npu; print(sys.executable, pypto.__file__, pypto_pro.__file__, torch_npu.__file__, sep="\n")' || exit
+    python "$skill_dir/scripts/check.py" --pypto-root "$pypto_source" \
+        run --source ./submission_package --source ./test.py --feedback-file ./feedback.json \
+        -- python -m pytest ./test.py -q
+) > "$task_dir/run.log" 2>&1 || run_exit=$?
+printf 'run_exit=%s\n' "$run_exit" >> "$task_dir/run.log"
+exit "$run_exit"
+```
 
 ## Execution and evidence capture
 
-1. Pin source and installation identity; confirm CANN/compiler versions and [actual imports](#verify-imports-in-the-execution-process). Python-only changes can use the documented single-file synchronization flow. For C++ changes, confirm the new library is installed and actually loaded: a successful build does not prove that it took effect.
+1. Pin source and installation identity; confirm CANN/compiler versions and [actual imports](#verify-imports-in-the-execution-process). Python-only changes can use the [SSH transfer flow](#linux-over-ssh). For C++ changes, confirm the new library is installed and actually loaded: a successful build does not prove that it took effect.
 2. Select available resources through the environment configuration; independent jobs may share a device. Choose concurrency within actual Host/device memory capacity and evaluator constraints, and do not terminate others' jobs. For timing, use [device identity and shared occupancy](#device-identity-and-shared-occupancy) to assess comparable load, including after an intermittent capture failure or unexplained latency change. Host preparation and compilation need no device reservation.
 3. Capture full stdout/stderr and retain the real exit code and completion marker before extracting a summary. Numerical harnesses must assert or exit nonzero on mismatches and caught exceptions; printing `FAIL` or a failure list still leaves an ordinary script's exit status at 0. Do not use the exit status of `pytest | tail` as a test result or interpret a missing summary as absence of failures.
 4. Estimate the number of compilation variants first. Start with a probe answering one question; batch related targets to amortize initialization, then expand coverage experiments.
@@ -25,7 +100,19 @@ A foreign process holding a device context does not by itself prove overlapping 
 
 A controller timeout or lost SSH/tool connection does not prove that a remote job stopped. Use the environment's supported managed-job or detached execution mechanism when needed, retain its job/process identity and logs, and query or reattach before submitting a replacement. Distinguish queued, running, completed and unknown states; a missing local waiter is not remote completion. Machine-specific process-control commands and recovery policies stay in the external execution configuration.
 
+If the controller produces a compatible receipt, use [check.py status](../tooling/checks.md#bounded-context-io-and-existing-execution-status) on the execution host with its request ID and original source. Inspect the recorded child outcome and the original numerical or profiling evidence.
+
 Stop requests must use a recorded job identity and verified process descendants. A global process-name or shared-workspace-prefix match does not establish ownership; broad `pkill`, `killall` or `ps | grep | xargs kill` can terminate other sessions. In supervised runs, keep process control in the execution controller and let kernel sessions request status or a scoped stop.
+
+## Calibrate and reuse a task-owned Golden
+
+When the task allows a new validation policy, benchmark the fast FP32 reference and the FP64 audit on the same input tensors. Record both backend and accumulator types, actual runtime, representative production shapes and cancellation cases. Keep layout, operands, seed, scale, reference formula and comparison dtype fixed. A device reference may use framework primitives independently of the native candidate. Check the backend's effective matmul precision and calibrate its expected outputs against the higher-precision audit. A supplied evaluator keeps its own reference and gates.
+
+For finite outputs with cancellation, the optional `NearZeroTolerance(magnitude, max_abs_error)` in [precision_compare.py](../../scripts/precision_compare.py) applies an absolute maximum where `|Golden| <= magnitude`. The original elementwise mixed tolerance, required match ratio, mean absolute error and global maximum absolute error remain gates. The mean relative gate uses values above `magnitude`; the raw mean including tiny nonzero values remains diagnostic. Freeze both numbers before candidate admission. Calibrate by checking the reference pair, a valid independent control, and an injected near-zero error that must fail. Keep the default checker for uncalibrated tasks.
+
+Use [precision_workflow.py](../../scripts/precision_workflow.py) for an independent reference, a reusable expected-output cache, and per-case timing. Call `run_precision_case(case, make_inputs, candidate, reference, reference_identity=..., cache_dir=..., near_zero=..., synchronize=...)`. Fingerprint all fixture and reference sources using `file_sha256`, include the backend/precision, actual runtime identity and relevant flags in `reference_identity`, and put the cache in this task's directory. The key also binds the concrete input tensor bytes, shape, stride and dtype, plus scalar arguments and the case name. Keep Golden independent of the candidate and use the same fixtures/reference for the baseline and candidates. A new run cleans the prior task's cache.
+
+Run the full agreed matrix with the calibrated FP32 reference and use the same cache for precision checks during tuning. At independent acceptance, rerun the full FP32 gate on the frozen candidate, then recompute FP64 samples with the cache disabled, including cancellation and a representative large layout. Record candidate, gate, fixture and environment identities. Log each case with unbuffered Python; the helper emits start and result immediately, including input, first candidate call, reference, cache operations and comparison time. Keep those wall times separate from warmed operator benchmarks. For repeated benchmarks use the same public call, synchronization, warmup and samples for both versions.
 
 ## Integrate a supplied evaluator
 

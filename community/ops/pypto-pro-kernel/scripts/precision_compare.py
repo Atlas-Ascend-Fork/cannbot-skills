@@ -15,12 +15,27 @@ FP8 E4M3FN、E5M2 按 CANN opbase 混合容差标准检查匹配率和最大有�
 整数及布尔输出精确比较。FP4 契约要求编码一致时，传入实际与 golden 的有效字节。
 """
 
+from dataclasses import dataclass
 import math
 from typing import List, Optional, Tuple, Union
 
 import torch
 
 _REQUIRED_MATCHED_RATIO = 0.99
+
+
+@dataclass(frozen=True)
+class NearZeroTolerance:
+    """An explicitly calibrated absolute gate for finite floating outputs."""
+
+    magnitude: float
+    max_abs_error: float
+
+    def __post_init__(self):
+        if not math.isfinite(self.magnitude) or self.magnitude <= 0:
+            raise ValueError("near-zero magnitude must be positive and finite")
+        if not math.isfinite(self.max_abs_error) or self.max_abs_error < 0:
+            raise ValueError("near-zero maximum absolute error must be nonnegative and finite")
 
 # (相对容差，绝对容差，最大绝对误差上限的兜底值)
 _THRESHOLDS = {
@@ -135,6 +150,8 @@ def _format_float_result(metrics):
         ("matched_ratio", metrics["matched_ratio"], metrics["required_matched_ratio"], "LT"),
         ("max_abs_error", metrics["max_abs_error"], metrics["max_abs_error_limit"], "GT"),
     ]
+    if "near_zero_abs_error" in metrics:
+        checks.append(("near_zero_max_abs", metrics["near_zero_abs_error"], metrics["near_zero_limit"], "GT"))
     failed = {
         name
         for name, value, thresh, op in checks
@@ -151,9 +168,70 @@ def _format_float_result(metrics):
             f"    {name:<16}: {val_s:<10}thresh={thr_s:<10}check={op}"
             + ("  [CHECK_FAILED]" if name in failed else "")
         )
+    if "near_zero_abs_error" in metrics:
+        lines.append(
+            f"    near_zero_count : {metrics['near_zero_count']} "
+            f"(|golden| <= {metrics['near_zero_magnitude']:.3e}); "
+            f"raw_mean_relative_error={metrics['raw_mean_rel_error']:.3e}"
+        )
     lines.append("-" * 100)
     summary = "\n".join(lines)
     return passed, summary
+
+
+def _compare_finite_with_near_zero(actual, golden, threshold, near_zero):
+    rtol, atol, required_ratio, max_abs_limit = threshold
+    if near_zero.max_abs_error > max_abs_limit:
+        return False, "near-zero absolute limit exceeds the global absolute error limit"
+
+    count = actual.numel()
+    matched = 0
+    near_count = 0
+    relative_count = 0
+    raw_relative_count = 0
+    abs_sum = 0.0
+    relative_sum = 0.0
+    raw_relative_sum = 0.0
+    max_abs = 0.0
+    max_near_abs = 0.0
+    # Bound temporary storage independently of the size of the production output.
+    for a, g in zip(actual.reshape(-1).split(1 << 20), golden.reshape(-1).split(1 << 20)):
+        a = a.to(torch.float64)
+        g = g.to(torch.float64)
+        if not (torch.isfinite(a).all() and torch.isfinite(g).all()):
+            return False, "nonfinite value in finite-output comparison"
+        diff = (a - g).abs()
+        magnitude = g.abs()
+        matched += (diff <= atol + rtol * magnitude).sum().item()
+        abs_sum += diff.sum().item()
+        max_abs = max(max_abs, diff.max().item())
+        is_near = magnitude <= near_zero.magnitude
+        near_count += is_near.sum().item()
+        if is_near.any():
+            max_near_abs = max(max_near_abs, diff[is_near].max().item())
+        outside = ~is_near
+        nonzero = magnitude > 0
+        ratios = diff / magnitude.masked_fill(~nonzero, 1.0)
+        relative_count += outside.sum().item()
+        relative_sum += ratios.masked_fill(~outside, 0.0).sum().item()
+        raw_relative_count += nonzero.sum().item()
+        raw_relative_sum += ratios.masked_fill(~nonzero, 0.0).sum().item()
+
+    return _format_float_result({
+        "matched_ratio": matched / count,
+        "max_abs_error": max_abs,
+        "mean_abs_error": abs_sum / count,
+        "mean_rel_error": relative_sum / max(1, relative_count),
+        "raw_mean_rel_error": raw_relative_sum / max(1, raw_relative_count),
+        "required_matched_ratio": required_ratio,
+        "max_abs_error_limit": max_abs_limit,
+        "rtol": rtol,
+        "atol": atol,
+        "near_zero_count": near_count,
+        "near_zero_abs_error": max_near_abs,
+        "near_zero_magnitude": near_zero.magnitude,
+        "near_zero_limit": near_zero.max_abs_error,
+    })
 
 
 def _fp8_ulp(magnitude, info):
@@ -260,7 +338,12 @@ def _compare_exact_tensor(actual, golden, total):
     return _compare_integer(actual, golden, total)
 
 
-def _compare_single_tensor(actual: torch.Tensor, golden: torch.Tensor, threshold_dtype=None) -> Tuple[bool, str]:
+def _compare_single_tensor(
+    actual: torch.Tensor,
+    golden: torch.Tensor,
+    threshold_dtype=None,
+    near_zero=None,
+) -> Tuple[bool, str]:
     """按实际输出 dtype 返回单个张量的判定结果和摘要。"""
     for tensor in (actual, golden):
         if tensor.is_nested or tensor.layout != torch.strided:
@@ -288,6 +371,8 @@ def _compare_single_tensor(actual: torch.Tensor, golden: torch.Tensor, threshold
         return False, f"unsupported dtype pair for floating comparison: actual={actual.dtype}, golden={golden.dtype}"
     if total == 0:
         return True, "empty tensor"
+    if near_zero is not None:
+        return _compare_finite_with_near_zero(actual, golden, threshold, near_zero)
     prepared, error = _prepare_float_tensors(actual, golden, comparison_dtype)
     if error is not None:
         return False, error
@@ -318,11 +403,14 @@ def check_precision(
     actual: Union[torch.Tensor, tuple, list],
     golden: Union[torch.Tensor, tuple, list],
     dtype_str: Optional[str] = None,
+    *,
+    near_zero: Optional[NearZeroTolerance] = None,
 ) -> Tuple[bool, str]:
     """比较 actual 与独立 golden，返回 (是否全部通过, 逐输出摘要)。
 
     两者可为张量或张量序列。dtype_str 用于核对实际输出类型；
     混合类型的多输出应省略此参数，逐个输出按其 dtype 校验。
+    near_zero 是有限浮点输出的可选验收规则，使用已校准的单独绝对误差上限。
     """
     try:
         actuals = _normalize_outputs(actual)
@@ -349,7 +437,7 @@ def check_precision(
             continue
 
         compared_tensors += 1
-        passed, summary = _compare_single_tensor(a, g, threshold_dtype)
+        passed, summary = _compare_single_tensor(a, g, threshold_dtype, near_zero)
         if not passed:
             all_passed = False
         prefix = "" if len(actuals) == 1 else f"output[{i}]: "

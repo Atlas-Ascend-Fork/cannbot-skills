@@ -26,7 +26,7 @@ From elsewhere, use the script's absolute path; neither PYTHONPATH nor a directo
 
 ## CLI execution contract
 
-Run commands on the intended execution host with its selected interpreter, environment, working directory, framework roots, sources and metadata. A local path does not identify a remote installation. Put `--pypto-root`, `--examples-root` and optional `--cards-root` before the subcommand. Use `--format json` on commands that expose it.
+Run commands in the selected Linux execution environment with its interpreter, working directory, framework roots, sources and metadata. From an SSH client on Linux or Windows, use the [SSH workflow](../verification/board-runs.md#linux-over-ssh) for the current shell and pass paths on the remote Linux host to the Python CLI. On Linux local, pass paths on the current machine. Put `--pypto-root`, `--examples-root` and optional `--cards-root` before the subcommand. Use `--format json` on commands that expose it.
 
 Complete example discovery and knowledge admission require Python 3.10+ for `sys.stdlib_module_names`. A query requesting examples returns an explicit unavailable-runtime result when this capability is missing; repeat it with a capable interpreter. Unavailable coverage does not establish API absence.
 
@@ -286,6 +286,8 @@ The source checker follows direct TileType/make_tile/group declarations, common 
 Tensor metadata constructs CPU tensors for native binding; numeric scalar arguments are also supported. This first adapter does not represent pointer arguments, noncontiguous/aliased tensor storage or dtype-key specialization. Importing the explicit entry executes its Python module, so keep launch code behind a main guard. The adapter invokes guarded [native parsing adapter](../../scripts/_checks/native_capture.py), including the native transform and parser, without invoking a launcher or device code generation. It imports only the installed PyPTO runtime and the helpers bundled here; no simulator package is required. Unsupported descriptor node kinds leave inspection coverage explicitly incomplete. Framework operand/type/capacity restrictions remain owned by that parser. Captured transfer descriptors provide additional layout advisories; they are not a full lifetime or physical-access proof.
 
 The adapter records installed Python/native-library identities and verifies that the selected framework source matches the relevant installed files. Missing capabilities or source mismatch return exit 2 and block `run --native-spec`; an error returns 1. For `run`, include the spec's entry in `--source`, and keep the executed command's entry/arguments consistent with the preflight. Spec/source changes invalidate the result. Native success establishes parsing only; use the original evaluator for numerical acceptance.
+
+When the task requires numerical validation and the installed runtime lacks the optional IR adapter capabilities, retain the unverified IR result and run the assertion-based evaluator through `check.py run`. Apply `--native-spec` when the task requires successful IR preflight before execution.
 
 ## Tool and agent evaluation
 

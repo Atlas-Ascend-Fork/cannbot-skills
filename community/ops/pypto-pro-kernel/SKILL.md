@@ -1,11 +1,16 @@
 ---
 name: pypto-pro-kernel
-description: Write, verify, debug and optimize native pypto_pro kernels on Ascend NPUs using @pl.jit, VF, SIMT and Cube APIs. Includes runnable examples, static checks, native-task timing and a searchable performance-card library. Use for kernel development rather than development of the PyPTO framework itself.
+description: Write, verify, debug and optimize native pypto_pro kernels on Ascend NPUs using @pl.jit, VF, SIMT and Cube APIs. Includes runnable examples, static checks, native-task timing and a searchable performance-card library. Run on Linux locally or over SSH from Linux, Windows PowerShell or Windows Git Bash. Use for kernel development rather than development of the PyPTO framework itself.
 ---
 
 # PyPTO Pro Kernel Workflow
 
 Use native `pypto_pro.language` to implement and verify the user's mathematical contract. Resolve links relative to this file; runnable [examples](examples/) are bundled inside this skill. The external framework source checkout and installed PyPTO package are separate roots.
+
+## Select the execution host
+
+- **Linux local** — Use the configured [local Linux environment](references/verification/board-runs.md#linux-local) and run the checks, tests and profiler there.
+- **SSH to Linux** — [Prepare the remote workspace](references/verification/board-runs.md#linux-over-ssh) from [Linux Bash](references/verification/board-runs.md#bash-client), [Windows PowerShell](references/verification/board-runs.md#windows-powershell-client) or [Windows Git Bash](references/verification/board-runs.md#windows-git-bash-client). Choose by the client host and the shell executing tool calls. Run the skill's Python commands on the Linux target.
 
 ## Constraints and workspace policy
 
@@ -48,7 +53,7 @@ Open only the rows matching the current uncertainty. The [reference index](refer
 
 Use `scripts/check.py` on the intended execution host under its [CLI contract](references/tooling/checks.md#cli-execution-contract). Use [bounded reads and existing-request status](references/tooling/checks.md#bounded-context-io-and-existing-execution-status); continue truncated content with its source hash. Wait on a running session or receipt, and inspect state after timeout/disconnection before retrying.
 
-Shell examples below run from this skill's root; elsewhere use the check script's absolute path. Bundled examples need no path override; select matching framework source with `PYPTO_SRC` or `--pypto-root`. Global `--pypto-root` / `--examples-root` options precede the subcommand.
+Run the Bash examples below on the executing Linux host from this skill's root. Elsewhere use the check script's absolute path on that host. Bundled examples need no path override; select matching framework source with `PYPTO_SRC` or `--pypto-root`. Global `--pypto-root` / `--examples-root` options precede the subcommand.
 
 ```bash
 python scripts/check.py query 'operator or mathematical phase' --kind example --limit 3 --format json
@@ -59,7 +64,9 @@ python scripts/check.py suggest --source candidate.py
 
 Freeze the checked/imported source paths until the job finishes; prepare another candidate in a separate directory. Retain the complete log and real child status: redirect a remote run to a trial-local log, then inspect it; piping SSH or the evaluator to `tail` without preserving its exit code is not validation. A package directory in `--source` includes its Python helpers. Inspect the original numerical/performance result even when the shell exits zero.
 
-Query the unresolved operation and read its returned body; a miss is not API absence. `query --task` accepts only a supplied [`pypto-task-context/1` inventory](references/tooling/checks.md#declared-task-context), not a prose task. Check changed sources and use [native preflight](references/tooling/checks.md#scenario-query-and-native-preflight) with concrete metadata. Gate device validation with `run` and the [board discipline](references/verification/board-runs.md); inspect the original status, advisories and unresolved scope in its [feedback](references/diagnostics/messages.md#tool-feedback-contract). Static exit zero does not establish numerical correctness.
+For repeated large precision runs with a task-owned reference, use [calibrated Golden and per-case timing](references/verification/board-runs.md#calibrate-and-reuse-a-task-owned-golden). Follow the supplied evaluator when the user has specified one.
+
+Query the unresolved operation and read its returned body; a miss is not API absence. `query --task` accepts only a supplied [`pypto-task-context/1` inventory](references/tooling/checks.md#declared-task-context), not a prose task. Check changed sources. When the task calls for IR evidence, use [native preflight](references/tooling/checks.md#scenario-query-and-native-preflight) with concrete metadata and a compatible runtime. Gate device validation with `run` and the [board discipline](references/verification/board-runs.md); inspect the original status, advisories and unresolved scope in its [feedback](references/diagnostics/messages.md#tool-feedback-contract). Static exit zero does not establish numerical correctness.
 
 The [optimization tools](references/tooling/optimization.md) supply conditional suggestions and current experiment state. Check [claim consistency](references/tooling/optimization.md#performance-claim-consistency) for supplied performance assertions or claimed speedups; a missing suggestion does not establish convergence.
 
