@@ -423,18 +423,18 @@ describe("migrated plugins — snapshot/tombstone precedence", () => {
   });
 });
 
-describe("migrated plugins — tombstones with a frozen local copy (ops-registry-invoke / CAKE)", () => {
+describe("migrated plugins — tombstone resolution without a local copy (ops-registry-invoke / CAKE)", () => {
   beforeEach(setup);
   afterEach(teardown);
 
-  it("ops-registry-invoke: tombstone exact and alias beat the embedded frozen entry", async () => {
+  it("ops-registry-invoke: tombstone exact id and historical aliases resolve from cannbot", async () => {
     const { findPlugin, setCannbotPlugins } = await import("../src/core/registry.js");
     const { isMigratedPlugin } = await import("../src/core/migrated-plugins.js");
     setCannbotPlugins([]);
 
-    // the embedded registry still carries the frozen pre-migration copy
-    // (script init.sh, skills 30); unscoped discovery must resolve the
-    // tombstone — migration policy routes installs to cannbot
+    // the frozen pre-migration copy (script init.sh, skills 30) is gone;
+    // the tombstone is the only pointer — migration policy routes installs
+    // to cannbot
     const hit = findPlugin("ops-registry-invoke");
     expect(hit?.id).toBe("ops-registry-invoke");
     expect(hit?.source).toBe("cannbot");
@@ -452,11 +452,8 @@ describe("migrated plugins — tombstones with a frozen local copy (ops-registry
       expect(aliasHit?.source).toBe("cannbot");
     }
 
-    // the frozen copy remains reachable explicitly via --source skills
-    const legacy = findPlugin("ops-registry-invoke", { source: "skills" });
-    expect(legacy?.id).toBe("ops-registry-invoke");
-    expect(legacy?.script).toBe("init.sh");
-    expect(legacy?.skills).toBe(30);
+    // no local copy remains reachable via --source skills
+    expect(findPlugin("ops-registry-invoke", { source: "skills" })).toBeUndefined();
   });
 
   it("collaborative-agent-kernel-evolution: tombstone resolves; snapshot cake outranks the tombstone alias", async () => {
@@ -493,12 +490,11 @@ describe("migrated plugins — tombstones with a frozen local copy (ops-registry
 
     // snapshot predates the migration but live entries exist: the uncovered
     // tombstone (dead delegation target — upstream does not ship the plugin
-    // yet) is out of the install list; the embedded frozen copy (skills
-    // source, locally installable) still coexists
+    // yet) is out of the install list; no local copy re-adds a row
     setCannbotPlugins([cannbotEntry("unrelated-plugin")]);
     const entries = getAllPlugins().filter((p) => p.id === "ops-registry-invoke");
     expect(entries.filter((p) => p.script === "cannbot" && p.skills === 7)).toHaveLength(0);
-    expect(entries.some((p) => p.script === "init.sh")).toBe(true);
+    expect(entries).toHaveLength(0);
 
     // snapshot caught up: the snapshot entry (version 9.9.9) is authoritative
     // for the cannbot source

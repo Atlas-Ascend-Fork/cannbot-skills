@@ -409,26 +409,6 @@
       ]
     },
     {
-      "name": "ops-registry-invoke",
-      "source": "./plugins-official/ops-registry-invoke",
-      "description": "Ascend C 算子开发工具CANNBot，管理自定义算子的完整开发流程（设计→开发→验证→上库）。含工作流、3 个专业 Agent 和配套 Skills。",
-      "version": "1.2.3",
-      "author": {
-        "name": "CANNBot"
-      },
-      "keywords": [
-        "ascendc",
-        "kernel",
-        "registry-invoke",
-        "operator"
-      ],
-      "category": "development",
-      "dependencies": [
-        "ops-registry-invoke-skills",
-        "infra-skills"
-      ]
-    },
-    {
       "name": "ops-code-reviewer",
       "source": "./ops",
       "strict": false,

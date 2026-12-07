@@ -83,16 +83,6 @@ describe("plugins consistency — single source of truth", () => {
     }
   });
 
-  it("ops-registry-invoke installAgents == 7 plugin.json agents (stale-subset regression)", () => {
-    const pluginDir = join(REPO_ROOT, "plugins-official", "ops-registry-invoke");
-    const agents = pluginJsonAgents(pluginDir);
-    expect(agents.length).toBe(7);
-    expect(agents).toContain("ascendc-ops-spec-reviewer");
-    expect(agents).toContain("ascendc-ops-designer");
-    expect(agents).toContain("ascendc-ops-design-reviewer");
-    expect(agents).toContain("ascendc-ops-test-design-reviewer");
-  });
-
   it("every plugin.json agent .md exists on disk", () => {
     const pluginsDir = join(INSTALL_HELPER_ROOT, "plugins.d");
     const { parse } = require("yaml");
@@ -113,6 +103,15 @@ describe("plugins consistency — single source of truth", () => {
     const embeddedPath = join(INSTALL_HELPER_ROOT, "src", "embedded-plugins.json");
     expect(existsSync(embeddedPath)).toBe(true);
     const embedded = readJson(embeddedPath) as Array<any>;
+    // 插件已全部迁移至 cann/cannbot 仓（plugins.d 仅剩 _defaults.yml）：
+    // 空注册表就是当前真实状态，没有可交叉校验的插件条目，显式断言为空而非静默放过。
+    const pluginYmls = readdirSync(join(INSTALL_HELPER_ROOT, "plugins.d")).filter(
+      (file) => !file.startsWith("_") && file.endsWith(".yml"),
+    );
+    if (pluginYmls.length === 0) {
+      expect(embedded).toEqual([]);
+      return;
+    }
     expect(embedded.length).toBeGreaterThan(0);
     for (const entry of embedded) {
       const pluginDir = join(REPO_ROOT, entry.dir);
@@ -428,16 +427,6 @@ describe("plugins consistency — single source of truth", () => {
     }
   });
 
-  it("spec-to-design is included in ops-registry-invoke installSkills (no longer dropped)", () => {
-    const embeddedPath = join(INSTALL_HELPER_ROOT, "src", "embedded-plugins.json");
-    expect(existsSync(embeddedPath)).toBe(true);
-    const embedded = readJson(embeddedPath) as Array<any>;
-    const ori = embedded.find((p) => p.id === "ops-registry-invoke");
-    expect(ori).toBeDefined();
-    const allSkills = ori.installSkills.flatMap((s: any) => s.skills.map((sk: any) => typeof sk === "string" ? sk : sk.name));
-    expect(allSkills).toContain("spec-to-design");
-  });
-
   it("plugin-local skills/ are discovered via Layer 4 fallback", () => {
     // A skill listed in yml installSkills with dir pointing to <plugin>/skills/
     // should pass V3 validation (findSkillOnDisk checks plugin-local skills/).
@@ -517,43 +506,6 @@ describe("plugins consistency — single source of truth", () => {
   describe("externalRepos configuration", () => {
     const { parse } = require("yaml");
 
-    function readYml(pluginId: string): any {
-      const p = join(INSTALL_HELPER_ROOT, "plugins.d", `${pluginId}.yml`);
-      return parse(readFileSync(p, "utf-8"));
-    }
-
-    function readEmbedded(pluginId: string): any {
-      const embedded = readJson(join(INSTALL_HELPER_ROOT, "src", "embedded-plugins.json")) as Array<any>;
-      return embedded.find((e) => e.id === pluginId);
-    }
-
-    it("ops-registry-invoke: externalRepos include ops-tensor", () => {
-      const yml = readYml("ops-registry-invoke");
-      const repos = yml.externalRepos || [];
-      const opsTensor = repos.find((r: any) => r.url?.includes("ops-tensor"));
-      expect(opsTensor).toBeDefined();
-      expect(opsTensor.dir).toContain("ops-tensor");
-    });
-
-    it("ops-registry-invoke: asc-devkit dir uses reference/cann/asc-devkit path", () => {
-      const yml = readYml("ops-registry-invoke");
-      const repos = yml.externalRepos || [];
-      const ascDevkit = repos.find((r: any) => r.url?.includes("asc-devkit"));
-      expect(ascDevkit).toBeDefined();
-      expect(ascDevkit.dir).toContain("reference/cann/asc-devkit");
-      expect(ascDevkit.depth).toBe(1);
-    });
-
-    it("embedded-plugins.json externalRepos match yml for ops-registry-invoke", () => {
-      const yml = readYml("ops-registry-invoke");
-      const ep = readEmbedded("ops-registry-invoke");
-      expect(ep.externalRepos).toBeDefined();
-      expect(ep.externalRepos.length).toBe(yml.externalRepos.length);
-      const epUrls = ep.externalRepos.map((r: any) => r.url).sort();
-      const ymlUrls = yml.externalRepos.map((r: any) => r.url).sort();
-      expect(epUrls).toEqual(ymlUrls);
-    });
-
     it("ops-tensor and asc-devkit are NOT duplicated across plugins", () => {
       const pluginsDir = join(INSTALL_HELPER_ROOT, "plugins.d");
       for (const file of readdirSync(pluginsDir)) {
@@ -569,14 +521,6 @@ describe("plugins consistency — single source of truth", () => {
 
   describe("yml skills count matches init.sh INCLUDED_SKILLS count", () => {
     const { parse } = require("yaml");
-
-    it("ops-registry-invoke: yml skills == init.sh INCLUDED_SKILLS count", () => {
-      const yml = parse(readFileSync(join(INSTALL_HELPER_ROOT, "plugins.d", "ops-registry-invoke.yml"), "utf-8"));
-      const init = readFileSync(join(REPO_ROOT, "plugins-official", "ops-registry-invoke", "init.sh"), "utf-8");
-      const m = init.match(/INCLUDED_SKILLS="([^"]*)"/);
-      const initCount = m![1].split(/\s+/).filter(Boolean).length;
-      expect(yml.skills).toBe(initCount);
-    });
 
     it("torch-compile leaves only its independently installable shared Skill pack", () => {
       expect(existsSync(join(INSTALL_HELPER_ROOT, "plugins.d", "torch-compile.yml"))).toBe(false);
@@ -596,6 +540,13 @@ describe("plugins consistency — single source of truth", () => {
       expect(existsSync(join(REPO_ROOT, "plugins-community", "ascendc-ops-perf-evolution"))).toBe(false);
       const marketplace = readJson(join(REPO_ROOT, ".claude-plugin", "marketplace.json"));
       expect(marketplace.plugins.find((plugin: any) => plugin.name === "ascendc-ops-perf-evolution")).toBeUndefined();
+    });
+
+    it("ops-registry-invoke is fully removed (migrated to cann/cannbot)", () => {
+      expect(existsSync(join(INSTALL_HELPER_ROOT, "plugins.d", "ops-registry-invoke.yml"))).toBe(false);
+      expect(existsSync(join(REPO_ROOT, "plugins-official", "ops-registry-invoke"))).toBe(false);
+      const marketplace = readJson(join(REPO_ROOT, ".claude-plugin", "marketplace.json"));
+      expect(marketplace.plugins.find((plugin: any) => plugin.name === "ops-registry-invoke")).toBeUndefined();
     });
   });
 
