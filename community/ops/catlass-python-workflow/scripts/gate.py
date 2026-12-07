@@ -48,10 +48,13 @@ ORDER = (
     "fulltest",
     "merge",
     "optimize",
-    "qualityreview",
     "benchmark",
     "finish",
 )
+
+# quality-review 不再是工作流阶段：catlass-python-code-review skill 由用户显式
+# 调用（"review 代码 / 整改代码 / 规范代码"等），按 skill 自身流程执行与落账，
+# gate 不校验。
 MODES = ("remote-detached", "remote-connected", "local")
 REMOTE_DETACHED = "remote-detached"
 MODE_PATTERN = re.compile(r"执行模式[\s*`]*[:：][\s*`]*([A-Za-z\-]+)")
@@ -888,7 +891,11 @@ def check_optimize(ws):
 
 
 def check_qualityreview(ws):
-    note = check_optimize(ws)
+    """独立可选检查：仅在用户显式调用 `gate.py qualityreview` 时校验质量审查落账。
+
+    quality-review passed 记录存在且其 Evidence 路径存在；工作流不再自动
+    经过本阶段（质量审查由用户显式发起）。
+    """
     _, sections = read_iterations(ws)
     rows = milestone_rows(sections)
 
@@ -902,16 +909,16 @@ def check_qualityreview(ws):
     ]
     if not qr_rows:
         fail(
-            "缺少 quality-review passed 记录；模式 A（target）、模式 B（explore）与 "
-            "early_stop 收尾都必须执行代码质量审查（catlass-python-code-review skill："
-            "子 Agent 审查、主 Agent 裁决修复、delta 复审后落账）"
+            "缺少 quality-review passed 记录；如需代码质量审查，请由用户显式发起"
+            "（catlass-python-code-review skill），完成子 Agent 审查、裁决修复与"
+            "delta 复审后落账"
         )
     require_evidence(ws, qr_rows[-1][1][5], "quality-review")
-    return "{}；代码质量审查已执行".format(note)
+    return "代码质量审查已执行"
 
 
 def check_benchmark(ws):
-    note = check_qualityreview(ws)
+    note = check_optimize(ws)
     _, digest = kernel_info(ws)
     _, sections = read_iterations(ws)
     rows = milestone_rows(sections)
@@ -970,16 +977,6 @@ def check_finish(ws):
     ]
     if not reviews:
         fail("缺少当前源码（{}）的 final review passed 记录".format(digest[:8]))
-    qr_rows = [
-        (index, cells)
-        for index, cells in rows
-        if normalize_stage(cells[1]).startswith(
-            ("qualityreview", "quality-review", "quality review")
-        )
-        and status_of(cells) == "passed"
-    ]
-    if not qr_rows:
-        fail("缺少 quality-review passed 记录；finish 前必须完成代码质量审查")
     if "final verdict" not in text.lower():
         fail("ITERATIONS.md 缺少 Final Verdict 结论")
     return "{}；{}；可以交付".format(note, merge_note)
@@ -1001,7 +998,10 @@ def main(argv=None):
     parser = argparse.ArgumentParser(
         description="catlass-python 工作流门禁检查（只读）"
     )
-    parser.add_argument("stage", choices=ORDER + ("status",))
+    parser.add_argument(
+        "stage",
+        choices=ORDER + ("qualityreview", "status"),
+    )  # qualityreview：用户显式发起质量审查后的可选自检，不在主流程
     parser.add_argument("--workspace", default=".")
     args = parser.parse_args(argv)
 

@@ -1387,10 +1387,11 @@ def test_gate_finish_requires_final_review_and_verdict(tmp_path):
     assert result.returncode == 0, result.stdout
 
 
-def test_gate_qualityreview_requires_passed_record(tmp_path):
+def test_gate_qualityreview_requires_passed_record_when_explicit(tmp_path):
     kernel = build_workspace(tmp_path)
     add_rounds(tmp_path, rounds=2)
 
+    # 显式运行 qualityreview 且无记录时 FAIL（可选自检的语义）
     result = run_gate("qualityreview", tmp_path)
     assert result.returncode == 1
     assert "quality-review" in result.stdout
@@ -1428,7 +1429,7 @@ def test_gate_qualityreview_ignores_p0_counts(tmp_path):
     assert result.returncode == 0, result.stdout
 
 
-def test_gate_qualityreview_covers_early_stop(tmp_path):
+def test_gate_qualityreview_optional_under_early_stop(tmp_path):
     kernel = build_workspace(tmp_path)
     add_rounds(tmp_path, rounds=0, mode="explore")
     path = tmp_path / "ITERATIONS.md"
@@ -1437,6 +1438,7 @@ def test_gate_qualityreview_covers_early_stop(tmp_path):
         path.read_text(encoding="utf-8") + "\n- early_stop: skeleton_ratio >= 0.80\n",
     )
 
+    # early_stop 收尾不要求质量审查：显式跑 qualityreview 才 FAIL
     result = run_gate("qualityreview", tmp_path)
     assert result.returncode == 1
     assert "quality-review" in result.stdout
@@ -1446,7 +1448,7 @@ def test_gate_qualityreview_covers_early_stop(tmp_path):
     assert result.returncode == 0, result.stdout
 
 
-def test_gate_finish_requires_quality_review_for_current_kernel(tmp_path):
+def test_gate_finish_allows_missing_quality_review(tmp_path):
     kernel = build_workspace(tmp_path, perf="none")
     add_rounds(tmp_path, rounds=3, decision="rejected")
     add_milestone(
@@ -1458,11 +1460,7 @@ def test_gate_finish_requires_quality_review_for_current_kernel(tmp_path):
     path = tmp_path / "ITERATIONS.md"
     write(path, path.read_text(encoding="utf-8") + "\n## Final Verdict\n\nconverged\n")
 
-    result = run_gate("finish", tmp_path)
-    assert result.returncode == 1
-    assert "quality-review" in result.stdout
-
-    add_quality_review(tmp_path, sha=kernel)
+    # 质量审查改为用户显式发起：缺记录不再阻断 finish
     result = run_gate("finish", tmp_path)
     assert result.returncode == 0, result.stdout
 
@@ -1491,13 +1489,15 @@ def test_gate_qualityreview_covers_all_optimize_modes(
     result = run_gate("optimize", tmp_path)
     assert result.returncode == 0, result.stdout
 
+    # 质量审查不在工作流链上：三种收尾的 benchmark 均不因缺质量记录而 FAIL
     result = run_gate("qualityreview", tmp_path)
     assert result.returncode == 1
     assert "quality-review" in result.stdout
 
     result = run_gate("benchmark", tmp_path)
-    assert result.returncode == 1
-    assert "quality-review" in result.stdout
+    # benchmark 无 quality 前置；perf=none 直接过，perf=requested 缺 bench 记录才 FAIL
+    if result.returncode == 1:
+        assert "quality-review" not in result.stdout
 
     add_quality_review(tmp_path, sha=kernel)
     result = run_gate("qualityreview", tmp_path)

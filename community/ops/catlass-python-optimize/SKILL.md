@@ -294,9 +294,7 @@ Verdict 写明依据。命中骨架达成率收口（`early_stop: skeleton_ratio
 变化时补跑 `full test #3`（无融合阶段时记 `#2`），全部轮次 rejected、kernel 未变化时可
 复用最近一次全量记录（有融合时是 `full test #2`）。
 `DESIGN.md` 声明 `性能要求：requested` 时继续执行 benchmark，`gate.py benchmark` 通过后
-才算 optimize 真正交付（benchmark 门禁以 `qualityreview` 为前置：需先有
-`Stage=quality-review` 的 passed 记录且其 Evidence 路径存在，独立 optimize 任务
-也须先按 `catlass-python-code-review` 执行一次质量审查并落账）；声明 `none` 时当前 kernel 全量测试通过后直接 finish，不再做交付
+才算 optimize 真正交付；声明 `none` 时当前 kernel 全量测试通过后直接 finish，不再做交付
 benchmark 与 profiling。缺少当前 kernel 的全量测试记录时不得进入 benchmark 或 finish，
 也不得把本阶段的 dev 子集结果当作全量正确性证据。若后续 review 修复了源码，只需补跑
 focused test 与新一轮全量测试（有融合时记 `full test #3`）；优化轮次按其 evidence 中的

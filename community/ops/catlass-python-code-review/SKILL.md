@@ -1,19 +1,21 @@
 ---
 name: catlass-python-code-review
-description: "LLM 生成算子交付代码的基础质量审查（纯 LLM、无外部工具）：重复代码、调试残留、死代码、代码规范、反炫技、资源与确定性六类 39 条清单驱动，子 Agent 审查 + 主 Agent 裁决修复 + delta 复审，产出 review-report.md。触发：算子工作流 optimize 收口后的 quality-review 阶段（gate.py qualityreview 硬门禁对应阶段），或用户要求对算子交付代码做代码质量审查时使用。关键词：代码质量审查、quality review、code review、质量门禁、去重、死代码、调试残留。"
+description: "CATLASS DSL 交付代码的质量审查与整改（纯 LLM、无外部工具）：重复代码、调试残留、死代码、规范、反炫技、资源与确定性六类 39 条清单驱动，子 Agent 审查 + 主 Agent 裁决整改 + delta 复审。触发：用户显式说 review 代码 / 整改代码 / 规范代码 / 加固代码时使用——工作流默认不做质量审查，闭环交付后随叫随到（不限阶段）。触发关键词：review 代码、整改代码、规范代码、加固代码、代码质量、质量审查、code review。"
 ---
 
-# 代码质量审查（quality-review 阶段）
+# 代码质量审查（catlass-python-code-review）
 
-**Skill 类型**：检查型（纯 LLM 清单驱动审查，输出结构化质量报告 + 修复闭环）
+**Skill 类型**：独立加固型（用户显式调用；纯 LLM 清单驱动审查，输出结构化质量报告 + 整改闭环）
 
 > **中文写作要求**：`review-report.md` 必须使用中文撰写。仅 API 名称、代码片段、检查项
 > 英文缩写等技术术语保留英文原文。
 
-本 skill 是 catlass-python 工作流的收尾阶段：**optimize 收口之后、final review /
-full test #3 之前**，对应 `catlass-python-workflow/scripts/gate.py` 的 `qualityreview`
-硬门禁。**模式 A（target）、模式 B（explore）与 early_stop（0 轮）三种收尾路径都必须
-执行本阶段**，不得以任何收尾方式绕过。
+本 skill 是**用户显式调用的独立质量加固 skill**：工作流（design → … → finish）
+默认不执行代码质量审查；用户在任意时刻——最常见是工作流闭环交付之后——说"review
+代码 / 整改代码 / 规范代码 / 加固代码"等即触发本 skill，对交付代码做质量审查与整改。
+与工作流的衔接只有两点：①整改改动 kernel 时按"代码变化"规则补跑全量测试；
+②整改结果同样落账 `ITERATIONS.md`（可选用 `gate.py qualityreview` 核验落账完整性，
+该门禁不在主流程，benchmark / finish 不依赖它）。
 
 适用对象：**交付物本身**——以 `solution.json` 的 `sources` 为准（kernel 源码、host 侧交付代码）；
 随交付发布的构建/安装脚本也纳入。
@@ -252,29 +254,32 @@ PASS，无才计违规。
 python3 <skills>/catlass-python-workflow/scripts/gate.py qualityreview --workspace <ws>
 ```
 
-门禁口径（刻意放宽，只核"流程走过"）：`quality-review` **passed 记录存在**（Milestones
-表内）且该行 `Evidence` 列指向的路径真实存在即可。**不校验**：记录 SHA 是否等于当前源码、
-报告内容与 P0 计数、delta 复审是否补录——这些属流程自律项，由主 Agent 按上文执行，门禁
-不强制。`FAIL` 为硬阻断（缺记录或证据路径不存在）。
+**可选自检**（本门禁不在工作流主流程，benchmark / finish 不依赖它）：核验
+`quality-review` **passed 记录存在**（Milestones 表内）且该行 `Evidence` 列指向的路径
+真实存在。**不校验**记录 SHA、报告内容与 P0 计数。用户没有发起质量审查时，
+本门禁 FAIL 属正常，无需处理。
 
-## 五、与后续阶段的衔接
+## 五、与工作流的衔接
 
-- quality-review 通过 → 照常进入 final review → full test #3（优化 + 质量修复后）
-  → [benchmark] → finish；
-- 修复采纳改动导致 kernel 变化时，full test / benchmark 按"代码变化"规则重新验收
-  （复用记录前核对 SHA）；全部未采纳、kernel 未变时复用最近一次记录；
-- final review 不重复质量检查项，聚焦其既有职责（接口、数学语义、数据流、融合范围、
-  DSL 实现）。
+本 skill 不占用工作流阶段，典型生效点在工作流闭环（finish）之后：
+
+- **审查完成后不强制回归任何阶段**：仅登记本次审查与整改结论（落账行 + 报告路径）；
+- **整改改动 kernel 时**，按"代码变化"规则补跑全量测试（复用记录前核对 SHA），
+  结论写入 Final Verdict 修订或追加一节说明；全部未采纳、kernel 未变时无需补跑；
+- 若在交付前（final review 之前）主动发起，整改结论同样纳入当时的 final review 输入，
+  避免重复检查（final review 不重复质量检查项，聚焦接口、数学语义、数据流、融合范围、
+  DSL 实现）；
+- 用户要求"整改后重新交付"时，按工作流既有规则重新走对应门禁与验收。
 
 ## 反模式（NEVER DO THESE）
 
 - ❌ 审查期间修改被审文件（版本冻结被破坏，报告作废须重审）
 - ❌ 主 Agent 凭印象改判子 Agent 的 safety 等级（只许降级不修，不许反向升级）
 - ❌ `risky` 项无等价论证就修、修后不跑受影响 case 复验
-- ❌ 修完不做 delta 复审直接进 final review
+- ❌ 修完不做 delta 复审就宣告完成
 - ❌ delta 复审后不追加绑定新 SHA 的落账行
-- ❌ 以 early_stop / 模式 A 达标提前收口为由跳过本阶段
+- ❌ 未经用户发起就自动进入本流程（默认不做质量审查，须用户显式要求）
 - ❌ 把 `abstain` 类算作 FAIL 阻断交付（它们是登记项不是缺陷）
 - ❌ 为消灭 P2 风格问题而大改数值路径邻近代码
 - ❌ 越界做设计一致性 / 数学语义审查（那是 final review 的职责）
-- ❌ 把 quality-review 落账行写在 Milestones 表外（门禁不识别）
+- ❌ 把 quality-review 落账行写在 Milestones 表外（可选自检不识别）
