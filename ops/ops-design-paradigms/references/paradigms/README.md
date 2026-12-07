@@ -1,6 +1,6 @@
 # 范式资料维护
 
-每个范式提供独立的场景判定、算法模型和实现约束。现有结构参考 [Broadcast](broadcast/patterns.md)、[Reduction](reduction/patterns.md) 与 [Contraction](contraction/patterns.md)。
+每个范式提供独立的场景判定、算法模型和实现约束。现有结构参考 [Broadcast](broadcast/patterns.md)、[Reduction](reduction/patterns.md) 与 [Contraction](contraction/patterns.md)。[Quantization](quantization/patterns.md) 是量化知识路由而非独立范式：挂在主范式上，不自带模板体系，结构差异见 [paradigm-dev-rules.md](paradigm-dev-rules.md) §7.1。
 
 ## 开发规则
 

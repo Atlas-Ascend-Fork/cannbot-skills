@@ -27,7 +27,7 @@
 #   Spectral,
 #   CollectiveCommunication, FusedComposite,
 #   以及 ReductionComposite,
-#   Quantization, Recurrence, NumericalStable, DynamicShape,
+#   Recurrence, NumericalStable, DynamicShape,
 #   VariableOutput, MaskPredicate, Stateful
 
 routes:
@@ -65,3 +65,5 @@ routes:
       - references/paradigms/elewise/patterns.md
     LayoutTransform:
       - references/paradigms/layout_transform/patterns.md
+    Quantization:
+      - references/paradigms/quantization/patterns.md

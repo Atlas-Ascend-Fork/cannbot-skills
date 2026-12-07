@@ -64,3 +64,8 @@ routes:
         - references/paradigms/interpolation/adapters/ascendc/example/three_interpolate_package
       dsl:
         - references/paradigms/interpolation/adapters/dsl/example/three_interpolate_simt_draft
+    Quantization:
+      ascendc:
+        - references/paradigms/quantization/adapters/ascendc/example/fake_quant_with_min_max_args_package
+      dsl:
+        - references/paradigms/quantization/adapters/dsl/example/fake_quant_with_min_max_args_dsl

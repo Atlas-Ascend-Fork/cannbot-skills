@@ -15,6 +15,7 @@
 |---|---|
 | Broadcast 算法、形状归一化与切分 | [Broadcast 入口](paradigms/broadcast/patterns.md) |
 | Reduction 归约轴、缓存树与资源规划 | [Reduction 入口](paradigms/reduction/patterns.md) |
+| Quantization 量化路由：属性/张量参数判定、fake-quant 与属性驱动 real-quant、MX、粒度 | [Quantization 入口](paradigms/quantization/patterns.md) |
 | ArgReduce 选择语义、场景分类（AR/ARA）与模式映射 | [ArgReduce 入口](paradigms/argreduce/patterns.md) |
 | Contraction 指标映射、选块、任务调度与分层缓冲 | [Contraction 入口](paradigms/contraction/patterns.md) |
 | IndexGather 读收集（A/B/C 三型解码、越界、合轴、SIMT 线程排布） | [IndexGather 入口](paradigms/indexgather/patterns.md) |
