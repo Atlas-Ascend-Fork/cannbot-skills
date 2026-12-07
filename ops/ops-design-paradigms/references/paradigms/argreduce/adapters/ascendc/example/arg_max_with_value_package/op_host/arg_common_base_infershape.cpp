@@ -74,6 +74,9 @@ static ge::graphStatus ArgMaxWithValueInfer(const gert::InferShapeContext* conte
 
 ge::graphStatus InferShapeForArgOps(gert::InferShapeContext* context)
 {
+    if (context == nullptr) {
+        return ge::GRAPH_FAILED;
+    }
     OP_LOGD(context->GetNodeName(), "InferShapeForArgOps infershape is begin");
     auto x_shape = context->GetInputShape(INPUT_IDX_X);
     OP_CHECK_NULL_WITH_CONTEXT(context, x_shape);
@@ -81,7 +84,7 @@ ge::graphStatus InferShapeForArgOps(gert::InferShapeContext* context)
     OP_CHECK_NULL_WITH_CONTEXT(context, dimension_tensor);
     auto dimension_shape = context->GetInputShape(INPUT_IDX_AXIS);
     OP_CHECK_NULL_WITH_CONTEXT(context, dimension_shape);
-    auto out_shape = context->GetOutputShape(INPUT_IDX_X);
+    auto out_shape = context->GetOutputShape(OUT_IDX_INDICE);
     OP_CHECK_NULL_WITH_CONTEXT(context, out_shape);
     out_shape->SetDimNum(0);
     return ArgMaxInfer(context, x_shape, out_shape);
@@ -89,6 +92,9 @@ ge::graphStatus InferShapeForArgOps(gert::InferShapeContext* context)
 
 ge::graphStatus InferShapeForArgOpsWithValue(gert::InferShapeContext* context)
 {
+    if (context == nullptr) {
+        return ge::GRAPH_FAILED;
+    }
     OP_LOGD(context->GetNodeName(), "infershape is begin");
     auto x_shape = context->GetInputShape(INPUT_IDX_X);
     OP_CHECK_NULL_WITH_CONTEXT(context, x_shape);
