@@ -111,6 +111,8 @@ IMPL_OP(CeluV2).InferDataType(InferDataTypeCeluV2);
 
 缺少 `InferDataType` 会导致框架无法正确推导输出 dtype，引发运行时 dtype 不匹配错误。
 
+本条只适用于 `op_graph/*_proto.h` 中存在 `REG_OP(OP_NAME)` 的算子。`*_def.cpp` 中的 `class Xxx : public OpDef` 与 `OP_ADD(Xxx)` 属算子信息库（OpDef）定义，**不代表已完成 `REG_OP` 注册**：既不能据此触发本条，也不能据此豁免本条——同一算子常同时具备 `REG_OP` 和 `OpDef` 两套注册。仅当整个算子目录都没有 `REG_OP` 时（只提供 OpDef 信息库），本条不适用，不得判缺失 `InferDataType`。
+
 ### 错误示例
 
 > 以下算子在 `op_graph/*_proto.h` 中有 `REG_OP`，但**整个算子目录下（含 `op_host/` 和 `op_graph/`）均无 `InferDataType` 实现**。

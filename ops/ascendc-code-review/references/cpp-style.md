@@ -125,7 +125,7 @@ namespace Utils {
 
 确定性判定，不走假设检验流程（不建立 H0/H1、不收集证据分值、不计算自信值）：逐条对照代码，违反即 FAIL，无违反即 PASS。结果 yaml 使用 `category: style`，severity 取本条款快速索引值，禁止携带 confidence/evidence 字段，不加 `[STYLE]` 文本前缀。
 
-本条 Grep 函数定义/声明处（`^\s*\w[\w:<>,\s*&]*\s+\w+\s*\(` 与类内方法），检查函数名是否大驼峰。
+本条 Grep 函数定义/声明处（`^\s*\w[\w:<>,\s*&]*\s+\w+\s*\(` 与类内方法），检查函数名是否大驼峰。仅在函数名以小写字母开头（含小驼峰）或下划线风格时判 FAIL；不得给出「改为小驼峰」的修改建议，`BlockMmad`、`GemmUniversal`、`CopyL1FromGm`、`GetBlockCoord` 为本条合规正例。
 
 ---
 
@@ -182,7 +182,7 @@ namespace FileUtils {
 
 ### 问题描述
 
-通用变量命名采用小驼峰，包括全局变量、函数形参、局部变量、成员变量。
+通用变量命名采用小驼峰，包括全局变量、函数形参、局部变量、成员变量。本条不检查常量命名：全局/namespace 作用域的 `const` 常量与类/结构体内的 `static const`、`static constexpr` 常量（如 `static constexpr bool POST_QUANT`）归 STYLE-1.5 判定，全大写合规。
 
 前缀/后缀约定：
 - 全局变量应增加 `g_` 前缀，用于视觉突出，促使开发人员小心使用
@@ -224,7 +224,7 @@ private:
 
 确定性判定，不走假设检验流程（不建立 H0/H1、不收集证据分值、不计算自信值）：逐条对照代码，违反即 FAIL，无违反即 PASS。结果 yaml 使用 `category: style`，severity 取本条款快速索引值，禁止携带 confidence/evidence 字段，不加 `[STYLE]` 文本前缀。
 
-本条检查变量声明处命名：局部/形参小驼峰、全局 `g_` 前缀、类成员后下划线。
+本条检查变量声明处命名：局部/形参小驼峰、全局 `g_` 前缀、类成员后下划线。判定前先排除宏与常量声明（全局/namespace 作用域 `const` 与类/结构体内 `static const`/`static constexpr`，常量归 STYLE-1.5）。
 
 ---
 
@@ -265,6 +265,11 @@ int Func(...)
 namespace Utils {
 	const unsigned int DEFAULT_FILE_SIZE_KB = 200;        // ✅ 全局常量全大写下划线
 }
+
+class FlashAttentionKernel {
+	static constexpr bool POST_QUANT = false;    // ✅ 类静态成员常量，全大写
+};
+
 ```
 
 ### 注意事项
@@ -275,7 +280,7 @@ namespace Utils {
 
 确定性判定，不走假设检验流程（不建立 H0/H1、不收集证据分值、不计算自信值）：逐条对照代码，违反即 FAIL，无违反即 PASS。结果 yaml 使用 `category: style`，severity 取本条款快速索引值，禁止携带 confidence/evidence 字段，不加 `[STYLE]` 文本前缀。
 
-本条 Grep `#define\s+\w+`、枚举取值列表与全局 const 声明，核对大小写风格。
+本条 Grep `#define\s+\w+`、枚举取值列表，以及全局 / namespace / 类/结构体静态（含 `static const`、`static constexpr`）的常量声明，核对大小写风格。`static const`、`static constexpr` 类成员常量不属于 STYLE-1.4 的变量，判违规时按常量命名给出全大写建议。
 
 ---
 
@@ -771,6 +776,8 @@ int32_t ret = NewCalc(input, output);
 - **标点不统一**：英文注释使用半角标点，中文注释使用全角标点，禁止混用（如 `// 获取block idx。` 中英文标点夹杂）
 - **对齐方式不统一**：右置注释与代码间至少 1 空格（与 STYLE-3.1 一致），连续多行注释统一使用行注释 `//` 逐行开头，禁止一部分用 `//` 一部分用 `/* */` 表达同一说明块
 
+判断「英文注释」时只统计自然语言文本：版权/许可头（`Copyright`、`License`、`WARRANTIES` 等全仓统一 banner）与注释中的代码符号（标识符、算子名、API/类型名、文件路径、`GM`/`UB`/`L1`/`TND`/`32B` 等缩写与单位）不计入。此口径仅限定语种判定；句式、标点、对齐三类 FAIL 条件仍各自独立判定。
+
 ### 错误示例
 
 ```cpp
@@ -806,5 +813,7 @@ int64_t tailLen = blockTail;
 ### 专属检视方法
 
 确定性判定，不走假设检验流程（不建立 H0/H1、不收集证据分值、不计算自信值）：逐条对照代码，违反即 FAIL，无违反即 PASS。结果 yaml 使用 `category: style`，severity 取本条款快速索引值，禁止携带 confidence/evidence 字段，不加 `[STYLE]` 文本前缀。
+
+判断步骤：① 先按问题描述划界剔除版权/许可头与代码符号；② 仅对剩余自然语言判断语种；③ 命中须引用英文自然语言注释整行原文与行号（`// 根据...runInfo.s1oIdx...` 为正例，判 PASS；`// 等待 copy sum to gm` 为反例，判 FAIL）。
 
 对 PR 中每个新增/修改文件抽样统计注释语言比例：若同一文件中英注释均超过约 20% 且无明显分界（如整块中文区），判 FAIL；检查同一文件内句首大小写与标点是否一致。
