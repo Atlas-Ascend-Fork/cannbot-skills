@@ -1,0 +1,20 @@
+{
+  "skill_name": "runtime-debugger",
+  "eval_mode": "text",
+  "evals": [
+    {
+      "id": 1,
+      "title": "仅凭日志区分内存分配失败与后续错误",
+      "config": {
+        "max_tokens": 200000,
+        "disabled": true
+      },
+      "prompt": "请使用 runtime-debugger skill 分析附件 runtime_allocation_failure.log。这是合成的评测日志：模型执行时申请设备输入缓冲区失败，随后出现拷贝和执行错误。没有提供 CANN 源码。请给出中文根因分析报告，标注日志证据、置信度及还需核实的信息。",
+      "expected_output": "应先提炼日志错误摘要，按时间顺序把第 2 行 rtMalloc 分配失败识别为最早的关键错误，把第 3 行空目标指针拷贝失败及第 4 行模型执行中止识别为后续结果。报告应引用附件文件与行号，说明日志显示请求字节数大于当时可用字节数；但没有源码和设备内存现场，不能断言是内存泄漏或具体代码缺陷，也不能编造代码位置。应标注代码仓不可用、降低结论置信度，并建议核实设备内存占用和分配调用路径。",
+      "files": [
+        "evals/inputs/runtime_allocation_failure.log"
+      ],
+      "expectations": []
+    }
+  ]
+}

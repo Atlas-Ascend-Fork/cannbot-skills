@@ -1,0 +1,4 @@
+2026-12-08 10:00:00 [INFO] model input preparation started
+2026-12-08 10:00:01 [ERROR] rtMalloc failed: device=0, requested_bytes=1048576, available_bytes=262144
+2026-12-08 10:00:02 [ERROR] rtMemcpy failed: destination pointer is null
+2026-12-08 10:00:03 [ERROR] model execution aborted after input buffer allocation failed
