@@ -45,10 +45,12 @@ def load_catalog():
 
 def read_rows(path):
     try:
-        with path.open(newline="", encoding="utf-8") as input_file:
+        with path.open(newline="", encoding="utf-8-sig") as input_file:
             return list(csv.reader(input_file, strict=True))
     except csv.Error as error:
         raise InspectionError(f"CSV 格式错误：{error}") from error
+    except UnicodeDecodeError as error:
+        raise InspectionError(f"CSV 文件须使用 UTF-8（支持 BOM）：{path}") from error
     except (OSError, UnicodeError) as error:
         raise InspectionError(f"读取 CSV 失败：{error}") from error
 

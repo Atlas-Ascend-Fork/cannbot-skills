@@ -167,6 +167,14 @@ class InspectCsvTest(unittest.TestCase):
         self.assertIn("csv_path", result.stdout)
         self.assertIn("--format", result.stdout)
 
+    def test_gbk_csv_reports_supported_encoding(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "section.csv"
+            path.write_bytes("指标,计数\n".encode("gbk"))
+            result = self.run_inspect(path)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("UTF-8（支持 BOM）", result.stderr)
+
     def test_all_real_fixtures_match_expected_availability(self):
         for section, expected in self.expected["fixtures"].items():
             self.assert_fixture_availability(section, expected)
