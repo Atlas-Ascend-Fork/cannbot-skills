@@ -94,7 +94,6 @@
 | **tilelang2ascend-case-simplifier** | 算子测试用例精简 |  |  |
 | **tilelang2ascend-precision-tuning** | AscendC 算子精度调试与修复 |  |  |
 | **tilelang2ascend-trace-recorder** | 算子任务执行 trace 记录 |  |  |
-| **cuda2ascend-simt** | CUDA 算子迁移到 Ascend C SIMT，支持 standalone sample / torch_npu / pybind 三类交付形态 | 仅支持 Ascend 950 PR；不支持 native JIT、torch 复数 dtype、device 侧 FP64、CUDA 生态库、协作组等 | [查看](skills-usage.md#cuda2ascend-simt) |
 
 ### Agents
 
