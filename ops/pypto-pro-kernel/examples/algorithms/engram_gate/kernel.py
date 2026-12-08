@@ -226,7 +226,10 @@ def _launch(x, key, value, weight, image_mask, y, eps, clamp_value, slots=None):
         Exact=int(dim == width),
         Mask=int(image_mask is not None),
     )
-    with pypto.options(pass_options={"enable_slice": False}):
+    pass_options = {}
+    if "enable_slice" in pypto.get_pass_options():
+        pass_options["enable_slice"] = False
+    with pypto.options(pass_options=pass_options):
         engram_gate_kernel[None, workers, route](
             x,
             key,

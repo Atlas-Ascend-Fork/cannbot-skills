@@ -144,7 +144,7 @@
 | **pypto-api-explore** | API 可行性探索与分析 |
 | **pypto-docs-search** | API 文档 / 参考实现 / golden / 错误码检索 |
 | **pypto-golden-generate** | Golden 参考实现生成 |
-| **pypto-op-design** | 算子方案设计生成（含模块拆解，并入原 pypto-op-construct 能力） |
+| **pypto-op-design** | 算子方案设计生成 |
 | **pypto-op-develop** | 算子代码实现与测试 |
 | **pypto-op-verify** | 验证 runner 与 `detailed_tensor_compare` 用法 |
 | **pypto-op-review** | 逐算子 PyPTO 调用提取（调试用） |
@@ -160,15 +160,11 @@
 
 ## PyPTO-Pro 算子开发
 
-> 以下 Skill 位于 `community/ops/` 目录，属实验/非正式版本，可能存在平台或能力限制。
-
 ### Skills（1 个）
 
 | Skill | 功能 |
 |-------|------|
 | **pypto-pro-kernel** | 原生 pypto_pro kernel 编写、验证、调试、native-task 计时与性能优化（@pl.jit / VF / SIMT / Cube API，含可运行样例与静态检查） |
-
-> PyPTO-Pro 的编排入口等插件资产统一维护在 cannbot 仓，本仓仅保留 skill 本体。
 
 ## TileLang 算子开发
 

@@ -1195,7 +1195,10 @@ def _launch(
         t,
         padded,
     )
-    with pypto.options(pass_options={"enable_slice": False}):
+    pass_options = {}
+    if "enable_slice" in pypto.get_pass_options():
+        pass_options["enable_slice"] = False
+    with pypto.options(pass_options=pass_options):
         attn_epilogue_kernel[
             None, info.cube_core_num, _tiling_key(t, info.cube_core_num)
         ](*args)

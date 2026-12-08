@@ -124,7 +124,7 @@
     {
       "name": "pypto-pro-op-orchestrator-skills",
       "description": "PyPTO-Pro 算子开发 Skill（1 个）。原生 pypto_pro kernel 编写、验证、调试、native-task 计时与性能优化，含可运行样例与静态检查。",
-      "source": "./community/ops",
+      "source": "./ops",
       "strict": false,
       "version": "1.0.0",
       "author": {
