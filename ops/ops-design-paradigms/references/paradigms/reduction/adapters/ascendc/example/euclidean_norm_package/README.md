@@ -33,13 +33,13 @@ euclidean_norm_package/
 ├── CMakeLists.txt          # Top-level build: compiles host so, runs op_build, packages kernel
 ├── op_host/                # Host-side operator registration & tiling
 │   ├── euclidean_norm_def.cpp              # OP_ADD(EuclideanNorm): I/O signature, dtype, AICore config
-│   ├── euclidean_norm_infershape.cpp       # IMPL_OP_INFERSHAPE: InferShape + InferDataType + axes data dep
+│   ├── euclidean_norm_infershape.cpp       # IMPL_OP_INFERSHAPE: InferShape + axes data dep
 │   └── arch35/                             # dav-3510 (Ascend950) specific
 │       ├── euclidean_norm_tiling_arch35.h   # TilingFunc declaration + EuclideanNormCompileInfo
 │       └── euclidean_norm_tiling_arch35.cpp # TilingFunc impl: A/R pattern, multi-core, UB split
 ├── op_kernel/              # Device-side Ascend C kernel
-│   ├── euclidean_norm_apt.cpp              # Kernel entry (TPL-templated __global__ __aicore__ function)
 │   └── arch35/                             # dav-3510 (Ascend950) specific
+│       ├── euclidean_norm_apt.cpp          # Kernel entry (TPL-templated __global__ __aicore__ function)
 │       ├── euclidean_norm_base.h            # Base template kernel class
 │       ├── euclidean_norm_group.h           # Group template kernel class (Phase 1 + Phase 2)
 │       ├── euclidean_norm_empty.h           # Empty tensor kernel (EMPTY_A / EMPTY_R fast paths)
@@ -47,9 +47,11 @@ euclidean_norm_package/
 │       └── euclidean_norm_tiling_key.h      # ASCENDC_TPL declarations (isGroup/isEmptyTensor)
 ├── op_graph/               # Graph Engine (GE) IR registration
 │   ├── euclidean_norm_proto.h              # REG_OP(EuclideanNorm): INPUT/OUTPUT/ATTR declarations
-│   └── euclidean_norm_proto.cc             # Translation unit for REG_OP registration
+│   └── euclidean_norm_graph_infer.cpp      # IMPL_OP(EuclideanNorm).InferDataType (graph-side dtype inference)
 └── tests/                  # Integration tests
-    └── geir/    # GE graph compile + execute test
+    ├── aclnn/   # ACLNN end-to-end test + TTK regression assets (empty axes / all-axis / zero-element)
+    ├── geir/    # GE graph compile + execute test (static + dynamic shape)
+    └── tiling/  # Host-side TilingFunc unit test (structural invariants)
 ```
 
 ## Functional Description
@@ -91,11 +93,12 @@ euclidean_norm_package/
 | Directory | Purpose | Files |
 |---|---|---|
 | `op_host/arch35/` | Tiling (host-side) | `euclidean_norm_tiling_arch35.{h,cpp}` |
-| `op_kernel/arch35/` | Kernel (device-side) | `euclidean_norm_base.h`, `euclidean_norm_group.h`, `euclidean_norm_empty.h`, `euclidean_norm_tiling_data.h`, `euclidean_norm_tiling_key.h` |
+| `op_kernel/arch35/` | Kernel (device-side) | `euclidean_norm_apt.cpp`, `euclidean_norm_base.h`, `euclidean_norm_group.h`, `euclidean_norm_empty.h`, `euclidean_norm_tiling_data.h`, `euclidean_norm_tiling_key.h` |
 
-Arch-agnostic files stay at the root of `op_host/` or `op_kernel/`:
+Arch-agnostic files stay at the root of `op_host/`:
 - `op_host/*_def.cpp`, `op_host/*_infershape.cpp`
-- `op_kernel/*_apt.cpp` (kernel entry point — `KERNEL_FILE` in CMakeLists.txt)
+
+Kernel entry `op_kernel/arch35/*_apt.cpp` is arch-specific (see table above); it is the `KERNEL_FILE` in `CMakeLists.txt`.
 
 ### Differences from add_custom_package
 
@@ -103,8 +106,8 @@ Arch-agnostic files stay at the root of `op_host/` or `op_kernel/`:
 |---|---|---|
 | Inputs | x, y (elementwise) | x, axes (value-dependent reduce) |
 | Attrs | none | `keep_dims` (optional bool) |
-| InferShape + InferDataType | split across 2 files | combined in `*_infershape.cpp` (no `*_graph_infer.cpp`) |
-| TPL dispatch | none (single binary) | `ASCENDC_TPL` in `*_tiling_key.h` → 12 kernel binaries |
+| InferShape + InferDataType | split across 2 files | split the same way: InferShape → `op_host/*_infershape.cpp`, InferDataType → `op_graph/*_graph_infer.cpp`; no hand-written `proto.cc` (`REG_OP` lives in `*_proto.h`) |
+| TPL dispatch | none (single binary) | `ASCENDC_TPL` in `*_tiling_key.h` → 3 kernel binaries (`isGroup` × `isEmptyTensor`, 3 selected combos) |
 | Kernel classes | 1 (`*_kernel.h`) | 3 (`euclidean_norm_base.h` + `euclidean_norm_group.h` + `euclidean_norm_empty.h`) |
 | TilingData | `*_tiling_struct.h` | `euclidean_norm_tiling_data.h` |
 | TPL macros | `*_struct.h` (empty placeholder) | `euclidean_norm_tiling_key.h` |
@@ -116,19 +119,19 @@ Arch-agnostic files stay at the root of `op_host/` or `op_kernel/`:
 | Host def | `{snake}_def.cpp` | `euclidean_norm_def.cpp` |
 | Host infershape | `{snake}_infershape.cpp` | `euclidean_norm_infershape.cpp` |
 | Host tiling (arch35) | `arch35/{snake}_tiling_arch35.{h,cpp}` | `arch35/euclidean_norm_tiling_arch35.cpp` |
-| Kernel entry | `{snake}_apt.cpp` | `euclidean_norm_apt.cpp` |
+| Kernel entry (arch35) | `arch35/{snake}_apt.cpp` | `arch35/euclidean_norm_apt.cpp` |
 | Kernel class (arch35) | `arch35/{snake}_base.h` | `arch35/euclidean_norm_base.h` |
 | Kernel group (arch35) | `arch35/{snake}_group.h` | `arch35/euclidean_norm_group.h` |
 | Kernel empty (arch35) | `arch35/{snake}_empty.h` | `arch35/euclidean_norm_empty.h` |
 | TilingData (arch35) | `arch35/{snake}_tiling_data.h` | `arch35/euclidean_norm_tiling_data.h` |
 | TPL/key (arch35) | `arch35/{snake}_tiling_key.h` | `arch35/euclidean_norm_tiling_key.h` |
-| Graph | `{snake}_proto.{h,cc}` | `euclidean_norm_proto.cc` |
+| Graph | `{snake}_proto.h`, `{snake}_graph_infer.cpp` | `euclidean_norm_graph_infer.cpp` |
 
 ### CMakeLists.txt Key Points
 
 - `host_tiling_srcs` includes `op_host/arch35/*_tiling_arch35.cpp`
-- `host_graph_srcs` only has `op_graph/euclidean_norm_proto.cc` (InferDataType lives in `*_infershape.cpp`)
-- `KERNEL_FILE` points to the root-level `*_apt.cpp` (not files under `arch35/`)
+- `host_graph_srcs` only has `op_graph/euclidean_norm_graph_infer.cpp` (InferDataType is registered there; `REG_OP` lives in `*_proto.h`, no hand-written `proto.cc`)
+- `KERNEL_FILE` points to `arch35/*_apt.cpp` under `op_kernel` (resolved relative to `KERNEL_DIR`)
 - `KERNEL_DIR` is `op_kernel` (the Ascend C compiler resolves `arch35/` includes from there)
 
 ## Build & Run

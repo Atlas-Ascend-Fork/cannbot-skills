@@ -36,13 +36,13 @@
 |---------|---------|---------------------------|----------------------------------|
 | sum | add | 0 | 0 |
 | mean | add | 0 | **NaN** |
-| max | max | 浮点 `-Inf`；整数 `dtype::lowest()` | 浮点 `-Inf`；整数 `dtype::lowest()`（按算子契约） |
-| min | min | 浮点 `+Inf`；整数 `dtype::highest()` | 浮点 `+Inf`；整数 `dtype::highest()`（按算子契约） |
+| max | max | 浮点 `-Inf`；整数取该类型最小值 | 浮点 `-Inf`；整数取该类型最小值（按算子契约） |
+| min | min | 浮点 `+Inf`；整数取该类型最大值 | 浮点 `+Inf`；整数取该类型最大值（按算子契约） |
 | prod | mul | 1 | 1 |
 | any | or | false | false |
 | all | and | true | true |
 
-> `mean` 的最终除法属于归约后处理；空 R 时即使 combine 的 identity 为 0，输出仍为 NaN。`pad / identity` 不是统一 0，必须按 reducer 取值。浮点 max/min 的 padding 必须用 `-Inf` / `+Inf`，不能用有限极值；整数用 `dtype::lowest()` / `dtype::highest()`。空集合返回值以算子契约为准，未显式规定时取表中默认值。`empty_r_output_value` 是 OutT 域常量；`has_post_elewise` 时先转换为计算域再 Duplicate，无 PostElewise 时直接按 OutT 写出。
+> `mean` 的最终除法属于归约后处理；空 R 时即使 combine 的 identity 为 0，输出仍为 NaN。`pad / identity` 不是统一 0，必须按 reducer 取值。浮点 max/min 的 padding 必须用 `-Inf` / `+Inf`，不能用有限极值；整数取该类型的最小值 / 最大值。空集合返回值以算子契约为准，未显式规定时取表中默认值。`empty_r_output_value` 是 OutT 域常量；`has_post_elewise` 时先转换为计算域再 Duplicate，无 PostElewise 时直接按 OutT 写出。
 
 ## 3 模板分类
 
@@ -56,7 +56,7 @@
 
 **模板选择键**只有两个维度：是否 Group、是否 Empty tensor。**dtype 不进选择键**——由框架按输入 dtype 注入编译实例；axisNum 不进选择键——运行时分支处理。选择键的落地机制（模板参数/分发宏）由语言适配层定义。
 
-**统一树形累加**：所有归约算子（sum/mean/max/min/prod/any/all）统一使用二分缓存树累加（见 [tree-reduction.md](tree-reduction.md)）。对 sum/mean 有精度收益（浮点累加误差 O(M)→O(log M)）；对 max/min/any/all 结果不变（满足结合律）；prod 因浮点舍入不满足结合律、结果可能有差异，但统一路径简化模板设计。
+**统一树形累加**：所有归约算子（sum/mean/max/min/prod/any/all）统一使用二分缓存树累加（见 [tree-reduction.md](tree-reduction.md)）。对 sum/mean 加法链最大深度从 O(M) 降到 O(log M)，实际舍入误差取决于数据；对 max/min/any/all 结果不变（满足结合律）；prod 因浮点舍入不满足结合律、结果可能有差异，但统一路径简化模板设计。
 
 ## 4 数据流骨架
 
@@ -88,7 +88,7 @@
 
 ## 6 能力边界
 
-1. 归约精度：树形累加对结合律运算（max/min/any/all）结果不变；对 sum/mean 有精度收益；prod 有浮点舍入差异——产品语义若要求严格顺序累加，不在本范式 standard 路径内
+1. 归约精度：树形累加对结合律运算（max/min/any/all）结果不变；对 sum/mean 加法链最大深度从 O(M) 降到 O(log M)，实际舍入误差取决于数据；prod 有浮点舍入差异——产品语义若要求严格顺序累加，不在本范式 standard 路径内
 2. 本范式不做切分之外的调度优化（Group 触发判定即 A 方向并行度不足时的借 R 补并行度策略）
 3. 空 tensor 语义由算子级判定：空 axes（axesNum==0）按 all-reduce 还是 noop 展开必须给出单一结论（见 [axis-preprocessing.md](axis-preprocessing.md) §1）
 4. 确定性：固定切分 + 固定树形累加顺序 → 同设备同输入多次执行 bitwise 可复现

@@ -3,7 +3,7 @@
 > 本文件是 Reduction 范式的**统一入口**：场景判定 + 语言路由 + 消费规则。具体知识分布在两个层次：
 >
 > - **通用知识层** `generic/` — 语言无关的算法、模型、方法论
-> - **语言适配层** `adapters/<lang>/` — 强耦合具体开发语言的实现知识（当前提供 `ascendc`）
+> - **语言适配层** `adapters/<lang>/` — 强耦合具体开发语言的实现知识（当前提供 `ascendc`、`dsl`）
 >
 > 范式路由（`routes.yaml` → 本文件）与语言路由（本文件 → 适配层）分离：范式路由由 `op.paradigms` 决定，语言路由由开发语言决定。
 
@@ -28,7 +28,7 @@
 | 开发语言 | 加载内容 | 入口 |
 |------|------|------|
 | `ascendc` | 通用知识层 + AscendC 适配层 | [adapters/ascendc/index.md](adapters/ascendc/index.md) |
-| `dsl`（CANNBotDSL） | 通用知识层 + DSL 通用方法 | 当前无 Reduction DSL 专用适配层；读取 `references/paradigms/general-methodology-dsl.md`，DSL API 和设备能力由调用方提供 |
+| `dsl`（CANNBotDSL） | 通用知识层 + DSL 适配层 | [adapters/dsl/index.md](adapters/dsl/index.md) |
 | 其他语言 | 通用知识层；适配层待确认 | 报告当前没有对应的语言适配层，不读取其他语言的 API 或模板 |
 
 **互斥规则**：一次任务只加载命中语言的适配层，其他语言的适配层不加载、不参考其 API 与代码模板。
@@ -54,11 +54,11 @@
 
 ## 消费规则
 
-1. **按需加载**：Ascend C 先读适配层 index；DSL 读取通用层与 `general-methodology-dsl.md`。仅展开当前问题需要的叶子文档。
+1. **按需加载**：先读命中语言的适配层 index；DSL 读 [adapters/dsl/index.md](adapters/dsl/index.md)，再按需展开通用层与 DSL 叶子文档。仅展开当前问题需要的叶子文档。
 2. **叶子文档限额**：单个子问题最多展开 5 个叶子文档，仍未闭环则拆分为更小的子问题
 3. **能力真值**：先读取命中语言的 `capability-mapping.md`；该语言没有对应映射时，不得引用其他语言适配层，相关能力谓词保留待验证，并列出缺失的 API、设备或运行证据。
-4. **编码前检视参考实现**：Ascend C 可从 `adapters/ascendc/example/` 选择；DSL 从调用方提供的 CANNBotDSL 样例中选择。样例仅用于核实语言用法，不提供当前算子的算法或资源默认值。
-5. **设计依据**：根据规格读取通用算法与对应语言约束，给出分支、数据结构、资源预算、同步和验证结论；设计输出必须可追溯到规格、参考资料或实测证据，缺少 API、资源或运行证据时报告具体缺口，不据此下平台兼容性结论。Ascend C 设计检查见 [design-spec.md](adapters/ascendc/design-spec.md)，DSL 使用 `references/paradigms/general-methodology-dsl.md`。
+4. **编码前检视参考实现**：Ascend C 可从 `adapters/ascendc/example/` 选择；DSL 可从 [内置参照实现](adapters/dsl/example/reduction_dsl/)或调用方提供的同版本 CANNBotDSL 样例中选择。样例仅用于核实语言用法，不提供当前算子的算法或资源默认值。
+5. **设计依据**：根据规格读取通用算法与对应语言约束，给出分支、数据结构、资源预算、同步和验证结论；设计输出必须可追溯到规格、参考资料或实测证据，缺少 API、资源或运行证据时报告具体缺口，不据此下平台兼容性结论。Ascend C 设计检查见 [design-spec.md](adapters/ascendc/design-spec.md)，DSL 设计检查见 [verification.md](adapters/dsl/verification.md)，编码硬规则见 [language-rules.md](adapters/dsl/language-rules.md)。
 6. **范式优先级**：本范式的专用知识优先于 agent 通用知识；同一设计点结论冲突时，以本范式指向的必读文件为准
 
 AscendC RegBase 设计与评审须执行语言适配层 [设计约束](adapters/ascendc/design-spec.md) 中的定量校验契约；DSL 分支不加载此实现专属管线。

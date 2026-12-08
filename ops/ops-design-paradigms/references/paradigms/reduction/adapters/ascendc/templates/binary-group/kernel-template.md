@@ -1,6 +1,6 @@
 # reduction 范式 binary-group 模板
 
-> 本范式主模板的完整 kernel 实现，含骨架、偏移计算、CopyIn、Compute、CopyOut。
+> Group 模板的差分 kernel 实现，含骨架、偏移计算、CopyIn、Compute、CopyOut。
 
 依赖输入：[overview.md](../../overview.md)、[dag-buffers.md](dag-buffers.md)、[tiling-preprocess.md](../../tiling-preprocess.md)、[kernel-template.md](../binary-base/kernel-template.md)、[common/vf-programming-rules.md](../../../../../common/vf-programming-rules.md)、[common/cast-rules.md](../../../../../common/cast-rules.md)、[common/sync-and-consistency.md](../../../../../common/sync-and-consistency.md)、[common/datacopypad-rules.md](../../../../../common/datacopypad-rules.md)
 
@@ -384,7 +384,7 @@ DataCopyPad(preReduceResult, wsGm[a_off], ext, padParams);
 | `bisectionTail` | `T`（尾段长度） | `rCount - bisectionPos` | Phase A 配对数 |
 | `cacheCount` | `L`（缓存树层数） | `CalLog2(bisectionPos) + 1` | cacheBuf 层数 |
 | `GetCacheID(rIdx)` | `GetCacheID(i)` | `count_ones(rIdx ^ (rIdx+1)) - 1` | 写入层级，局部下标 |
-| `levelStride` | —（sum.md 无此概念） | `CeilAlign(laneA, 8)` | cacheBuf 每层物理 stride |
+| `levelStride` | —（binary-tree.md 无此概念） | `CeilAlign(laneA, 8)` | cacheBuf 每层物理 stride |
 | `localRoot` | `GetCacheRoot(P)` = `cache[L-1]` | `CalLog2(bisectionPos) × levelStride` | 树根位置（本地参数） |
 
 **Phase 1 局部二分树参数**（关键约束）：

@@ -140,6 +140,26 @@ class YamlSpecTests(unittest.TestCase):
             for path in paths:
                 self.assertTrue((root / path).is_file(), path)
 
+    def test_reduction_examples_registered_per_language(self):
+        entries = {
+            "ascendc": ("euclidean_norm_package", "CMakeLists.txt"),
+            "dsl": ("reduction_dsl", "entry.py"),
+        }
+        for language, (directory, entry) in entries.items():
+            with self.subTest(language=language):
+                result = self.run_spec(
+                    f"op: {{language: {language}, paradigms: [Reduction]}}"
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                payload = json.loads(result.stdout)
+                self.assertEqual(payload["language"], language)
+                paths = payload["examples"]["Reduction"]
+                self.assertEqual(len(paths), 1)
+                self.assertEqual(Path(paths[0]).name, directory)
+                self.assertTrue(Path(paths[0]).is_dir())
+                self.assertTrue((Path(paths[0]) / entry).is_file(), entry)
+                self.assertIn(f"/adapters/{language}/", paths[0])
+
     def test_sliding_window_examples_are_language_isolated(self):
         import yaml
 

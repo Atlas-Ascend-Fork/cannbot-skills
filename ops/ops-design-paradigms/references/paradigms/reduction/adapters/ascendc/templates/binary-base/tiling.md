@@ -448,6 +448,12 @@ cacheBufUbSize = 16 × 1024
 ```cpp
 size_t* ws = context->GetWorkspaceSizes(1);
 OP_CHECK_NULL_WITH_CONTEXT(context, ws);
+
+// GetPlatformInfo() 返回指针必须判空后再传入 PlatformAscendC
+// （构造器仅存裸指针，空指针在 GetLibApiWorkSpaceSize 即解引用崩溃）
+fe::PlatFormInfos* platformInfoPtr = context->GetPlatformInfo();
+OP_CHECK_NULL_WITH_CONTEXT(context, platformInfoPtr);
+auto ascendcPlatform = platform_ascendc::PlatformAscendC(platformInfoPtr);
 size_t sysWorkspaceSize = ascendcPlatform.GetLibApiWorkSpaceSize();
 ws[0] = sysWorkspaceSize;
 ```

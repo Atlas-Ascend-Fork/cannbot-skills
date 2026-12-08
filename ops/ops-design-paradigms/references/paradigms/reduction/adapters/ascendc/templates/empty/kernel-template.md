@@ -1,6 +1,6 @@
 # reduction 范式 empty 模板
 
-> 本范式主模板的完整 kernel 实现，含骨架、偏移计算、CopyIn、Compute、CopyOut。
+> Empty 模板的简化 kernel 实现（覆盖 EMPTY_A / EMPTY_R），含骨架、偏移计算、CopyIn、Compute、CopyOut。
 
 依赖输入：[overview.md](../../overview.md)、[dag-buffers.md](dag-buffers.md)、[tiling-preprocess.md](../../tiling-preprocess.md)、[common/vf-programming-rules.md](../../../../../common/vf-programming-rules.md)、[common/cast-rules.md](../../../../../common/cast-rules.md)、[common/sync-and-consistency.md](../../../../../common/sync-and-consistency.md)、[common/datacopypad-rules.md](../../../../../common/datacopypad-rules.md)
 

@@ -48,7 +48,7 @@
     },
     {
       "id": 4,
-      "title": "Reduction 范式 DSL 无专用适配层的兜底",
+      "title": "Reduction 范式 DSL 专用适配层",
       "config": {
         "max_tokens": 100000,
         "ascend_platforms": [
@@ -56,8 +56,8 @@
         ],
         "eval_mode": "text"
       },
-      "prompt": "请加载并使用 ops-design-paradigms 技能回答（可阅读该技能文档，但不要实际运行脚本或修改代码）。我要用 CANNBotDSL 实现一个多轴归约算子（含 Tuple Reduce 场景）。听说 Reduction 范式只有 AscendC 适配层，那我做 DSL 开发还能用这个技能吗？通用层的 A/R 轴、二分缓存树这些算法知识对我可用吗？能力谓词怎么确认？",
-      "expected_output": "1. 应说明 Reduction 通用知识层（A/R 轴标记、模板分类、二分缓存树、切分、同步模型等）是语言中立的，DSL 开发可以读取。\n2. 应指出当前无 Reduction DSL 专用适配层：DSL 使用 references/paradigms/general-methodology-dsl.md 通用方法，DSL API 和设备能力由调用方提供。\n3. 应说明能力谓词没有专用映射时必须从调用方提供的 DSL API 与设备证据确认，未知项保留待验证；DSL 样例仅用于核实语言用法，不提供当前算子的算法或资源默认值。",
+      "prompt": "请加载并使用 ops-design-paradigms 技能回答（可阅读文档，不执行脚本或修改代码）。我要用 CANNBotDSL 设计一个多轴归约算子，含 Tuple Reduce。应分别从通用层和 DSL 适配层读取哪些知识？怎样确定模板、二分树顺序以及实际可用的硬件资源？",
+      "expected_output": "1. 根据 Reduction 和 dsl 路由到 generic/ 与 adapters/dsl/index.md。通用层描述轴折叠、模板、切分和树顺序；接口与能力映射由所选语言适配层提供。\n2. 按问题选择 tiling-preprocess.md、binary-tree.md、tuple-reduce.md 等专题。区分逐 chunk 主尾配对与两遍归约的浮点顺序。Tuple 的多次独立归约属于本范式，输出位置流见 ArgReduce。\n3. 说明运行前如何取得实际 stream 的有效核配额和编译目标的片上容量，寄存器宽度从目标 SDK 或 kernel 的 get_vf_len() 取得，访问对齐要求以所用指令和物理布局契约为准；按元素字节换算有效 lane 数。缺少能力证据的指令或类型组合列为待验证。\n4. 说明跨 VF 结果的片上存储、Group 单波驻留以及跨核同步的参与集；Tuple 复用 workspace 前须结束上一过程的读取。按计算精度与实际物理分配给出预算。",
       "expectations": [],
       "files": []
     },

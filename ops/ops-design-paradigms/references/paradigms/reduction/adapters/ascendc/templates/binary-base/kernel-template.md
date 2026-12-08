@@ -29,7 +29,7 @@
 
 ### 1.1 数据流图
 
-BinaryBase 模板使用二分缓存树，适用于所有 reduce 算子（sum/mean/max/min/prod/any/all）。对 sum/mean 有精度收益，对 max/min/any/all 结果不变（满足结合律），prod 因 fp 舍入不满足结合律、结果可能有差异。每个 aLoopIdx 一棵独立二分缓存树，单 for 循环内通过 `i < bisectionTail` 判定是否配对二分尾块（Phase A），否则二分主块独立处理（Phase B）。
+BinaryBase 模板使用二分缓存树，适用于所有 reduce 算子（sum/mean/max/min/prod/any/all）。对 sum/mean 加法链最大深度从 O(M) 降到 O(log M)，实际舍入误差取决于数据；对 max/min/any/all 结果不变（满足结合律），prod 因 fp 舍入不满足结合律、结果可能有差异。每个 aLoopIdx 一棵独立二分缓存树，单 for 循环内通过 `i < bisectionTail` 判定是否配对二分尾块（Phase A），否则二分主块独立处理（Phase B）。
 
 ```
 每个 aLoopIdx 内：
@@ -542,7 +542,7 @@ void DoCopyInTile(int64_t baseGmOff, int64_t aLen, int64_t rLen, LocalTensor<D_T
 | `bisectionTail` | `T`（尾段长度） | `rLoopCntTotal - bisectionPos` | Phase A 配对数 |
 | `cacheCount` | `L`（缓存树层数） | `CalLog2(bisectionPos) + 1` | cacheBuf 层数 |
 | `GetCacheID(rIdx)` | `GetCacheID(i)` | `count_ones(rIdx ^ (rIdx+1)) - 1` | 写入层级 |
-| `levelStride` | —（sum.md 无此概念） | `CeilAlign(laneA, 8)` | cacheBuf 每层物理 stride，kernel 侧新增 |
+| `levelStride` | —（binary-tree.md 无此概念） | `CeilAlign(laneA, 8)` | cacheBuf 每层物理 stride，kernel 侧新增 |
 | `GetCacheRoot()` | `GetCacheRoot(P)` = `cache[L-1]` | `cacheBuf + (cacheCount-1) × levelStride` | 树根位置 |
 
 **levelStride 对齐约束**：

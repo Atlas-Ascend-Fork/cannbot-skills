@@ -34,6 +34,11 @@ routes:
     Broadcast:
       ascendc:
         - references/paradigms/broadcast/adapters/ascendc/example/xdivy_custom_package
+    Reduction:
+      ascendc:
+        - references/paradigms/reduction/adapters/ascendc/example/euclidean_norm_package
+      dsl:
+        - references/paradigms/reduction/adapters/dsl/example/reduction_dsl
     ArgReduce:
       ascendc:
         - references/paradigms/argreduce/adapters/ascendc/example/arg_max_with_value_package

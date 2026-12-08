@@ -23,8 +23,8 @@
 | **TailR** | 合轴预处理后尾轴是R，如 `ARAR` |
 | **Base 模板** | 仅A轴参与分核，核间无依赖，核内可处理完对应的R轴 |
 | **Group 模板** | A轴和R轴都参与分核，核间有依赖，需要二次reduce |
-| **空 tensor** | Empty Tensor, shape中含有0的tensor, 如 (3, 0)，分 EMPTY_A（A 轴含 0）和 EMPTY_R（R 轴含 0） |
-| **二分缓存树** | 所有 reduce 算子统一使用二分缓存树累加，提升累加精度（对 sum/mean 有精度收益，对 max/min/any/all 结果不变；prod 因 fp 舍入不满足结合律，结果可能有差异） |
+| **空 tensor** | Empty Tensor, shape中含有0的tensor, 如 (3, 0)，分 EMPTY_A（A 轴含 0）和 EMPTY_R（R 轴含 0 且 A 全非 0） |
+| **二分缓存树** | 所有 reduce 算子统一使用二分缓存树累加，缩短加法链（对 sum/mean 最大深度从 O(M) 降到 O(log M)，实际舍入误差取决于数据；对 max/min/any/all 结果不变；prod 因 fp 舍入不满足结合律，结果可能有差异） |
 | **All Reduce** | 所有轴都 reduce 的算子，合轴后 pattern 恒为 `AR` |
 | **post_reduce_input** | PostReduce 阶段的额外 GM 输入（如 mean/variance 等统计量）。shape 与输出 y 相同（A 轴，size = aTotal） |
 | **D_T** | 算子 tensor 数据的 dtype（模板参数，如 fp16/bf16/fp32） |
@@ -33,7 +33,7 @@
 
 ### 2.1 kernel 模板分类
 
-所有 reduce 算子（sum/mean/max/min/prod/any/all）统一使用二分缓存树累加。对 sum/mean 有精度收益，对 max/min/any/all 结果不变（满足结合律），prod 因 fp 舍入不满足结合律、结果可能有差异，但统一路径简化了模板设计。
+所有 reduce 算子（sum/mean/max/min/prod/any/all）统一使用二分缓存树累加。对 sum/mean 加法链最大深度从 O(M) 降到 O(log M)，实际舍入误差取决于数据；对 max/min/any/all 结果不变（满足结合律），prod 因 fp 舍入不满足结合律、结果可能有差异，但统一路径简化了模板设计。
 
 **按多核切分轴分为三类**:
 - 空 Tensor 模板：不需要做 reduce 计算，是一个简化模板
