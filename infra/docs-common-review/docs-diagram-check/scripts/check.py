@@ -950,6 +950,8 @@ def main():
     ap.add_argument("--rules", default=RULES_DIR_DEFAULT, help="规则目录")
     ap.add_argument("--json", action="store_true", help="JSON输出")
     args = ap.parse_args()
+    if args.scan and not os.path.isdir(args.scan):
+        ap.error(f"--scan 需要有效目录：{args.scan}")
 
     d_rules, m_rules = load_rules(args.rules)
 
