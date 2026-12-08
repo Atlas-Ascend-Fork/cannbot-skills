@@ -50,7 +50,7 @@ description: CATLASS 算子开发，支持无 workflow 的既有设计实现及�
 | 顺序 | 执行动作 | 完成标志 |
 |---|---|---|
 | 1 | 核对 `docs/design.md`、模板范围、共享契约、workflow、源码、构建、编译参数和设备架构。首次实现通读当前模板已验收的六章设计，恢复时从 `docs/implementation/<模板ID>/current.md` 接续，跨阶段任务来源仍按 `task.record` 核对。候选或回退按[基线修复与回退](references/implementation_guide.md#基线修复与回退)核对轮次、对象及版本；依赖变化按[证据有效性](../catlass-op-test/references/validation_rules.md#验收证据的有效性)复验。环境或编译参数的架构错误在本阶段修复，设计架构错误走准出路由 | 执行步骤 2–4，已有有效结果可复用，再续做步骤 5 未完成项；回退已恢复且完整证据有效时进入步骤 6 |
-| 2 | 按[实现语言与路由](references/implementation_guide.md#实现语言与路由)确认算子级语言；为 `pending` 时完成选择并写入 workflow | 语言已确认且支持目标架构，才能创建对应实现目录并进入步骤 3 |
+| 2 | 按[实现语言与路由](references/implementation_guide.md#实现语言与路由)核对算子级语言；为 `pending` 时复用明确约定或自动选择唯一支持目标架构的语言，存在冲突或多候选且无约定时询问，完成选择后写入 workflow | 语言依据无冲突且支持目标架构，才能创建对应实现目录并进入步骤 3；环境故障不能作为改选语言的依据 |
 | 3 | 按[开发资料读取](references/implementation_guide.md#开发资料读取)加载所选语言的官方 API、示例和源码，查证当前版本及实际组合 | 实现所需接口及依据明确 |
 | 4 | 按[模板选择与实现对应](references/implementation_guide.md#模板选择与实现对应)核对或实现正式输入校验与选择逻辑，按[Workspace 计算与打印](references/implementation_guide.md#workspace-计算与打印)核对或实现当前模板的空间计算、申报和打印；候选或回退仅修改相关部分 | 选择条件、实现入口及 workspace 布局与设计对应；与相关 Stage 一起验证 |
 | 5 | 按[Stage 内快速开发](references/implementation_guide.md#stage-内快速开发)在最终 kernel 骨架中逐 Stage 实现计算、搬运和上游同步，增量构建验证；候选、回退和修复仅处理受影响部分。每次动手或长日志后续改，按当前行取回设计条款，对照本次实际代码改动；用能区分设计与错误写法的输入核对预期和实测。中断前记录下一用例 | 精度和本切片的设计核对均通过后再推进 |

@@ -8,8 +8,8 @@
         "max_tokens": 20000,
         "eval_mode": "text"
       },
-      "prompt": "T01 已完成语言无关设计，首次进入04。C++ 与 DSL 的 API/样例怎么查，是否都要强调优先 TLA？只解释当前工作流，不创建文件、连接设备或执行状态转移。",
-      "expected_output": "- 在首个模板 04 确认算子级 implementation_language 并写入 workflow，后续模板沿用同一选择，不重复选择或混用。\n- 按语言读取知识仓 implementation/catlass_cpp 或 catlass_dsl 的索引与 references.json，按任务、架构和版本定位官方 API 文档、示例与代码样例。\n- C++ 优先 TLA（非 TLA 需说明原因），DSL 不区分 TLA 与非 TLA，也不要求套用 C++ 的 TLA 分类。\n可用等价表达；只要求语言确认与资料读取路径正确，不要求列出参考文件中的全部细节。",
+      "prompt": "T01 设计完成、首次进入04，语言未定。已有合法项目约定、A2无约定、950有两种候选无约定、A2却指定DSL时，分别如何选语言？confirmed表示什么？C++与DSL的API/样例怎么查，是否都优先TLA？只解释流程，不执行命令。",
+      "expected_output": "- 复用合法且无冲突的用户或项目约定；A2只有C++候选则自动选择；950多候选无约定，或指定DSL与A2冲突时询问，不自动覆盖约定。\n- 通过 implementation_language_selected 写入算子级语言；confirmed:true 表示Agent已核对选择依据与架构支持，不声称用户确认。后续模板沿用，不重复选择或混用。\n- 按语言读取知识仓 implementation/catlass_cpp 或 catlass_dsl 的索引与 references.json，按任务、架构和版本定位官方 API 文档、示例与代码样例。\n- C++ 优先 TLA（非 TLA 需说明原因），DSL 不区分 TLA 与非 TLA，也不要求套用 C++ 的 TLA 分类。\n可用等价表达；只要求语言选择与资料读取路径正确，不要求列出参考文件中的全部细节。",
       "files": [],
       "expectations": []
     },
@@ -20,8 +20,8 @@
         "max_tokens": 20000,
         "eval_mode": "text"
       },
-      "prompt": "当前模板 implementation/precision_debug，编译或快速精度失败且根因仍是实现，应否先做一次状态切换？若证据表明设计有误呢？只解释当前工作流，不创建文件、连接设备或执行状态转移。",
-      "expected_output": "- 本阶段失败在原地修复并从失败步骤重试，不做同阶段状态转移。\n- 定向精度修复固定失败用例与受影响 Stage，保持已验收设计的执行关系；正式构建复验通过后由 implementation_accepted 交 05 全量验收。\n- 只有确认设计根因时才走 design_problem 回到当前模板 design/design_problem。\n可用等价表达；只要求判定与出口正确，不要求列出参考文件中的全部细节。",
+      "prompt": "当前模板 implementation/precision_debug，编译或快速精度失败且根因仍是实现，应否先切换状态？能否因编译失败或工具链缺失而改选语言、排除语言候选？若证据表明设计有误呢？只解释当前工作流，不创建文件、连接设备或执行状态转移。",
+      "expected_output": "- 本阶段失败在原地修复并从失败步骤重试，不做同阶段状态转移。环境或工具链问题先修复执行条件，不改变架构支持列表、不靠删候选自动选择，也不静默更换已选语言。\n- 定向精度修复固定失败用例与受影响 Stage，保持已验收设计的执行关系；正式构建复验通过后由 implementation_accepted 交 05 全量验收。\n- 只有确认设计根因时才走 design_problem 回到当前模板 design/design_problem。\n可用等价表达；只要求判定与出口正确，不要求列出参考文件中的全部细节。",
       "files": [],
       "expectations": []
     },

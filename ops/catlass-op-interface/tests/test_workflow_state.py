@@ -198,7 +198,6 @@ def test_repartition_pause_cancel_and_preserve_unaffected_state():
     split = go(
         data,
         "template_plan_accepted",
-        confirmed=True,
         templates={
             "T01": {"from": ["T01"], "task": task()},
             "T02": {"from": ["T02"], "unchanged": True},
@@ -211,7 +210,6 @@ def test_repartition_pause_cancel_and_preserve_unaffected_state():
         go(
             data,
             "template_plan_accepted",
-            confirmed=True,
             templates={"T03": {"from": ["T01"], "task": task()}},
         )
 
@@ -221,7 +219,7 @@ def test_shared_repair_returns_to_earliest_affected_stage(resume):
     data = branch_state("optimization")
     unaffected = deepcopy(data["templates"]["T02"])
     data = go(data, "reference_problem", "T01", id="golden", affected={"T01": resume})
-    data = go(data, "reference_accepted", confirmed=True)
+    data = go(data, "reference_accepted")
     assert data["templates"]["T01"]["stage"] == resume
     assert {k: v for k, v in data["templates"]["T02"].items() if k != "evidence"} == {
         k: v for k, v in unaffected.items() if k != "evidence"
@@ -242,6 +240,7 @@ def test_nested_interface_repair_does_not_leave_shared_task_in_design():
         request={"confirmed": True},
         evidence=PROOF,
     )
+    # Preserve an old request to cover compatibility after automatic acceptance.
     data = go(data, "reference_accepted", confirmed=True)
     assert data["stage"] == "template_execution" and data["task"] is None
 
@@ -263,7 +262,7 @@ def test_unconfirmed_interface_cannot_skip_to_reference():
         go(data, "reference_problem", id="golden", affected={})
     data["stage"] = "reference"
     with pytest.raises(TransitionError, match="accept the interface"):
-        go(data, "reference_accepted", confirmed=True)
+        go(data, "reference_accepted")
 
 
 def test_optimization_handoffs_preserve_the_pending_object():
@@ -290,7 +289,7 @@ def test_reference_repartition_can_be_cancelled():
         id="golden",
         affected={"T01": "implementation"},
     )
-    data = go(data, "reference_accepted", confirmed=True, repartition=True)
+    data = go(data, "reference_accepted", repartition=True)
     restored = go(data, "template_repartition_cancelled")
     assert restored["templates"]["T01"]["stage"] == "implementation"
     assert restored["stage"] == "template_execution" and restored["task"] is None

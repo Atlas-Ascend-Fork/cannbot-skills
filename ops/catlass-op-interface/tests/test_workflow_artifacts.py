@@ -413,6 +413,7 @@ def test_plan_draft_activation_is_atomic_and_keeps_old_entry(tmp_path):
     )
     request = {
         "record": "docs/design.pending.md",
+        # Old callers may still send this field when activating a revised plan.
         "confirmed": True,
         "templates": {
             "T01": {"from": ["T01"]},
@@ -662,12 +663,11 @@ def test_full_cli_workflow_with_independent_templates_and_optimization(
         {"record": api, "confirmed": True},
         extra=("--algorithm-family", "general"),
     )
-    cli("reference_accepted", {"record": reference, "confirmed": True})
+    cli("reference_accepted", {"record": reference})
     cli(
         "template_plan_accepted",
         {
             "record": entry,
-            "confirmed": True,
             "templates": {"T01": {"from": []}, "T02": {"from": []}},
         },
     )

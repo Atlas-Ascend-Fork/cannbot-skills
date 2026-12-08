@@ -268,7 +268,7 @@ def transition_workflow(
         )
         require(
             request.get("confirmed") is True,
-            "explicit user language selection is required",
+            "implementation language selection must be checked",
         )
         require(
             implementation_language in IMPLEMENTATION_LANGUAGES,
@@ -303,10 +303,6 @@ def transition_workflow(
         require(
             template_id is None and source == "reference",
             "reference acceptance is operator scoped",
-        )
-        require(
-            request.get("confirmed") is True,
-            "golden semantics and precision policy require user confirmation",
         )
         require(
             result["evidence"].get("interface"),
@@ -403,8 +399,8 @@ def transition_workflow(
             )
     elif event == "template_plan_accepted":
         require(
-            template_id is None and request.get("confirmed") is True,
-            "plan review confirmation required",
+            template_id is None,
+            "template plan acceptance is operator scoped",
         )
         _plan(result, request, evidence)
     elif event == "templates_completed":
