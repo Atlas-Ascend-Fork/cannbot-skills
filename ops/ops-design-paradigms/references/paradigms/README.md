@@ -2,6 +2,8 @@
 
 每个范式提供独立的场景判定、算法模型和实现约束。现有结构参考 [Broadcast](broadcast/patterns.md)、[Reduction](reduction/patterns.md) 与 [Contraction](contraction/patterns.md)。[Quantization](quantization/patterns.md) 是量化知识路由而非独立范式：挂在主范式上，不自带模板体系，结构差异见 [paradigm-dev-rules.md](paradigm-dev-rules.md) §7.1。
 
+修饰范式（Stateful）与补充范式（MaskPredicate）的结构差异见 [paradigm-dev-rules.md](paradigm-dev-rules.md) §7 及其 patterns.md 头部的定位声明。
+
 ## 开发规则
 
 范式文档的命名、目录、章节骨架与设计契约见 [paradigm-dev-rules.md](paradigm-dev-rules.md)。

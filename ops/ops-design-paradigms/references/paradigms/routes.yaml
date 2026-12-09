@@ -28,7 +28,7 @@
 #   CollectiveCommunication, FusedComposite,
 #   以及 ReductionComposite,
 #   Recurrence, NumericalStable, DynamicShape,
-#   VariableOutput, MaskPredicate, Stateful
+#   VariableOutput
 
 routes:
   paradigms:
@@ -67,3 +67,7 @@ routes:
       - references/paradigms/layout_transform/patterns.md
     Quantization:
       - references/paradigms/quantization/patterns.md
+    Stateful:
+      - references/paradigms/stateful/patterns.md
+    MaskPredicate:
+      - references/paradigms/mask_predicate/patterns.md
