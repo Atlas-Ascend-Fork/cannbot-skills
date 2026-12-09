@@ -56,14 +56,6 @@ infra/docs-common-review/docs-skills-benchmark/runs/
 **/dist/
 **/*.tsbuildinfo
 
-# 外部克隆仓库（安装时动态拉取，不纳入版本管理）
-plugins-official/ops-registry-invoke/asc-devkit/
-plugins-official/ops-registry-invoke/ops-tensor/
-plugins-official/ops-registry-invoke/reference/
-plugins-official/tilelang-op-orchestrator/tilelang-ascend/
-plugins-official/model-infer-optimize/cann-recipes-infer/
-
-
 # CANNBot 本地工作区产物（实验/安装残留，不纳入版本管理）
 .cannbot/
 
