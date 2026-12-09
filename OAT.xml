@@ -32,7 +32,6 @@
                 <filteritem type="filename" name="*.python-version" desc="pyenv version pin file containing a single version string; license header not applicable"/>
                 <filteritem type="filepath" name="ops/ascendc-docs-gen/references/aclnn-incremental-api-docs-gen/src/change_detection/anchor_redirect_file/ancor_match_file说明\.txt$" desc="Plain-text algorithm notes for the file-matching module, not distributable source code; covered by the repository LICENSE."/>
                 <filteritem type="filepath" name="runtime/runtime_migration/assets/src/.*" desc="MIT-0 licensed runtime compat shims (Huawei-authored permissive migration assets), exempt from CANN-2.0 header policy"/>
-                <filteritem type="filepath" name="plugins-official/tilelang-op-orchestrator/workflows/Ascend950/.*" desc="DeepSeek-derived Ascend950 workflow assets retain upstream MIT licensing; exempt from repository CANN-2.0 header policy"/>
                 <filteritem type="filename" name="*.yaml" desc="YAML configuration files, no license header required"/>
                 <filteritem type="filename" name="*.yml" desc="YAML configuration files, no license header required"/>
                 <filteritem type="filename" name="*.toml" desc="TOML configuration files (e.g. codex agent adapters), no license header required"/>
@@ -59,7 +58,6 @@
                 <filteritem type="filename" name="*.jsonl" desc="JSON Lines data files cannot carry license headers; comment lines would break line-by-line JSON parsing. Covered by the repository LICENSE."/>
                 <filteritem type="filepath" name="ops/ascendc-docs-gen/references/aclnn-incremental-api-docs-gen/src/change_detection/anchor_redirect_file/ancor_match_file说明\.txt$" desc="Plain-text algorithm notes for the file-matching module, not distributable source code; covered by the repository LICENSE."/>
                 <filteritem type="filepath" name="runtime/runtime_migration/assets/src/.*" desc="MIT-0 licensed runtime compat shims (Huawei-authored permissive migration assets), exempt from CANN-2.0 header policy"/>
-                <filteritem type="filepath" name="plugins-official/tilelang-op-orchestrator/workflows/Ascend950/.*" desc="DeepSeek-derived Ascend950 workflow assets retain upstream MIT licensing; exempt from repository CANN-2.0 header policy"/>
                 <filteritem type="filename" name="*.yaml" desc="YAML configuration files, no license header required"/>
                 <filteritem type="filename" name="*.yml" desc="YAML configuration files, no license header required"/>
                 <filteritem type="filename" name="*.toml" desc="TOML configuration files (e.g. codex agent adapters), no license header required"/>
