@@ -865,8 +865,18 @@ def generate_random_shape(
         random.seed(seed)
 
     # 参数校验
-    if not isinstance(dimensions, int) or dimensions <= 0 or dimensions > MAX_DIMENSIONS:
-        corrected = max(1, min(abs(int(dimensions)) if isinstance(dimensions, (int, float)) else 1, MAX_DIMENSIONS))
+    if (
+        not isinstance(dimensions, int)
+        or dimensions <= 0
+        or dimensions > MAX_DIMENSIONS
+    ):
+        corrected = max(
+            1,
+            min(
+                abs(int(dimensions)) if isinstance(dimensions, (int, float)) else 1,
+                MAX_DIMENSIONS,
+            ),
+        )
         dimensions = corrected
     else:
         dimensions = max(1, min(dimensions, MAX_DIMENSIONS))
@@ -1048,7 +1058,7 @@ def generate_diverse_random_shapes(
 def generate_random_value_by_dtype(
     dtype: str,
     value_range: Optional[List[Union[int, float]]] = None,
-    seed: Optional[int] = None
+    seed: Optional[int] = None,
 ) -> Union[int, float, bool]:
     """
     按照数据类型和取值区间生成随机数
@@ -1107,15 +1117,15 @@ def generate_random_value_by_dtype(
     def _parse_special_value(v):
         if isinstance(v, str):
             v_lower = v.lower().strip()
-            if v_lower == 'inf' or v_lower == '+inf':
-                return float('inf')
-            elif v_lower == '-inf':
-                return float('-inf')
-            elif v_lower == 'nan':
-                return float('nan')
-            elif v_lower == '+0':
+            if v_lower == "inf" or v_lower == "+inf":
+                return float("inf")
+            elif v_lower == "-inf":
+                return float("-inf")
+            elif v_lower == "nan":
+                return float("nan")
+            elif v_lower == "+0":
                 return 0.0
-            elif v_lower == '-0':
+            elif v_lower == "-0":
                 return -0.0
         return v
 
@@ -1124,7 +1134,7 @@ def generate_random_value_by_dtype(
 
     if min_val == max_val:
         if isinstance(min_val, float) and (min_val != min_val):
-            return float('nan')
+            return float("nan")
         if normalized in INTEGER_DTYPES:
             return int(min_val)
         return float(min_val)
@@ -1443,6 +1453,7 @@ def get_broadcast_result(shapes: List[List[int]]) -> Optional[List[int]]:
 
 #     return result[:num_shapes]
 
+
 def generate_broadcast_shapes(
     source_shape: List[int], seed: Optional[int] = None
 ) -> List[int]:
@@ -1475,13 +1486,15 @@ def generate_broadcast_shapes(
     # 1. 初始化随机种子
     if seed is not None:
         random.seed(seed)
-    
+
     # 2. 校验输入合法性
-    if not isinstance(source_shape, list) or not all(isinstance(x, int) and x >= 1 for x in source_shape):
+    if not isinstance(source_shape, list) or not all(
+        isinstance(x, int) and x >= 1 for x in source_shape
+    ):
         raise ValueError("source_shape必须是由正整数组成的列表")
     if len(source_shape) > MAX_DIMENSIONS:
         raise ValueError(f"source_shape维度数不能超过{MAX_DIMENSIONS}")
-    
+
     # 3. 核心辅助函数：校验两个shape是否满足broadcast规则
     def is_broadcast_compatible(shape1: List[int], shape2: List[int]) -> bool:
         """检查shape1和shape2是否满足广播规则"""
@@ -1490,7 +1503,7 @@ def generate_broadcast_shapes(
             if dim1 != dim2 and dim1 != 1 and dim2 != 1:
                 return False
         return True
-    
+
     # 4. 辅助函数：计算shape乘积
     def product(shape: List[int]) -> int:
         if not shape:
@@ -1501,7 +1514,7 @@ def generate_broadcast_shapes(
             if prod > MAX_SHAPE_PRODUCT:
                 break
         return prod
-    
+
     # 5. 辅助函数：校验生成的shape是否满足所有约束（含广播兼容性）
     def is_valid(shape: List[int]) -> bool:
         # 约束1：维度数≤8
@@ -1517,12 +1530,12 @@ def generate_broadcast_shapes(
         if not is_broadcast_compatible(shape, source_shape):
             return False
         return True
-    
+
     # 6. 定义5种场景的生成函数（全场景边界修复）
     def _scene_equal() -> List[int]:
         """场景1：与source_shape完全相等"""
         return source_shape.copy()
-    
+
     def _scene_less_dims() -> List[int]:
         """场景2：维度数小于source，从后往前对齐，可选轴设为1"""
         source_dim = len(source_shape)
@@ -1538,7 +1551,7 @@ def generate_broadcast_shapes(
         for idx in axes_to_1:
             gen_shape[idx] = 1
         return gen_shape
-    
+
     def _scene_more_dims() -> List[int]:
         """场景3：维度数大于source（但不超过8），前面新增随机正整数轴（边界修复）"""
         source_dim = len(source_shape)
@@ -1549,7 +1562,9 @@ def generate_broadcast_shapes(
         gen_dim = random.randint(source_dim + 1, MAX_DIMENSIONS)
         # 前面新增的轴取1~MAX_DIM_VALUE之间的随机正整数（保证乘积<2G）
         prefix_dims = []
-        remaining_product = MAX_SHAPE_PRODUCT // (product(source_shape) if source_shape else 1)
+        remaining_product = MAX_SHAPE_PRODUCT // (
+            product(source_shape) if source_shape else 1
+        )
         for _ in range(gen_dim - source_dim):
             # 确保新增轴的取值不超过剩余乘积上限
             max_val = min(MAX_DIM_VALUE, remaining_product)
@@ -1559,16 +1574,18 @@ def generate_broadcast_shapes(
         # 拼接前缀轴和source_shape
         gen_shape = prefix_dims + source_shape.copy()
         return gen_shape
-    
+
     def _scene_same_dims() -> List[int]:
         """场景4：维度数与source相等，随机将部分轴设为1"""
         gen_shape = source_shape.copy()
         # 至少选择1个轴设为1（避免与场景1重复）
-        axes_to_1 = random.sample(range(len(gen_shape)), k=random.randint(1, len(gen_shape)))
+        axes_to_1 = random.sample(
+            range(len(gen_shape)), k=random.randint(1, len(gen_shape))
+        )
         for idx in axes_to_1:
             gen_shape[idx] = 1
         return gen_shape
-    
+
     def _scene_expand_1d() -> List[int]:
         """场景5：source中为1的轴替换为非1的随机正整数（保证广播兼容）"""
         # 先检查source_shape是否有1的轴，无则跳过该场景（避免生成不兼容shape）
@@ -1576,10 +1593,12 @@ def generate_broadcast_shapes(
         if not one_axes:
             # 无1轴时，场景5无法生成兼容shape，返回场景1的结果（兜底）
             return _scene_equal()
-        
+
         gen_shape = source_shape.copy()
         # 将所有1的轴替换为非1的随机正整数（保证乘积<2G + 广播兼容）
-        remaining_product = MAX_SHAPE_PRODUCT // (product([v for v in gen_shape if v != 1]) if gen_shape else 1)
+        remaining_product = MAX_SHAPE_PRODUCT // (
+            product([v for v in gen_shape if v != 1]) if gen_shape else 1
+        )
         for idx in one_axes:
             max_val = min(MAX_DIM_VALUE, remaining_product)
             # 确保替换后的值>1且<=max_val
@@ -1587,7 +1606,7 @@ def generate_broadcast_shapes(
             gen_shape[idx] = val
             remaining_product = max(1, remaining_product // val)
         return gen_shape
-    
+
     # 7. 过滤不可用场景（避免选择无法生成的场景）
     source_dim = len(source_shape)
     available_scenes = []
@@ -1604,12 +1623,12 @@ def generate_broadcast_shapes(
     # 场景5：source有1轴时可用
     if any(val == 1 for val in source_shape):
         available_scenes.append(_scene_expand_1d)
-    
+
     # 8. 随机选择可用场景生成shape，若不满足约束则重试
     max_retries = 1000  # 最大重试次数，避免死循环
     retries = 0
     gen_shape = []
-    
+
     while retries < max_retries:
         # 随机选择一个可用场景
         selected_scene = random.choice(available_scenes)
@@ -1618,10 +1637,10 @@ def generate_broadcast_shapes(
         if is_valid(gen_shape):
             break
         retries += 1
-    
+
     if retries >= max_retries:
         raise RuntimeError("超出最大重试次数，无法生成满足约束的shape")
-    
+
     return gen_shape
 
 
@@ -1629,24 +1648,37 @@ def get_broadcastable_shapes(
     target_shape: List[int], num_shapes: int = 10, seed: Optional[int] = None
 ) -> List[List[int]]:
     """
-    根据目标shape获取可单向推导(broadcast)至目标shape的shape列表
+    根据目标shape获取与之广播兼容（双向之一）的shape列表
 
-    这是generate_broadcast_shapes的语义化封装，返回所有可以broadcast到target_shape的shape
+    这是generate_broadcast_shapes的语义化封装：每次生成一个与 target_shape
+    广播兼容的 shape，返回 num_shapes 个
 
     Args:
         target_shape: 目标shape
-        num_shapes: 需要生成的shape数量
+        num_shapes: 需要生成的shape数量（非负整数）
         seed: 随机种子（可选）
 
     Returns:
-        可以broadcast到target_shape的shape列表
+        与 target_shape 满足广播兼容关系（双向之一，见 generate_broadcast_shapes）
+        的 shape 列表，共 num_shapes 个
 
     Examples:
-        >>> shapes = get_broadcastable_shapes([2, 3, 4], num_shapes=5)
-        >>> all(can_broadcast_to(s, [2, 3, 4]) for s in shapes)
-        True
+        >>> shapes = get_broadcastable_shapes([2, 3, 4], num_shapes=5, seed=42)
+        >>> len(shapes)
+        5
     """
-    return generate_broadcast_shapes(target_shape, num_shapes, seed)
+    if isinstance(num_shapes, bool) or not isinstance(num_shapes, int):
+        raise TypeError("num_shapes 必须为整数")
+    if num_shapes < 0:
+        raise ValueError("num_shapes 必须为非负整数")
+
+    # generate_broadcast_shapes 已收窄为单次生成一个 shape；包装层按文档契约
+    # 循环取 num_shapes 个。每次给 seed 递增偏移，避免每次都从同一随机状态出发，
+    # 同时保持同一 seed 下的结果可复现（不承诺项间互不重复）。
+    return [
+        generate_broadcast_shapes(target_shape, None if seed is None else seed + i)
+        for i in range(num_shapes)
+    ]
 
 
 def generate_unidirectional_broadcast_shapes(
@@ -1682,13 +1714,15 @@ def generate_unidirectional_broadcast_shapes(
     # 1. 初始化随机种子
     if seed is not None:
         random.seed(seed)
-    
+
     # 2. 输入合法性校验
-    if not isinstance(shape1, list) or not all(isinstance(x, int) and x >= 1 for x in shape1):
+    if not isinstance(shape1, list) or not all(
+        isinstance(x, int) and x >= 1 for x in shape1
+    ):
         raise ValueError("shape1必须是由正整数组成的列表")
     if len(shape1) > MAX_DIMENSIONS:
         raise ValueError(f"shape1维度数不能超过{MAX_DIMENSIONS}")
-    
+
     # 3. 核心辅助函数：判断a是否能广播到b（标准广播规则）
     def can_broadcast(a: List[int], b: List[int]) -> bool:
         """检查a是否能广播到b（按numpy/pytorch广播规则）"""
@@ -1696,13 +1730,13 @@ def generate_unidirectional_broadcast_shapes(
         # 补1对齐维度数
         a_padded = [1] * (max_dim - len(a)) + a
         b_padded = [1] * (max_dim - len(b)) + b
-        
+
         # 逐维校验：相等 或 其中一方为1
         for dim_a, dim_b in zip(a_padded, b_padded):
             if dim_a != dim_b and dim_a != 1 and dim_b != 1:
                 return False
         return True
-    
+
     # 4. 辅助函数：计算shape乘积（用于约束校验）
     def calc_product(shape: List[int]) -> int:
         prod = 1
@@ -1711,7 +1745,7 @@ def generate_unidirectional_broadcast_shapes(
             if prod > MAX_SHAPE_PRODUCT:
                 break
         return prod
-    
+
     # 5. 辅助函数：校验shape是否满足所有约束
     def is_valid_shape(shape: List[int]) -> bool:
         # 约束1：维度数≤8
@@ -1724,12 +1758,12 @@ def generate_unidirectional_broadcast_shapes(
         if calc_product(shape) >= MAX_SHAPE_PRODUCT:
             return False
         return True
-    
+
     # 6. 定义3种广播场景的生成函数
     def _scene_equal() -> List[int]:
         """场景1：与shape1完全相等"""
         return shape1.copy()
-    
+
     def _scene_less_dims() -> List[int]:
         """场景2：维度数小于shape1，从后往前对齐，可选轴设为1"""
         shape1_dim = len(shape1)
@@ -1745,22 +1779,24 @@ def generate_unidirectional_broadcast_shapes(
         for idx in axes_to_1:
             gen_shape[idx] = 1
         return gen_shape
-    
+
     def _scene_same_dims() -> List[int]:
         """场景3：维度数与shape1相等，随机将部分轴设为1"""
         gen_shape = shape1.copy()
         # 随机选择1~所有轴设为1（至少1个，避免与场景1重复）
-        axes_to_1 = random.sample(range(len(gen_shape)), k=random.randint(1, len(gen_shape)))
+        axes_to_1 = random.sample(
+            range(len(gen_shape)), k=random.randint(1, len(gen_shape))
+        )
         for idx in axes_to_1:
             gen_shape[idx] = 1
         return gen_shape
-    
+
     # 7. 随机选择场景生成shape2，直到满足所有约束+广播规则
     scenes = [_scene_equal, _scene_less_dims, _scene_same_dims]
     max_retries = 1000  # 最大重试次数，避免死循环
     retries = 0
     shape2 = []
-    
+
     while retries < max_retries:
         # 随机选择一个场景
         selected_scene = random.choice(scenes)
@@ -1769,10 +1805,10 @@ def generate_unidirectional_broadcast_shapes(
         if is_valid_shape(shape2) and can_broadcast(shape2, shape1):
             break
         retries += 1
-    
+
     if retries >= max_retries:
         raise RuntimeError("超出最大重试次数，无法生成满足约束的广播shape2")
-    
+
     return shape2
 
 
