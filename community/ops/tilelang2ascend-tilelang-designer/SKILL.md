@@ -110,7 +110,7 @@ argument-hint: >
 | `ops/tilelang-op-develop/references/checklist.md` | 22 项上库前检查清单 | Step 3b |
 | `ops/tilelang-op-develop/references/troubleshooting.md` | 编译 / 运行 / 精度错误排查手册 | Step 3d |
 
-### 性能方法论（ops/tilelang-perf-optimization 贡献，不复制、只引用）
+### 性能方法论（ops/tilelang-performance-best-practices 贡献，不复制、只引用）
 
 > 路径以项目根目录为基准（即 `cannbot-skills/` 下的相对路径）。
 > 以下文档有两个用途：①**设计期性能避坑**（步骤 1e/2e，强制门禁）——在 block/tile 设计阶段就避免引入常见性能劣化模式；
@@ -119,8 +119,8 @@ argument-hint: >
 
 | 文档 | 用途 | 使用阶段 |
 |------|------|----------|
-| `ops/tilelang-perf-optimization/references/performance-antipatterns.md` | 常见性能劣化模式清单：launch core 数不当、逐元素 for loop、冗余全局同步、指令未融合、tile size 过小、CV 未 overlap、AIV 未流水/双 buffer、多行 tile 循环内归约 | Step 1e, 2e, 4c |
-| `ops/tilelang-perf-optimization/references/optimization-guide.md` | 性能优化指南：Split-K、Double Buffer、Fixed Core、多行 Tile 粒度扩展、MTE2 预取、指令向量化/融合 | Step 1e（§一 算子类型对应）, 2e, 4c |
+| `ops/tilelang-performance-best-practices/Ascend910/references/performance-antipatterns.md` | 常见性能劣化模式清单：launch core 数不当、逐元素 for loop、冗余全局同步、指令未融合、tile size 过小、CV 未 overlap、AIV 未流水/双 buffer、多行 tile 循环内归约 | Step 1e, 2e, 4c |
+| `ops/tilelang-performance-best-practices/Ascend910/references/index.md` | 优化点索引：按算子类型与瓶颈选择对应专题 | Step 1e, 2e, 4c |
 ---
 
 ## 流程
@@ -376,7 +376,7 @@ Read `ops/tilelang-op-design/references/info-sources.md`：
 
 在 block 级设计确定后、进入 tile 级实现前，对照性能反模式清单检查设计骨架是否存在明显性能隐患，避免将性能问题固化到 tile 级代码中。
 
-Read `ops/tilelang-perf-optimization/references/performance-antipatterns.md`，重点关注以下与 block 级设计直接相关的项目：
+Read `ops/tilelang-performance-best-practices/Ascend910/references/performance-antipatterns.md`，重点关注以下与 block 级设计直接相关的项目：
 
 | 检查项 | 触发条件 | 设计期修正方向 |
 |--------|----------|---------------|
@@ -386,7 +386,7 @@ Read `ops/tilelang-perf-optimization/references/performance-antipatterns.md`，�
 | tile size 过小 | L0C/UB 实际使用量远小于容量 | 在不超限前提下成倍扩大 block_M/block_N |
 | AIV 未流水 | 纯 AIV 算子 GM→UB→Vector→GM 串行 | 改用 `T.Pipelined` 或手动双 buffer |
 
-Read `ops/tilelang-perf-optimization/references/optimization-guide.md` §一（算子类型对应），确认本算子的优化范围与优先级顺序。
+Read `ops/tilelang-performance-best-practices/Ascend910/references/index.md`，按算子类型选择对应专题，确认本算子的优化范围与优先级顺序。
 
 **Cube/CV 融合型补充**：判断本算子是否需要预留 pingpong/swat/streamk 等高级策略的扩展空间（如在 block 级设计中预留 Split-K 切分维度）。
 
@@ -450,7 +450,7 @@ Read `ops/tilelang-op-develop/references/vector-parallelism.md`：
 
 在 tile 级代码完成后，对照性能反模式清单做最终扫描，确认 tile 级实现未引入新的性能劣化。
 
-Read `ops/tilelang-perf-optimization/references/performance-antipatterns.md`，重点扫描以下 tile 级容易引入的问题：
+Read `ops/tilelang-performance-best-practices/Ascend910/references/performance-antipatterns.md`，重点扫描以下 tile 级容易引入的问题：
 
 | 检查项 | 识别特征 | 修正方向 |
 |--------|----------|---------|
@@ -460,12 +460,12 @@ Read `ops/tilelang-perf-optimization/references/performance-antipatterns.md`，�
 | 多行 tile 循环内归约 | 多行 tile 循环内每块调用 `reduce_sum` | 循环内累积到完整 buffer，循环外一次性归约 |
 | AIV 未流水/双 buffer | 纯 AIV 搬入→计算→搬出完全串行 | 改用 `T.Pipelined` 或手动双 buffer |
 
-Read `ops/tilelang-perf-optimization/references/optimization-guide.md`：
+Read `ops/tilelang-performance-best-practices/Ascend910/references/index.md`：
 - Cube 型：确认 Split-K 切分 + Double Buffer + Fixed Core 是否已纳入设计
 - Vector 型：确认 Double Buffer + 指令向量化/融合 + Fixed Core 是否已考虑
 - CV 融合型：确认核内优化后再检查核间流水（`T.Pipelined` num_stages、cross_interval）
 
-**🛑 终检结论必须追加到 PERF_DESIGN.md**，包含：上表逐项扫描结论（命中 / 未命中 / 不适用 + 一句理由）、命中的反模式及对应修正、optimization-guide 三类确认项的勾选结果。**2e 阶段新产生的"保留待实测"项（如与权威示例一致而暂留的 barrier、记录为后续优化点的策略）必须追加到 `## 性能迭代待验证清单` 表中。**
+**🛑 终检结论必须追加到 PERF_DESIGN.md**，包含：上表逐项扫描结论（命中 / 未命中 / 不适用 + 一句理由）、命中的反模式及对应修正、优化点索引对应的三类确认项的勾选结果。**2e 阶段新产生的"保留待实测"项（如与权威示例一致而暂留的 barrier、记录为后续优化点的策略）必须追加到 `## 性能迭代待验证清单` 表中。**
 
 ---
 
