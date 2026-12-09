@@ -74,3 +74,9 @@ routes:
         - references/paradigms/quantization/adapters/ascendc/example/fake_quant_with_min_max_args_package
       dsl:
         - references/paradigms/quantization/adapters/dsl/example/fake_quant_with_min_max_args_dsl
+    DynamicShape:
+      dsl:
+        - references/paradigms/dynamic_shape/adapters/dsl/example/dynamic_prefix
+    NumericalStable:
+      dsl:
+        - references/paradigms/numerical_stable/adapters/dsl/example/stable_sigmoid

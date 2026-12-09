@@ -4,6 +4,8 @@
 
 修饰范式（Stateful）与补充范式（MaskPredicate）的结构差异见 [paradigm-dev-rules.md](paradigm-dev-rules.md) §7 及其 patterns.md 头部的定位声明。
 
+修饰范式 [NumericalStable](numerical_stable/patterns.md) 与 [DynamicShape](dynamic_shape/patterns.md) 向主范式叠加数值稳定化或值依赖契约，不接管主范式流程；结构约定见 [paradigm-dev-rules.md](paradigm-dev-rules.md) §7。
+
 ## 开发规则
 
 范式文档的命名、目录、章节骨架与设计契约见 [paradigm-dev-rules.md](paradigm-dev-rules.md)。
