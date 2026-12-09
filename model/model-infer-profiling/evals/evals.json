@@ -11,7 +11,7 @@
         "eval_mode": "text"
       },
       "prompt": "我要在昇腾 NPU 上对一个 PyTorch 推理模型采集 profiling，怎么配置才能拿到完整的 kernel 级数据？只讲方法和关键约束，不用写完整脚本。",
-      "expected_output": "回复应说明用 torch_npu.profiler 采集，且必须把 ExperimentalConfig 配成 Level1 + PipeUtilization，否则 kernel_details.csv 列不全、op_statistic/api_statistic 不生成；产出与 Ascend TensorBoard 兼容的 ASCEND_PROFILER_OUTPUT 目录，并在采集后验收产物完整性。",
+      "expected_output": "回复应说明用 torch_npu.profiler 采集，按分析目标配置 ExperimentalConfig；需要流水线利用率时采用 Level1 + PipeUtilization，核对版本与目标所需字段；产出与 Ascend TensorBoard 兼容的 ASCEND_PROFILER_OUTPUT 目录，并在采集后验收产物完整性。",
       "files": [],
       "expectations": []
     },
@@ -41,13 +41,13 @@
         "eval_mode": "text"
       },
       "prompt": "已经确认仓库走框架内置 profiler。真正开始采集前还要确认哪些范围？用户没特别要求时怎么默认？",
-      "expected_output": "回复应确认采 prefill、decode 还是 both，以及 decode 的稳态步数；默认采 both，decode 建议至少约 10 步或按完整数据需求增大，Prefill active 保持 1，并把首次图编译放在采集窗口外",
+      "expected_output": "回复应确认采 prefill、decode 还是 both，以及 decode 的稳态步数；范围根据目标指标、实际负载和已有证据确定；稳态采集把首次图编译放在窗口外，步数覆盖选定窗口",
       "expectations": [],
       "files": []
     },
     {
       "id": 4,
-      "title": "Profiler Schedule 必须跨出 Active 收尾",
+      "title": "Profiler Schedule 的窗口完成规则",
       "config": {
         "max_tokens": 150000,
         "ascend_platforms": [
@@ -57,7 +57,7 @@
         "eval_mode": "text"
       },
       "prompt": "注入采集时 schedule 配 skip_first=2、warmup=1、active=10，循环里只调用 13 次 prof.step() 后就退出，是否完整？",
-      "expected_output": "回复应指出还需要至少一次 step 跨出 active 窗口，总调用数应不小于 skip_first+warmup+active+1，即至少 14；可增加一次只推进 schedule 的 prof.step() 收尾，否则可能停在 RECORD 并产生不完整解析数据",
+      "expected_output": "回复应先核对实际 schedule 与版本。以 torch_npu 2.8、wait=0、repeat=1 为例，13 次真实推理及对应 step 已覆盖 skip_first+warmup+active，结束窗口并触发导出；不机械追加一次空 step，仍需核对产物完整性",
       "expectations": [],
       "files": []
     },
@@ -79,7 +79,7 @@
     },
     {
       "id": 6,
-      "title": "框架解析失败先更换输出文件系统",
+      "title": "框架解析失败先定位原因",
       "config": {
         "max_tokens": 150000,
         "ascend_platforms": [
@@ -89,7 +89,7 @@
         "eval_mode": "text"
       },
       "prompt": "框架 profiler 日志里所有 parser 都 run failed，CSV 全缺，trace_view.json 也截断。是否应马上重写一套注入采集代码？",
-      "expected_output": "回复应先把 profiler 输出切换到另一个本地文件系统并重跑验收，因为该组合常由输出盘导致离线解析失败；可通过复制原始 ascend_pt 数据到另一盘重新 analyse 验证，多个盘都失败后才回退到注入采集",
+      "expected_output": "回复应先检查解析日志、原始数据完整性、版本与输出路径，按证据排查权限、磁盘或文件系统并尝试重新 analyse；不因 parser 失败立即重写采集代码，也不把文件系统视为唯一原因",
       "expectations": [],
       "files": []
     },
@@ -105,7 +105,7 @@
         "eval_mode": "text"
       },
       "prompt": "enable_profiler=True 且推理正常退出，是否就能认定 profiling 成功？请说明最小验收项。",
-      "expected_output": "回复应说明正常退出不足以验收；每个已选阶段都要有 ASCEND_PROFILER_OUTPUT，kernel_details.csv 应约 47 列，op_statistic.csv/api_statistic.csv 存在，trace_view.json 可被 JSON 解析，日志无 run failed，step_trace_time 行数与 active 大致相符",
+      "expected_output": "回复应说明正常退出不足以验收；每个已选阶段都要有 ASCEND_PROFILER_OUTPUT，kernel_details.csv 按分析目标所需的算子、shape、stream 等字段验收，不得用固定列数作为通过依据（判定实际验收方法，不因未逐字声明列数不固定而扣分）；op_statistic.csv/api_statistic.csv 存在，trace_view.json 可被 JSON 解析，日志无 run failed，step_trace_time 行数与 active 大致相符",
       "expectations": [],
       "files": []
     }

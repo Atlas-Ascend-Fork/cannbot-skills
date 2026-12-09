@@ -16,6 +16,10 @@
 
 > **2026-11-07 PyPTO 迁出增量**：删除 `pypto-op-orchestrator` 旧插件副本（含 3 个启用用例），Team 减少 1；本仓统计不再包含该 3 个用例。下表保留历史条目并标注迁出，未重新生成全量报告。
 
+> **2026-12-01 同步修复增量**：更新性能拆解、图模式、融合、量化和运行时诊断的陈旧预期；精度诊断新增 5 个场景，图模式新增 2 个 SuperKernel 分流场景。当前模型原子 Skill 共 148 条、应用仓编排 7 条；这里只记录用例资产，不表示语义评测已执行。比较脚本的既有单测接入常规 UT 入口。
+
+> **2026-11-27 模型推理同步增量**：退役 `model-infer-superkernel`，公共 Skill 减少 1，随技能删除 11 个历史用例；其余原子 Skill 和应用仓的 7 个编排场景保留，修正受新流程影响的预期。下表保留历史统计，未执行本次 NPU 动态评测。
+
 > **统计口径**：统计代码仓内所有符合结构要求的 Skill（`skill_dirs` 下含 `SKILL.md`）与 Team（`team_dirs` 下含 `AGENTS.md` + `.claude-plugin/plugin.json`），与是否携带 `evals/evals.json` 无关——无 evals 的实体用例数计 0。
 
 ## 1. 五维看护说明
@@ -152,7 +156,7 @@
 | model-infer-profiling | 7 |   |   | √ | √ | √ |
 | model-infer-quantization | 11 | √ |   | √ | √ | √ |
 | model-infer-runtime-debug | 11 | √ |   | √ | √ | √ |
-| model-infer-superkernel | 11 | √ |   | √ | √ | √ |
+| model-infer-superkernel（2026-11-27 退役） | 11 | √ |   | √ | √ | √ |
 | model-recommend-analysis | 4 |   |   | √ | √ | √ |
 | model-train-log-visualization | 5 | √ |   | √ | √ | √ |
 | model-train-oom-analysis | 6 | √ |   | √ | √ | √ |

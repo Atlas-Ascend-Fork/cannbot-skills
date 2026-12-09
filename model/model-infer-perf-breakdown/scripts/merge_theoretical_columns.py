@@ -103,27 +103,42 @@ def _normalized_theory(row):
     for key, candidates in THEORY_COLUMN_MAP.items():
         out[key] = _to_float(_first_present(row, candidates))
     out["bound_type"] = _first_present(row, ["bound_type", "Bound Type"])
-    out["duration_analysis"] = _first_present(row, [
-        "duration analysis", "duration_analysis",
-    ])
-    supported = _bool_from_text(_first_present(row, [
-        "supported", "Supported", "support",
-    ]))
+    out["duration_analysis"] = _first_present(
+        row,
+        [
+            "duration analysis",
+            "duration_analysis",
+        ],
+    )
+    supported = _bool_from_text(
+        _first_present(
+            row,
+            [
+                "supported",
+                "Supported",
+                "support",
+            ],
+        )
+    )
     out["theory_supported"] = (
-        supported if supported is not None
+        supported
+        if supported is not None
         else out.get("theoretical_operator_time_us") is not None
     )
     return out
 
 
 def _explicit_org_index(row):
-    value = _first_present(row, [
-        "org_index",
-        "Org Index",
-        "source_org_index",
-        "kernel_details_org_index",
-        "csv_org_index",
-    ])
+    value = _first_present(
+        row,
+        [
+            "org_index",
+            "Org Index",
+            "source_org_index",
+            "kernel_details_org_index",
+            "csv_org_index",
+        ],
+    )
     if value is None:
         return None
     try:
@@ -180,7 +195,8 @@ def merge(raw_details_path, operator_analysis_csv, output_path):
     os.makedirs(os.path.dirname(out_abs) or ".", exist_ok=True)
     if os.path.abspath(raw_details_path) == out_abs:
         fd, tmp = tempfile.mkstemp(
-            prefix=".raw_ops_details.", suffix=".json",
+            prefix=".raw_ops_details.",
+            suffix=".json",
             dir=os.path.dirname(out_abs) or ".",
         )
         os.close(fd)
@@ -199,12 +215,20 @@ def merge(raw_details_path, operator_analysis_csv, output_path):
 
 def parse_args():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--raw-ops-details", required=True,
-                   help="raw_ops_details.json from Step 1")
-    p.add_argument("--operator-analysis-csv", required=True,
-                   help="operator_analysis.csv from operator-theoretical-perf")
-    p.add_argument("-o", "--output", required=True,
-                   help="output raw_ops_details.json; may equal --raw-ops-details")
+    p.add_argument(
+        "--raw-ops-details", required=True, help="raw_ops_details.json from Step 1"
+    )
+    p.add_argument(
+        "--operator-analysis-csv",
+        required=True,
+        help="operator_analysis.csv from operator-theoretical-perf",
+    )
+    p.add_argument(
+        "-o",
+        "--output",
+        required=True,
+        help="output raw_ops_details.json; may equal --raw-ops-details",
+    )
     return p.parse_args()
 
 

@@ -18,8 +18,8 @@ NPU Profiling 采集模板脚本
     4. 查看: tensorboard --logdir=./prof
 
 三条核心规则（对应 SKILL.md 的三条"关键"）：
-    1. 必须传 ExperimentalConfig(Level1 + PipeUtilization)，否则 kernel_details 只有 9 列
-    2. prof.step() 总调用次数 >= schedule_warmup + active + 1；多调一次收尾
+    1. 按分析需求配置 ExperimentalConfig，流水线利用率使用 Level1 + PipeUtilization
+    2. prof.step() 每次真实推理后调用，覆盖所选 schedule 窗口
     3. 第一次 torch.compile / torchair / JIT 预热放在 profiler 外（prefill / decode 本身按需选择采或不采）
 """
 
@@ -35,17 +35,16 @@ from torch_npu.profiler import _ExperimentalConfig
 logger = logging.getLogger(__name__)
 
 # ============ 配置区域 ============
-SAVE_PATH = "./prof"                  # 结果保存路径
-PHASE = "decode"                       # "prefill" | "decode" | "both" | "separate"
-DECODE_STEPS = 30                      # PHASE 含 decode 时，循环内真正跑推理的步数
-SCHEDULE_WARMUP = 0                    # profile 内 warmup（通常 0；真正的图编译预热放在 profiler 外做）
-EXTRA_STEP_AT_END = True               # True：loop 后补一次 prof.step() 做收尾（推荐）
+SAVE_PATH = "./prof"  # 结果保存路径
+PHASE = "decode"  # "prefill" | "decode" | "both" | "separate"
+DECODE_STEPS = 30  # PHASE 含 decode 时，循环内真正跑推理的步数
 
 
 # ============ Profiler 创建 ============
 
+
 def create_profiler(save_path, warmup, active):
-    """创建 NPU Profiler —— Level1 + PipeUtilization 拿到 47 列 kernel_details。"""
+    """创建 NPU Profiler —— 按分析需求配置 Level1 + PipeUtilization。"""
     os.makedirs(save_path, exist_ok=True)
     experimental_config = _ExperimentalConfig(
         profiler_level=torch_npu.profiler.ProfilerLevel.Level1,
@@ -61,13 +60,18 @@ def create_profiler(save_path, warmup, active):
         profile_memory=False,
         experimental_config=experimental_config,
         schedule=torch_npu.profiler.schedule(
-            wait=0, warmup=warmup, active=active, repeat=1, skip_first=0,
+            wait=0,
+            warmup=warmup,
+            active=active,
+            repeat=1,
+            skip_first=0,
         ),
         on_trace_ready=torch_npu.profiler.tensorboard_trace_handler(save_path),
     )
 
 
 # ============ 用户替换区：放你自己的代码 ============
+
 
 def build_model():
     """加载/初始化模型，返回 (model, 必要的 state)。"""
@@ -103,63 +107,63 @@ def run_one_decode(model, x, device):
 
 # ============ 主流程 ============
 
-def _assert_step_budget(n_active, n_steps_called):
-    """校验 prof.step() 总次数是否满足 schedule 预算，不满足则抛 RuntimeError。"""
-    required = SCHEDULE_WARMUP + n_active + 1
-    if n_steps_called < required:
-        raise RuntimeError(
-            f"prof.step() 总次数 {n_steps_called} < {required} "
-            f"(schedule_warmup+active+1) -- 会触发 Incorrect schedule warning。"
-            f"请把 EXTRA_STEP_AT_END 设为 True 或提高步数。"
-        )
-
 
 def profile_decode_only(model, x, device):
     """模式 A：只采 decode。"""
     active = DECODE_STEPS
-    total_steps = DECODE_STEPS + (1 if EXTRA_STEP_AT_END else 0)
-    _assert_step_budget(active, total_steps)
+    total_steps = DECODE_STEPS
 
-    prof_ctx = create_profiler(SAVE_PATH, SCHEDULE_WARMUP, active)
-    logger.info("[PHASE=decode] schedule(warmup=%d, active=%d); prof.step() total = %d",
-                SCHEDULE_WARMUP, active, total_steps)
+    prof_ctx = create_profiler(SAVE_PATH, 0, active)
+    logger.info(
+        "[PHASE=decode] schedule(warmup=%d, active=%d); prof.step() total = %d",
+        0,
+        active,
+        total_steps,
+    )
     with prof_ctx as prof:
         for step in range(DECODE_STEPS):
             t0 = time.time()
             run_one_decode(model, x, device)
-            logger.info("  decode step %d/%d: %.2f ms", step + 1, DECODE_STEPS, (time.time() - t0) * 1000)
-            prof.step()
-        if EXTRA_STEP_AT_END:
+            logger.info(
+                "  decode step %d/%d: %.2f ms",
+                step + 1,
+                DECODE_STEPS,
+                (time.time() - t0) * 1000,
+            )
             prof.step()
 
 
 def profile_prefill_only(model, x, device):
     """模式 B：只采 prefill。"""
     active = 1
-    total_steps = 1 + (1 if EXTRA_STEP_AT_END else 0)
-    _assert_step_budget(active, total_steps)
+    total_steps = 1
 
-    prof_ctx = create_profiler(SAVE_PATH, SCHEDULE_WARMUP, active)
-    logger.info("[PHASE=prefill] schedule(warmup=%d, active=%d); prof.step() total = %d",
-                SCHEDULE_WARMUP, active, total_steps)
+    prof_ctx = create_profiler(SAVE_PATH, 0, active)
+    logger.info(
+        "[PHASE=prefill] schedule(warmup=%d, active=%d); prof.step() total = %d",
+        0,
+        active,
+        total_steps,
+    )
     with prof_ctx as prof:
         t0 = time.time()
         run_prefill(model, x, device)
         logger.info("  prefill step 1/1: %.2f ms", (time.time() - t0) * 1000)
         prof.step()
-        if EXTRA_STEP_AT_END:
-            prof.step()
 
 
 def profile_both_in_one_trace(model, x, device):
     """模式 C：一次性采 prefill + decode，同一条 timeline。"""
     active = 1 + DECODE_STEPS
-    total_steps = 1 + DECODE_STEPS + (1 if EXTRA_STEP_AT_END else 0)
-    _assert_step_budget(active, total_steps)
+    total_steps = 1 + DECODE_STEPS
 
-    prof_ctx = create_profiler(SAVE_PATH, SCHEDULE_WARMUP, active)
-    logger.info("[PHASE=both] schedule(warmup=%d, active=%d); prof.step() total = %d",
-                SCHEDULE_WARMUP, active, total_steps)
+    prof_ctx = create_profiler(SAVE_PATH, 0, active)
+    logger.info(
+        "[PHASE=both] schedule(warmup=%d, active=%d); prof.step() total = %d",
+        0,
+        active,
+        total_steps,
+    )
     with prof_ctx as prof:
         t0 = time.time()
         run_prefill(model, x, device)
@@ -168,9 +172,12 @@ def profile_both_in_one_trace(model, x, device):
         for step in range(DECODE_STEPS):
             t0 = time.time()
             run_one_decode(model, x, device)
-            logger.info("  decode step %d/%d: %.2f ms", step + 1, DECODE_STEPS, (time.time() - t0) * 1000)
-            prof.step()
-        if EXTRA_STEP_AT_END:
+            logger.info(
+                "  decode step %d/%d: %.2f ms",
+                step + 1,
+                DECODE_STEPS,
+                (time.time() - t0) * 1000,
+            )
             prof.step()
 
 
@@ -178,20 +185,16 @@ def profile_separate(model, x, device):
     """模式 D：prefill 和 decode 用两个独立 save_path 各采一次。"""
     # prefill
     prefill_path = os.path.join(SAVE_PATH, "prefill")
-    with create_profiler(prefill_path, SCHEDULE_WARMUP, 1) as prof:
+    with create_profiler(prefill_path, 0, 1) as prof:
         run_prefill(model, x, device)
         prof.step()
-        if EXTRA_STEP_AT_END:
-            prof.step()
     logger.info("[PHASE=separate] prefill trace -> %s", prefill_path)
 
     # decode
     decode_path = os.path.join(SAVE_PATH, "decode")
-    with create_profiler(decode_path, SCHEDULE_WARMUP, DECODE_STEPS) as prof:
+    with create_profiler(decode_path, 0, DECODE_STEPS) as prof:
         for _ in range(DECODE_STEPS):
             run_one_decode(model, x, device)
-            prof.step()
-        if EXTRA_STEP_AT_END:
             prof.step()
     logger.info("[PHASE=separate] decode trace  -> %s", decode_path)
 
@@ -218,9 +221,10 @@ def main():
     model, x, device = build_model()
 
     # 2) 图编译 / JIT 预热（不采）—— 真正污染采样的是这里，不是 prefill 本身
-    logger.info("[2/3] 图编译 / JIT 预热（跑一次 prefill + 一次 decode 暖图；不进 profiler 窗口）...")
+    logger.info("[2/3] 在采集窗口外准备输入并预热目标执行路径...")
     run_prefill(model, x, device)
-    warm_one_decode(model, x, device)
+    if PHASE != "prefill":
+        warm_one_decode(model, x, device)
 
     # 3) 进 profiler 采集
     logger.info("[3/3] 开始采集 (PHASE=%s)...", PHASE)
@@ -230,12 +234,15 @@ def main():
     logger.info("采集完成")
     logger.info("=" * 60)
     logger.info("结果保存在: %s", os.path.abspath(SAVE_PATH))
-    logger.info("建议跑 SKILL.md「产物自检清单」确认 kernel_details 是 47 列、"
-                "trace_view 以 `]` 结尾、op/api_statistic 存在。")
+    logger.info(
+        "按 SKILL.md「产物自检清单」核对目标阶段、rank、所需字段和 trace 完整性。"
+    )
 
 
 if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    logging.basicConfig(
+        level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s"
+    )
     try:
         main()
     except Exception as exc:  # 顶层入口统一兜底，以非 0 退出码退出

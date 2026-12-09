@@ -59,17 +59,17 @@ Rule fields (all listed conditions must hold; first matching cluster wins):
 Reported sub-items per component_type:
   - one row per cluster: wall_ms = union duration of that cluster's ops in the
     instance; outliers detected on wall_ms across instances.
-  - one synthetic row 'bubble': layer-level idle gap, computed as
-    span_ms − union_wall_ms (gap between adjacent ops on the layer timeline).
+  - one synthetic row 'bubble': component-level idle gap, computed as
+    span_ms − union_wall_ms (gap between adjacent ops on the component timeline).
     Outliers detected on the bubble series across instances.
-  - TOTAL row: layer end-to-end span = max_op_end − min_op_start, i.e. the
-    wall-clock interval a user sees when framing the layer in trace_view.
+  - TOTAL row: component instance span = max_op_end − min_op_start, i.e. the
+    wall-clock interval a user sees when framing the component in trace_view.
     Equals union_wall + bubble. Outliers on that span series.
 
 Cross-cluster overlap (overlap_summary): the absolute gap is
 Σ cluster_wall − union_wall (time double-counted across buckets); the
-reported pct is gap / TOTAL (span) so it lines up with the layer
-end-to-end time a user sees in trace_view.
+reported pct is gap / TOTAL (span) so it lines up with the component
+span a user sees in trace_view.
 
 Outlier method: IQR (k=1.5 default) or z-score; configured by spec.outlier.
 """
@@ -94,8 +94,10 @@ from merge_theoretical_columns import _to_float
 logger = logging.getLogger(__name__)
 
 
-UNMATCHED_PCT_HARD_LIMIT = 0.05    # > 5% unmatched ops 视为 Phase 1.5 漏 ack
-CLUSTER_COVERAGE_MIN_PCT = 80.0    # Σ cluster_wall.median / TOTAL.median 低于此值时红字提示
+UNMATCHED_PCT_HARD_LIMIT = 0.05  # > 5% unmatched ops 视为 Phase 1.5 漏 ack
+CLUSTER_COVERAGE_MIN_PCT = (
+    80.0  # Σ cluster_wall.median / TOTAL.median 低于此值时红字提示
+)
 
 
 def load_json(path):
@@ -104,8 +106,10 @@ def load_json(path):
 
 
 def validate_draft_schema(draft):
-    if (draft.get("mode") != "stream_sample_driven"
-            or draft.get("schema_version") != "structure_draft.stream.v1"):
+    if (
+        draft.get("mode") != "stream_sample_driven"
+        or draft.get("schema_version") != "structure_draft.stream.v1"
+    ):
         raise ValueError(
             f"draft mode={draft.get('mode')!r}, "
             f"schema_version={draft.get('schema_version')!r} not supported — "
@@ -128,12 +132,16 @@ def op_indices_from_instance(instance):
 def instances_by_type_from_draft(draft):
     by_type = defaultdict(list)
     for c in draft.get("components", []):
-        by_type[c["type"]].append({
-            "layer_idx": c["layer_idx"],
-            "phase": c["phase"],
-            "op_indices": op_indices_from_component(c),
-            "displaced_op_indices": [int(i) for i in c.get("displaced_op_indices") or []],
-        })
+        by_type[c["type"]].append(
+            {
+                "layer_idx": c["layer_idx"],
+                "phase": c["phase"],
+                "op_indices": op_indices_from_component(c),
+                "displaced_op_indices": [
+                    int(i) for i in c.get("displaced_op_indices") or []
+                ],
+            }
+        )
     return by_type
 
 
@@ -143,11 +151,21 @@ def build_match_predicate(rule):
         return lambda _op: True
 
     op_name = rule.get("op_name")
-    op_name_re = re.compile(rule["op_name_regex"]) if rule.get("op_name_regex") else None
+    op_name_re = (
+        re.compile(rule["op_name_regex"]) if rule.get("op_name_regex") else None
+    )
     in_contains = rule.get("input_shapes_contains")
-    in_re = re.compile(rule["input_shapes_regex"]) if rule.get("input_shapes_regex") else None
+    in_re = (
+        re.compile(rule["input_shapes_regex"])
+        if rule.get("input_shapes_regex")
+        else None
+    )
     out_contains = rule.get("output_shapes_contains")
-    out_re = re.compile(rule["output_shapes_regex"]) if rule.get("output_shapes_regex") else None
+    out_re = (
+        re.compile(rule["output_shapes_regex"])
+        if rule.get("output_shapes_regex")
+        else None
+    )
 
     def match(op):
         name = op.get("normalized_name", "")
@@ -339,6 +357,7 @@ class _ComponentAccumulator:
     candidates, and the TOTAL/bubble/overlap/displaced series. All keyed by the
     fixed cluster_order so downstream sub-item building stays deterministic.
     """
+
     cluster_order: list
     n_inst: int
     per_inst_wall_cluster: dict = field(default_factory=dict)
@@ -351,8 +370,12 @@ class _ComponentAccumulator:
     total_span: list = field(default_factory=list)
     total_bubble: list = field(default_factory=list)
     unmatched: defaultdict = field(default_factory=lambda: defaultdict(int))
-    displaced_wall_by_stream: defaultdict = field(default_factory=lambda: defaultdict(list))
-    displaced_count_by_stream: defaultdict = field(default_factory=lambda: defaultdict(int))
+    displaced_wall_by_stream: defaultdict = field(
+        default_factory=lambda: defaultdict(list)
+    )
+    displaced_count_by_stream: defaultdict = field(
+        default_factory=lambda: defaultdict(int)
+    )
     per_inst_sum_minus_total: list = field(default_factory=list)
     pair_keys: list = field(default_factory=list)
     per_inst_pair_overlap: dict = field(default_factory=dict)
@@ -361,13 +384,15 @@ class _ComponentAccumulator:
         order = self.cluster_order
         self.per_inst_wall_cluster = {c: [] for c in order}
         self.cluster_slot_durs = {c: {} for c in order}
-        self.cluster_op_counts = {c: [defaultdict(int) for _ in range(self.n_inst)]
-                                  for c in order}
+        counts = {c: [defaultdict(int) for _ in range(self.n_inst)] for c in order}
+        self.cluster_op_counts = counts
         self.cluster_op_records = {c: [] for c in order}
         self.cluster_theory_candidates = {c: [] for c in order}
-        self.pair_keys = [(order[i], order[j])
-                          for i in range(len(order))
-                          for j in range(i + 1, len(order))]
+        self.pair_keys = [
+            (order[i], order[j])
+            for i in range(len(order))
+            for j in range(i + 1, len(order))
+        ]
         self.per_inst_pair_overlap = {p: [] for p in self.pair_keys}
 
 
@@ -379,6 +404,7 @@ class RenderContext:
     decision inputs so the section-building call chain stays under the argument
     limit; behaviour is identical to threading the fields individually.
     """
+
     operators: list
     outlier_cfg: dict
     details_by_idx: dict = None
@@ -389,6 +415,7 @@ class RenderContext:
 @dataclass
 class _TheoryContext:
     """Per-component inputs for theory-candidate aggregation."""
+
     component_type: str
     operators: list
     details_by_idx: dict
@@ -399,6 +426,7 @@ class _TheoryContext:
 @dataclass
 class _TheorySlot:
     """One (sub_item, instance) slot fed into theory aggregation."""
+
     sub_item: str
     inst_idx: int
     inst: dict
@@ -408,6 +436,7 @@ class _TheorySlot:
 @dataclass
 class _AnalysisContext:
     """Per-component invariants threaded through instance accumulation."""
+
     operators: list
     compiled: list
     acc: "_ComponentAccumulator"
@@ -445,7 +474,9 @@ def _classify_instance_ops(inst_idx, inst, inst_op_indices, actx):
     by_cluster_op_indices = defaultdict(list)
     all_intervals = []
     all_op_indices = []
-    occ_counter = defaultdict(lambda: defaultdict(int))  # cluster -> op_name -> next occ
+    occ_counter = defaultdict(
+        lambda: defaultdict(int)
+    )  # cluster -> op_name -> next occ
     for i in inst_op_indices:
         op = operators[i]
         st = op.get("start_time_us")
@@ -469,14 +500,16 @@ def _classify_instance_ops(inst_idx, inst, inst_op_indices, actx):
         if slot not in acc.cluster_slot_durs[cname]:
             acc.cluster_slot_durs[cname][slot] = [None] * acc.n_inst
         acc.cluster_slot_durs[cname][slot][inst_idx] = dur
-        acc.cluster_op_records[cname].append({
-            "inst_idx": inst_idx,
-            "op_idx": op.get("index", i),
-            "phase": inst["phase"],
-            "layer_idx": inst["layer_idx"],
-            "op_name": op_name,
-            "occurrence": occ,
-        })
+        acc.cluster_op_records[cname].append(
+            {
+                "inst_idx": inst_idx,
+                "op_idx": op.get("index", i),
+                "phase": inst["phase"],
+                "layer_idx": inst["layer_idx"],
+                "op_name": op_name,
+                "occurrence": occ,
+            }
+        )
     return by_cluster, by_cluster_op_indices, all_intervals, all_op_indices
 
 
@@ -484,8 +517,8 @@ def _accumulate_instance(inst_idx, inst, actx):
     """Process one instance end-to-end, appending its series into actx.acc."""
     acc = actx.acc
     displaced_idx = _accumulate_displaced(inst, actx.operators, acc)
-    inst_op_indices = [i for i in op_indices_from_instance(inst)
-                       if i not in displaced_idx]
+    op_indices = op_indices_from_instance(inst)
+    inst_op_indices = [i for i in op_indices if i not in displaced_idx]
     by_cluster, by_cluster_op_indices, all_intervals, all_op_indices = (
         _classify_instance_ops(inst_idx, inst, inst_op_indices, actx)
     )
@@ -500,20 +533,24 @@ def _accumulate_instance(inst_idx, inst, actx):
     acc.total_span.append(span_total)
     acc.total_bubble.append(max(0.0, span_total - wall_total))
     acc.per_inst_sum_minus_total.append(max(0.0, sum_walls - wall_total))
-    for (a, b) in acc.pair_keys:
+    for a, b in acc.pair_keys:
         acc.per_inst_pair_overlap[(a, b)].append(
             pair_overlap_us(by_cluster.get(a, []), by_cluster.get(b, []))
         )
     if actx.theory is not None:
         for c in acc.cluster_order:
-            acc.cluster_theory_candidates[c].append(build_theory_candidate(
-                _TheorySlot(c, inst_idx, inst, by_cluster_op_indices.get(c, [])),
+            acc.cluster_theory_candidates[c].append(
+                build_theory_candidate(
+                    _TheorySlot(c, inst_idx, inst, by_cluster_op_indices.get(c, [])),
+                    actx.theory,
+                )
+            )
+        acc.total_theory_candidates.append(
+            build_theory_candidate(
+                _TheorySlot("TOTAL", inst_idx, inst, all_op_indices),
                 actx.theory,
-            ))
-        acc.total_theory_candidates.append(build_theory_candidate(
-            _TheorySlot("TOTAL", inst_idx, inst, all_op_indices),
-            actx.theory,
-        ))
+            )
+        )
 
 
 def _kernel_outliers_for_cluster(cname, instances, acc, method, k):
@@ -530,15 +567,17 @@ def _kernel_outliers_for_cluster(cname, instances, acc, method, k):
         baseline = statistics.median(valid_vals)
         for pos in sorted(slot_out_pos):
             ii = valid_idx[pos]
-            kernel_outliers.append({
-                "op_name": op_name,
-                "occurrence": occ,
-                "instance_idx": ii,
-                "phase": instances[ii]["phase"],
-                "layer_idx": instances[ii]["layer_idx"],
-                "duration_us": durs[ii],
-                "baseline_median_us": baseline,
-            })
+            kernel_outliers.append(
+                {
+                    "op_name": op_name,
+                    "occurrence": occ,
+                    "instance_idx": ii,
+                    "phase": instances[ii]["phase"],
+                    "layer_idx": instances[ii]["layer_idx"],
+                    "duration_us": durs[ii],
+                    "baseline_median_us": baseline,
+                }
+            )
     kernel_outliers.sort(key=lambda x: -abs(x["duration_us"] - x["baseline_median_us"]))
     return kernel_outliers
 
@@ -559,17 +598,22 @@ def _kernel_count_anomalies_for_cluster(cname, instances, acc):
         for ii, cnt in enumerate(vec):
             if cnt == modal_count:
                 continue
-            kernel_count_anomalies.append({
-                "op_name": op_name,
-                "instance_idx": ii,
-                "phase": instances[ii]["phase"],
-                "layer_idx": instances[ii]["layer_idx"],
-                "count": cnt,
-                "modal_count": modal_count,
-            })
+            kernel_count_anomalies.append(
+                {
+                    "op_name": op_name,
+                    "instance_idx": ii,
+                    "phase": instances[ii]["phase"],
+                    "layer_idx": instances[ii]["layer_idx"],
+                    "count": cnt,
+                    "modal_count": modal_count,
+                }
+            )
     kernel_count_anomalies.sort(
-        key=lambda x: (-abs(x["count"] - x["modal_count"]),
-                       x["op_name"], x["instance_idx"])
+        key=lambda x: (
+            -abs(x["count"] - x["modal_count"]),
+            x["op_name"],
+            x["instance_idx"],
+        )
     )
     return kernel_count_anomalies
 
@@ -580,19 +624,25 @@ def _build_cluster_sub_items(compiled, instances, acc, method, k):
     for cname, desc, _preds in compiled:
         series = acc.per_inst_wall_cluster[cname]
         idx, outs = outliers_for(series, instances, method, k)
-        sub_items.append({
-            "name": cname,
-            "kind": "cluster",
-            "description": desc,
-            "metric": series_metrics(series),
-            "outliers": outs,
-            "outlier_idx": sorted(idx),
-            "per_instance_ms": [v / 1000.0 for v in series],
-            "kernel_outliers": _kernel_outliers_for_cluster(cname, instances, acc, method, k),
-            "kernel_count_anomalies": _kernel_count_anomalies_for_cluster(cname, instances, acc),
-            "op_records": acc.cluster_op_records[cname],
-            "theoretical": summarize_theory(acc.cluster_theory_candidates[cname]),
-        })
+        sub_items.append(
+            {
+                "name": cname,
+                "kind": "cluster",
+                "description": desc,
+                "metric": series_metrics(series),
+                "outliers": outs,
+                "outlier_idx": sorted(idx),
+                "per_instance_ms": [v / 1000.0 for v in series],
+                "kernel_outliers": _kernel_outliers_for_cluster(
+                    cname, instances, acc, method, k
+                ),
+                "kernel_count_anomalies": _kernel_count_anomalies_for_cluster(
+                    cname, instances, acc
+                ),
+                "op_records": acc.cluster_op_records[cname],
+                "theoretical": summarize_theory(acc.cluster_theory_candidates[cname]),
+            }
+        )
     return sub_items
 
 
@@ -600,7 +650,9 @@ def _build_overlap_summary(acc):
     """Cross-cluster overlap summary: gap vs union + top pairwise overlaps."""
     per_inst_sum_minus_total = acc.per_inst_sum_minus_total
     total_span = acc.total_span
-    med_gap = statistics.median(per_inst_sum_minus_total) if per_inst_sum_minus_total else 0.0
+    med_gap = (
+        statistics.median(per_inst_sum_minus_total) if per_inst_sum_minus_total else 0.0
+    )
     max_gap = max(per_inst_sum_minus_total) if per_inst_sum_minus_total else 0.0
     med_total = statistics.median(total_span) if total_span else 0.0
     pair_summaries = []
@@ -610,13 +662,15 @@ def _build_overlap_summary(acc):
         med = statistics.median(vals)
         if med <= 0:
             continue
-        pair_summaries.append({
-            "cluster_a": a,
-            "cluster_b": b,
-            "median_overlap_ms": med / 1000.0,
-            "median_overlap_pct": (med / med_total * 100) if med_total else 0.0,
-            "max_overlap_ms": max(vals) / 1000.0,
-        })
+        pair_summaries.append(
+            {
+                "cluster_a": a,
+                "cluster_b": b,
+                "median_overlap_ms": med / 1000.0,
+                "median_overlap_pct": (med / med_total * 100) if med_total else 0.0,
+                "max_overlap_ms": max(vals) / 1000.0,
+            }
+        )
     pair_summaries.sort(key=lambda p: -p["median_overlap_ms"])
     return {
         "median_gap_ms": med_gap / 1000.0,
@@ -632,21 +686,26 @@ def _build_displaced_summary(acc):
     summary = []
     for sid, walls in sorted(acc.displaced_wall_by_stream.items()):
         med_wall = statistics.median(walls) if walls else 0.0
-        summary.append({
-            "stream_id": sid,
-            "op_count": acc.displaced_count_by_stream[sid],
-            "median_wall_ms": med_wall / 1000.0,
-            "pct_of_total": ((med_wall / med_total_span * 100)
-                             if walls and med_total_span else 0.0),
-        })
+        summary.append(
+            {
+                "stream_id": sid,
+                "op_count": acc.displaced_count_by_stream[sid],
+                "median_wall_ms": med_wall / 1000.0,
+                "pct_of_total": (
+                    (med_wall / med_total_span * 100)
+                    if walls and med_total_span
+                    else 0.0
+                ),
+            }
+        )
     return summary
 
 
 def analyze_component_type(component_type, instances, compiled, ctx):
-    """For each instance: classify ops, compute per-cluster wall + layer bubble.
+    """For each instance: classify ops, compute per-cluster wall + component bubble.
 
     Returns list of sub-items (clusters in spec order, then synthetic 'bubble')
-    plus a 'total' dict (layer wall) and an 'unmatched' counter.
+    plus a 'total' dict (component span) and an 'unmatched' counter.
     Each sub-item: {name, kind, description, metric, outliers, per_instance_ms,
                     outlier_idx, kernel_outliers}
       outlier_idx flags instance indices whose cluster-wall is an outlier.
@@ -661,14 +720,21 @@ def analyze_component_type(component_type, instances, compiled, ctx):
     k = ctx.outlier_cfg.get("k", 1.5)
     cluster_order = [name for name, _d, _p in compiled]
     acc = _ComponentAccumulator(cluster_order=cluster_order, n_inst=len(instances))
-    theory_present = _has_theory_columns(ctx.details_by_idx)   # 理论性能可选；缺则列留空
+    theory_present = _has_theory_columns(ctx.details_by_idx)  # 理论性能可选；缺则列留空
     theory = (
-        _TheoryContext(component_type, ctx.operators, ctx.details_by_idx,
-                       ctx.theory_decisions or {}, ctx.review_ratio)
-        if theory_present else None
+        _TheoryContext(
+            component_type,
+            ctx.operators,
+            ctx.details_by_idx,
+            ctx.theory_decisions or {},
+            ctx.review_ratio,
+        )
+        if theory_present
+        else None
     )
-    actx = _AnalysisContext(operators=ctx.operators, compiled=compiled,
-                            acc=acc, theory=theory)
+    actx = _AnalysisContext(
+        operators=ctx.operators, compiled=compiled, acc=acc, theory=theory
+    )
 
     for inst_idx, inst in enumerate(instances):
         _accumulate_instance(inst_idx, inst, actx)
@@ -676,19 +742,21 @@ def analyze_component_type(component_type, instances, compiled, ctx):
     sub_items = _build_cluster_sub_items(compiled, instances, acc, method, k)
 
     idx, outs = outliers_for(acc.total_bubble, instances, method, k)
-    sub_items.append({
-        "name": "bubble",
-        "kind": "bubble",
-        "description": "layer idle gap (span − wall)",
-        "metric": series_metrics(acc.total_bubble),
-        "outliers": outs,
-        "outlier_idx": sorted(idx),
-        "per_instance_ms": [v / 1000.0 for v in acc.total_bubble],
-    })
+    sub_items.append(
+        {
+            "name": "bubble",
+            "kind": "bubble",
+            "description": "component idle gap (span − wall)",
+            "metric": series_metrics(acc.total_bubble),
+            "outliers": outs,
+            "outlier_idx": sorted(idx),
+            "per_instance_ms": [v / 1000.0 for v in acc.total_bubble],
+        }
+    )
 
     idx, outs = outliers_for(acc.total_span, instances, method, k)
     total = {
-        "description": "layer end-to-end span (max_end − min_start, 含 bubble)",
+        "description": "component instance span (max_end − min_start, 含 bubble)",
         "metric": series_metrics(acc.total_span),
         "outliers": outs,
         "outlier_idx": sorted(idx),
@@ -715,15 +783,20 @@ def fmt_duration_ms(value_ms):
 
 
 def fmt_outliers(outs):
-    return ", ".join(
-        f"{o['phase']}#{o['layer_idx']} ({fmt_duration_ms(o['value_ms'])})"
-        for o in outs
-    ) or "—"
+    return (
+        ", ".join(
+            f"{outlier['phase']}#{outlier['layer_idx']} ({fmt_duration_ms(outlier['value_ms'])})"
+            for outlier in outs
+        )
+        or "—"
+    )
 
 
 def _has_theory_columns(details_by_idx):
-    """理论列是否存在（Step 1.5 是否跑过）。理论性能是可选的——外部
-    operator-theoretical-perf skill 可能不存在；没跑则 render 把理论列留空，不阻塞。"""
+    """Report whether the theoretical columns exist, which tells whether Step 1.5 ran.
+    Theoretical performance is optional because the external operator-theoretical-perf
+    skill may be unavailable; when it has not run, render leaves those columns empty
+    rather than blocking."""
     if not details_by_idx:
         return False
     return any("theoretical_operator_time_us" in d for d in details_by_idx.values())
@@ -734,7 +807,11 @@ def _detail_theory_us(detail):
         return None
     supported = detail.get("theory_supported")
     if isinstance(supported, str) and supported.strip().lower() in {
-        "false", "0", "no", "n/a", "unsupported",
+        "false",
+        "0",
+        "no",
+        "n/a",
+        "unsupported",
     }:
         return None
     if supported is False:
@@ -774,13 +851,15 @@ def load_theory_decisions(path):
 
 def _aggregate_theory_streams(op_indices, operators, details_by_idx):
     """Bucket ops by stream_id and tally theory/observed-union → (rows, missing)."""
-    streams = defaultdict(lambda: {
-        "op_count": 0,
-        "supported_count": 0,
-        "unsupported_count": 0,
-        "theoretical_sum_us": 0.0,
-        "intervals": [],
-    })
+    streams = defaultdict(
+        lambda: {
+            "op_count": 0,
+            "supported_count": 0,
+            "unsupported_count": 0,
+            "theoretical_sum_us": 0.0,
+            "intervals": [],
+        }
+    )
     missing_theory = 0
     for i in op_indices:
         op = operators[i]
@@ -804,15 +883,17 @@ def _aggregate_theory_streams(op_indices, operators, details_by_idx):
     for stream, row in streams.items():
         op_count = row["op_count"]
         supported = row["supported_count"]
-        stream_rows.append({
-            "stream_id": stream,
-            "op_count": op_count,
-            "supported_count": supported,
-            "unsupported_count": row["unsupported_count"],
-            "supported_pct": supported / op_count * 100.0 if op_count else 0.0,
-            "observed_union_us": wall_and_span_us(row["intervals"])[0],
-            "theoretical_sum_us": row["theoretical_sum_us"] if supported else None,
-        })
+        stream_rows.append(
+            {
+                "stream_id": stream,
+                "op_count": op_count,
+                "supported_count": supported,
+                "unsupported_count": row["unsupported_count"],
+                "supported_pct": supported / op_count * 100.0 if op_count else 0.0,
+                "observed_union_us": wall_and_span_us(row["intervals"])[0],
+                "theoretical_sum_us": row["theoretical_sum_us"] if supported else None,
+            }
+        )
     stream_rows.sort(key=lambda x: x["observed_union_us"], reverse=True)
     return stream_rows, missing_theory
 
@@ -833,8 +914,12 @@ def _select_theory_stream(stream_rows, decision, review_ratio):
 
     needs_agent_review = False
     if len(stream_rows) >= 2 and stream_rows[0]["observed_union_us"] > 0:
-        ratio = stream_rows[1]["observed_union_us"] / stream_rows[0]["observed_union_us"]
-        needs_agent_review = ratio >= review_ratio and selection_source != "agent_decision"
+        ratio = (
+            stream_rows[1]["observed_union_us"] / stream_rows[0]["observed_union_us"]
+        )
+        needs_agent_review = (
+            ratio >= review_ratio and selection_source != "agent_decision"
+        )
     return selected, selection_source, selection_warning, needs_agent_review
 
 
@@ -853,11 +938,9 @@ def build_theory_candidate(slot, ctx):
 
     # exact (ct, sub, phase, layer) → full wildcard (ct, sub, None, None).
     # The wildcard lets one decision cover all instances of a slot.
-    decision = (
-        ctx.decisions.get((ctx.component_type, slot.sub_item,
-                           inst.get("phase"), inst.get("layer_idx")))
-        or ctx.decisions.get((ctx.component_type, slot.sub_item, None, None))
-    )
+    decision = ctx.decisions.get(
+        (ctx.component_type, slot.sub_item, inst.get("phase"), inst.get("layer_idx"))
+    ) or ctx.decisions.get((ctx.component_type, slot.sub_item, None, None))
     selected, selection_source, selection_warning, needs_agent_review = (
         _select_theory_stream(stream_rows, decision, ctx.review_ratio)
     )
@@ -904,15 +987,20 @@ def summarize_theory(candidates):
         ),
         "multi_stream_count": sum(1 for c in candidates if c.get("multi_stream")),
         "missing_semantic_note_count": sum(
-            1 for c in candidates
+            1
+            for c in candidates
             if c.get("multi_stream") and not c.get("semantic_note")
         ),
-        "semantic_notes": sorted({
-            c.get("semantic_note")
-            for c in candidates
-            if c.get("multi_stream") and c.get("semantic_note")
-        }),
-        "missing_theory_count": sum(c.get("missing_theory_count", 0) for c in candidates),
+        "semantic_notes": sorted(
+            {
+                c.get("semantic_note")
+                for c in candidates
+                if c.get("multi_stream") and c.get("semantic_note")
+            }
+        ),
+        "missing_theory_count": sum(
+            c.get("missing_theory_count", 0) for c in candidates
+        ),
         "per_instance": candidates,
     }
 
@@ -952,8 +1040,14 @@ def render_theory_cell(summary, actual_median_ms):
     if miss_n:
         notes.append(f"{miss_n} unsupported")
 
-    ratio_html = f"<span class='theory-ratio'>wall/theory {ratio:.2f}x</span>" if ratio else ""
-    note_html = f"<span class='theory-note'>{html.escape('; '.join(notes))}</span>" if notes else ""
+    ratio_html = (
+        f"<span class='theory-ratio'>wall/theory {ratio:.2f}x</span>" if ratio else ""
+    )
+    note_html = (
+        f"<span class='theory-note'>{html.escape('; '.join(notes))}</span>"
+        if notes
+        else ""
+    )
     return (
         f"<span class='theory-main'>{fmt_duration_ms(med)}</span>"
         f"{ratio_html}{note_html}"
@@ -1007,21 +1101,21 @@ def _row_insight_targets(record):
         )
         if not component_type or not sub_item:
             continue
-        targets.append({
-            "component_type": component_type,
-            "sub_item": sub_item,
-            "mapping_type": (
-                target.get("mapping_type")
-                or record.get("mapping_type")
-                or "direct"
-            ),
-            "mapping_note": target.get("mapping_note") or record.get("mapping_note") or "",
-            "related_targets": (
-                target.get("related_targets")
-                or record.get("related_targets")
-                or []
-            ),
-        })
+        targets.append(
+            {
+                "component_type": component_type,
+                "sub_item": sub_item,
+                "mapping_type": (
+                    target.get("mapping_type") or record.get("mapping_type") or "direct"
+                ),
+                "mapping_note": target.get("mapping_note")
+                or record.get("mapping_note")
+                or "",
+                "related_targets": (
+                    target.get("related_targets") or record.get("related_targets") or []
+                ),
+            }
+        )
     return targets
 
 
@@ -1059,16 +1153,20 @@ def _add_row_insight(lookup, record):
         or (os.path.splitext(os.path.basename(str(source)))[0] if source else "")
     )
     for target in targets:
-        lookup[(target["component_type"], target["sub_item"])].append({
-            "confidence": conf,
-            "summary": summary,
-            "category": str(category) if category else "",
-            "source": source,
-            "evidence": str(evidence) if evidence else "",
-            "mapping_type": target.get("mapping_type") or "direct",
-            "mapping_note": target.get("mapping_note") or "",
-            "related_targets": _format_related_targets(target.get("related_targets")),
-        })
+        lookup[(target["component_type"], target["sub_item"])].append(
+            {
+                "confidence": conf,
+                "summary": summary,
+                "category": str(category) if category else "",
+                "source": source,
+                "evidence": str(evidence) if evidence else "",
+                "mapping_type": target.get("mapping_type") or "direct",
+                "mapping_note": target.get("mapping_note") or "",
+                "related_targets": _format_related_targets(
+                    target.get("related_targets")
+                ),
+            }
+        )
 
 
 def load_agent_insight_annotations(path):
@@ -1094,11 +1192,13 @@ def load_agent_insight_annotations(path):
 
     order = {"high": 0, "medium": 1}
     for key, vals in lookup.items():
-        vals.sort(key=lambda x: (
-            order.get(x["confidence"], 9),
-            x.get("category") or "",
-            x["summary"],
-        ))
+        vals.sort(
+            key=lambda x: (
+                order.get(x["confidence"], 9),
+                x.get("category") or "",
+                x["summary"],
+            )
+        )
         lookup[key] = vals
     return lookup
 
@@ -1119,7 +1219,9 @@ def render_insight_cell(items):
         category_html = (
             f"<span class='insight-category'>{category}</span> " if category else ""
         )
-        evidence_html = f"<span class='insight-evidence'>{evidence}</span>" if evidence else ""
+        evidence_html = (
+            f"<span class='insight-evidence'>{evidence}</span>" if evidence else ""
+        )
         mapping_bits = []
         if mapping_type != "direct":
             mapping_bits.append(f"mapping: {mapping_type}")
@@ -1129,7 +1231,8 @@ def render_insight_cell(items):
             mapping_bits.append(f"related: {related_targets}")
         mapping_html = (
             f"<span class='insight-mapping'>{html.escape('; '.join(mapping_bits))}</span>"
-            if mapping_bits else ""
+            if mapping_bits
+            else ""
         )
         parts.append(
             f"<div class='insight-note {conf}'>"
@@ -1159,8 +1262,11 @@ def _op_status_tags(rec, dur_anom_map, count_anom_map):
         )
         row_cls = "row-slow" if is_slow else "row-fast"
     ca = count_anom_map.get(rec["op_name"])
-    if ca and ca["count"] > ca["modal_count"] and \
-            rec["occurrence"] >= ca["modal_count"]:
+    if (
+        ca
+        and ca["count"] > ca["modal_count"]
+        and rec["occurrence"] >= ca["modal_count"]
+    ):
         tags.append(
             f"<span class='status extra'>多出 "
             f"({ca['count']} vs 多数层 {ca['modal_count']})</span>"
@@ -1217,8 +1323,8 @@ def render_inst_op_table(op_records, details_by_idx, dur_anom_map, count_anom_ma
     dur_anom_map: {(op_name, occurrence): {duration_us, baseline_us}} flagged
         as duration outliers within this cluster, scoped to this instance.
     count_anom_map: {op_name: {count, modal_count}} for this instance — covers
-        both 多出 (count > modal) and 缺失/少出 (count < modal). Missing ops
-        are not in op_records, so we emit synthetic rows at the end.
+        both extra ops (count > modal) and missing ops (count < modal). Missing
+        ops are not in op_records, so we emit synthetic rows at the end.
     """
     if not op_records or not details_by_idx:
         return ""
@@ -1238,10 +1344,8 @@ def render_inst_op_table(op_records, details_by_idx, dur_anom_map, count_anom_ma
         f"<th>{html.escape(c)}</th>" for c in columns
     )
 
-    body_rows = [
-        _op_data_row(rec, op, columns, dur_anom_map, count_anom_map)
-        for rec, op in rows
-    ]
+    anomalies = (dur_anom_map, count_anom_map)
+    body_rows = [_op_data_row(rec, op, columns, *anomalies) for rec, op in rows]
     body_rows.extend(_missing_op_rows(count_anom_map, columns))
 
     return (
@@ -1255,6 +1359,7 @@ def render_inst_op_table(op_records, details_by_idx, dur_anom_map, count_anom_ma
 @dataclass
 class _ChipSpec:
     """Inputs for rendering one sub-item's per-instance chip row."""
+
     per_inst: list
     outlier_idx: list = field(default_factory=list)
     kernel_outliers: list = None
@@ -1293,8 +1398,12 @@ def _chip_outlier_class(v, ref_median):
 
 def _chip_anom_note(dur_anoms, count_anoms):
     """Compact slow/fast/extra/missing count note for one instance's chip."""
-    slow_n = sum(1 for da in dur_anoms.values() if da["duration_us"] > da["baseline_us"])
-    fast_n = sum(1 for da in dur_anoms.values() if da["duration_us"] < da["baseline_us"])
+    slow_n = sum(
+        1 for da in dur_anoms.values() if da["duration_us"] > da["baseline_us"]
+    )
+    fast_n = sum(
+        1 for da in dur_anoms.values() if da["duration_us"] < da["baseline_us"]
+    )
     extra_n = sum(1 for ca in count_anoms.values() if ca["count"] > ca["modal_count"])
     missing_n = sum(1 for ca in count_anoms.values() if ca["count"] < ca["modal_count"])
     anom_parts = []
@@ -1307,8 +1416,7 @@ def _chip_anom_note(dur_anoms, count_anoms):
     if missing_n:
         anom_parts.append(f"<span class='cool'>{missing_n}缺</span>")
     return (
-        f"<span class='anom-note'>{' '.join(anom_parts)}</span>"
-        if anom_parts else ""
+        f"<span class='anom-note'>{' '.join(anom_parts)}</span>" if anom_parts else ""
     )
 
 
@@ -1367,7 +1475,10 @@ def _render_chip(i, v, meta_i, ctx):
     )
     if inst_records or inst_has_anom:
         panel = render_inst_op_table(
-            inst_records or [], ctx["details_by_idx"], dur_anoms, count_anoms,
+            inst_records or [],
+            ctx["details_by_idx"],
+            dur_anoms,
+            count_anoms,
         )
         return (
             f"<details class='chip-d'>"
@@ -1572,13 +1683,11 @@ def _render_section_warnings(sec, parts):
     csp = sec.get("cluster_sum_pct_of_total")
     if csp is not None and csp < CLUSTER_COVERAGE_MIN_PCT:
         parts.append(
-            f"<div class='coverage-warn'>"
-            f"<div class='head'>⚠ cluster wall 中位之和 = {csp:.1f}% TOTAL "
+            "<div class='coverage-warn'><div class='head'>"
+            f"⚠ cluster wall 中位之和 = {csp:.1f}% TOTAL "
             f"(&lt; {CLUSTER_COVERAGE_MIN_PCT:.0f}%)</div>"
-            f"<div>该 component 大量算子落进 bubble / 未匹配 / 漏算子。"
-            f"查下方 Unmatched 面板与 cluster 规则；可能是 catch_all 把真正语义"
-            f"算子吞了，或某段 op 完全没被规则覆盖。</div>"
-            f"</div>"
+            "<div>结合 bubble 与 Unmatched 面板检查时间空隙和分桶遗漏；"
+            "未分类算子需核对 cluster 规则，空隙需结合 trace 定位。</div></div>"
         )
     for d in sec.get("displaced") or []:
         parts.append(
@@ -1625,8 +1734,11 @@ def _render_overlap_warning(ov, parts):
     elif gap_pct > 0.0:
         # 少量 overlap：过滤掉 < 1µs 的 floating-point 噪声项后，
         # 若仍有 pair 则插一个浅蓝 info 面板提示是哪些桶在跨 stream 并发。
-        pairs = [p for p in (ov.get("top_pairs", []) or [])
-                 if p.get("median_overlap_ms", 0.0) >= 0.001][:8]
+        pairs = [
+            p
+            for p in (ov.get("top_pairs", []) or [])
+            if p.get("median_overlap_ms", 0.0) >= 0.001
+        ][:8]
         if pairs:
             pair_chips = _overlap_pair_chips(pairs)
             parts.append(
@@ -1654,7 +1766,8 @@ def _render_sub_item_row(item, ct, meta, details_by_idx, row_insights):
             op_records=item.get("op_records") if is_cluster else None,
             median_ms=m["median_ms"],
         ),
-        meta, details_by_idx,
+        meta,
+        details_by_idx,
     )
     return (
         f"<tr{row_cls}>"
@@ -1677,7 +1790,8 @@ def _render_total_row(tot, ct, meta, details_by_idx, row_insights):
             outlier_idx=tot.get("outlier_idx", []),
             median_ms=m["median_ms"],
         ),
-        meta, details_by_idx,
+        meta,
+        details_by_idx,
     )
     return (
         f"<tr class='total'>"
@@ -1713,7 +1827,9 @@ def _render_section(sec, details_by_idx, row_insights, parts):
     )
     for item in sec["sub_items"]:
         parts.append(_render_sub_item_row(item, ct, meta, details_by_idx, row_insights))
-    parts.append(_render_total_row(sec["total"], ct, meta, details_by_idx, row_insights))
+    parts.append(
+        _render_total_row(sec["total"], ct, meta, details_by_idx, row_insights)
+    )
     parts.append("</tbody></table>")
     if sec["unmatched"]:
         top = sorted(sec["unmatched"].items(), key=lambda kv: -kv[1])[:20]
@@ -1724,7 +1840,9 @@ def _render_section(sec, details_by_idx, row_insights, parts):
         )
 
 
-def render_html(model_name, sections, outlier_cfg, details_by_idx=None, row_insights=None):
+def render_html(
+    model_name, sections, outlier_cfg, details_by_idx=None, row_insights=None
+):
     """Assemble the full single-page HTML dashboard string."""
     row_insights = row_insights or {}
     parts = [
@@ -1732,12 +1850,13 @@ def render_html(model_name, sections, outlier_cfg, details_by_idx=None, row_insi
         f"<title>{html.escape(model_name)} cluster breakdown</title>",
         f"<style>{_CSS}</style></head><body>",
         f"<h1>{html.escape(model_name)}</h1>",
-        f"<div class='meta'>outlier rule: <code>{html.escape(outlier_cfg.get('method', 'iqr'))}</code> "
+        "<div class='meta'>outlier rule: <code>"
+        f"{html.escape(outlier_cfg.get('method', 'iqr'))}</code> "
         f"k={outlier_cfg.get('k', 1.5)} &middot; "
-        f"cluster wall = 该 cluster 算子的时间并集 &middot; "
-        f"bubble = 层内算子间空隙（span − 总 wall 并集） &middot; "
-        f"TOTAL = 层 end-to-end span（max_end − min_start, 含 bubble）"
-        f"；HTML 自动按量级显示 µs / ms</div>",
+        "cluster wall = 该 cluster 算子的时间并集 &middot; "
+        "bubble = component 内算子间空隙（span − 总 wall 并集） &middot; "
+        "TOTAL = component instance span（max_end − min_start, 含 bubble）；"
+        "HTML 自动按量级显示 µs / ms</div>",
         "<div class='legend'>"
         "<b>读图说明</b><br>"
         "每行 cluster 是一个 chip 列表，每个 chip 表示一个实例的 wall time。"
@@ -1790,8 +1909,9 @@ def print_history_reminder(run_dir):
 NON_LAYER_CORES = {"COMMUNICATION", "HCCL"}
 
 
-def enforce_unmatched_gates(draft, operators, *, accept=False,
-                            limit=UNMATCHED_PCT_HARD_LIMIT):
+def enforce_unmatched_gates(
+    draft, operators, *, accept=False, limit=UNMATCHED_PCT_HARD_LIMIT
+):
     """Gate when too many *compute* ops fell outside every component — the
     signal that a component/sample was mis-declared.
 
@@ -1814,6 +1934,7 @@ def enforce_unmatched_gates(draft, operators, *, accept=False,
 
     def is_gated(op):  # comm excluded; missing core → "UNKNOWN" → gated (= raw %)
         return (op.get("accelerator_core") or "UNKNOWN") not in NON_LAYER_CORES
+
     gated_total = sum(1 for o in operators if is_gated(o)) or total_ops
     gated_unmatched = sum(1 for i in unmatched_set if is_gated(by_idx.get(i, {}) or {}))
     pct = gated_unmatched / gated_total
@@ -1824,7 +1945,11 @@ def enforce_unmatched_gates(draft, operators, *, accept=False,
     logger.warning(
         "[Step 3 unmatched gate] %d compute-core unmatched (通信类已排除) = %.1f%% "
         "(阈值 %.0f%%; 总 unmatched %d/%d)。",
-        gated_unmatched, pct * 100, limit * 100, len(unmatched_set), total_ops,
+        gated_unmatched,
+        pct * 100,
+        limit * 100,
+        len(unmatched_set),
+        total_ops,
     )
     if core_counts:
         brk_parts = []
@@ -1840,69 +1965,109 @@ def enforce_unmatched_gates(draft, operators, *, accept=False,
     )
 
     if accept:
-        logger.warning("[--accept-unmatched] 用户已知情放行，继续渲染。")
+        logger.warning("[--accept-unmatched] 已接受未归属范围，继续渲染。")
         return
     raise RuntimeError("unmatched compute-core ratio exceeds limit")
 
 
 def build_argparser():
     """Build the render.py CLI argument parser."""
-    p = argparse.ArgumentParser(description=__doc__,
-                                formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("-d", "--draft", required=True,
-                   help="structure_draft.json from Step 2 stream_sample_driven mode")
-    p.add_argument("-r", "--raw_ops", required=True,
-                   help="raw_ops.json from Step 1")
-    p.add_argument("--raw-ops-details", dest="raw_ops_details",
-                   help="raw_ops_details.json from Step 1 (full CSV rows). "
-                        "When provided, each cluster row gets a collapsible "
-                        "sub-table with every clustered op's full CSV row. "
-                        "If enriched by merge_theoretical_columns.py, theory "
-                        "median columns are computed from these per-kernel fields.")
-    p.add_argument("--theory-decisions", dest="theory_decisions",
-                   help="optional JSON with agent stream-selection overrides "
-                        "for ambiguous multi-stream theory aggregation.")
-    p.add_argument("--theory-review-ratio", type=float, default=0.80,
-                   help="mark theory stream choice for review when second "
-                        "largest observed stream union >= this ratio of the "
-                        "largest (default: 0.80).")
-    p.add_argument("--insight-annotations", dest="insight_annotations",
-                   help="optional agent-authored JSON for the final insight "
-                        "column. Only high/medium items are rendered. Omit on "
-                        "the first Step 3 render to leave the column blank.")
-    p.add_argument("-s", "--spec", required=True,
-                   help="network_spec.json (per-network clustering rules)")
-    p.add_argument("-o", "--output", required=True,
-                   help="output HTML path")
-    p.add_argument("--label",
-                   help="run label embedded in metrics.json (default: parent "
-                        "dir name of -o). compare_runs.py keys runs by label.")
-    p.add_argument("--accept-unmatched", action="store_true",
-                   help="跳过 compute-core unmatched%% > 阈值 的硬阻断。"
-                        "默认 exit 1 强迫 agent 看 per-core 分解后再决定是否放行"
-                        "（通信类已自动排除出 gate 指标）。")
-    p.add_argument("--unmatched-limit", type=float,
-                   default=UNMATCHED_PCT_HARD_LIMIT,
-                   help=f"compute-core unmatched 比例硬阈值 (默认 "
-                        f"{UNMATCHED_PCT_HARD_LIMIT}); 通信/AICPU 等非 layer "
-                        f"core 不计入。重 IO/采样负载可调高。")
+    p = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    p.add_argument(
+        "-d",
+        "--draft",
+        required=True,
+        help="structure_draft.json from Step 2 stream_sample_driven mode",
+    )
+    p.add_argument("-r", "--raw_ops", required=True, help="raw_ops.json from Step 1")
+    p.add_argument(
+        "--raw-ops-details",
+        dest="raw_ops_details",
+        help="raw_ops_details.json from Step 1 (full CSV rows). "
+        "When provided, each cluster row gets a collapsible "
+        "sub-table with every clustered op's full CSV row. "
+        "If enriched by merge_theoretical_columns.py, theory "
+        "median columns are computed from these per-kernel fields.",
+    )
+    p.add_argument(
+        "--theory-decisions",
+        dest="theory_decisions",
+        help="optional JSON with agent stream-selection overrides "
+        "for ambiguous multi-stream theory aggregation.",
+    )
+    p.add_argument(
+        "--theory-review-ratio",
+        type=float,
+        default=0.80,
+        help="mark theory stream choice for review when second "
+        "largest observed stream union >= this ratio of the "
+        "largest (default: 0.80).",
+    )
+    p.add_argument(
+        "--insight-annotations",
+        dest="insight_annotations",
+        help="optional agent-authored JSON for the final insight "
+        "column. Only high/medium items are rendered. Omit on "
+        "the first Step 3 render to leave the column blank.",
+    )
+    p.add_argument(
+        "-s",
+        "--spec",
+        required=True,
+        help="network_spec.json (per-network clustering rules)",
+    )
+    p.add_argument("-o", "--output", required=True, help="output HTML path")
+    p.add_argument(
+        "--label",
+        help="run label embedded in metrics.json (default: parent "
+        "dir name of -o). compare_runs.py keys runs by label.",
+    )
+    p.add_argument(
+        "--accept-unmatched",
+        action="store_true",
+        help=(
+            "skip the hard stop when compute-core unmatched%% exceeds the "
+            "threshold; exits 1 by default so the agent reviews the per-core "
+            "breakdown first (communication ops are already excluded from the "
+            "gate metric)"
+        ),
+    )
+    p.add_argument(
+        "--unmatched-limit",
+        type=float,
+        default=UNMATCHED_PCT_HARD_LIMIT,
+        help=(
+            f"hard threshold on the compute-core unmatched ratio (default "
+            f"{UNMATCHED_PCT_HARD_LIMIT}); non-layer cores (communication and "
+            f"HCCL) are excluded, and AI_CPU is already dropped in Step 1 unless "
+            f"--keep-ai-cpu was passed. Raise it for IO-heavy or sampling "
+            f"workloads."
+        ),
+    )
     return p
 
 
 def _instances_meta(instances):
     """Compact [{phase, layer_idx}] meta list for a component's instances."""
     return [
-        {"phase": inst["phase"], "layer_idx": inst["layer_idx"]}
-        for inst in instances
+        {"phase": inst["phase"], "layer_idx": inst["layer_idx"]} for inst in instances
     ]
 
 
 def _no_rules_instance_series(comp_type, instances, ctx):
     """Per-instance (span, bubble, theory-candidate) series for a rule-less type."""
     theory = (
-        _TheoryContext(comp_type, ctx.operators, ctx.details_by_idx,
-                       ctx.theory_decisions or {}, ctx.review_ratio)
-        if ctx.details_by_idx else None
+        _TheoryContext(
+            comp_type,
+            ctx.operators,
+            ctx.details_by_idx,
+            ctx.theory_decisions or {},
+            ctx.review_ratio,
+        )
+        if ctx.details_by_idx
+        else None
     )
     total_span = []
     total_bubble = []
@@ -1921,9 +2086,12 @@ def _no_rules_instance_series(comp_type, instances, ctx):
         total_span.append(span)
         total_bubble.append(max(0.0, span - w))
         if theory is not None:
-            total_theory_candidates.append(build_theory_candidate(
-                _TheorySlot("TOTAL", inst_idx, inst, op_indices), theory,
-            ))
+            total_theory_candidates.append(
+                build_theory_candidate(
+                    _TheorySlot("TOTAL", inst_idx, inst, op_indices),
+                    theory,
+                )
+            )
     return total_span, total_bubble, total_theory_candidates
 
 
@@ -1941,17 +2109,19 @@ def build_section_no_rules(comp_type, instances, ctx):
         "component_type": comp_type,
         "instance_count": len(instances),
         "instances_meta": _instances_meta(instances),
-        "sub_items": [{
-            "name": "bubble",
-            "kind": "bubble",
-            "description": "layer idle gap (span − wall)",
-            "metric": series_metrics(total_bubble),
-            "outliers": b_outs,
-            "outlier_idx": sorted(b_idx),
-            "per_instance_ms": [v / 1000.0 for v in total_bubble],
-        }],
+        "sub_items": [
+            {
+                "name": "bubble",
+                "kind": "bubble",
+                "description": "component idle gap (span − wall)",
+                "metric": series_metrics(total_bubble),
+                "outliers": b_outs,
+                "outlier_idx": sorted(b_idx),
+                "per_instance_ms": [v / 1000.0 for v in total_bubble],
+            }
+        ],
         "total": {
-            "description": "layer end-to-end span (max_end − min_start, 含 bubble)",
+            "description": "component instance span (max_end − min_start, 含 bubble)",
             "metric": series_metrics(total_span),
             "outliers": t_outs,
             "outlier_idx": sorted(t_idx),
@@ -1959,21 +2129,33 @@ def build_section_no_rules(comp_type, instances, ctx):
             "theoretical": summarize_theory(total_theory_candidates),
         },
         "unmatched": {"<no rules defined for this component type>": unmatched_total},
-        "overlap": {"median_gap_ms": 0.0, "median_gap_pct": 0.0,
-                    "max_gap_ms": 0.0, "top_pairs": []},
+        "overlap": {
+            "median_gap_ms": 0.0,
+            "median_gap_pct": 0.0,
+            "max_gap_ms": 0.0,
+            "top_pairs": [],
+        },
     }
 
 
 def build_section_with_rules(comp_type, instances, compiled, ctx):
     """Section for a component type with cluster rules: full breakdown."""
-    sub_items, total, unmatched, overlap_summary, displaced_summary = analyze_component_type(
-        comp_type, instances, compiled, ctx,
+    sub_items, total, unmatched, overlap_summary, displaced_summary = (
+        analyze_component_type(
+            comp_type,
+            instances,
+            compiled,
+            ctx,
+        )
     )
-    cluster_medians = [s["metric"]["median_ms"] for s in sub_items
-                       if s.get("kind") == "cluster"]
+    clusters = [s for s in sub_items if s.get("kind") == "cluster"]
+    cluster_medians = [s["metric"]["median_ms"] for s in clusters]
     total_median = total["metric"]["median_ms"]
-    cluster_sum_pct = (sum(cluster_medians) / total_median * 100
-                       if cluster_medians and total_median > 0 else None)
+    cluster_sum_pct = (
+        sum(cluster_medians) / total_median * 100
+        if cluster_medians and total_median > 0
+        else None
+    )
     return {
         "component_type": comp_type,
         "instance_count": len(instances),
@@ -1998,17 +2180,21 @@ def build_sections(by_type, cluster_defs, ctx):
         sections.append(build_section_with_rules(comp_type, instances, compiled, ctx))
 
     spec_order = list(cluster_defs.keys())
-    sections.sort(key=lambda s: (
-        spec_order.index(s["component_type"]) if s["component_type"] in spec_order
-        else len(spec_order),
-        s["component_type"],
-    ))
+    sections.sort(
+        key=lambda s: (
+            spec_order.index(s["component_type"])
+            if s["component_type"] in spec_order
+            else len(spec_order),
+            s["component_type"],
+        )
+    )
     return sections
 
 
 @dataclass
 class _MetricsMeta:
     """Report header/provenance fields for the metrics.json payload."""
+
     label: str
     model_name: str
     outlier_cfg: dict
@@ -2026,7 +2212,8 @@ def build_metrics_payload(meta, sections):
         "generated_at": int(time.time()),
         "theoretical_perf_source": (
             meta.details_payload.get("theoretical_perf_source")
-            if meta.details_payload else None
+            if meta.details_payload
+            else None
         ),
         "theory_decisions": meta.theory_decisions_path,
         "insight_annotations": meta.insight_annotations_path,
@@ -2054,8 +2241,13 @@ def log_section_summary(sections):
         ic = sec["instance_count"]
         unmatched_n = sum(sec["unmatched"].values())
         clusters_n = sum(1 for s in sec["sub_items"] if s["kind"] == "cluster")
-        logger.info("  %s: %d instances, %d clusters + bubble, unmatched ops: %d",
-                    ct, ic, clusters_n, unmatched_n)
+        logger.info(
+            "  %s: %d instances, %d clusters + bubble, unmatched ops: %d",
+            ct,
+            ic,
+            clusters_n,
+            unmatched_n,
+        )
 
 
 def _load_details(raw_ops_details):
@@ -2083,8 +2275,9 @@ def run(args):
     validate_draft_schema(draft)
     ops_data = load_json(args.raw_ops)
     operators = ops_data["operators"]
-    enforce_unmatched_gates(draft, operators, accept=args.accept_unmatched,
-                            limit=args.unmatched_limit)
+    enforce_unmatched_gates(
+        draft, operators, accept=args.accept_unmatched, limit=args.unmatched_limit
+    )
     spec = load_json(args.spec)
     details_payload, details_by_idx = _load_details(args.raw_ops_details)
     theory_decisions = load_theory_decisions(args.theory_decisions)
@@ -2121,10 +2314,14 @@ def run(args):
         model_name=model_name,
         outlier_cfg=outlier_cfg,
         details_payload=details_payload,
-        theory_decisions_path=(os.path.abspath(args.theory_decisions)
-                               if args.theory_decisions else None),
-        insight_annotations_path=(os.path.abspath(args.insight_annotations)
-                                  if args.insight_annotations else None),
+        theory_decisions_path=(
+            os.path.abspath(args.theory_decisions) if args.theory_decisions else None
+        ),
+        insight_annotations_path=(
+            os.path.abspath(args.insight_annotations)
+            if args.insight_annotations
+            else None
+        ),
     )
     _write_metrics(metrics_meta, sections, out_dir)
 

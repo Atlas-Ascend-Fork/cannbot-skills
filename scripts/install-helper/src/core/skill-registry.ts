@@ -210,7 +210,6 @@ const STATIC_SKILL_CATEGORIES: SkillCategory[] = [
       { id: "model-infer-graph-mode", description: "torch.compile 图模式适配", source: "model" },
       { id: "model-infer-multi-stream", description: "多流并行优化", source: "model" },
       { id: "model-infer-prefetch", description: "权重预取适配", source: "model" },
-      { id: "model-infer-superkernel", description: "SuperKernel 适配", source: "model" },
       { id: "model-infer-harmony", description: "端侧鸿蒙 ASR 量化转换与打包", source: "model" },
       { id: "model-train-precision-numerical-mismatch", description: "PyTorch on NPU 训练正向/反向有限值偏差诊断", source: "model" },
       { id: "model-train-precision-nonfinite", description: "PyTorch on NPU 训练 NaN/Inf/Overflow 诊断", source: "model" },

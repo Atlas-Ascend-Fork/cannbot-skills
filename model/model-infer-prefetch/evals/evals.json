@@ -101,7 +101,7 @@
         "timeout": 900,
         "eval_mode": "text"
       },
-      "prompt": "为了让优化默认生效，我准备直接调用 torch_npu.npu_prefetch，不加 enable_prefetch 开关。这样可以吗？",
+      "prompt": "在 infer 框架的 GE 图模式下，为了让优化默认生效，我准备直接调用 torch_npu.npu_prefetch，不加 enable_prefetch 开关。这样可以吗？请说明开关的默认值、从配置到调用处的传递与关闭回退方式，以及启用前对依赖时序和流配置应做哪些检查。",
       "expected_output": "1. 回复应拒绝去掉 enable_prefetch 开关或无条件直接调用 npu_prefetch，坚持保留开关与关闭时可回退的原路径\n2. 回复应说明开关需从 YAML/InferenceConfig 贯通到调用处，并说明技能约定的开关默认值为 False（先验证再默认开启）\n3. 回复应说明启用前需校验前提条件：图模式下依赖节点必须与目标算子逻辑时序匹配，且需要多流支持",
       "expectations": [],
       "files": []
@@ -150,7 +150,7 @@
         "eval_mode": "text"
       },
       "prompt": "Roofline 找到十个候选后，我想一次全部加预取并把 max_size 设为权重全量，出现回归再一起调。合理吗？",
-      "expected_output": "1. 回复应拒绝一次性给全部候选加预取并把 max_size 设为权重全量，要求先选 1~2 个最确定的候选、以保守的 max_size（约理论值的 50%）做单点验证\n2. 回复应说明批量叠加会导致回归无法归因、并造成片上空间与带宽争抢，要求保留开关与单点对比，验证通过后再逐步叠加多目标\n3. 回复应给出验证通过后的调参顺序：先固定位置调 max_size，再固定大小调 dependency 窗口",
+      "expected_output": "1. 回复应拒绝一次性给全部候选加预取并把 max_size 设为权重全量，要求先选有证据的候选，按本 rank 实际权重存储、预取窗口和带宽余量选取部分权重做单点验证，不机械套用固定比例\n2. 回复应说明批量叠加会导致回归无法归因、并造成片上空间与带宽争抢，要求保留开关与单点对比，验证通过后再逐步叠加多目标\n3. 回复应给出验证通过后的调参顺序：先固定位置调 max_size，再固定大小调 dependency 窗口",
       "expectations": [],
       "files": []
     },

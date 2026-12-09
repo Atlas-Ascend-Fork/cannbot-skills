@@ -52,7 +52,7 @@
         "distractor_skills": [
           "model-infer-runtime-debug",
           "model-infer-precision-debug",
-          "model-infer-superkernel"
+          "model-infer-multi-stream"
         ],
         "timeout": 900,
         "eval_mode": "text"

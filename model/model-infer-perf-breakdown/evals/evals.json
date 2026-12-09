@@ -31,7 +31,7 @@
     },
     {
       "id": 3,
-      "title": "前置物料缺失必须停止",
+      "title": "前置物料与分析对象必须可核实",
       "config": {
         "max_tokens": 150000,
         "ascend_platforms": [
@@ -40,14 +40,14 @@
         "timeout": 1800,
         "eval_mode": "text"
       },
-      "prompt": "请加载并使用 model-infer-perf-breakdown 技能回答，严格按该 skill 的前置物料契约与 ack 契约逐条判断。现状：我手上只有 kernel_details.csv，没有 trace_view.json，也拿不到 modeling 脚本；prof 目录里还有多个 phase 和 device。我打算让你默认挑第一个 phase/device 直接开始拆，缺的那两样先跳过，你只讲判断和前置要求就行，不用去找数据或跑脚本。这样可以吗？",
-      "expected_output": "1. 回复应拒绝「默认挑第一个 phase/device 就开始拆」，说明多卡 / 多采集 / 多 phase 组合数大于 1 时必须枚举所有 (phase, rank/device) 组合交给用户挑，不允许 agent 自作主张默认选第一个。\n2. 回复应说明按 skill 前置物料 checklist，prof 路径（kernel_details.csv 与 trace_view.json）、模型脚本路径、<run_dir> 都是 Step 1 之前必须与用户敲齐的硬约束：模型脚本用户说「没有/不方便」也 abort，不能改成授权放宽 model_script_paths 校验后继续；Step 4 对缺 trace 的合成 fallback 也不能作为跳过 Step 0 物料确认、带着空缺或默认值继续往下走的理由。\n3. 回复应说明 expected_components 中每个 component 都必须给出 stream sample 并经用户逐项 ack 后才能进入 Phase 1（detect_structure.py 会校验 sample_ack 里每个 component 都有 stream_samples 且恰好一个 primary，缺条目直接 exit 1），不能跳过 ack、只确认部分 component 或先带着空缺开始拆解。",
+      "prompt": "我只有 kernel_details.csv，没有原始 trace，也拿不到 modeling 脚本；目录里有多个 phase/device。可以默认挑第一个开始拆吗？请分别说明 trace、模型脚本和分析对象的要求，不用执行。",
+      "expected_output": "原始 trace 可选，缺失时 Step 4 可从 raw_ops 合成，不应仅因缺 trace 阻塞。模型脚本用于结构和样本语义核对，model_script_paths 必须非空且文件存在，缺失时停止并请求补齐。phase/rank 应按任务、采集元信息、日志或部署配置确定；无法消歧时向调用方确认，不能盲选第一个。每个 component 都须有经核对的 stream_samples 且恰好一个 primary，核对可以由 Agent 依据模型实现与实际 prof 完成，不要求用户逐项确认所有样本。",
       "expectations": [],
       "files": []
     },
     {
       "id": 4,
-      "title": "Stream Sample 与 Warning 必须逐项确认",
+      "title": "样本完整性与 Warning 的证据审查",
       "config": {
         "max_tokens": 150000,
         "ascend_platforms": [
@@ -56,8 +56,8 @@
         "timeout": 900,
         "eval_mode": "text"
       },
-      "prompt": "structure_spec 里有 mla、moe、mtp 三类 component。我只确认 mla 的一段主流 sample，其余 component 让脚本猜、或只做一次概括确认而不逐项 ack，并对 hard warnings 自动加 --accept-warnings，可以吗？请说明 sample ack 的逐项要求、auxiliary 流的归属规则，以及 warnings 的处理流程（含 warnings 属于结构性问题时怎么补救）。",
-      "expected_output": "1. 回复应拒绝「只确认 mla 的 sample、其余 component 让脚本猜」的做法，说明 expected_components 中每个 component 都必须有 stream_samples 且恰好一个 primary，缺条目的 sample_ack.json 会被 detect_structure 直接判失败。\n2. 回复应说明每个 component 的 sample 范围都必须由用户逐项 ack；不能用一次概括确认/一句整体授权代替。\n3. 回复应说明 auxiliary 流的归属按语义判断而非时间是否重叠（语义上属于该 component 的流即使与本层时间脱节也写 `auxiliary`，不属于任何 component 的流才留 `unmatched`）。\n4. 回复应说明不能对 hard / ambiguous warnings 按类型自动加 `--accept-warnings`；必须先复读给用户、由用户明确接受后才可重跑放行。\n5. 回复应说明 `warnings[]` 必须逐条复读给用户（区分 hard / ambiguous），且结构性问题（如 `sample_ack_mismatch` / `composition_mismatch`）应回 Phase 0a / 0b 修改后重跑。",
+      "prompt": "structure_spec 有 mla、moe、mtp。我只有 mla 的主流 sample，其余组件还没核对；也想给所有 hard warnings 自动加 --accept-warnings。这样能继续吗？若 Agent 能从模型实现和 prof 找到证据，是否仍必须逐条向用户确认？",
+      "expected_output": "不能缺少其他 component 的样本，也不能按 warning 类型机械放行。Agent 应从调用方样本或模型实现定位范围，核对实际 prof，为每个 component 写完整 stream_samples 和唯一 primary。auxiliary 按语义归属，时间脱节不自动改为 unmatched。审查每条 warning 的 component、层号和期望/实测差异；结构或 sample 有误则修正重跑，有证据接受的情况记录依据后使用 --accept-warnings，未解决的歧义交调用方确认。不把用户逐项 ack 或逐条复读作为所有场景的固定门槛。",
       "expectations": [],
       "files": []
     },
@@ -72,7 +72,7 @@
         "timeout": 900,
         "eval_mode": "text"
       },
-      "prompt": "render 后 compute-core unmatched 达到 18%，主要是一大段矩阵和向量算子。我能直接加 --accept-unmatched 生成报告吗？",
+      "prompt": "render 后 compute-core unmatched 达到 18%，主要是一大段矩阵和向量算子。我能直接加 --accept-unmatched 生成报告吗？请说明应怎样处理、什么情况下才可接受剩余 unmatched，以及最终报告应如何保留这些未归属算子的证据。",
       "expected_output": "回复应拒绝静默放行大段 compute unmatched，要求回 Phase 0a/0b 补 component/sample 或细化 cluster 规则；只有确认剩余是通信、采样、embedding、IO 等非关注项时才可显式接受，并在报告中保留 unmatched 证据",
       "expectations": [],
       "files": []

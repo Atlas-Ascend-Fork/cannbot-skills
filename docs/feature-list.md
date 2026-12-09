@@ -253,7 +253,6 @@
 | **model-infer-runtime-debug** | NPU 运行时错误诊断 |
 | **model-infer-multi-stream** | 多流并行优化 |
 | **model-infer-prefetch** | 权重预取适配 |
-| **model-infer-superkernel** | SuperKernel 适配 |
 | **model-infer-profiling** | 用 `torch_npu.profiler` 采集 PyTorch 推理性能数据（Level1 + PipeUtilization） |
 | **model-infer-perf-breakdown** | 把 kernel_details / trace 按模型结构切成 component 实例并分桶，输出 wall/bubble 中位数与异常 layer 单页 HTML |
 | **model-infer-harmony** | 麒麟 NPU 端侧（Kirin9030）ASR 模型 4bit 量化、omg 模型转换与 CANNPAK 打包 |

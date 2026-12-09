@@ -6,11 +6,9 @@
 3. **infer.py 入口**：实例化 Runner（传 yaml 路径），先 warmup 再正式调 `model_generate`
 4. **infer.sh 模板**
 
-YAML 模板与命名规范见共用文件 `references/yaml_template.md`；README 模板见 `references/readme_template.md`。
+YAML 模板与命名规范见共用文件 `yaml_template.md`；README 模板见 `readme_template.md`。
 
 替换 `{model_name}`（小写下划线）和 `{ModelName}`（驼峰）后使用。
-
-> **命名与契约对齐**：方法名 `model_generate(prompts, warm_up=False)`、yaml 单一来源、`{model_name} inference time cost of {stage} is X ms` 日志格式均与仓库 framework 部署模式对齐，便于 `scripts/collect_baseline.py` 解析与后期 promote 到 framework 模式时无缝衔接；与 framework 模式的唯一差异是不继承 `executor.model_runner.ModelRunner`，forward loop 在 runner 内自管。
 
 ---
 
@@ -40,7 +38,7 @@ def get_init_attn_mask(mask_length, device):
 
 
 class {ModelName}Runner:
-    """{ModelName} 独立部署 Runner（不依赖 cann-recipes-infer/executor/core/）"""
+    """{ModelName} 独立部署 Runner（不依赖 executor/core/）"""
 
     def __init__(self, yaml_file_path):
         with open(yaml_file_path) as f:
@@ -192,7 +190,7 @@ class {ModelName}Attention(nn.Module):
     ):
         # ... QKV 投影、RoPE 等 ...
 
-        # 写入 KV cache（标准 indexing 即可，scatter_update_ 改造由 kvcache skill 处理）
+        # 写入 KV cache（标准 indexing 即可，scatter_update_ 改造由 model-infer-kvcache skill 处理）
         if past_key_value is not None and kv_len is not None:
             past_key, past_value = past_key_value
             # 简化示例：用标准 PyTorch indexing 写入
@@ -202,7 +200,7 @@ class {ModelName}Attention(nn.Module):
             value_states = past_value[:, :kv_len + 1, :].view(...)
 
         # attention 计算保留 HF 原版 SDPA / 标准 PyTorch
-        # （NPU FA 算子 npu_fused_infer_attention_score 等改造由 kvcache skill 处理）
+        # （NPU FA 算子 npu_fused_infer_attention_score 等改造由 model-infer-kvcache skill 处理）
         attn_output = F.scaled_dot_product_attention(
             query_states, key_states, value_states,
             attn_mask=attention_mask if is_prefill else None,
@@ -285,4 +283,4 @@ YAML="${SCRIPT_DIR}/config/{model_name}.yaml"
 python3 ${SCRIPT_DIR}/infer.py --yaml_file_path "${YAML}"
 ```
 
-> migrator 阶段是 `world_size=1` 单卡，不引入 vendoring 的 `cann-recipes-infer/executor/scripts/`；parallel-impl skill 改造为多卡时会引入。所有运行时参数（prompts / max_new_tokens 等）通过 yaml 单一来源传入，CLI 仅保留 `--yaml_file_path` 与可选 `--prompt`（调试用）。
+> migrator 阶段是 `world_size=1` 单卡，不引入 vendoring 的 `executor/scripts/`；model-infer-parallel-impl skill 改造为多卡时会引入。所有运行时参数（prompts / max_new_tokens 等）通过 yaml 单一来源传入，CLI 仅保留 `--yaml_file_path` 与可选 `--prompt`（调试用）。

@@ -204,10 +204,10 @@
     },
     {
       "name": "model-infer-skills",
-      "description": "NPU 模型推理优化 Skills（14 个）。覆盖框架适配、并行策略、KVCache/FA、融合算子、量化、图模式、精度/运行时调试、多流、预取、SuperKernel，以及 profiling 采集和性能数据拆解。",
+      "description": "NPU 模型推理优化 Skills（13 个）。覆盖框架适配、并行策略、KVCache/FA、融合算子、量化、图模式、精度/运行时调试、多流、预取，以及 profiling 采集和性能数据拆解。",
       "source": "./model",
       "strict": false,
-      "version": "1.2.0",
+      "version": "1.3.0",
       "author": {
         "name": "CANNBot"
       },
@@ -231,7 +231,6 @@
         "./model-infer-runtime-debug",
         "./model-infer-multi-stream",
         "./model-infer-prefetch",
-        "./model-infer-superkernel",
         "./model-infer-profiling",
         "./model-infer-perf-breakdown"
       ]

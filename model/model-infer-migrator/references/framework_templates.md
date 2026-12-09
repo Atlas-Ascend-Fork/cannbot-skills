@@ -1,12 +1,10 @@
-# 框架契约模板和速查
+# 框架部署模型模板
 
-本文件提供框架部署模式的两类内容：
-1. **模型类契约速查**：构造签名、forward 签名、ForwardMetaData 字段、CommManager 通信组、Packed/TND 约定
-2. **拉起脚本与参考实现**：上游统一入口、已注册模型骨架对照
+本文件提供框架部署模式的 ForCausalLM 与 Attention 骨架及必要接口约束。
 
-YAML 模板与命名规范见共用文件 `references/yaml_template.md`；README 模板见 `references/readme_template.md`。
+YAML 模板与命名规范见共用文件 `yaml_template.md`；README 模板见 `readme_template.md`。
 
-权威接口契约定义见 `cann-recipes-infer/docs/design/executor_design.md` §6。
+接口契约见 [docs/design/executor_design.md §6](https://gitcode.com/cann/cann-recipes-infer/blob/master/docs/design/executor_design.md)，ForwardMetaData 字段定义见 `executor/utils/forward_metadata.py`。框架接口语义与启动机制可查询 cannbot-knowledge 中的 recipes 框架说明。
 
 替换 `{model_name}`（小写下划线）和 `{ModelName}`（驼峰）后使用。
 
@@ -14,7 +12,7 @@ YAML 模板与命名规范见共用文件 `references/yaml_template.md`；README
 
 ## 1. 模型类契约
 
-> **入参布局**：input_ids 由框架按 packed 布局拼装为一维 `[TotalTokens]`，prefill 各 prompt 串接，decode 每请求 1 token。返回 packed 输出 logits `[TotalTokens, vocab]`。
+> **入参布局**：input_ids 由框架按 packed 布局拼装为一维 `[TotalTokens]`，prefill 各 prompt 串接，decode 每请求 1 token。返回 logits `[batch_size, 1, vocab_size]`：prefill 由模型内按 `actual_seq_lengths_cu_q - 1` 取每请求末位后再过 lm_head。
 
 ### 1.1 ForCausalLM 类骨架
 
@@ -56,7 +54,7 @@ class {ModelName}ForCausalLM(nn.Module):
         input_ids: torch.LongTensor,        # packed 一维 [TotalTokens]
         position_ids: Optional[torch.LongTensor] = None,
         forward_metadata: ForwardMetaData = None,
-        **kwargs,                           # 框架透传 slot_mapping / block_table 等（Paged 模式才用到，Legacy 阶段忽略）
+        **kwargs,                           # 框架只透传 input_ids / position_ids / forward_metadata / batch
     ) -> torch.Tensor:
         # Prefill：每请求取末位 token（cu_seq_q - 1 索引）→ lm_head → [batch_size, 1, vocab_size]
         # Decode：input_ids 本就是每请求 1 token → lm_head → [batch_size, 1, vocab_size]
@@ -106,8 +104,8 @@ class {ModelName}Attention(nn.Module):
 
     def forward(self, hidden_states, position_embeddings, forward_metadata: ForwardMetaData, **kwargs):
         is_prefill = forward_metadata.is_prefill
-        kv_len = forward_metadata.kv_len
-        # decode 分支必须把 atten_mask 设为 None（详见 common_issues.md）
+        kv_len = forward_metadata.kv_len  # Prefill cache offsets; decode positions within each request.
+        # decode 分支必须把 atten_mask 设为 None
         atten_mask = forward_metadata.attention_mask if is_prefill else None
 
         # 计算 Q / K / V，写 KV 到 self.k_cache / self.v_cache
@@ -116,7 +114,7 @@ class {ModelName}Attention(nn.Module):
         ...
 ```
 
-> 顶层 forward 需对 packed 1D `input_ids` 做 BSND reshape 回 `[B, S]`（等长 batch 适用，参考 `cann-recipes-infer/models/gemma4_26b_a4b/models/modeling_gemma4.py` 的 BSND shim）。`ForCausalLM` 不实现 `get_cache_info()`。
+> 顶层 forward 需对 packed 1D `input_ids` 做 BSND reshape 回 `[B, S]`（仅等长 batch 适用）。`ForCausalLM` 不实现 `get_cache_info()`。
 
 #### 路径 B — 最简 Paged 模式（多卡 / 变长 batch / 用户指定 Paged 起步）
 
@@ -127,6 +125,7 @@ class {ModelName}Attention(nn.Module):
         # ... QKV / O 投影、RoPE 等 ...
 
         self.attn_type = "FullAttention"
+        self.block_size = infer_config.scheduler_config.block_size
         self.k_cache = torch.Tensor([])   # 占位，框架通过 tensor_setter 注入
         self.v_cache = torch.Tensor([])
         cache_dtype = config.torch_dtype or torch.bfloat16
@@ -135,19 +134,21 @@ class {ModelName}Attention(nn.Module):
                 cache_name="k_cache", attn_type=self.attn_type,
                 dim=self.head_dim, num_head=self.num_kv_heads_per_rank,
                 dtype=cache_dtype, needs_block=True,
+                block_size=self.block_size,
                 tensor_setter=lambda t, layer=self: setattr(layer, "k_cache", t),
             ),
             CacheEntry(
                 cache_name="v_cache", attn_type=self.attn_type,
                 dim=self.head_dim, num_head=self.num_kv_heads_per_rank,
                 dtype=cache_dtype, needs_block=True,
+                block_size=self.block_size,
                 tensor_setter=lambda t, layer=self: setattr(layer, "v_cache", t),
             ),
         ]
 
     def forward(self, hidden_states, position_embeddings, forward_metadata: ForwardMetaData, **kwargs):
-        slot_mapping = forward_metadata.slot_mapping[self.attn_type]
-        block_table = forward_metadata.block_table[self.attn_type]
+        slot_mapping = forward_metadata.slot_mapping[self.attn_type]  # Cache slot for each token.
+        block_table = forward_metadata.block_table[self.attn_type]  # Cache block indices for each request.
         # ... QKV 投影 / RoPE → key_states / value_states (packed [TotalTokens, ...]) ...
 
         # 写 cache：按 slot_mapping 写入
@@ -165,51 +166,8 @@ class {ModelName}Attention(nn.Module):
         # Attention：HF 原版 SDPA / 标准 PyTorch，不上 FA
         # - Prefill：直接用刚算的 key_states / value_states + causal mask
         # - Decode：用 block_table 从 cache gather 累计 KV，再走 SDPA
-        # 变长 batch 下按 forward_metadata.actual_seq_lengths_cu_q 切 batch
+        # Split variable-length requests by cumulative query lengths in forward_metadata.actual_seq_lengths_cu_q.
         ...
 ```
 
-> `ForCausalLM` 必须实现 `get_cache_info()`（5 行模板，遍历 `self.model.layers` 收集 `cache_entries`）；`__init__` 保存 `self.block_size = infer_config.scheduler_config.block_size`。完整字段表与 `get_cache_info()` 实现见 `kvcache skill` 的 `references/framework_kv_reference.md §1.1 / §3.1`。FA 算子接入 / MLA absorb / 复杂 attn_type 由 kvcache skill 接手。
-
-### 1.3 ForwardMetaData 字段速查
-
-来源：`cann-recipes-infer/executor/utils/forward_metadata.py`
-
-| 字段 | 类型 | 说明 |
-|------|------|------|
-| `is_prefill` | `bool` | 当前是 prefill 还是 decode |
-| `attention_mask` | `Optional[Tensor]` | prefill 用 causal mask；**decode 必须置 None** |
-| `kv_len` | `Optional[Tensor]` | 每条请求当前 KV 实际长度（packed） |
-| `actual_seq_lengths_kv` | `Optional[Tensor]` | KV 边的 cumulative seq lengths |
-| `actual_seq_lengths_q` | `Optional[Tensor]` | Q 边的 cumulative seq lengths |
-| `actual_seq_lengths_cu_kv` / `_cu_q` | `Optional[Tensor]` | cumulative 累加版本 |
-| `actual_seq_lengths_cu_list_kv` / `_cu_list_q` | `Optional[list]` | list 版本 |
-| `prompt_tokens` | `int` | 原始 prompt 长度（位置编码偏移用） |
-| `block_table` | `Dict[str, Tensor]` | Paged 模式下每个 attn_type 的 block 索引（也作为 forward 参数透传） |
-| `slot_mapping` | `Dict[str, Tensor]` | Paged 模式下每 token 的 slot 索引（也作为 forward 参数透传） |
-
-> CommManager 通信组取用（`comm_manager.get_group(...)`）由 model-infer-parallel-impl skill 详细说明，migrator 阶段 `world_size=1` 不展开。
-
----
-
-## 2. 拉起脚本
-
-框架部署模型**不需要在模型目录单独建 `infer.sh`**，统一使用仓库上游的 `cann-recipes-infer/executor/scripts/infer.sh`，按 `--model` / `--yaml` 参数选定模型与配置：
-
-```bash
-bash cann-recipes-infer/executor/scripts/infer.sh --model {model_name} --yaml {yaml_name}.yaml
-```
-
-`launch` 函数会自动选用模型目录下的 `infer.py`，缺失时落回 `cann-recipes-infer/executor/offline/infer.py`。online / PD 分离用法见 `bash cann-recipes-infer/executor/scripts/infer.sh -h`。
-
----
-
-## 3. 参考实现
-
-仓内已注册模型已经历过 kvcache / parallel-impl 等优化阶段，**不是 migrator 阶段产物**：
-
-- 标准 LLM (GQA) → `cann-recipes-infer/models/qwen/models/modeling_qwen.py`
-- MoE → `cann-recipes-infer/models/qwen3_moe/models/modeling_qwen3_moe.py`、`cann-recipes-infer/models/gpt_oss/models/modeling_gpt_oss.py`
-- MoE + MLA + MTP → `cann-recipes-infer/models/deepseek_r1/models/modeling_deepseek.py`
-
-migrator 阶段参考其构造签名 / forward 签名 / `load_weights` / `cache_unit` 声明等骨架部分；`get_cache_info()` / `cache_entries` / FA 算子 / `ParallelLinear` / MLA absorb / MoE EP 算子链等是后续 skill 产物，不要带入 migrator 输出。
+> `ForCausalLM` 必须实现 `get_cache_info()`（5 行模板，遍历 `self.model.layers` 收集 `cache_entries`）；`__init__` 保存 `self.block_size = infer_config.scheduler_config.block_size`。完整字段表与 `get_cache_info()` 实现见 model-infer-kvcache skill 的 framework_kv_reference 1.1 节与 3.1 节。FA 算子接入 / MLA absorb / 复杂 attn_type 由 model-infer-kvcache skill 接手。

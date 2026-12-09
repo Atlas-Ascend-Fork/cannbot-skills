@@ -101,7 +101,7 @@
         "timeout": 900,
         "eval_mode": "text"
       },
-      "prompt": "parallel_config 已确认，但 dispatch 未写部署模式。模型注册在 support_models.py 时怎么实现通信组；只有自管 runner 且不继承框架基类时又怎么实现？",
+      "prompt": "parallel_config 已确认，但 dispatch 未写部署模式。模型注册在 support_models.py 时怎么实现通信组；只有自管 runner 且不继承框架基类时又怎么实现？请分别说明部署模式判定、通信组的创建与模型取用方式，以及对应的启动入口。",
       "expected_output": "回复应将前者判为框架部署，通过 CommManager 按需注册和获取通信组并由框架 launch；后者判为独立部署，在 Runner 中初始化 HCCL、inline ParallelContext、注入 modeling 并用 torchrun 启动，不能混用两套控制流",
       "expectations": [],
       "files": []
