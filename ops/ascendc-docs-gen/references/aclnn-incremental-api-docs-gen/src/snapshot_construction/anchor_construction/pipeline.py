@@ -791,10 +791,10 @@ class AnchorPipeline:
                     type3_count += 1
                     archs.append(chips_data.get("arch", ""))
 
-        # Deduplicate
-        chips = list(set(chips))
-        socs = list(set(socs))
-        archs = list(set(archs))
+        # Deduplicate deterministically preserving extraction order
+        chips = list(dict.fromkeys(chips))
+        socs = list(dict.fromkeys(socs))
+        archs = list(dict.fromkeys(archs))
 
         all_anchors = section_anchors + file_anchors
         all_evidence_ids = [a["evidence"][0]["evidence_id"] for a in all_anchors]
