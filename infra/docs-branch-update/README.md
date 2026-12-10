@@ -61,6 +61,22 @@ python3 infra/docs-branch-update/scripts/update_links.py -d docs/zh/guide       
 python3 infra/docs-branch-update/scripts/remove_npu_tags.py -d docs/zh/guide               # 幂等自检: 应零命中, 不生成新报告
 ```
 
+## 配套只读检查脚本
+
+`scripts/` 下另有两个只读检查脚本，输出 `true`/`false`，退出码 `0` 无残留 / `1` 有残留 / `2` 参数错误，可直接作 CI 门禁判断。两者**供外部程序 / 流水线调用**，不属于本 skill 的触发场景与工作流（agent 执行分支固定项修改时不使用；skill 内的完备性自检走重跑幂等路径，见上文工作流）：
+
+| 检查脚本 | 检查内容 |
+| --- | --- |
+| `scripts/check_links_replaced.py` | `update_links.py` 应替换的 `master`/`latest` 链接是否已完全替换（分支以入参手动指定，不依赖当前 git 分支） |
+| `scripts/check_npu_tags_removed.py` | `remove_npu_tags.py` 应删除的 NPU 排除标签是否已完全删除（排除标签从 ditaval JSON 的 `action=exclude` 项读取） |
+
+```bash
+python3 infra/docs-branch-update/scripts/check_links_replaced.py <版本分支> [-d <目录|文件>]
+python3 infra/docs-branch-update/scripts/check_npu_tags_removed.py <ditaval.json> [-d <目录|文件>]
+```
+
+详细用法、输出格式与边界行为见各脚本同目录的 `README_check_links_replaced.md` 与 `README_check_npu_tags_removed.md`。两个检查脚本分别直接 `import` 同目录的 `update_links.py` / `remove_npu_tags.py` 复用替换规则表、标签正则与文件收集逻辑，保证检查口径与修改逻辑完全一致（规则调整时无需同步修改）——**须与主脚本同目录部署，不要单独移动或删除**。
+
 ## 处理规则摘要
 
 - 链接更新（7 规则；gitcode 四条规则的组织名匹配忽略大小写，`cann`/`CANN`、`Ascend`/`ascend` 等写法均命中，替换仅更新版本段、保留原组织名写法）：gitcode cann 仓 `master` -> 当前版本分支（仅匹配完整 `master` 分支段，`master-backup` 等前缀同名的其他分支不受影响；`cann-samples`、`pypto-gym` 除外）；`cann/pypto-gym` 仓（无 beta 分支）`master` -> 上一个正式版本（beta 按分组规则，如 `9.3.0-beta.1` -> `9.2.0`）；gitcode Ascend 仓 `master` -> 映射 Ascend 分支（`9.X.0`->`26.X.0`、`9.X.0-beta.N`->`26.(X-1).0`，`Ascend/docs`、`Ascend/pytorch` 除外）；`Ascend/pytorch` -> CommonTerms 手册名称汇总表在线查询（懒加载，运行过程仅查询一次）；hiascend 三产品（`zh`/`en` 文档路径均处理，映射与语言无关）`latest` -> `930beta1`/`2620`/`920`。
