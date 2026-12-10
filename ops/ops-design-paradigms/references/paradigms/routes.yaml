@@ -28,7 +28,6 @@
 #   CollectiveCommunication, FusedComposite,
 #   以及 ReductionComposite,
 #   Recurrence,
-#   VariableOutput
 
 routes:
   paradigms:
@@ -75,3 +74,5 @@ routes:
       - references/paradigms/dynamic_shape/patterns.md
     NumericalStable:
       - references/paradigms/numerical_stable/patterns.md
+    VariableOutput:
+      - references/paradigms/variable_output/patterns.md
