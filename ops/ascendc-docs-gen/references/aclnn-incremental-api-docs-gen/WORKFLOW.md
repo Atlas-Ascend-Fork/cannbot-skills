@@ -185,7 +185,7 @@ python -m src.generation_validation.ui.cli -f <evidence-file> -d <doc-part> -m f
 
 ### 5.1 最终交付物（Markdown）
 
-组件**不原地修改原文档**：回填基底优先取 modified（新版本）仓 `docs/` 下的同名 md（保留人工修改但未被生成覆盖的章节），缺失时回退 original 版本的选中文件；产物是带 `[new]` 前缀的新文件，是否以其替换原文档由使用者决定。
+组件**不原地修改原文档**：回填基底优先取 modified（新版本）仓 `docs/` 下的同名 md（保留人工修改但未被生成覆盖的章节），缺失时回退 original 版本的选中文件；产物是带 `[new]` 前缀的新文件，是否以其替换原文档由使用者决定。**主入口 `run_all_cli.py`（即 `src/run_all_cli.py`）的最终 Markdown 位于 `<output_data_path>/<算子名>/<md_stem>/results/`**，按入口区分的完整位置与命名约定如下：
 
 | 入口 | 最终 Markdown 位置 | 命名 |
 | --- | --- | --- |
@@ -194,7 +194,7 @@ python -m src.generation_validation.ui.cli -f <evidence-file> -d <doc-part> -m f
 
 ### 5.2 完成判据
 
-以 **`[new]` Markdown 文件存在且校验通过**为完成条件：
+以**主入口 `run_all_cli.py` 产出的 `[new]` Markdown 文件存在且校验通过**为完成条件：
 
 - 同目录 `results/detailed_results.json` 中相应 doc_part 的 `success` 为 `true`；
 - 相应 doc_part 未出现在阻止回填清单中——校验失败的 doc_part 不会回填进最终文档（阻止原因见 `results/evaluation_reasons.json` 的 `gen_val_result`）。

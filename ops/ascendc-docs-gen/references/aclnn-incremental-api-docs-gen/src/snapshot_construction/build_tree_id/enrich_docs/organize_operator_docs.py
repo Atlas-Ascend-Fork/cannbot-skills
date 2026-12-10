@@ -145,7 +145,7 @@ def extract_operator_from_filename(
                 match = re.search(r"^#\s+(\S+)\s+算子代码说明", content, re.MULTILINE)
                 if match:
                     return match.group(1)
-        except:
+        except Exception:
             pass
 
     # 备选方案：从文件名推断

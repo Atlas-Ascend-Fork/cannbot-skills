@@ -49,7 +49,9 @@ class EvidenceStage:
             anchor_tuple=[RawAnchorInput(**anchor) for anchor in data["anchor_tuple"]],
         )
 
-    def parse_and_rank(self, raw_input: RawEvidenceChainInput, deduplicate: bool = False):
+    def parse_and_rank(
+        self, raw_input: RawEvidenceChainInput, deduplicate: bool = False
+    ):
         """Parse raw evidence and rank by confidence."""
         parsed = self.parser.parse_raw_input(raw_input, deduplicate=deduplicate)
         ranked = self.ranker.rank_parsed_result(parsed)
@@ -69,7 +71,9 @@ class EvidenceStage:
         """
         from pathlib import Path
 
-        modified_file_basenames = {Path(f).name for f in modified_files} if modified_files else None
+        modified_file_basenames = (
+            {Path(f).name for f in modified_files} if modified_files else None
+        )
 
         extracted, source_conflicts = self.extractor.extract_by_doc_part(
             doc_part=doc_part,
@@ -86,17 +90,25 @@ class StyleStage:
     """Style summarization and extraction stage."""
 
     def __init__(self, llm_client: LLMClient = None, style_dir: Path = None):
-        self.summarizer = StyleSummarizer(llm_client, style_file=style_dir / "summary.json" if style_dir else None)
-        self.extractor = StyleExtractor(llm_client, style_file=config.RESOURCES_DIR / "soul.json")
-        self.template_loader = TemplateLoader.from_file(config.RESOURCES_DIR / "templates.yaml")
+        self.summarizer = StyleSummarizer(
+            llm_client, style_file=style_dir / "summary.json" if style_dir else None
+        )
+        self.extractor = StyleExtractor(
+            llm_client, style_file=config.RESOURCES_DIR / "soul.json"
+        )
+        self.template_loader = TemplateLoader.from_file(
+            config.RESOURCES_DIR / "templates.yaml"
+        )
         self.style_dir = style_dir
 
     @property
     def template_loader(self):
+        """获取模板加载器实例。"""
         return self._template_loader
 
     @template_loader.setter
     def template_loader(self, val):
+        """设置模板加载器实例。"""
         self._template_loader = val
 
     def get_style_summary(self) -> StyleSummary:
@@ -112,13 +124,17 @@ class StyleStage:
         soul_path = config.RESOURCES_DIR / "soul.json"
         if soul_path.exists():
             return self.extractor.get_from_file(soul_path)
-        return StyleExtraction(terminology={}, structure={}, format={}, punctuation={}, tone={})
+        return StyleExtraction(
+            terminology={}, structure={}, format={}, punctuation={}, tone={}
+        )
 
 
 class GenerationStage:
     """Document generation stage."""
 
-    def __init__(self, llm_client: LLMClient = None, template_loader: TemplateLoader = None):
+    def __init__(
+        self, llm_client: LLMClient = None, template_loader: TemplateLoader = None
+    ):
         self.generator = DocumentGenerator(llm_client, template_loader)
         self.writer = TextWriter(llm_client, template_loader)
 
@@ -193,7 +209,10 @@ class ValidationStage:
         return [
             i
             for i in range(1, SUB_FUNCTION_MAX + 1)
-            if any(key.startswith(f"sub_function_{i}") for key in parsed.evidences_by_target.keys())
+            if any(
+                key.startswith(f"sub_function_{i}")
+                for key in parsed.evidences_by_target.keys()
+            )
         ]
 
     def validate(
@@ -213,16 +232,24 @@ class ValidationStage:
                 ev
                 for ev in evidences
                 if any(
-                    isinstance(t, list) and len(t) > 0 and isinstance(t[0], str) and t[0].startswith(prefix)
+                    isinstance(t, list)
+                    and len(t) > 0
+                    and isinstance(t[0], str)
+                    and t[0].startswith(prefix)
                     for t in ev.get("target", [])
                 )
             ]
-            extracted_function_level = {k: v for k, v in (evidences_extracted or {}).items() if k.startswith(prefix)}
-            doc_original = doc_original
+            extracted_function_level = {
+                k: v
+                for k, v in (evidences_extracted or {}).items()
+                if k.startswith(prefix)
+            }
             evidences = evidences_function_level
             evidences_extracted = extracted_function_level
         else:
-            doc_original = str(doc_original) if isinstance(doc_original, dict) else doc_original
+            doc_original = (
+                str(doc_original) if isinstance(doc_original, dict) else doc_original
+            )
 
         return self.validator.validate(
             doc_original=doc_original,
