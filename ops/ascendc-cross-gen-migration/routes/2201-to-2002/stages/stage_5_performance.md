@@ -1,16 +1,35 @@
 # 阶段 5：性能验证（含 API 差异回归）
 
-**前置条件**：`[GATE-4] PRECISION=N/N_PASS` 已输出。
+> **MUST READ BEFORE STAGE**：开始本阶段前，主会话与执行 subagent 必须已读 `../references/orchestration-must-read.md`（subagent 调度与监控、MUST cannbot-knowledge、性能唯一口径、入口与证据接续契约）。
 
-本阶段使用 `torch_npu.profiler` 采集迁移后算子在 310P（Ascend310P3 / dav-m200）上的性能数据，生成性能评估报告。如果用户提供了 A2/A3 基线数据，则做跨平台对比。
+**前置条件（二选一）**：
+
+1. 本会话已完成 Stage 4，主会话已输出 `[GATE-4] PRECISION=N/N_PASS`；或
+2. `PERF_ONLY` / `RESUME` 入口：主会话已按 `../references/orchestration-must-read.md` 核验并采纳持久化 Gate-0/3/4 证据。证据必须绑定当前源码、构建和安装/调用产物，包含完整精度脚本与实际结果、`<op>_precision_report.md` + `.json`、N_PASS==N_TESTS、N_FAIL==0，以及 Stage 4 要求的覆盖和无未解决 FAIL/NaN/Inf 结论。口头“精度已通过”、过期报告或 `CONDITIONAL/USER_ACCEPTED` 不得直接放行。
+
+主会话 MUST 将入口核验写入 `${OP_DIR}/perf/<op>/entry_evidence.md`。本阶段的采集命令可由主会话直接执行，瓶颈归因与优化分析由 optimizer 承担；权威 GATE-5 只能由主会话在独立核验实测产物后输出。导入 Gate-4 只证明当前候选精度可复用，**不替代本次 Stage 5 性能采集，也不自动证明逐位确定性**；当前候选 MUST 重新执行本阶段 profiler/性能采集，并留下双跑 bit-exact 证据。
+
+本阶段以 `ops-profiling` 的 `msprof_profile_run.sh --quick` 为性能对比**唯一主口径**（产物 `performance.json` / `performance.log` / `perf_report.md` 落 `${OP_DIR}`），`torch_npu.profiler` 仅用于瓶颈定位与形态取证补充。生成性能评估报告；如果用户提供了 A2/A3 基线数据，则做跨平台对比。
 
 **★ 本阶段 MUST 包含 m200 风险回归用例**（见阶段 1 的 m200 风险回归 shape 清单），验证 errata 替代路径开销（E1 标量替代、E13 读出 sweep、fp32-via-fp16 性能档）是否影响算子。
+
+## 实现形式复核（所有入口 MUST，先于性能采纳）
+
+主会话 MUST 按 `../route.md`「核心语义自研实现硬门」复核当前候选的 `implementation_form_audit.md`、完整静态调用链和本阶段 profiler kernel 记录：
+
+- 核心 Linear/Matmul/Conv/BN/激活/Softmax 等必须实际由自研 AscendC kernel 执行；自研 kernel 只做 mean/weighted-sum 等胶水而主体为原生计算图时，`IMPLEMENTATION_FORM=FAIL`。
+- 覆盖所有 shape/dtype/资源/校准/env 分支；任何 `ws="native"`、大 shape 纯 ATen、原生 fallback 或 runtime 原生优选均违规。
+- profiler 中不得出现与核心节点对应的 Torch-NPU/ATen/aclnn 原生 kernel。仅看到自定义 kernel 名称不足以放行，必须结合来源节点归属和静态调用链证明其承担核心语义。
+- `PERF_ONLY`/`OPTIMIZE_ONLY` 的历史精度或性能报告不构成豁免。命中违规时保持 BLOCKED 并回 Stage 1/2，禁止对原生拼接产物继续做性能优化或输出 GATE-5/6。
+
+复核结果 MUST 写入性能报告「实现形式合规」节；GATE-5 证据表同时检查 `IMPLEMENTATION_FORM=PASS`。
 
 ## LOADED 检查点
 
 | 序号 | MUST READ 文件 | LOADED Token |
 |------|---------------|-------------|
 | 1 | `references/m200-port-guide.md` | `[LOADED] m200-port-guide` |
+| 2 | knowledge-query skill（配置 `CANNBOT_KNOWLEDGE_ROOT`；按瓶颈/性能主题检索 310P runbook 卡并记录命中路径/无命中结论） | `[LOADED] knowledge-query` |
 
 **★ 若阶段 1 扫描发现算子命中 m200 风险路径，MUST 加载 `m200-port-guide` 并设计回归用例。**
 
@@ -28,9 +47,11 @@
 
 **复用阶段 4 精度测试的用例设计**（shape + dtype + 边界值）。
 
+`PERF_ONLY` / `RESUME` 入口若没有 `analysis_<op_name>.md`，主会话可安排 researcher/worker 从**当前源码、现有精度测试和既有移植说明**生成最小性能分析输入，至少包含：算子语义、当前 dtype/shape 范围、m200 风险命中/未命中及依据、风险回归 shape、代表 shape 清单。该补全只服务 Stage 5/6，不伪造 GATE-1，也不要求重新实施 Stage 1–4；无法确认风险覆盖时保持 BLOCKED 并补做必要分析/测试。
+
 ### 用例筛选规则
 
-从 `analysis_<op_name>.md` 和阶段 4 的测试用例中，按下表选取 **7-11 个代表性 shape**：
+从 `analysis_<op_name>.md`（或上述最小性能分析输入）和阶段 4 的测试用例中，按下表选取 **7-11 个代表性 shape**：
 
 | 类别 | 数量 | 选取标准 |
 |------|------|---------|
@@ -40,7 +61,7 @@
 | 边界 | 1 个 | 极端 shape 或 dtype |
 | **★ m200 风险回归** | **2-3 个** | **按阶段 1 的 m200 风险回归 shape 清单设计** |
 
-每种选取的 shape 遍历主要 dtype（310P 无 BF16：FP16/FP32），**用例总数 10-18 个**（shape 数与 dtype 数的乘积）。
+每种选取的 shape 遍历主要 dtype（310P 无 BF16 硬件：kernel 侧按 FP16/FP32 覆盖；bf16 入口按 `m200-port-guide` §2.1 在 host 侧优先 widen 到 fp32、契约允许时才 cast 到 fp16 后计入），**用例总数 10-18 个**（shape 数与 dtype 数的乘积）。
 
 ### ★ m200 风险回归 shape 选取
 
@@ -278,10 +299,17 @@ MUST 生成 `perf_report_<op_name>.md` 并在对话中展示：
 ## 采集配置
 - 平台: Ascend 310P3 (dav-m200)
 - 迁移层级: L1/L2
-- 采集工具: torch_npu.profiler (Level1, PipeUtilization, L2Cache)
-- Schedule: warmup=5, active=5
+- 采集主口径: ops-profiling `msprof_profile_run.sh --quick`（performance.json / performance.log / perf_report.md）
+- 瓶颈补充: torch_npu.profiler (Level1, PipeUtilization, L2Cache)，Schedule warmup=5, active=5
 
-## 性能数据
+## 主口径性能结果（ops-profiling msprof Task_Duration）
+
+| Case | Shape | DType | Task_Duration(us) | 基线(us) | 加速比 |
+|------|-------|-------|-------------------|----------|--------|
+| 0 | [128, 4096] | fp16 | 9.75 | 12.3 | 1.26 |
+| ... | ... | ... | ... | ... | ... |
+
+## 瓶颈补充数据（torch_npu.profiler）
 
 | Case | Shape | DType | 耗时(us) | Block Dim | 主导流水 |
 |------|-------|-------|----------------|-----------|---------|
@@ -351,7 +379,7 @@ MUST 生成 `perf_report_<op_name>.md` 并在对话中展示：
 
 **MANDATORY**——MUST 在对话中展示以下内容，禁止只输出文件路径：
 
-1. **性能数据表**：所有 case 的 Shape、DType、Kernel 耗时、Block Dim、主导流水（无法归因的 case 标注 `N/A（无法归因）` 及原因）
+1. **性能数据表**：主口径 ops-profiling 的 Shape、DType、Task_Duration、基线/加速比；补充 profiler 表的 Kernel 耗时、Block Dim、主导流水（无法归因的 case 标注 `N/A（无法归因）` 及原因）
 2. **瓶颈分析表**：最大 shape 用例的流水线占比、Cache 命中率等
 3. **★ m200 风险回归分析表**：高风险 Case vs 对照 Case 的开销倍数
 4. **跨平台对比表**（如用户提供基线）
@@ -361,10 +389,10 @@ MUST 生成 `perf_report_<op_name>.md` 并在对话中展示：
 
 GATE-5 输出前 MUST 完成交接动作：
 
-1. **产物存档**：把当前基线快照存到 `perf/<op>/snapshots/<YYYYMMDD_HHMM>/`（含 perf_report、perf_cases.json、profiler 关键 CSV、精度报告副本）——后续 stage 6 的每轮优化都与此基线对比，**禁止覆盖基线**
+1. **产物存档**：把当前基线快照存到 `perf/<op>/snapshots/<YYYYMMDD_HHMM>/`（含 perf_report、perf_cases.json、profiler 关键 CSV、精度报告副本，以及当前源码/被测二进制/环境/性能 case/精度证据的身份绑定记录）——后续 stage 6 的每轮优化都与此基线对比，**禁止覆盖基线**
 2. **向用户报告当前性能**（对话中展示，禁止只给路径）：
    - 性能数据表（各 case 耗时/加速比）
-   - 标杆几何平均耗时 / 生成算子几何平均耗时 / 几何平均加速比
+   - 有可比标杆时：标杆几何平均耗时 / 生成算子几何平均耗时 / 几何平均加速比；无 A2/A3 或其他可比标杆时：仅报告目标侧结果，比较项和几何平均加速比标 `N/A（无可比标杆）`，不得伪造基线
    - 形态合规表（三约束逐条状态）
    - 瓶颈 Top3 与优化项预估
 3. **宣告下一步**（二选一，明确说出）：
@@ -373,20 +401,23 @@ GATE-5 输出前 MUST 完成交接动作：
 
 ## Gate 输出条件
 
-**★ Evidence-based Gate**——`[GATE-5] PERF=COLLECTED` 仅当以下 12 项证据全部存在时才允许输出。缺少任一项时 MUST 输出 `[GATE-5] PERF=NOT_COLLECTED BLOCKED`。
+**★ Evidence-based Gate**——`[GATE-5] PERF=COLLECTED` 仅当以下 13 项证据全部存在时才允许输出。缺少任一项时 MUST 输出 `[GATE-5] PERF=NOT_COLLECTED BLOCKED`。
 
 | 序号 | 必要证据 | 验证方法 |
 |------|---------|---------|
-| 1 | profiler 执行记录 | 对话中有 `torch_npu.profiler.profile(...)` 代码执行输出 |
-| 2 | profiler 输出目录 | `find ${OP_DIR}/perf/<op_name>/case_*/*_ascend_pt/` 返回非空结果 |
-| 3 | CSV 数据文件 | 至少存在 `op_statistic.csv` 和 `kernel_details.csv`（310P3+CANN9.0 对自定义算子已实证可产出；前提是 schedule+tensorboard_trace_handler 正确用法且用自定义算子冒烟，见 stage_0 Step 0.8） |
-| 4 | `perf_report_<op_name>.md` | 文件存在于 `${OP_DIR}/perf/<op_name>/` 下 |
-| 5 | 代表 shape ≥7 个（用例总数 10-18） | 报告中列出各 case 的 Shape + DType |
-| 6 | m200 风险回归 case | 若阶段 1 扫描命中 m200 风险路径：报告含高风险 shape case；若未命中：报告明确标注"未命中 m200 风险路径，无需回归" |
-| 7 | 性能数据表 | 报告含 Shape/DType/Kernel 耗时/Block Dim/主导流水 |
-| 8 | 瓶颈分析表 | 报告含最大 shape 的流水比 + L2 Cache 命中率（310P 为 fuse 核无 aiv_/aic_ 分列；字段名以实测 CSV 为准，采集不到的指标标 N/A 并说明，禁止伪造） |
-| 9 | m200 风险回归分析 | 报告含 errata 替代路径开销 / fp32-via-fp16 性能档分析（如命中）或标注"未命中" |
-| 10 | 3 条以上结论 | 报告含结论部分，包括 ★ API 差异退化结论 |
+| 1 | ops-profiling 主口径执行记录 | 对话/日志含 `msprof_profile_run.sh --quick` 的实际执行命令与退出状态 |
+| 2 | ops-profiling 三件套 | `${OP_DIR}` 下存在 `performance.json`、`performance.log`、`perf_report.md`，且与当前候选身份绑定 |
+| 3 | profiler 补充执行记录 | 对话中有 `torch_npu.profiler.profile(...)` 代码执行输出（瓶颈/形态取证） |
+| 4 | profiler 输出目录与 CSV | `find ${OP_DIR}/perf/<op_name>/case_*/*_ascend_pt/` 返回非空；至少存在 `op_statistic.csv` 和 `kernel_details.csv`（310P3+CANN9.0 对自定义算子已实证可产出；前提是 schedule+tensorboard_trace_handler 正确用法且用自定义算子冒烟，见 stage_0 Step 0.8） |
+| 5 | `perf_report_<op_name>.md` | 文件存在于 `${OP_DIR}/perf/<op_name>/` 下，含主口径加速比/几何平均、瓶颈分析、形态合规与 m200 回归 |
+| 6 | 代表 shape ≥7 个（用例总数 10-18） | 报告中列出各 case 的 Shape + DType |
+| 7 | m200 风险回归 case | 若阶段 1 扫描命中 m200 风险路径：报告含高风险 shape case；若未命中：报告明确标注"未命中 m200 风险路径，无需回归" |
+| 8 | 性能数据表 | 以 ops-profiling 主口径为准，torch_npu.profiler 数据仅作附列；报告含 Shape/DType/Kernel 耗时/Block Dim/主导流水 |
+| 9 | 瓶颈分析表 | 报告含最大 shape 的流水比 + L2 Cache 命中率（310P 为 fuse 核无 aiv_/aic_ 分列；字段名以实测 CSV 为准，采集不到的指标标 N/A 并说明，禁止伪造） |
+| 10 | m200 风险回归分析 | 报告含 errata 替代路径开销 / fp32-via-fp16 性能档分析（如命中）或标注"未命中" |
+| 11 | `IMPLEMENTATION_FORM=PASS` | 实现形式复核记录齐全：静态调用链 + profiler 原生 kernel 检查；命中原生委托即 FAIL |
+| 12 | 双跑 bit-exact 持久化证据 | 当前候选重复运行结果一致，证据落盘并绑定当前源码/构建身份 |
+| 13 | 3 条以上结论 | 报告含结论部分，包括 ★ API 差异退化结论 |
 
 ### 形态阈值（310P 定值，经 SDPA310p 线与 mfg-ops-vision 线双重校准）
 
@@ -395,7 +426,7 @@ GATE-5 输出前 MUST 完成交接动作：
 | Block Num | **硬门** | units ≥ 8 的 case 每 kernel = 8。豁免（均需报告显式声明）：① 小形状 min(tasks, cores) 合法——实在分不了满核的可以不分（owner 裁决 2026-10-12），报告注明 tasks<cores；①b units 拆尽仍 < 8 的 floor 分支 ② 输出 < 一个 32B 量子 ③ CV-precheck 回落按 GetBlockNum() 实测均分。取证：tiling env 守卫 debug 打印每 case 的 path+核数 |
 | 热路径标量 GM 写 | **硬门（静态检查）** | kernel 数据通路 `SetValue` on GlobalTensor 零容忍（E16：多核并发标量 GM 写会被硬件丢弃）；白名单豁免单核 launch |
 | 热循环标量逐元素 | **硬门（静态检查）** | 主循环/tile 循环内 `GetValue`/`SetValue` 零容忍；per-launch ≤7 元素低频标量（张量尾）允许；装载侧用 E19 模式（对齐窗口+gather 表+哨兵） |
-| 确定性 | **硬门** | 双跑 bit-exact（阶段 4 已有——此处复核性能形态改动后仍成立） |
+| 确定性 | **硬门** | 当前候选双跑 bit-exact 的持久化证据；导入 Gate-4 不得默认视为已含确定性结果，缺失时本阶段补做双跑。性能形态改动后 MUST 复核仍成立 |
 | cube 覆盖 | **硬门（包络制）** | CV 包络（UB 容量/对齐）内的验收 case 必须 cvEligible=1 取证；包络外小形状（<1K 元素）允许纯 VEC 兜底 |
 | kernel 级耗时 vs 标杆 | **分档参考门** | profiler/msprof kernel 级时间按 shape 档对比（aclnn 两段式启动地板 ~9us 会淹没小 shape；e2e 比值是 host 敏感指标（实测跨机差 3×），**禁止用 e2e 比值做硬门**）；不达标登记优化项+owner 裁决 |
 | scalar_ratio / mac_ratio / pipe 画像 | **画像（不设门）** | scalar 高可能是 V 发射饱和正身；融合算子 mac 低是正确形态——仅作瓶颈分析素材 |
@@ -404,6 +435,7 @@ GATE-5 输出前 MUST 完成交接动作：
 - 禁止仅依据 Todo completed / Agent 自我声明 / "阶段已完成"输出 `PERF=COLLECTED`
 - 禁止在没有 profiler 采集的情况下输出 `PERF=COLLECTED`
 - 禁止用精度测试数据替代性能测试数据
+- 禁止以 torch_npu.profiler 补充数据替代 ops-profiling 主口径对比
 - 禁止跳过 profiler 配置（Level1 + PipeUtilization + L2Cache + warmup=5 + active=5）
 
 **310P 路线产物要求（route.md 约束 4）**：产物即算子工程本体，本阶段必须落盘：性能报告 `perf/<op>/perf_report_<op>.md`、profiler/计时原始数据（`perf/<op>/` 下 case 目录或等效布局）。加上阶段 4 的精度报告（`.md`+`.json`），产物即含完整精度+性能测试数据。

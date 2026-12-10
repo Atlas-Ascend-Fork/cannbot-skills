@@ -7,7 +7,7 @@
 > - 阶段 2 代码改造时，按 §3 索引逐命中项读卡处置
 > - 阶段 4 精度验证时，按 §2 设计 dtype 覆盖矩阵、按 §6 未实证清单回填实证结论
 >
-> **卡片读取方式**：经 `knowledge-query` skill 按卡名检索（配置 `CANNBOT_KNOWLEDGE_ROOT`；卡路径相对知识仓 `knowledge/ops/ascendc/`）。卡与本文件冲突时以演练实证更新更晚者为准并上报。
+> **卡片读取方式**：经 `knowledge-query` skill 按卡名检索（配置 `CANNBOT_KNOWLEDGE_ROOT`；卡路径相对知识仓 `knowledge/ops/ascendc/`）。知识卡与本文件/stage 文件/实测证据冲突时，以演练实证更新更晚的一方为准；无法比较时以本路线实测与 stage 文件为准，冲突记入当阶段报告。
 >
 > **性质提醒**：arch22→310P 是**下移植**（down-port）。310P 与 arch22 同为 MemBase 编程模型，**无 RegBase/MicroAPI**——凡是教你"改写 RegBase"的资料在 310P 路线**全部不适用**。
 
@@ -41,7 +41,7 @@ stage 0 逐项实证后落盘 `.env_info.md` 的纪律不变（SoC 拼写三重�
 
 | 扫描特征 | 处置 |
 |---------|------|
-| `bfloat16_t` / `bf16` | 310P 无 bf16 硬件。首选从 dtype 支持集移除；业务必须时 host 侧 widen fp32（成本明示用户） |
+| `bfloat16_t` / `bf16` | 310P 无 bf16 硬件（vector 与 cube 均不支持）。首选从 dtype 支持集移除；业务必须时 host 侧优先 widen 到 fp32（避免动态范围截断），仅契约允许时 cast 到 fp16（成本明示用户）；kernel 内不得直接使用 bf16 计算 |
 | `double` / `fp64` | 硬件无。移除或降级 fp32 |
 | `fp8` / `hifloat8` | 硬件无。移除 |
 | int4 + Mmad | 310P cube 无整数路径先例，须先实证 int8 Mmad（U5），否则退 vector 点积 |

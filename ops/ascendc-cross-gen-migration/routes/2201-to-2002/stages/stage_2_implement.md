@@ -1,5 +1,7 @@
 # 阶段 2：代码改造（含 m200 差异适配）
 
+> **MUST READ BEFORE STAGE**：开始本阶段前，主会话与执行 subagent 必须已读 `../references/orchestration-must-read.md`（subagent 调度与监控、MUST cannbot-knowledge、性能唯一口径、入口与证据接续契约）。
+
 **前置条件**：`[GATE-1] LEVEL=L1/L2/L3` 已输出。
 
 ## LOADED 检查点
@@ -9,9 +11,22 @@
 | 1 | `references/m200-port-guide.md` | `[LOADED] m200-port-guide` |
 | 2 | `references/m200-cube-guide.md`（cube 类算子 MUST） | `[LOADED] m200-cube-guide` |
 | 3 | `references/multi-stage-guide.md`（2+ 算法阶段算子按需；数值为 3510 取值，310P 预算以 m200-port-guide §4 为准） | `[LOADED] multi-stage-guide` |
+| 4 | knowledge-query skill（配置 `CANNBOT_KNOWLEDGE_ROOT`；检索本算子相关 310P runbook 卡并记录命中路径/无命中结论） | `[LOADED] knowledge-query` |
 
 **★ 本文件 MUST 在代码改造前加载。** 阶段 1 扫描出的 m200 风险项，在此阶段逐项适配。
 **禁止加载**（RegBase/MicroAPI 在 2002 不存在）：3510 路线的 l2-guide / api-mapping / l3-guide / api-diff-guide / cube-migration-guide、`ascendc-regbase-best-practice` sub-skill。加载即违规。
+
+## Step 2.0：核心语义自研实现门（所有层级 MUST）
+
+按 `../route.md`「核心语义自研实现硬门」和 Stage 1 的 `implementation_form_audit.md` 实施：
+
+- 来源核心计算图中的 Linear/Matmul/Conv/BN/归一化、激活、Softmax、归约、weighted-sum 等节点 MUST 全部落入一个或多个自研 AscendC kernel；不得用 `nn.*`、`F.*`、`torch.*`、Torch-NPU/ATen/aclnn 原生实现替代。
+- 禁止只移植 branch mean/weighted-sum 等轻量胶水，把主要计算留给原生算子；禁止通过 helper、C++ binding、engine selector 或包装库隐藏委托。
+- 禁止新增或保留任何 shape/dtype/资源/性能/异常原生 fallback，包括 `ws="native"`、首次 forward 校准选择原生路径、大 channel 纯 ATen 分支。未覆盖分支必须 fail-loud。
+- 修改后逐行更新 `implementation_form_audit.md` 的实际文件/符号和分支归属；静态检查候选全部执行路径，不仅检查默认 case。
+- 在自研 AscendC kernel 内使用高阶 Matmul API 属于允许的自研实现；在 Python/C++ forward 中调用原生 `torch.mm`/`F.linear`/`nn.Conv2d` 等不属于。
+
+命中任一禁止项即 `IMPLEMENTATION_FORM=FAIL`，不得输出 GATE-2，必须继续实现或停止交付；不得以精度、bit-identical 或性能为理由保留。
 
 ## 路由：根据层级加载实现指南
 
@@ -134,6 +149,7 @@ GATE-1 LEVEL 值
 
 - [ ] `m200-port-guide` 已 LOADED（cube 类加 `m200-cube-guide`）
 - [ ] 所有改动文件已列出
+- [ ] **★ 实现形式硬门通过：核心数学节点全部由自研 AscendC kernel 实现；`implementation_form_audit.md` 与实际代码一致；无原生计算、胶水-only kernel 或任何 native/ATen fallback**
 - [ ] 代码改造检查点全部通过（含跨核同步点处置，无遗漏）
 - [ ] **★ m200 差异三维度适配已完成并勾选检查点**
 - [ ] 3510 路线资料（l2-guide/api-mapping/regbase sub-skill 等）未被加载（加载即违规）

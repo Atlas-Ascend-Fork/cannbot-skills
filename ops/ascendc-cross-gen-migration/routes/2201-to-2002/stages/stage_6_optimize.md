@@ -1,8 +1,19 @@
 # 阶段 6：性能优化循环（可选，达标导向）
 
-**前置条件**：`[GATE-5] PERF=COLLECTED` 已输出，且 stage 5 的「产物存档与交接」（Step 5.6）已完成——基线快照已存档、当前性能已向用户报告。
+> **MUST READ BEFORE STAGE**：开始本阶段前，主会话与执行 subagent 必须已读 `../references/orchestration-must-read.md`（subagent 调度与监控、MUST cannbot-knowledge、性能唯一口径、入口与证据接续契约）。
+
+**前置条件（二选一）**：
+
+1. 本会话已输出 `[GATE-5] PERF=COLLECTED`，且 stage 5 的「产物存档与交接」（Step 5.6）已完成——基线快照已存档、当前性能已向用户报告；或
+2. `OPTIMIZE_ONLY` / `RESUME` 入口：主会话已按 `../references/orchestration-must-read.md` 核验并采纳与当前源码、构建和安装/调用产物一致的 Gate-5 证据包，包括性能报告、原始 profiler/CSV、瓶颈与形态合规分析、不可变 baseline snapshot，以及每轮可执行的全量精度/确定性回归套件。证据完整但仅缺快照时，可先归档现有证据；数据缺失或过期则回退 Stage 5。
 
 **语义**：GATE-5 只保证"数据已采集"；本阶段是**达标导向的优化循环**——以形态阈值（stage_5「形态阈值」表）与 owner 给定目标（如几何平均加速比）为终点。进入本阶段 MUST 有 owner 明确指令（含目标值）；无指令则流程在 stage 5 结束。
+
+**Agent 协作**：主会话可按 `../references/orchestration-must-read.md` 组合 optimizer（归因/排序/复测）、researcher（结构性方案探索）和 worker（单项改动实施），也可由一个 subagent 承担多项工作。源码修改与优化迭代 MUST 由 optimizer 主导、worker 实施；主会话不得亲自修改/修复 kernel 源码，也不得代替 optimizer 完成优化假设与迭代。主会话 MAY 直接执行一次性、确定性的证据命令（构建、精度测试、性能采集、只读扫描）用于独立复核，并负责入口判断、分派、监控、每轮独立复核和 Gate 决策。同一源码树修改和同一 NPU lane 的构建、精度、性能测量 MUST 串行。subagent 只提交证据，权威 GATE-6 由主会话输出。
+
+**优化不得改变实现归属**：禁止把核心计算替换为 Torch-NPU/ATen/aclnn 原生算子，禁止通过 native engine、校准选择、shape/dtype fallback 或删除自研路径获得加速。每轮 MUST 按 `../route.md`「核心语义自研实现硬门」复核静态调用链与 profiler；命中原生委托时本轮无条件回退，历史 baseline 若违规也不得用于 `OPTIMIZE_ONLY`。
+
+Stage 5 baseline 始终不可变；每轮代码或配置变化都会产生新候选，旧 Gate 仅作为历史基线，不能冒充新候选的当前构建/精度/性能证据。每轮仍严格执行下述流程；最终精确候选（包括最后动作为回退时的候选）MUST 通过收敛轮全量复测与精度复核后才能输出 GATE-6。
 
 ## LOADED 检查点
 
@@ -10,10 +21,13 @@
 |------|---------------|-------------|
 | 1 | `references/m200-port-guide.md` | `[LOADED] m200-port-guide` |
 | 2 | `references/m200-cube-guide.md`（cube 类算子 MUST） | `[LOADED] m200-cube-guide` |
+| 3 | `knowledge-query` skill（配置 `CANNBOT_KNOWLEDGE_ROOT`，MUST 完成 cannbot-knowledge 310P runbook 卡检索环境准备） | `[LOADED] knowledge-query` |
 
-## Step 6.0：★ 知识库卡检索（MUST）
+**★ 本阶段 MUST 先完成 `knowledge-query` 加载并确认 `CANNBOT_KNOWLEDGE_ROOT` 可用，再进入 Step 6.0 的知识库卡检索；未配置或检索环境不可用时保持 BLOCKED，不得凭记忆或静态经验替代知识库证据。**
 
-优化选型前，经 `knowledge-query` 按**瓶颈 kernel 的模式 + 平台 310p** 检索 performance/precision runbook 卡（如 gather / DataCopy / scalar / pipeline / 流水比主题）：
+## Step 6.0：★ 知识库卡检索与加载（MUST）
+
+基于已加载的 `knowledge-query`，按**瓶颈 kernel 的模式 + 平台 310p** 检索并阅读 performance/precision runbook 卡（如 gather / DataCopy / scalar / pipeline / 流水比主题）：
 
 1. 命中卡的替代模式/实测数字并入优化项清单（标注来源卡路径）
 2. 卡中的**负结果**（某模式已证伪）直接排除对应优化方向，禁止重复试错
@@ -33,14 +47,24 @@
 
 ## Step 6.2：单优化项循环（每个优化项独立迭代）
 
-**每轮迭代固定四步，顺序不可交换**：
+**每轮迭代固定流程，顺序不可交换**：
 
 ```
 改（最小增量，一次只改一个假设）
   → 编（stage 3 构建路径）
   → 精度回归（stage 4 全套件 + 确定性——硬门，红则回退本轮改动）
-  → 性能复测（stage 5 采集路径，device 整轮口径 + wall-clock 参照）
+  → 性能抽验（同一固定集合，最多 10 个代表用例，不足 10 个时全部使用；stage 5 采集路径，device 整轮口径 + wall-clock 参照）
+  → 轮内判定（相对上一轮同一集合是否正向改善、有无异常退化；有效则保留并进入下一假设，无效则回退或调整本假设）
 ```
+
+**收敛确认（非每轮，按条件触发）**：
+
+```
+抽验接近/达到 owner 目标，或优化项清单耗尽、准备收敛输出 GATE-6
+  → 性能全量复测（stage 5 采集路径，最终确认；作为最终性能证据并与 Stage 5 baseline 对比）
+```
+
+全量复测不作为中间轮次的返工依据，避免多步递进优化在中间步骤被 owner 最终目标误判。
 
 **纪律**：
 
@@ -48,6 +72,9 @@
 2. **独占设备**——所有精度/性能测量前 `npu-smi` 核实无同卡并发（U10）
 3. **每轮落盘**：`perf/<op>/opt_iter_<NN>/` 存本轮 diff 摘要 + 精度结果 + 性能数字（可复现）
 4. **迭代上限**：单优化项 ≤5 轮；**同一失败签名 ×3 轮 = 退役信号**——停止迭代，按退役信号纪律升级（换路线或报告 owner），禁止闷头继续
+   - **★ 性能抽验先行（轮内快筛）**：每轮性能复测 MUST 先测同一固定抽验集合（最多 10 个代表用例，即 `min(10, 全量用例数)`；全部用例不足或等于 10 个时直接使用全量；从全部用例中抽取，覆盖各 shape 档 × dtype 组合，一经选定各轮固定不变，便于轮间对比）。抽验用于判定本假设相对上一轮/上一候选是否正向改善、有无异常退化（数值异常、明显退化、采集失败等）：有效则保留并进入下一假设；无效则回退/修复本假设或退役，**禁止跳过抽验直接跑全量**
+   - **★ 全量复测只在收敛确认时执行**：不得用抽验结果推算 owner 最终目标并据此在中间轮次直接返工；仅当抽验接近/达到目标、优化项耗尽或准备收敛输出 GATE-6 时，对最终候选执行全量复测，作为最终性能证据与 Stage 5 baseline 的对比依据
+
 5. **形态约束不退化**：每轮验证三约束不回退（block_dim 不下降、已消除的标量环不得复现、cube 路径不回退 vector）
 
 ## Step 6.3：达标判定
@@ -55,7 +82,7 @@
 | 判定 | 条件 |
 |------|------|
 | **达标** | owner 目标值达成（如几何平均加速比 ≥ 目标）且形态阈值全绿 |
-| **上限收敛** | 优化项清单耗尽或连续两轮 geomean 改善 < 5%——停止，报告最终态与剩余差距归因 |
+| **上限收敛** | 优化项清单耗尽，或同一固定抽验集合连续两轮 geomean 改善 < 5%——先对最终候选执行收敛轮全量复测确认，再停止并报告最终态与剩余差距归因 |
 | **契约冲突** | 达标需要违反契约（如精度口径）→ 停止并升级 owner 裁决 |
 
 ## Step 6.4：优化报告
@@ -64,8 +91,10 @@
 
 ## Gate 输出条件
 
-- [ ] Step 6.0 知识库检索结论已在优化项清单中
-- [ ] 每轮迭代四步证据齐全（opt_iter_NN 目录）
+- [ ] Step 6.0 知识库检索与加载结论已在优化项清单中
+- [ ] **★ 最终候选 `IMPLEMENTATION_FORM=PASS`：核心语义全自研，无原生拼接/native fallback；每轮静态调用链和 profiler 复核记录齐全**
+- [ ] 每轮迭代流程证据齐全（opt_iter_NN 目录，含轮内抽验快筛记录）
+- [ ] 收敛轮全量复测结果与 Stage 5 baseline 对比已落盘
 - [ ] 精度/确定性最终 32/32（或全量）PASS
 - [ ] 形态合规表终态更新（三约束逐条）
 - [ ] 优化报告已落盘并在对话中展示
