@@ -35,7 +35,8 @@ ascendc-code-review/
 │   ├── ascendc-kernel-rules.md      Kernel侧编码规范
 │   ├── ascendc-sunset-api.md         日落API检查
 │   ├── ascendc-topk.md              TOPK高频问题
-│   ├── ...                          另有 cpp-style、ascendc-simt、mc2-specific 等
+│   ├── ascendc-precision-rules.md   输出正确性、数值精度与跨层运行时契约
+│   └── ...                          另有 cpp-style、ascendc-simt、mc2-specific 等
 │
 ├── docs/                            维护者文档
 │   └── architecture.md              本文件：目录结构、文件格式规范、扩展方式
@@ -467,6 +468,7 @@ Step 2: 逐文件匹配：语言 → 侧别 → 默认启用 → 领域触发
 | `BLAZE` | blaze-specific.md | Blaze矩阵乘框架（ops-tensor） |
 | `HCCL` | hccl_code-review.md | HCCL与Ascend C协同 |
 | `HCA` | hca_architecture-rules.md | HCCL/HCOMM代码分层依赖 |
+| `PREC` | ascendc-precision-rules.md | 输出正确性、数值精度与跨层运行时契约 |
 | `LOG` | ascendc-log.md | AscendC日志上报与错误码，唯一基准为相邻 cann-error-code-standard；不复制正式码表 |
 | `HOST` | ascendc-host-rules.md | AscendC Host工程布局 |
 | `STYLE` | cpp-style.md | 代码风格（专项托管） |

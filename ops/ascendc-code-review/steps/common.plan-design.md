@@ -9,7 +9,7 @@ file-review 与 pr-review 共用,主 Agent 在 code-fetch 返回（PR 模式）�
 - （PR 模式）diff 路径：{diff_file_path}、repo_path
 - （文件模式）file_input（或源码根目录）
 - 关联依据（若有）：{本次任务提供的领域关联依据}
-- scope_hint：{scope_hint}（条例类别,空则全量）
+- scope_hint：{scope_hint}（条例类别；空则按规则声明匹配）
 - 检视类型：{review_type}（file 或 pr）
 - 检视标识：{review_id}（PR 检视时为 PR 号；文件检视时留空）
 
@@ -29,7 +29,13 @@ file-review 与 pr-review 共用,主 Agent 在 code-fetch 返回（PR 模式）�
 ## Step 3 声明式匹配（文件级）
 
 对每个候选规则文件执行 `python3 "{skill_base}/scripts/workflow.read_rule_sections.py" "{规则文件}"`，只取适用声明并记录输出行范围。逐文件判定:语言匹配（规则语言=代码语言或不限）;侧别匹配（规则侧别=All 或含代码侧别）;默认启用=false 跳过;领域规则（领域=true）:触发:必须触发→无条件通过,否则触发关键词在 diff（PR 限定变更行）/代码 grep 命中→通过；未命中时，仅对声明了 `关联适用` 的规则，读取传入的关联依据,满足声明条件→通过，否则跳过；未声明该字段→按原逻辑跳过。文件 <适用> 含 排除场景: 字段则按其自定义逻辑排除。
-scope_hint 非空时:类别名（如\"数值安全\"）→ 只保留该类条例所在文件;\"secure\" → 只保留 cpp-secure+ascendc-topk;空 → 全保留。
+
+触发词匹配必须逐文件、逐字依据该文件 `<适用>` 中列出的 token，不得按同属通信领域、API 家族或业务语义扩推。例如 `SyncAll`、`expertIds` 是 MC2 主题文件声明的触发词，但不在 `hccl_code-review.md` 的触发词清单中；没有该文件自身的 `关联适用` 依据时，只保留声明该 token 的 MC2 文件，不得追加 HCCL 文件。
+
+scope_hint 非空时：类别名（如“数值安全”）→ 只保留该类条例所在文件；`secure` → 只保留 cpp-secure+ascendc-topk；`精度`、`精度检视`、`精度根因`、`输出正确性`或`数值精度` → 只保留 `ascendc-precision-rules.md`（同时按语言/侧别声明校验）；空 → 按规则声明匹配全部候选文件。
+
+`ascendc-precision-rules.md` 的 `默认启用: false` 照常参与文件级匹配。普通全量检视按该声明跳过；当 scope_hint 命中上述词或用户明确指定 PREC 时，按同一匹配流程启用该规则文件。
+
 禁止 Read 源码仓。用 `python3 "{skill_base}/scripts/workflow.read_rule_sections.py" "{规则文件}" --index` 读取命中文件的快速索引，路径指向实际使用的副本。按命令输出的行范围记录读取轨迹。索引定位失败时说明缺口，禁止扩大读取范围。
 
 ## Step 4 分组（文档级）
