@@ -112,15 +112,15 @@ Usage: bash msprof_profile_run.sh [OPTIONS] -- <executable> [args...]
   --compare              启用对比模式：测试 model.py vs model_new_ascendc.py
   --output-dir=<dir>     算子输出目录（包含 model.py, model_new_ascendc.py, .jsonl）
   --device=N             指定 NPU 设备 ID；未指定时自动选择空闲卡
-  --repeats=N            重复采集次数（默认 1）
+  --repeats=N            进程内 active 迭代次数（默认 10）
   --retry=N              单 case 解析失败重试次数（默认 2）
   --keep-prof            保留 msprof 原始 PROF 目录（用于深度分析）
 
 快速模式 (--quick):
-  --quick                启用快速模式：只采集 1 轮（只获取 kernel 时间，不采集 7 个 aic-metrics）
+  --quick                启用快速模式：1 轮 msprof 采集（只获取 kernel 时间，不采集 7 个 aic-metrics）
   --output-dir=<dir>     算子输出目录（包含 model.py, model_new_ascendc.py, .jsonl）
   --device=N             指定 NPU 设备 ID；未指定时自动选择空闲卡
-  --repeats=N            重复采集次数（默认 1）
+  --repeats=N            进程内 active 迭代次数（默认 10）
   --retry=N              单 case 解析失败重试次数（默认 2）
   --keep-prof            保留 msprof 原始 PROF 目录
   --prof-tag=<tag>       PROF 临时目录后缀（同 case 多次采集互不覆盖）
@@ -138,7 +138,8 @@ Usage: bash msprof_profile_run.sh [OPTIONS] -- <executable> [args...]
   L2Cache, ResourceConflictRatio
 所有 PROF 目录放在同一个 PROF_GROUP_<timestamp>/ 下，便于 msprof_perf_summary.py 汇总。
 
-快速模式 (--quick) 只采集 1 轮，不采集 7 个 aic-metrics，只获取 kernel 时间。
+快速模式 (--quick) 只进行 1 轮 msprof 采集，不采集 7 个 aic-metrics，只获取 kernel 时间；
+被采集进程内默认执行 warmup+10 次 active 迭代，解析时丢弃 warmup 并求 active 平均。
 EOF
 }
 

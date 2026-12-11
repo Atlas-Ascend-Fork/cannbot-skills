@@ -30,10 +30,19 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-# 从 validate_triton_impl 导入共享的 tensor 方法白名单（复用，消除重复代码）
-_TRITON_SCRIPTS = (
-    Path(__file__).resolve().parents[5] / "ops" / "triton-op-verifier" / "scripts"
-)
+
+def _find_triton_scripts(script_path: Path) -> Path:
+    """Find the sibling triton-op-verifier scripts without assuming a fixed depth."""
+    for ancestor in script_path.parents:
+        candidate = ancestor / "ops" / "triton-op-verifier" / "scripts"
+        if (candidate / "validate_triton_impl.py").is_file():
+            return candidate
+    raise FileNotFoundError(
+        f"Cannot locate validate_triton_impl.py from {script_path}"
+    )
+
+
+_TRITON_SCRIPTS = _find_triton_scripts(Path(__file__).resolve())
 if str(_TRITON_SCRIPTS) not in sys.path:
     sys.path.insert(0, str(_TRITON_SCRIPTS))
 from validate_triton_impl import ALLOWED_TENSOR_METHODS

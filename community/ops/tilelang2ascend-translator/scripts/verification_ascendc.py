@@ -32,11 +32,21 @@ logger = logging.getLogger(__name__)
 SCRIPT_DIR = Path(__file__).resolve().parent
 WORKDIR = SCRIPT_DIR.parent
 
+
 # Import shared utility functions from ops-profiling.
 # Canonical source: ops/ops-profiling/scripts/msprof_perf_summary.py
-_PERF_SCRIPTS = (
-    Path(__file__).resolve().parents[5] / "ops" / "ops-profiling" / "scripts"
-)
+def _find_profiling_scripts(script_path: Path) -> Path:
+    """Find shared profiling helpers without assuming a fixed install depth."""
+    for ancestor in script_path.parents:
+        candidate = ancestor / "ops" / "ops-profiling" / "scripts"
+        if (candidate / "msprof_perf_summary.py").is_file():
+            return candidate
+    raise FileNotFoundError(
+        f"Cannot locate msprof_perf_summary.py from {script_path}"
+    )
+
+
+_PERF_SCRIPTS = _find_profiling_scripts(Path(__file__).resolve())
 if str(_PERF_SCRIPTS) not in sys.path:
     sys.path.insert(0, str(_PERF_SCRIPTS))
 
