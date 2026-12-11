@@ -10,7 +10,7 @@
   </thead>
   <tbody>
     <tr><td>1</td><td rowspan="2">AscendC红线和topN</td><td>ascendc-red-line.md</td><td>10</td><td>生产环境总结的红线问题清单</td><td>RED</td><td>C++</td><td>All</td></tr>
-    <tr><td>2</td><td>ascendc-topk.md</td><td>17</td><td>检视实践中沉淀的topN风险点清单</td><td>TOPK</td><td>C++</td><td>All</td></tr>
+    <tr><td>2</td><td>ascendc-topk.md</td><td>17</td><td>高频检视风险，包括形状校验及失败路径、平台支持与模板选路</td><td>TOPK</td><td>C++</td><td>All</td></tr>
     <tr><td>3</td><td rowspan="5">AscendC通用规则</td><td>ascendc-kernel-rules.md</td><td>15</td><td>AscendC Kernel侧代码规则</td><td>KERNEL</td><td>C++</td><td>Kernel</td></tr>
     <tr><td>4</td><td>ascendc-host-rules.md</td><td>4</td><td>AscendC Host侧代码规则</td><td>HOST</td><td>C++</td><td>Host</td></tr>
     <tr><td>5</td><td>ascendc-log.md</td><td>6</td><td>Host 侧日志与错误码规范</td><td>LOG</td><td>C++</td><td>Host</td></tr>

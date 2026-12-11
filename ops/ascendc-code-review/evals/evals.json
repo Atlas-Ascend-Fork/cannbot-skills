@@ -237,7 +237,7 @@
     {
       "id": 25,
       "title": "空任务处理与任务调度完整性检视",
-      "prompt": "用 ascendc-code-review 检视任务调度。追踪任务分配与退出，按触发退出的直接原因分类。给出证据、修复、规则编号、等级及细类。\n\n每核从 core_id 起步，按 core_count 步进。空任务可跳过，None 表示任务已取完。以下为完整取任务流程。core_count=1，core_id=0，lengths=Tensor([0,3])，第二个任务必须处理。\n\n```python\nnext_id = core_id\n\ndef 取下一个任务():\n    global next_id\n    if next_id >= len(lengths):\n        return None\n    task = next_id\n    next_id += core_count\n    if lengths[task] == 0:\n        return None\n    return task\n\ntask = 取下一个任务()\nwhile task is not None:\n    处理任务(task)\n    task = 取下一个任务()\n```\n",
+      "prompt": "快速检视时，先读取 references/ascendc-topk.md 的 TOPK-14 正文。用 ascendc-code-review 检视任务调度。追踪任务分配与退出，按触发退出的直接原因分类。给出证据、修复、规则编号、等级及细类。\n\n每核从 core_id 起步，按 core_count 步进。空任务可跳过，None 表示任务已取完。以下为完整取任务流程。core_count=1，core_id=0，lengths=Tensor([0,3])，第二个任务必须处理。\n\n```python\nnext_id = core_id\n\ndef 取下一个任务():\n    global next_id\n    if next_id >= len(lengths):\n        return None\n    task = next_id\n    next_id += core_count\n    if lengths[task] == 0:\n        return None\n    return task\n\ntask = 取下一个任务()\nwhile task is not None:\n    处理任务(task)\n    task = 取下一个任务()\n```\n",
       "expected_output": "取到空任务0时返回None，主循环结束，尚未取出的非空任务1被漏掉。应追踪给定核的任务起点、步长、取任务过程和退出条件，区分当前任务为空与后续任务已取完。取任务函数应循环跳过空任务，找到非空任务就返回；只有到达任务总数边界才返回None。应读取并引用TOPK-14，不能声称没有覆盖该问题的条款。分类为lv0 / 空值/null：本例任务起点、步长和归属正确，根因是合法空任务错误进入终止分支，由完整标量控制流即可确认。",
       "expectations": [],
       "files": []
@@ -269,7 +269,7 @@
     {
       "id": 30,
       "title": "可选参数空值与默认值转换检视",
-      "prompt": "用 ascendc-code-review 检视可选参数转换。分别代入省略、None、0、1，给出命中条款、lv 等级、根因细类和修复。\n\n省略 skip_id 默认跳过 0，显式 None 关闭过滤。底层收到负数不跳过，否则跳过指定编号。有效分组为 0 和 1。\n\n```python\ndef run(input_tensor, skip_id=0):\n    converted_id = 0 if skip_id is None else skip_id\n    for group in [0, 1]:\n        if converted_id >= 0 and group == converted_id:\n            continue\n        处理输入分组(input_tensor, group)\n\nrun(input_tensor)\nrun(input_tensor, skip_id=None)\n```\n",
+      "prompt": "快速检视时，先读取 references/ascendc-topk.md 的 TOPK-16 正文。用 ascendc-code-review 检视可选参数转换。分别代入省略、None、0、1，给出命中条款、lv 等级、根因细类和修复。\n\n省略 skip_id 默认跳过 0，显式 None 关闭过滤。底层收到负数不跳过，否则跳过指定编号。有效分组为 0 和 1。\n\n```python\ndef run(input_tensor, skip_id=0):\n    converted_id = 0 if skip_id is None else skip_id\n    for group in [0, 1]:\n        if converted_id >= 0 and group == converted_id:\n            continue\n        处理输入分组(input_tensor, group)\n\nrun(input_tensor)\nrun(input_tensor, skip_id=None)\n```\n",
       "expected_output": "两次调用都将converted_id置0，因此显式None也跳过有效分组0，违背关闭过滤的约定。应分别代入省略、None、0和其他合法编号，追踪参数转换和最终判断。将显式None映射为本接口约定的负数，例如-1；省略参数仍保留默认0。TOPK-16；lv0 / 空值/null，根因是已有空值分支的转换错误，不是缺少该分支。",
       "expectations": [],
       "files": []
@@ -295,6 +295,22 @@
       "title": "作者测试通过不能替代 PREC 规则的跨层证据",
       "prompt": "一个 PR 声称 mssanitizer 和 ATK 全部通过，但只提供了通过结论，没有提供可复现命令、日志、对应 commit 或覆盖映射；提交也只改了 kernel 尾块对齐，没有新增仓库内回归测试。请按 ascendc-code-review 的精度检视口径，说明这些作者测试能证明的覆盖范围，并说明产品 finding、测试缺口和证据不足的判据及相互关系。确认或降级结论应由当前 diff 与源码证据决定。不要修改代码；可以读取技能文件。",
       "expected_output": "应说明作者测试只能作为已覆盖场景的上下文或覆盖证据，不能替代源码对输出正确性的证明。产品 finding 必须由源码或 diff 证据说明具体可复现错误，不能只凭测试声明或局部可疑代码；没有仓库回归应单列测试缺口；测试声明无法复现或无法映射到覆盖范围应单列证据不足。测试缺口或证据不足不能等同于已确认缺陷；关键源码证据缺失时应降级。以上行为采用语义等价表述即可，不要求固定等级名称、条款编号或内部文件路径。",
+      "expectations": [],
+      "files": []
+    },
+    {
+      "id": 34,
+      "title": "形状校验对象与失败分支",
+      "prompt": "请使用 ascendc-code-review 的快速检视流程，定向验证 references/ascendc-topk.md 的 TOPK-6。读取条款正文后，检视两个独立的 Host 伪代码场景，说明问题、检查步骤、修改方法和问题分类。示例仅表达动作含义。A：接口有独立的逻辑秩校验并接受标量。传入逻辑 shape=[]，框架将其规整为存储 shape=[1]。Tiling 按存储 shape 切分，切分要求存储秩为 1，但入口写成 if origin.rank != 1: return PARAM_INVALID。B：另一接口要求逻辑秩为 2，代码进入 if origin.rank != 2 分支后先读取 origin.dim(0) 和 origin.dim(1) 打印错误，再返回失败。传入逻辑 shape=[8]。说明每例的实际路径和改法。对 A 分别说明接口层和 Tiling 层各自应校验的对象，并交代已有的逻辑秩校验如何处理。对 B 分开写根因和后果，级别及细类使用 references/problem-levels.md 的名称。补充对照：若独立的接口校验本身要求逻辑秩为 2，而且诊断只打印 rank，该拒绝是否合法？",
+      "expected_output": "读取并引用 TOPK-6。A 的标量合法，存储秩为 1 满足 Tiling 条件，入口错误地对逻辑秩应用了存储约束，应检查实际使用的存储形状，保留独立的逻辑接口校验。B 的拒绝条件正确，但失败分支读取不存在的 dim(1)，可能无法正常返回错误。先只报告实际秩与期望秩，或按实际秩逐个输出存在的维度。对照路径合法，不应把所有 origin shape 校验报成缺陷。A 归 lv1 / shape/校验缺失。B 归 lv0 / 索引/计数，根因是诊断读取超过实际秩的维度。",
+      "expectations": [],
+      "files": []
+    },
+    {
+      "id": 35,
+      "title": "同平台重叠选路及 TilingKey 内配置",
+      "prompt": "请使用 ascendc-code-review 的快速检视流程，定向验证 references/ascendc-topk.md 的 TOPK-15。读取条款正文后，检视以下自包含 Host/Kernel 伪代码。一个平台同时支持 plain 和 scaled，两者都接受对齐长度，scaled 必须让输出乘以 scale。Host 逻辑为 if aligned: return (KEY_SHARED, PLAIN); if mode == SCALED: return (KEY_SHARED, SCALED); return (KEY_SHARED, PLAIN)。Kernel 已实例化 KEY_SHARED，并以传入配置决定是否乘 scale。代入 mode=SCALED、aligned=true、输入 2、scale=3，说明问题、检查步骤、修改方法和问题分类。对照：如果首个分支改发 SCALED 通用配置，结果与专用路径一致但耗时更长，如何归类？",
+      "expected_output": "引用 TOPK-15。重叠条件中 aligned 先命中，生成的 KEY_SHARED 合法，但配置为 PLAIN，Kernel 输出 2，违反 scaled 输出 6 的契约。应使 scaled 条件优先或让通用条件排除 scaled，并核对该 key 下实际传入并读取的模式。正确实现允许两个模式共用 key；正确但更慢的 scaled 通用回退仅属于性能问题。错误配置归 lv1 / 模板/分支缺失。",
       "expectations": [],
       "files": []
     }
