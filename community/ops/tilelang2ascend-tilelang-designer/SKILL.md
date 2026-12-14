@@ -356,6 +356,7 @@ Read `ops/tilelang-op-design/references/decision-tree.md`，按决策树判定�
 Read `ops/tilelang-op-design/references/info-sources.md`：
 - 搜索 examples/ 同类实现
 - 确认 API 可用性
+- 纯 Vector 算子可按计算轴和布局查阅同类分块经验，在 1d 中结合当前 shape 确定每个 block 的任务范围和尾片有效长度
 
 #### 1d. 生成 block_level/ + model_new_tilelang.py 骨架
 
