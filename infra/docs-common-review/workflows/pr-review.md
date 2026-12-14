@@ -30,6 +30,9 @@ git checkout pr_<pr_number>
 ## 阶段 2：获取变更清单
 
 ```bash
+# 预创建落盘目录：shell 重定向与脚本 open 均不创建父目录，缺目录时本阶段与阶段 3 的 filter 落盘都会失败
+# （本地模式的预创建在其第 1 步，晚于本阶段，且不含 temp/；PowerShell 等价：New-Item -ItemType Directory -Force -Path "<项目根>/output/temp"）
+mkdir -p "<项目根>/output/temp"
 # 三个点(...) + 基于 upstream/<目标分支>；本地 master 可能落后，禁止用本地分支做基准
 git diff remotes/upstream/<目标分支>...pr_<pr_number> --name-only -- '*.md'
 git diff remotes/upstream/<目标分支>...pr_<pr_number> -U0 -- '*.md' > <项目根>/output/temp/pr_changes.diff

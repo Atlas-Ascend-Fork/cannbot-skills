@@ -9,11 +9,13 @@
 # See LICENSE in the root of the software repository for the full text of the License.
 # -----------------------------------------------------------------------------------------------------------
 """
-docs-common-review PR 检视模式辅助脚本（自包含，不依赖其他 skill）
+docs-common-review / docs-api-review PR 检视模式共用辅助脚本（自包含，不依赖其他组件）
 
 子命令：
-  filter   解析 unified diff（git diff -U0 输出）的变更行区间，把 aggregate.js 聚合结果
-           过滤为仅 PR 引入的问题（存量问题剔除），并渲染行内评论清单
+  filter   解析 unified diff（git diff -U0 输出）的变更行区间，把质检结果过滤为仅
+           PR 引入的问题（存量问题剔除），并渲染行内评论清单。--result 兼容两种
+           输入：aggregate.js 聚合报告（{"issues": [...]}）与裸 issue 数组
+           （如 docs-api-review 的 api-markdown-check-result.json）
   submit   把渲染好的评论提交到 GitCode PR。安全流程：提交前与 PR 已有评论去重
            （拉取失败即中止，不假定没有重复）→ head SHA 核对 → 首条 smoke test →
            GET 回读验证行号 → 错位 DELETE 撤回并中止批量 → 逐条发送前刷新判重 →
@@ -240,10 +242,11 @@ def cmd_filter(args):
         with open(args.result, encoding="utf-8") as fh:
             result = json.load(fh)
     except (OSError, ValueError) as e:
-        print(f"读取聚合报告失败: {e}", file=sys.stderr)
+        print(f"读取质检报告失败: {e}", file=sys.stderr)
         sys.exit(2)
-    issues = result.get("issues") or []
-    issues, dedup_removed = dedup_issues(issues)
+    # 兼容两种结果形态：aggregate.js 聚合报告（{"issues": [...]}）与裸 issue 数组
+    all_issues = result if isinstance(result, list) else (result.get("issues") or [])
+    issues, dedup_removed = dedup_issues(all_issues)
     kept, dropped, comments = [], 0, []
     for issue in issues:
         ok, matched = issue_kept(issue, ranges, args.context)
@@ -267,7 +270,7 @@ def cmd_filter(args):
     out = {
         "issues": kept,
         "stats": {
-            "total": len(result.get("issues") or []),
+            "total": len(all_issues),
             "kept": len(kept),
             "dedup_removed": dedup_removed,
             "dropped_existing": dropped,
@@ -736,7 +739,9 @@ def build_parser():
         "--diff", required=True, help="unified diff 文件（git diff -U0 输出）"
     )
     p_filter.add_argument(
-        "--result", required=True, help="aggregate.js 产出的质检报告 JSON"
+        "--result",
+        required=True,
+        help='质检报告 JSON（{"issues": [...]} 聚合报告或裸 issue 数组）',
     )
     p_filter.add_argument("--output", required=True, help="过滤后问题清单输出路径")
     p_filter.add_argument("--comments", help="行内评论清单输出路径（可选）")

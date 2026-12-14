@@ -1,6 +1,6 @@
 ---
 name: docs-api-review
-description: 对按《API参考写作模板》编写的通用 API 参考（API Reference）Markdown（MD）文档进行质量检查，确保其结构完整性、规范性与正确性。适用于对"一段Markdown内容、一个Markdown文档、多个Markdown文档（包括输入一个文档目录）"三种场景下 API 参考文档的结构完整性、规范性、完备性和正确性检查，并输出结构化问题列表及修改建议。当用户提到以下场景时必须使用本技能：通用API文档质检、API参考文档质检、按API参考写作模板检查文档、检查API文档的产品支持情况/函数原型/参数说明/返回值/约束/调用示例是否符合模板。触发词：API参考、API模板、API文档、质量检查、质检。
+description: 对按《API参考写作模板》编写的通用 API 参考（API Reference）Markdown（MD）文档进行质量检查，确保其结构完整性、规范性与正确性。适用于对"一段Markdown内容、一个Markdown文档、多个Markdown文档（包括输入一个文档目录）"三种场景下 API 参考文档的结构完整性、规范性、完备性和正确性检查，并输出结构化问题列表及修改建议。当用户提到以下场景时必须使用本技能：通用API文档质检、API参考文档质检、按API参考写作模板检查文档、检查API文档的产品支持情况/函数原型/参数说明/返回值/约束/调用示例是否符合模板。触发词：API参考、API模板、API文档、质量检查、质检、检视PR。另支持 PR 文档检视（检视PR / PR 文档检查 / 检查 PR 中的 API 文档变更：输入 GitCode PR 编号或链接 → 自动定位变更 .md → 复用本地检查引擎 → diff 红线过滤仅报 PR 引入的问题，可选行内评论须经用户确认，见 workflows/pr-review.md）。
 ---
 
 # 通用API参考质检技能
@@ -9,7 +9,9 @@ description: 对按《API参考写作模板》编写的通用 API 参考（API R
 
 此 SKILL 用于对按《API参考写作模板》编写的 API 参考 Markdown 文档进行全面的质量检查，包括章节结构完整性、写作规范性、完备性与正确性。支持三种输入场景：直接输入 Markdown 内容、单个 Markdown 文档路径、多个 Markdown 文档路径或目录路径。技能按照"数据准备 - 执行分析 - 汇总输出 - 清理"的四步工作流执行检查。
 
-本技能不检查通用 Markdown 语法、链接有效性、拼写等通用项（走 `infra/docs-common-review` 家族），仅聚焦《API参考写作模板》定义的 API 参考写作规则。
+另支持 PR 检视模式（GitCode PR 变更 `.md` 的 API 模板质检，自动定位 PR 变更 → 复用本地检查引擎 → diff 红线过滤只报 PR 引入的问题 → 检视报告 → 可选行内评论），详见 [workflows/pr-review.md](workflows/pr-review.md)。
+
+本技能不检查通用 Markdown 语法、链接有效性、拼写等通用项（走 `infra/docs-common-review` 家族），仅聚焦《API参考写作模板》定义的 API 参考写作规则；PR 检视模式同样只检查模板规则，通用项的 PR 检视走 docs-common-review 的 PR 检视模式。
 
 ## 规则真源
 
@@ -17,9 +19,21 @@ description: 对按《API参考写作模板》编写的通用 API 参考（API R
 
 ## 使用场景
 
+**模式判定（先于场景解析）**：用户输入含 GitCode PR 编号 / PR 链接且要求检视或检查 API 文档 → 走 **PR 检视模式**（读取并遵循 [workflows/pr-review.md](workflows/pr-review.md) 执行，禁止凭本文件记忆直接编排）；否则按下列三场景执行本地检查。
+
 1. **一段Markdown内容**：用户输入一段 Markdown 内容
 2. **一个Markdown文档**：用户输入一个 Markdown 文档的绝对路径
 3. **多个Markdown文档/目录**：用户输入多个 Markdown 文档的绝对路径（用英文逗号分隔）或一个文档目录
+
+## PR 检视（pr-review）
+
+Committer 检视 GitCode PR 中 `.md` 变更的入口，检视引擎复用本地四步工作流，本模式只增加 PR 专属阶段链（详见 [workflows/pr-review.md](workflows/pr-review.md)，阶段 1~5）：
+
+基准分支确定（MR API base 字段 → merge-base 启发式 → 候选两可时询问用户，禁止默认 master）→ 基线核验与范围 sanity check → 变更 `.md` 清单与 diff 红线 → 按本技能检查工作流执行检查 → 红线过滤（`infra/docs-common-review/scripts/pr_review_filter.py`，只报 PR 引入的问题，存量仅计数）→ PR 检视报告 → 可选行内评论（经用户确认后提交）。
+
+**评论提交（可选增强，默认不执行）**：复用上述脚本的 `submit` 子命令，安全链内置：与 PR 已有评论去重（拉取失败即中止，不假定没有重复；含 ≤5 行邻近同规则判重）→ head SHA 核对 → smoke test 回读验证 → 错位撤回 → 逐条发送前刷新判重 → 行内 POST 400 先回查再降级 → 发布记录防重发。Token 经配置文件（与 docs-common-review 家族共用同一默认路径 `~/.config/opencode/skills/docs-common-review/config/gitcode-config.json`）或环境变量 `GITCODE_TOKEN` 传递，全程不进入对话上下文。**严禁未经用户确认自动提交。**
+
+依赖：本地检查零新增依赖；PR 模式另需 git、python 3（红线过滤与评论提交脚本）与网络（PR 信息查询）；提交评论另需 Token 配置；仅支持 GitCode 平台 PR。
 
 ## 重要执行原则
 
@@ -275,6 +289,8 @@ description: 对按《API参考写作模板》编写的通用 API 参考（API R
 ```
 docs-api-review/
 ├── SKILL.md (本文件)
+├── workflows/
+│   └── pr-review.md (PR 检视模式执行流程，GitCode PR 变更 .md 检视)
 ├── assets/
 │   ├── rules.json (检查规则定义，转写自《API参考写作模板》)
 │   └── exclude-files.json (Markdown文件白名单)

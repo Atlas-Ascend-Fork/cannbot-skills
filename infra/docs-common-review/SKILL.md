@@ -241,7 +241,7 @@ docs-common-review/
 │   └── pr-review.md
 ├── scripts/aggregate.js        # 聚合：规范化 + summary + 耗时/门禁判定 + csv/md 转换
 ├── scripts/merge_json.js       # JSON 数组合并（filename-check 多目标 → 单一结果文件）
-├── scripts/pr_review_filter.py # PR 检视：diff 变更行解析 + 结果红线过滤 + 评论渲染/提交
+├── scripts/pr_review_filter.py # PR 检视：diff 变更行解析 + 结果红线过滤 + 评论渲染/提交（--result 兼容裸 issue 数组；亦供 docs-api-review PR 检视模式复用）
 ├── scripts/test_pr_review_filter.py  # 上者的单元测试（python3 -m unittest）
 ├── evals/                      # 评测用例与共享数据集
 ├── docs-tool-based-check/      # 原子：5 项工具检查（脚本）

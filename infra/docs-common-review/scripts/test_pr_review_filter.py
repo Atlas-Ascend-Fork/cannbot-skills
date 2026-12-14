@@ -664,6 +664,67 @@ class FilterEndToEndTest(unittest.TestCase):
         self.assertTrue(comments[0]["inline"])
         self.assertFalse(comments[2]["inline"])
 
+    def test_end_to_end_bare_array_result(self):
+        """docs-api-review 契约：--result 为裸 issue 数组，location 为 vscode:// URI。
+
+        验证三点：裸数组可直接消费；vscode://file/ 绝对路径与 diff 内仓库相对
+        路径的后缀匹配有效；评论首行四中括号取 11 字段契约。
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            diff_path = os.path.join(tmp, "p.diff")
+            result_path = os.path.join(tmp, "r.json")
+            out_path = os.path.join(tmp, "o.json")
+            comments_path = os.path.join(tmp, "c.json")
+            with open(diff_path, "w", encoding="utf-8") as fh:
+                fh.write(DIFF)
+            hit = issue("/w/docs/README.md", "12", item="函数原型代码块规范", level="严重")
+            hit["rule_group"] = "通用API模板规则"
+            hit["rule_name"] = "函数原型代码块未设置语言类型"
+            hit["location"] = "vscode://file/D:\\w\\docs\\README.md:12"
+            existing = issue("/w/docs/README.md", "30", item="产品支持情况列表形式")
+            existing["rule_group"] = "通用API模板规则"
+            existing["location"] = "vscode://file/D:\\w\\docs\\README.md:30"
+            with open(result_path, "w", encoding="utf-8") as fh:
+                json.dump([hit, existing], fh, ensure_ascii=False)
+            args = prf.build_parser().parse_args(
+                [
+                    "filter",
+                    "--diff",
+                    diff_path,
+                    "--result",
+                    result_path,
+                    "--output",
+                    out_path,
+                    "--comments",
+                    comments_path,
+                ]
+            )
+            prf.cmd_filter(args)
+            with open(out_path, encoding="utf-8") as fh:
+                out = json.load(fh)
+            with open(comments_path, encoding="utf-8") as fh:
+                comments = json.load(fh)
+        self.assertEqual(
+            out["stats"],
+            {
+                "total": 2,
+                "kept": 1,
+                "dedup_removed": 0,
+                "dropped_existing": 1,
+                "files_in_diff": 3,
+            },
+        )
+        self.assertEqual(len(comments), 1)
+        self.assertTrue(comments[0]["inline"])
+        self.assertEqual(comments[0]["file"], "docs/README.md")
+        self.assertEqual(comments[0]["line"], 12)
+        self.assertTrue(
+            comments[0]["body"].startswith(
+                "[严重] [通用API模板规则] [函数原型代码块规范] "
+                "[函数原型代码块未设置语言类型]\n"
+            )
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
