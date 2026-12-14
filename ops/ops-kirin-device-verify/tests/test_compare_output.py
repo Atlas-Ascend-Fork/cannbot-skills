@@ -258,6 +258,16 @@ class ToleranceBoundaryTest(unittest.TestCase):
         self.assertEqual(boundary_code, 0)
         self.assertEqual(exceed_code, 1)
 
+    def test_matching_nan_with_finite_values_keeps_finite_stats(self) -> None:
+        code, out = self._run(
+            [np.nan, 1.0, 2.0], [np.nan, 1.0, 2.0], rtol=1e-3, atol=1e-3
+        )
+        self.assertEqual(code, 0)
+        self.assertRegex(out, r"绝对误差\(平均\)\s*:\s*0\.000000")
+        self.assertRegex(out, r"相对误差\(平均/最大\):\s*0\.000000 / 0\.000000")
+        self.assertRegex(out, r"余弦相似度\s*:\s*1\.000000")
+        self.assertRegex(out, r"MSE/RMSE\s*:\s*0 / 0")
+
 
 class CliTest(unittest.TestCase):
     def _run_cli(self, result, golden, shape, dtype, mode):

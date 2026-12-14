@@ -11,8 +11,10 @@
 """Build a minimal ONNX model with a single AddCustom node.
 
 The generated model has two float16 inputs (``input1`` and ``input2``) and one
-float16 output (``output``), all with shape ``[8, 2048]``. It uses opset 11 and
-IR version 6 so ATC can convert it for Kirin device validation.
+float16 output (``output``), all with shape ``[8, 2048]``. It defaults to opset 11
+and IR version 6 (the verified baseline for the Kirin toolchain); raise them
+only when the operator semantics require it and the toolchain parser accepts
+the higher version.
 """
 
 import argparse
@@ -21,8 +23,9 @@ import onnx
 from onnx import TensorProto, helper
 
 DEFAULT_SHAPE = [8, 2048]
-OPSET_VERSION = 11
-IR_VERSION = 6
+# Verified baseline; raise only when required by the operator semantics and accepted by the toolchain parser.
+DEFAULT_OPSET_VERSION = 11
+DEFAULT_IR_VERSION = 6
 
 
 def build_model(shape=None):
@@ -47,8 +50,8 @@ def build_model(shape=None):
         [output],
     )
     model = helper.make_model(graph, producer_name="cannbot-kirin-template")
-    model.opset_import[0].version = OPSET_VERSION
-    model.ir_version = IR_VERSION
+    model.opset_import[0].version = DEFAULT_OPSET_VERSION
+    model.ir_version = DEFAULT_IR_VERSION
     return model
 
 

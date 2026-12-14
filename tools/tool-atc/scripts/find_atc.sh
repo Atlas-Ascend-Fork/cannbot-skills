@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # -----------------------------------------------------------------------------------------------------------
 # Copyright (c) 2026 Huawei Technologies Co., Ltd.
 # This program is free software, you can redistribute it and/or modify it under the terms and conditions of
@@ -8,19 +8,34 @@
 # INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
 # See LICENSE in the root of the software repository for the full text of the License.
 # -----------------------------------------------------------------------------------------------------------
-# 定位 atc 可执行文件并自检环境（对齐 skill 验证要求：先 source set_env.sh 确认环境可用）
+# 定位 atc 可执行文件并自检环境（版本 + opp/built-in 三子目录完整性）
 # 用法：bash find_atc.sh [-v]
-#   -v  额外打印 atc --help 头部与 opp 内置算子配置目录探查结果
-set -u
+#   -v  额外打印 atc --help 头部与 opp/built-in 顶层内容
+# 退出码：0=atc 与 opp 完整就绪  1=atc 不可用或 opp 缺失关键子目录  2=参数错误
+
+set -euo pipefail
 
 VERBOSE=false
-[ "${1:-}" = "-v" ] && VERBOSE=true
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -v|--verbose) VERBOSE=true ;;
+        -h|--help)
+            echo "用法: bash find_atc.sh [-v]"
+            exit 0
+            ;;
+        *)
+            echo "✗ 未知参数: $1（仅支持 -v）" >&2
+            exit 2
+            ;;
+    esac
+    shift
+done
 
-print_ok()  { echo "✓ $*"; }
-print_warn(){ echo "⚠ $*"; }
-print_err() { echo "✗ $*" >&2; }
+print_ok()   { echo "✓ $*"; }
+print_warn() { echo "⚠ $*"; }
+print_err()  { echo "✗ $*" >&2; }
 
-# 功能校验：确认是 CANN 的 atc，且当前环境能正常启动
+# 校验确为 CANN 的 atc 且能在当前环境启动
 validate_atc() {
     local atc="$1" out
     [ -n "$atc" ] && [ -x "$atc" ] || return 1
@@ -28,14 +43,25 @@ validate_atc() {
     printf '%s\n' "$out" | grep -q "soc_version"
 }
 
-# 从 atc 路径推导 CANN 根目录；PATH 可能是符号链接，先解析真实路径
+# 从 atc 真实路径推导 CANN 根目录（兼容 <root>/<arch>-linux/bin/atc 与 <root>/bin/atc）
 resolve_cann_home() {
-    local atc="$1" real
+    local atc="$1" real bin_dir parent grand
     real="$(readlink -f "$atc" 2>/dev/null || printf '%s' "$atc")"
-    dirname "$(dirname "$real")"
+    bin_dir="$(dirname "$real")"
+    parent="$(dirname "$bin_dir")"
+    if [ -d "$parent/opp" ] || [ -f "$parent/compiler/version.info" ]; then
+        printf '%s' "$parent"
+        return
+    fi
+    grand="$(dirname "$parent")"
+    if [ -d "$grand/opp" ] || [ -f "$grand/compiler/version.info" ]; then
+        printf '%s' "$grand"
+        return
+    fi
+    printf '%s' "$parent"
 }
 
-# 1. 候选顺序：PATH（用户实际调用）优先，其次 CANN 环境变量，最后常见安装目录
+# 1. 候选顺序：PATH 优先，其次环境变量与常见安装目录
 ATC_BIN=""
 CANN_HOME=""
 
@@ -44,7 +70,6 @@ if command -v atc >/dev/null 2>&1; then
     if validate_atc "$PATH_ATC"; then
         ATC_BIN="$PATH_ATC"
         CANN_HOME="$(resolve_cann_home "$PATH_ATC")"
-        # wrapper/非常规布局：PATH 推导不出 CANN 根目录时，回退到已设置的 CANN 环境变量
         if [ ! -f "$CANN_HOME/compiler/version.info" ] && [ ! -d "$CANN_HOME/opp" ]; then
             for var in ASCEND_HOME_PATH ASCEND_TOOLKIT_HOME; do
                 val="${!var:-}"
@@ -56,7 +81,6 @@ if command -v atc >/dev/null 2>&1; then
             done
         fi
         print_ok "atc: $ATC_BIN"
-        # PATH 与环境变量不一致时提示，避免自检对象与 source 的安装不一致
         for var in ASCEND_HOME_PATH ASCEND_TOOLKIT_HOME; do
             val="${!var:-}"
             [ -n "$val" ] || continue
@@ -67,8 +91,7 @@ if command -v atc >/dev/null 2>&1; then
             fi
         done
     else
-        print_err "PATH 中的 atc（$PATH_ATC）无法正常运行或不是 CANN ATC（可能是同名程序），请检查 PATH 顺序或先 source CANN 安装目录 set_env.sh"
-        echo "  示例：source <CANN安装根>/set_env.sh"
+        print_err "PATH 中的 atc（$PATH_ATC）无法正常运行或不是 CANN ATC，请检查 PATH 或先 source <CANN安装根>/set_env.sh"
         exit 1
     fi
 else
@@ -77,47 +100,104 @@ else
              "/usr/local/Ascend/ascend-toolkit/latest" \
              "$HOME/Ascend/cann" "/usr/local/Ascend/cann"; do
         [ -n "$c" ] || continue
-        if [ -x "$c/bin/atc" ]; then
-            if validate_atc "$c/bin/atc"; then
-                ATC_BIN="$c/bin/atc"
-                CANN_HOME="$c"
-                print_ok "atc: $ATC_BIN"
-                break
-            else
-                print_warn "候选 atc 无法运行：$c/bin/atc（可能未 source set_env.sh）"
+        for cand in "$c/bin/atc" "$c/$(uname -m)-linux/bin/atc"; do
+            if [ -x "$cand" ]; then
+                if validate_atc "$cand"; then
+                    ATC_BIN="$cand"
+                    CANN_HOME="$c"
+                    print_ok "atc: $ATC_BIN"
+                    break 2
+                else
+                    print_warn "候选 atc 无法运行：$cand（可能未 source set_env.sh）"
+                fi
             fi
-        fi
+        done
     done
     if [ -z "$ATC_BIN" ]; then
-        print_err "未找到可用的 atc，请先 source CANN 安装目录 set_env.sh（官方要求，勿手动 export 单个变量）"
-        echo "  示例：source <CANN安装根>/set_env.sh"
+        print_err "未找到可用的 atc，请先执行: source <CANN安装根>/set_env.sh（勿手动 export 单个变量替代）"
         exit 1
     fi
 fi
 
-# 2. 版本（compiler/version.info 的 Version 字段）
-VINFO="$CANN_HOME/compiler/version.info"
-if [ -f "$VINFO" ]; then
-    ver=$(grep '^Version=' "$VINFO" | cut -d'=' -f2)
+# 2. CANN 版本
+VINFO=""
+for cand in "$CANN_HOME/compiler/version.info" "$CANN_HOME/$(uname -m)-linux/compiler/version.info"; do
+    if [ -f "$cand" ]; then
+        VINFO="$cand"
+        break
+    fi
+done
+if [ -n "$VINFO" ]; then
+    ver=$(grep -m1 '^Version=' "$VINFO" | cut -d'=' -f2 || true)
     print_ok "CANN 版本: ${ver:-未知}"
 else
-    print_warn "未找到 $VINFO（版本未知）"
+    print_warn "未找到 compiler/version.info（版本未知）"
 fi
 
-# 3. 内置算子配置目录探查（仅信息展示；转换报 EZ3003 时结合此结果排查 OPP 完整性）
-if [ -d "$CANN_HOME/opp/built-in" ]; then
-    cfg_cnt=$(find "$CANN_HOME/opp/built-in" -maxdepth 6 -type d -name 'config' 2>/dev/null | wc -l)
-    print_ok "opp/built-in 存在（config 目录数: $cfg_cnt）"
-    if [ "$VERBOSE" = true ]; then
-        echo "--- opp/built-in 顶层 ---"
-        ls "$CANN_HOME/opp/built-in" 2>/dev/null
+# 3. OPP 完整性检查（与 E20002 判据一致：op_graph/op_proto、op_impl、framework 三子目录）
+# 候选顺序与前面「以当前命中的 atc 为准」保持一致：先同源 $CANN_HOME，再校验 ASCEND_OPP_PATH
+OPP_DIR=""
+for cand in "$CANN_HOME/opp" "$CANN_HOME/$(uname -m)-linux/opp"; do
+    if [ -n "$cand" ] && [ -d "$cand" ]; then
+        OPP_DIR="$cand"
+        break
     fi
-else
-    print_warn "opp/built-in 不存在——转换内置算子可能报 EZ3003，请确认 OPP 组件安装完整"
+done
+
+HOME_REAL="$(readlink -f "$CANN_HOME" 2>/dev/null || printf '%s' "$CANN_HOME")"
+ENV_OPP_REAL=""
+if [ -n "${ASCEND_OPP_PATH:-}" ]; then
+    ENV_OPP_REAL="$(readlink -f "$ASCEND_OPP_PATH" 2>/dev/null || printf '%s' "$ASCEND_OPP_PATH")"
 fi
 
-# 4. 基础可用性
+if [ -n "$OPP_DIR" ]; then
+    if [ -n "${ASCEND_OPP_PATH:-}" ]; then
+        OPP_REAL="$(readlink -f "$OPP_DIR" 2>/dev/null || printf '%s' "$OPP_DIR")"
+        if [ "$ENV_OPP_REAL" != "$OPP_REAL" ]; then
+            print_warn "ASCEND_OPP_PATH=$ASCEND_OPP_PATH 与 atc 同源 OPP（$OPP_DIR）不一致；后续检查以 atc 同源 OPP 为准，建议重新 source $CANN_HOME/set_env.sh"
+        fi
+    fi
+elif [ -n "${ASCEND_OPP_PATH:-}" ] && [ -d "$ASCEND_OPP_PATH" ]; then
+    case "$ENV_OPP_REAL" in
+        "${HOME_REAL%/}"/*)
+            OPP_DIR="$ASCEND_OPP_PATH"
+            ;;
+        *)
+            print_err "atc 所在 $CANN_HOME 未找到同源 opp，但 ASCEND_OPP_PATH=$ASCEND_OPP_PATH 指向另一套安装目录（混合环境）；请执行 source $CANN_HOME/set_env.sh"
+            exit 1
+            ;;
+    esac
+fi
+
+if [ -z "$OPP_DIR" ]; then
+    print_err "未找到 opp 目录（atc FE 初始化将报 E20002），请确认 OPP 组件安装完整并已 source set_env.sh"
+    exit 1
+fi
+
+OPP_BASE="$OPP_DIR"
+[ -d "$OPP_DIR/built-in" ] && OPP_BASE="$OPP_DIR/built-in"
+
+MISSING=""
+if ! { [ -d "$OPP_BASE/op_graph" ] || [ -d "$OPP_BASE/op_proto" ] \
+    || [ -d "$OPP_DIR/op_graph" ] || [ -d "$OPP_DIR/op_proto" ]; }; then
+    MISSING="$MISSING op_graph/op_proto"
+fi
+for d in op_impl framework; do
+    if ! { [ -d "$OPP_BASE/$d" ] || [ -d "$OPP_DIR/$d" ]; }; then
+        MISSING="$MISSING $d"
+    fi
+done
+
+if [ -n "$MISSING" ]; then
+    print_err "OPP 不完整（$OPP_BASE 缺失:$MISSING）→ atc FE 初始化将报 E20002"
+    exit 1
+fi
+
+print_ok "OPP 完整: $OPP_BASE（op_graph/op_proto、op_impl、framework 齐备）"
 if [ "$VERBOSE" = true ]; then
+    echo "--- $OPP_BASE 顶层 ---"
+    ls "$OPP_BASE" 2>/dev/null || true
     echo "--- atc --help（头部） ---"
     "$ATC_BIN" --help 2>&1 | head -8 || true
 fi
+exit 0

@@ -1,0 +1,14 @@
+[
+  {
+    "op": "Add",
+    "name": "add",
+    "input_desc": [
+      {"format": "ND", "type": "float16", "name": "x1", "shape": [16, 16]},
+      {"format": "ND", "type": "float16", "name": "x2", "shape": [16, 16]}
+    ],
+    "output_desc": [
+      {"format": "ND", "type": "float16", "name": "y", "shape": [16, 16]}
+    ],
+    "attr": []
+  }
+]

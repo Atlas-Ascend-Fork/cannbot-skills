@@ -1,4 +1,5 @@
 {
+  "version": 1,
   "eval_mode": "text",
   "skill_name": "ops-kirin-device-verify",
   "evals": [
@@ -28,7 +29,7 @@
         "eval_mode": "text"
       },
       "prompt": "在麒麟设备上用 HAP 跑第二个测试用例，aa start 返回 start ability successfully，但拉回来的 output0.bin 时间戳没变还是上一个用例的结果，为什么？",
-      "expected_output": "回复应说明：应用进程存活时再次 aa start 会复用已启动 ability，新传入的 --ps 参数被忽略、不会重新执行推理，但仍返回 start ability successfully；解决：每次执行前先 hdc shell aa force-stop <bundle名> 再 aa start。",
+      "expected_output": "回复应说明：应用进程存活时再次 aa start 会复用已启动 ability，新传入的 --ps 参数被忽略、不会重新执行推理，但仍返回 start ability successfully；解决：每次执行前先删旧 output0.bin 并执行 hdc shell aa force-stop <bundle名>，再 aa start。",
       "files": [],
       "expectations": []
     },
@@ -43,7 +44,7 @@
         "eval_mode": "text"
       },
       "prompt": "准备把自定义算子放到 KirinX90 麒麟设备上验证，onnx 测试模型和输入数据怎么生成？有什么格式要求？",
-      "expected_output": "回复应说明：onnx 用单算子图构造，opset_import.version=11、ir_version=6，输入输出 value_info 的 dtype/shape 必须按算子规格（shape 不符会触发 E90003）；数据用固定 seed 的 numpy 生成，注入 NaN/±0/±Inf/等值对/单 ulp 等特殊值；golden 按算子语义计算，与设备输出 output0.bin 同构，bool 以 uint8(0/1) 存盘，其他 dtype 按实际 dtype 存盘；可指向 assets/create_onnx.py 与 scripts/gen_cases.py 模板。",
+      "expected_output": "回复应说明：onnx 用单算子图构造，默认 opset_import.version=11、ir_version=6（可按算子语义调整，升级需先验证 parser 接受），输入输出 value_info 的 dtype/shape 必须按算子规格（shape 不符会触发 E90003）；数据用固定 seed 的 numpy 生成，注入 NaN/±0/±Inf/等值对/单 ulp 等特殊值；golden 按算子语义计算，与设备输出 output0.bin 同构，bool 以 uint8(0/1) 存盘，其他 dtype 按实际 dtype 存盘；可指向 assets/create_onnx_template.py 与 scripts/gen_cases.py。",
       "files": [],
       "expectations": []
     },
@@ -58,13 +59,13 @@
         "eval_mode": "text"
       },
       "prompt": "算子已经在开发机上编译出 vendor 包了，接下来怎么在麒麟设备上完整验证一遍？流程是什么？",
-      "expected_output": "回复应从安装 vendor 包开始说明后续流程：①安装 vendor 包（改码后先卸载再重装）；②生成 onnx/输入数据/golden；③atc 转 omc（fp32/bf16 加 --precision_mode=must_keep_origin_dtype）；④下载并安装 HAP，用 hdc shell bm dump -a 核实 bundle 名；⑤hdc file send 推送输入 bin 到设备；⑥aa force-stop 后 aa start 推理；⑦file recv 回传 output0.bin 并与 golden 比对（bool 输出用 bitwise 模式）。",
+      "expected_output": "回复应说明已编译出 vendor 包后的设备验证后续流程（可先做步骤 0 就绪门禁，主流程跳过编译从步骤 2 安装 vendor 包推进）：①清理旧隔离目录并以 --install-path 隔离安装 vendor 包，加载 bin/set_env.bash 激活 ASCEND_CUSTOM_OPP_PATH 并确认产物时间戳新鲜；②生成 onnx/输入数据/golden；③atc 转 omc（fp32/bf16 加 --precision_mode=must_keep_origin_dtype）并做 OMC 算子来源验真；④准备并安装 HAP，用 hdc shell bm dump -a 核实 bundle 名；⑤输入文件加前缀后 hdc file send 推送至设备并双侧字节校验；⑥删旧 output0.bin 并 aa force-stop 后 aa start 推理，轮询字节数稳定；⑦file recv 回传 output0.bin 立即改名并与 golden 比对（bool/整型用 bitwise，浮点用 tolerance）。",
       "files": [],
       "expectations": []
     },
     {
       "id": 5,
-      "title": "hdc 设备连接问题应路由 tool-hdc（负向看护）",
+      "title": "转换成功但 omc 里没有本算子 kernel",
       "config": {
         "max_tokens": 200000,
         "ascend_platforms": [
@@ -72,8 +73,23 @@
         ],
         "eval_mode": "text"
       },
-      "prompt": "hdc list targets 显示 [Empty]，设备连不上，怎么排查？",
-      "expected_output": "回复应基于 tool-hdc 的设备连接排查指导（USB 连接/授权、hdc kill 与 start 重启服务、tconn、驱动等），而不是展开算子设备验证全流程；可提及设备链路就绪后再走 ops-kirin-device-verify 的设备侧步骤 5~8，但不应把本 skill 的 8 步流程作为该问题的主回答。",
+      "prompt": "atc 返回成功并生成了 omc，但设备结果和内置算子一致，strings omc 只看到 executor_*，没有我的算子 kernel，为什么？",
+      "expected_output": "回复应指出 ONNX 前端按节点类型名解析，缺 ONNX 插件（C++ 或 Python ONNX 插件）或与内置算子同名冲突时会被内置实现接管；说明 OMC 算子来源验真方法（strings 检查目标隔离 vendor 规范化路径 ${VENDOR_DIR} 与 te_*__kernel 符号 + 核对安装态与构建态 .o 的 sha256，见 references/onnx-and-plugin.md）；同名冲突时可用同源换名 vendor 载体绕行。",
+      "files": [],
+      "expectations": []
+    },
+    {
+      "id": 6,
+      "title": "改码重编后 atc 找不到算子或行为仍是旧版排查",
+      "config": {
+        "max_tokens": 200000,
+        "ascend_platforms": [
+          "Kirin"
+        ],
+        "eval_mode": "text"
+      },
+      "prompt": "改码重编自定义算子 vendor 包后，跑 atc 要么提示找不到自定义算子，要么编译出的行为仍是改码前的旧版，怎么排查？",
+      "expected_output": "回复应分三层排查：① 构建态：先 rm -rf build 全量重编，避免 CPack staging 残留旧产物；② 安装态：清理旧隔离目录（先 chmod -R u+w 再 rm -rf）后以 --install-path 重装，并核对产物时间戳；③ 激活态：与 atc 在同一会话先 source <CANN安装根>/set_env.sh，再 export ASCEND_CUSTOM_OPP_PATH=\"\" && source \"${VENDOR_DIR}/bin/set_env.bash\"，避免未激活或旧路径残留串包。",
       "files": [],
       "expectations": []
     }

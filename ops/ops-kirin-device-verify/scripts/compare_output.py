@@ -10,13 +10,14 @@
 # -----------------------------------------------------------------------------------------------------------
 """设备输出 vs golden 精度比对参考脚本
 
-参考脚本（非通用工具）：演示"二进制结果文件 vs golden 精度比对"的判定与报告模式，
-供整个 skill 在回传输出比对时参考。判定模式由用户通过 --mode 显式指定（不依赖 dtype）：
+参考脚本：提供二进制结果文件与 golden 的双模式精度比对与字节自校验。
+判定模式由用户通过 --mode 显式指定（不依赖 dtype 自动推断）：
 
-- bitwise  : 按位模式逐元素比较（适合 bool/整数等需全一致的类型）；浮点按 IEEE 位模式，
+- bitwise  : 按位模式逐元素比较（适合 bool/整型等需全一致的类型）；浮点按 IEEE 位模式，
   NaN payload 不同或 +0/-0 差异会判为不一致，反转元素=0 即 PASS
 - tolerance: 容差判定，不匹配元素 |a-b| > atol 且 |a-b| > rtol×|golden|；
-  NaN 同位视为一致、Inf 需同号（rtol/atol 取值参考 ops-precision-standard 的 dtype 精度标准）
+  NaN 同位视为一致、Inf 需同号（rtol/atol 按算子规格显式配置并留痕）；
+  误差统计（平均/最大误差、余弦相似度、MSE/RMSE）在双侧有限值子集上计算，避免同位 NaN 污染统计量
 - 无论何种模式，输出字节数 != shape×dtype 字节数时直接报警终止
 
 用法:
@@ -96,6 +97,15 @@ def parse_args():
     return ap.parse_args()
 
 
+def _finite_cosine(r_fin, g_fin):
+    if r_fin.size == 0:
+        return float("nan")
+    ng, nr = float(np.linalg.norm(g_fin)), float(np.linalg.norm(r_fin))
+    return (
+        float(np.dot(g_fin, r_fin) / (ng * nr)) if ng > 0 and nr > 0 else float("nan")
+    )
+
+
 def report_bitwise(result, golden, r, g, n, dtype_name):
     diff_mask = as_bits(result) != as_bits(golden)
     n_diff = int(diff_mask.sum())
@@ -111,8 +121,8 @@ def report_bitwise(result, golden, r, g, n, dtype_name):
         )
     print(f"反转元素数量       : {n_diff}")
     print(f"反转元素比例       : {n_diff / n:.6f}")
-    ng, nr = np.linalg.norm(g), np.linalg.norm(r)
-    cos = float(np.dot(g, r) / (ng * nr)) if ng > 0 and nr > 0 else float("nan")
+    finite = np.isfinite(r) & np.isfinite(g)
+    cos = _finite_cosine(r[finite], g[finite])
     print(f"余弦相似度         : {cos:.6f}")
     if n_diff > 0:
         flat = np.flatnonzero(diff_mask.reshape(-1))
@@ -149,13 +159,22 @@ def report_tolerance(result, golden, r, g, n, rtol, atol):
     opp_inf = np.isinf(r) & np.isinf(g) & (np.sign(r) != np.sign(g))
     bad_mask = ((diff > atol) & (rel > rtol)) | one_nan | opp_inf
     n_bad = int(bad_mask.sum())
-    ng, nr = np.linalg.norm(g), np.linalg.norm(r)
-    cos = float(np.dot(g, r) / (ng * nr)) if ng > 0 and nr > 0 else float("nan")
-    with np.errstate(invalid="ignore"):
-        noise = float(np.mean((r - g) ** 2))
+
+    finite = np.isfinite(r) & np.isfinite(g)
+    if np.any(finite):
+        r_fin, g_fin = r[finite], g[finite]
+        diff_fin, rel_fin = diff[finite], rel[finite]
+        abs_mean = float(diff_fin.mean())
+        rel_mean = float(rel_fin.mean())
+        rel_max = float(rel_fin.max())
+        cos = _finite_cosine(r_fin, g_fin)
+        noise = float(np.mean((r_fin - g_fin) ** 2))
+    else:
+        abs_mean = rel_mean = rel_max = cos = noise = float("nan")
+
     print(f"判定模式           : 容差（rtol={rtol}, atol={atol}）")
-    print(f"绝对误差(平均)     : {diff.mean():.6f}")
-    print(f"相对误差(平均/最大): {rel.mean():.6f} / {rel.max():.6f}")
+    print(f"绝对误差(平均)     : {abs_mean:.6f}")
+    print(f"相对误差(平均/最大): {rel_mean:.6f} / {rel_max:.6f}")
     print(f"余弦相似度         : {cos:.6f}")
     print(f"MSE/RMSE           : {noise:.6g} / {np.sqrt(noise):.6g}")
     print(

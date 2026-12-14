@@ -1,4 +1,5 @@
 {
+  "version": 1,
   "eval_mode": "text",
   "skill_name": "tool-hdc",
   "evals": [
@@ -50,7 +51,7 @@
         "eval_mode": "text"
       },
       "prompt": "怎么用 hdc 把本地文件推到设备、把设备上的结果文件拉回本地？报 E005005 Error create directory 怎么回事？",
-      "expected_output": "回复应给出 hdc file send <local> <remote_dir>/ 与 hdc file recv <remote> <local>（强调 recv 远端在前、本地在后，与 send 相反）；E005005 说明目录无写权限或不存在，可先 hdc shell mkdir -p 预建；如需直传可调试应用沙箱，hdc 3.1.0e+ 用 -b <bundle>（前置条件：应用调试证书签名且已启动）；成功返回 FileTransfer finish。",
+      "expected_output": "回复应给出 hdc file send <local> <remote_dir>/ 与 hdc file recv <remote> <local>（强调 recv 远端在前、本地在后，与 send 相反）；E005005 说明目录无写权限或不存在，可先 hdc shell mkdir -p 预建；如需直传可调试应用沙箱，hdc 3.1.0e+ 用 -b <bundle>（前置条件：应用调试证书签名且已启动）；传输后建议做双侧字节校验。",
       "files": [],
       "expectations": []
     },
@@ -63,7 +64,7 @@
         "eval_mode": "text"
       },
       "prompt": "hdc 卸载应用、强停应用、重启设备的命令是什么？执行前要注意什么？",
-      "expected_output": "回复应给出 hdc uninstall <bundle>（-k 保留数据）、hdc shell aa force-stop <bundle>、hdc target boot，并明确这些都是破坏性操作：执行前应向用户确认（卸载会清应用数据、target boot 会重启设备）；自动化场景只生成命令不擅自执行。",
+      "expected_output": "回复应给出 hdc uninstall <bundle>（-k 保留数据）、hdc shell aa force-stop <bundle>、hdc target boot，并明确这些都是破坏性操作：独立执行前应向用户确认（卸载会清应用数据、target boot 会重启设备）；仅生成命令不擅自执行。",
       "files": [],
       "expectations": []
     },
@@ -76,7 +77,7 @@
         "eval_mode": "text"
       },
       "prompt": "我用 hdc shell aa start 启动应用传了参数，第一次有效果，第二次换参数跑完结果没变，是什么原因？",
-      "expected_output": "回复应指出根因：应用未退出时再次 aa start 会复用已启动的 ability，新参数被忽略、结果不更新；解决方法是两次启动之间先 hdc shell aa force-stop <bundle> 再 aa start。给出 aa start -a <ability> -b <bundle> --ps <key> <value> 传参形式，说明 --ps 的 key 名由宿主应用定义。",
+      "expected_output": "回复应指出根因：应用未退出时再次 aa start 会复用已启动的 ability，新参数被忽略、结果不更新；解决方法是两次启动之间先 hdc shell aa force-stop <bundle> 再 aa start，并给出 aa start -a <ability> -b <bundle> --ps <key> <value> 传参形式。",
       "files": [],
       "expectations": []
     },
@@ -89,7 +90,7 @@
         "eval_mode": "text"
       },
       "prompt": "设备的 USB 线插在另一台电脑上，我在自己的开发机上想用 hdc 操作这台设备，有什么办法？",
-      "expected_output": "回复应说明官方远程连接场景：设备所在机器 hdc kill 后 hdc -s <本地IP>:8710 -m 启动网络转发服务，客户端 hdc -s <服务器IP>:8710 <command> 执行；说明 -s 只对当次命令有效、显式 -s 时忽略 OHOS_HDC_SERVER_PORT、监听非回环地址注意安全；也提及 TCP 无线直连（tconn）作为设备与开发机同网时的替代。",
+      "expected_output": "回复应说明官方远程连接场景：设备所在机器 hdc kill 后 hdc -s <本地IP>:8710 -m 启动网络转发服务，客户端 hdc -s <服务器IP>:8710 <command> 执行；说明 -s 只对当次命令有效、显式 -s 时忽略 OHOS_HDC_SERVER_PORT、监听非回环地址注意安全；也提及 TCP 无线直连（hdc tconn）作为设备与开发机同网时的替代。",
       "files": [],
       "expectations": []
     },
@@ -102,7 +103,7 @@
         "eval_mode": "text"
       },
       "prompt": "hdc 命令经常卡住或者报错，重启后恢复正常，有什么标准的恢复手段？另外我写自动化脚本，能用 hdc 返回的错误文本做判断吗？",
-      "expected_output": "回复应说明标准恢复手段是 hdc kill -r 终止并重启服务进程（必要时 hdc -l5 start 高日志等级收集 hdc.log 定位，日志在执行端 TEMP 目录）；自动化脚本不应依赖返回的错误文本做逻辑判断（文本可能随版本调整），应使用标准错误码（如 E005xxx 文件传输、E006xxx 安装）判断。",
+      "expected_output": "回复应说明标准恢复手段是 hdc kill -r 终止并重启服务进程（必要时 hdc -l 5 start 高日志等级收集 hdc.log 定位，日志在执行端临时目录）；自动化脚本不应依赖返回的错误文本做逻辑判断（文本可能随版本调整），应使用退出码与标准错误码（如 E005xxx 文件传输、E006xxx 安装）判断。",
       "files": [],
       "expectations": []
     },
