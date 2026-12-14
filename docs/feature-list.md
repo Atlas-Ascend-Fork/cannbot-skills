@@ -157,6 +157,14 @@
 
 编排入口与 Agent 由 [cannbot 应用仓](https://gitcode.com/cann/cannbot/tree/master/plugins-official/pypto-op-orchestrator) 维护。
 
+## PyPTO 问题定位
+
+### Skills（1 个）
+
+| Skill | 功能 |
+|-------|------|
+| **pypto-framework-debug** | PyPTO 框架开发与测试中的报错分析：定位框架测试报错的根因并判断归属；已知问题通过调用 pypto-op-knowledge 查询，另含错误码路由、组件深度定位（AICORE 异常、卡死、host coredump、workspace 内存问题、Pass 报错） |
+
 ## PyPTO-Pro 算子开发
 
 ### Skills（1 个）
