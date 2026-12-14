@@ -122,9 +122,11 @@ run_check "SEC-11: http:// registry 覆盖时两脚本给出明文链路告警" 
 run_check "SEC-12: mock 就绪探测使用 --noproxy（企业代理环境不误判）" \
     grep -q -- '--noproxy' "${BASH_SOURCE[0]}"
 
-# SEC-05 / SEC-06: 三份文档（triton-optimizer 已迁移至 cannbot 仓，其 quickstart 随插件移除）
+# SEC-05 / SEC-06: 保留一键命令的文档清单
+# （triton-optimizer 已迁移至 cannbot 仓，其 quickstart 随插件移除；
+#   README 的完整安装入口已改指 cannbot 应用仓，不再保留本仓一键命令，
+#   故从该看护清单移除；install.sh / install-helper 工具代码本身暂不下线）
 DOCS=(
-    "README.md"
     "docs/installation-guide.md"
     "scripts/install-helper/README.md"
 )
