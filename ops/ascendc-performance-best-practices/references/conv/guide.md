@@ -7,6 +7,7 @@ Conv 族（标准 Conv2D、Depthwise Conv2D、Conv3DDX 反卷积核拆分、Conv
 **本目录（`references/conv/`）自包含**：各套模板提供独立 Host tiling、Kernel 与 launch；调用方负责匹配输入布局、设备资源、内存分配和构建。超出已实现范围时再扩展，不以占位函数代替核心计算。
 
 > 策略经验见 [conv_common_perf_experience.md](conv_common_perf_experience.md)。
+> Conv2D HW 模式（H/W 分核、块窗口、尾核/尾块、行拆分 fixpipe）见 [conv2d_hw_mode_best_practice.md](conv2d_hw_mode_best_practice.md)。
 > Conv2D Cube 模板翻译（循环/API/流水控制）见 [conv2d_cube_tuning_guide.md](conv2d_cube_tuning_guide.md)。
 > Depthwise 模板翻译（循环/API/流水控制）见 [depthwise_conv_tuning.md](depthwise_conv_tuning.md)。
 > Conv3DDX kernel split 模板翻译（kernel 拆分/循环/API/事件）见 [conv3ddx_kernel_split_tuning_guide.md](conv3ddx_kernel_split_tuning_guide.md)。
@@ -19,6 +20,7 @@ Conv 族（标准 Conv2D、Depthwise Conv2D、Conv3DDX 反卷积核拆分、Conv
 ```
 guide.md（本文件）
 ├── conv_common_perf_experience.md          卷积性能优化策略集（含形状特征选型、Vector 与 DSL）
+├── conv2d_hw_mode_best_practice.md         Conv2D HW 模式实现最佳实践（分核/窗口/chunk/尾核尾块/行拆分 fixpipe）
 ├── conv2d_cube_tuning_guide.md             Conv2D Cube 模板翻译（循环/API/流水控制）
 ├── depthwise_conv_tuning.md                Depthwise 模板翻译（循环/API/流水控制）
 ├── conv3ddx_kernel_split_tuning_guide.md   Conv3DDX kernel split 模板翻译（kernel 拆分/子核轮转/AIC-AIV 事件）
@@ -90,6 +92,7 @@ guide.md（本文件）
 | **kernel_split_phase** | 反卷积 stride≥2 | 相位拆 kernel 为 stride² 个子核：A1 无洞连续搬（MTE2 ×s²）、K 缩短消无效 MMAD、子核 B1 全载 mStartPosition 选行、AIV interleave 重排输出 | [conv3ddx_kernel_split_tuning_guide.md](conv3ddx_kernel_split_tuning_guide.md) |
 | **streamk_deterministic** | Conv3DDW 尾轮输出块数不超过半核且累加轴可分 | 单核主轮 + 尾轮 BatchDout/Ho 分片 + 私有 workspace + AIV 固定树归约 | [conv3ddw_streamk_tuning_guide.md](conv3ddw_streamk_tuning_guide.md) |
 | **shape_specialization** | 输出块少、归约长、短核或后处理散写等形状特点 | 窗口分片、数值拆分、Vector 窗口复用、后处理布局；附 DSL / AscendC 片段文件 | [形状特征与 DSL 经验](conv_common_perf_experience.md#10-形状特征选型与-dsl-实现经验) |
+| **hw_mode_split** | small kernel、groups=1、输出 H/W 有空间局部性（M 拍平行尾冗余搬运） | 输出按 H（+CONV1D 的 W）分核；块窗口 `ResolveBlockWindow` + 块内 chunk 迭代；尾核/尾块/行拆分 fixpipe 专门处理 | [HW 模式最佳实践](conv2d_hw_mode_best_practice.md) |
 
 ## 未实现能力
 
