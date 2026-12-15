@@ -20,7 +20,12 @@ description: >-
 - **输入材料场景**：明确说文字 Shape 逻辑和 `InferShape` 代码都可以输入，`InferShape` 优先；无论哪种输入，都逐项核对 IR 原型、每个输入索引、每个输出索引、optional/dynamic 输入、数据依赖、目标 CANN 版本发布头、目标版本注册库、注册库入口和符号化消费链路。
 - **兼容性场景**：明确说不能只凭本机编译成功判断兼容，必须检查目标版本发布头、注册库入口、弱符号行为和老环境兼容策略。
 - **值推导场景**：明确检查 `HasValue()`、`GetValueCount()`、输出 Shape 与期望的一致性、输出元素顺序；不能只说“构造索引表达式”。
+- **验证矩阵场景**：明确要求在 run-only 执行机上运行编译生成的模型，并与参考实现比对结果；模型运行、执行机加载和端到端命令都必须先获得用户确认。
+- **命令确认场景**：明确要求执行任何编译、模型运行、run-only 执行机加载或端到端命令前先获得用户确认，不能把“模型运行前确认”缩写成不包含编译的概括语句。
+- **Hint 场景**：明确说 hint 不可得或无法安全推导时返回 `GRAPH_NOT_CHANGED`；明确说只保证元素总量相等不能约束 `dim == -1` 的真实维度语义。
 - **Guard 场景**：至少给出一个 `EXPECT_SYMBOL_AND(ge::sym::Eq(...), ge::sym::Ge(...))` 或 `EXPECT_SYMBOL_OR(...)` 的具体组合示例，并明确禁止用原生 `&&`/`||` 包裹或串联 `EXPECT_SYMBOL_*`。
+- **Guard 去重场景**：明确不要把推导过程中的中间等式、样本 hint、冗余正值判断或其他仅由 hint 产生的冗余条件登记为 Guard；等价 Guard 应合并并验证相同输入命中同一个 GEP。
+- **易错案例场景**：涉及 hint 特化、Guard 去重、表达式 round-trip、Mod/Floor、负轴、标量、optional 输入、值数量或运行时精度时，优先引用 `references/symbolic-pitfalls.md` 中对应案例，并给出可执行的验证项。
 - **内部开发场景**：明确说明 GE、metadef、graph-autofusion 内部改动和内部测试资产不属于本 skill，应转对应组件的内部开发流程。
 
 最终回复前必须做一次显式终检。只要问题涉及对应主题，回复中必须逐项出现以下原文要点，不能只用“按目标版本检查”“注意兼容”“检查值映射”等概括语句替代：
@@ -28,7 +33,10 @@ description: >-
 - 输入契约：`IR 原型`、`每个输入索引`、`每个输出索引`、`optional/dynamic`、`数据依赖`、`目标 CANN 版本的发布头`、`目标版本注册库`、`注册库入口`、`符号化消费链路`。
 - 兼容性：`不能只凭本机编译成功判断兼容`，还要检查目标发布头、注册库入口、弱符号行为和老环境兼容策略。
 - 值推导：`HasValue()`、`GetValueCount()`、`输出 Shape 与期望一致`、`输出元素顺序`。
+- 端到端验证：`在 run-only 执行机上运行编译生成的模型，并与参考实现比对结果`。
+- Hint 降级：`hint 不可得或无法安全推导时返回 GRAPH_NOT_CHANGED`，以及`元素总量相等不能约束 dim == -1 的真实维度语义`。
 - Guard：给出 `EXPECT_SYMBOL_AND(ge::sym::Eq(...), ge::sym::Ge(...))` 或 `EXPECT_SYMBOL_OR(...)` 的具体形式，并写明禁止原生 `&&`/`||` 包裹或串联 `EXPECT_SYMBOL_*`。
+- Guard 去重：写明不要登记推导中间等式、样本 hint、冗余正值判断或仅由 hint 产生的冗余 Guard，并检查等价 Guard 合并。
 
 ## 处理边界
 
@@ -41,6 +49,7 @@ description: >-
 - 必须区分两类推导：符号化 Shape 推导只根据输入 Shape、属性和可证明的约束生成输出维度；符号化值推导还需要输入值、元素布局和逐元素映射。能推导 Shape 不代表能推导值。
 - 符号表达式只在编译期使用。算子包对 symbolizer 的公共表达式 API 使用弱引用，运行机不能调用这些 API。
 - `GRAPH_SUCCESS`、`GRAPH_NOT_CHANGED` 和其他错误码的语义必须按发布接口契约处理。若当前安装版本的消费链路未完成 `GRAPH_NOT_CHANGED` 降级，应先核对版本，不能把版本缺陷改写成算子语义。
+- 易错案例、Guard 去重规则、表达式稳定性、负轴、标量、optional 输入和值推导边界统一见 `references/symbolic-pitfalls.md`。实现和自检章节只保留接口操作要求，遇到这些主题时以该章节的案例和检查顺序为准。
 
 ## 工作流程
 
@@ -98,7 +107,7 @@ graphStatus InferSymbolMyOp(gert::InferSymbolContext *ctx);
 - 用 `GetInputSymbolShape`、可选/动态/必选输入对应的定位接口读取输入符号 Shape。
 - 需要读取输入符号值时，先声明数据依赖，再使用对应的 SymbolTensor 定位接口。
 - 读取输入和输出指针后立即判空；输入符号缺失时按接口契约返回 `GRAPH_NOT_CHANGED`。
-- 用 `GetDimNum`、`GetDim`、`SetDimNum`、`SetDim`、`AppendDim` 和 `Clear` 逐维读写 Shape。
+- 用 `GetDimNum`、`GetDim`、`SetDimNum`、`SetDim`、`AppendDim` 和 `Clear` 逐维读写 Shape。负轴、标量、optional 输入和 Shape/值路径一致性按 `references/symbolic-pitfalls.md` 检查。
 - 标量使用零维 Shape 表示：读取时检查 `GetDimNum() == 0`，写出时使用 `SetDimNum(0)`。
 - 使用 `ge::Expression`、`ge::Symbol` 和 `ge::sym::*` 构造表达式；需要常量值时使用表达式提供的常量读取接口并检查返回值。
 - 用 `EXPECT_SYMBOL_*` 表达可通过运行时 Shape 约束选择的分支，用 `EXPECT_SYMBOL_AND/OR` 组合多个条件，避免 C++ 短路导致约束缺失。
@@ -147,3 +156,4 @@ graphStatus InferSymbolMyOp(gert::InferSymbolContext *ctx);
 
 - `references/infer-symbol-interface.md`：发布接口、三种注册方式、回调和符号值语义。
 - `references/infer-symbol-verification.md`：算子包结构、弱符号检查、版本兼容和端到端验证。
+- `references/symbolic-pitfalls.md`：历史缺陷、Guard 去重、表达式 round-trip、Shape 边界和值推导闭坑指南。
