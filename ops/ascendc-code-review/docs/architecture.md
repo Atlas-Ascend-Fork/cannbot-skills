@@ -433,6 +433,7 @@ Step 2: 逐文件匹配：语言 → 侧别 → 默认启用 → 领域触发
 | `mc2` | MC²通算融合 | ops-transformer | mc2-specific.md |
 | `simt` | SIMT编程 | ops-transformer | ascendc-simt.md |
 | `shmem` | SHMEM 通信库 | shmem | shmem_code-review.md |
+| `bsa` | BSA/GBSA 块稀疏注意力 | ops-transformer | bsa_specific.md |
 | `gmm` | GMM operator integration | ops-tensor, ops-transformer | gmm_integration.md |
 | `blaze` | Blaze矩阵乘框架 | ops-tensor | blaze-specific.md |
 | `ops-math` | 数学算子仓专用 | ops-math | *预留* |
@@ -466,6 +467,7 @@ Step 2: 逐文件匹配：语言 → 侧别 → 默认启用 → 领域触发
 | `SIMT` | ascendc-simt.md | SIMT API转换 |
 | `MC2` | mc2-specific.md | MC²领域 |
 | `SHMEM` | shmem_code-review.md | SHMEM 库级通信正确性 |
+| `BSA` | bsa_specific.md | BSA/GBSA 块稀疏注意力领域 |
 | `GMM` | gmm_integration.md | GMM operator integration |
 | `BLAZE` | blaze-specific.md | Blaze矩阵乘框架（ops-tensor） |
 | `HCCL` | hccl_code-review.md | HCCL与Ascend C协同 |

@@ -38,6 +38,8 @@ scope_hint 非空时：类别名（如“数值安全”）→ 只保留该类�
 
 禁止 Read 源码仓。用 `python3 "{skill_base}/scripts/workflow.read_rule_sections.py" "{规则文件}" --index` 读取命中文件的快速索引，路径指向实际使用的副本。按命令输出的行范围记录读取轨迹。索引定位失败时说明缺口，禁止扩大读取范围。
 
+**准备/复制阶段同样适用读取边界**：计划阶段只允许通过 `workflow.read_rule_sections.py` 获取 `<适用>` 声明与快速索引；不得用 Read、`sed`、`awk`、`head`、`tail` 或其他工具打开 `references/*.md` 的正文（包括为建立副本、核对声明而整文件读取）。规则文件正文只在条款检视阶段按承接范围读取：承接该文件全部条款时分派子 Agent 整文件 Read；定向检视或快速检视只允许 `--clause {条例ID}` 单章读取。违反单章边界或读取轨迹未如实登记，视为检视失败。
+
 ## Step 4 分组（文档级）
 
 每个匹配的规则文件 = 一个组,负责该文件全部条款,不拆分、不跨文件合并。cpp-style 专项组照旧（组名 style,标签 [全部],全文 Read,结果以 yaml `category: style` 字段输出）。

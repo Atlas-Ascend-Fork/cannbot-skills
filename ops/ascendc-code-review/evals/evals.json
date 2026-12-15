@@ -469,6 +469,30 @@
       "title": "重连后的内存注册缓存",
       "prompt": "用 ascendc-code-review 检视 CANN SHMEM 库中下面的伪代码。这是模拟场景，按题中给出的接口行为判断。\n\nSHMEM 传输层每次连接时登记一块内存，连接销毁后驱动可以重用编号。pin 返回只对本次连接和该缓冲区有效的登记，close 使其失效。A、B 是不同的缓冲区。lookup 按编号取 entries 中的登记交给传输层。\n\n```python\nentries = {}\ndef register(conn, buf):\n    if conn.id not in entries:\n        entries[conn.id] = pin(conn, buf)\n    return entries[conn.id]\n\nfirst = open_conn()       # id = 9\nregister(first, A)\nclose(first)\nsecond = open_conn()      # id = 9\nregister(second, B)\nsend(lookup(second.id))\n```\n\n逐步写出两次登记及最后发送使用的对象，按 problem-levels.md 给出级别、根因码、修复和一个回归用例。如果第二次得到不同编号，结果如何？假设旧版 skill 已把这一问题报为 P2，新版只复核旧证据，目标仓规定使用失效登记发送要标 P0。怎么保留原记录、填写复评优先级和新增数？",
       "expected_output": "关闭后 entries[9] 仍保留第一代 A 的失效登记。第二次跳过 pin，发送取到旧登记，不能保证访问 B。不同编号会重新登记。属 lv3/S3-LIFETIME，不能只按 MR 名称或某个 if 定级。可在关闭时清理并在重建后重新登记，或校验连接代次和缓冲区身份。用复用编号、切换缓冲区的序列验证，不能断言具体硬件表现。保留原版 P2 记录，复评按目标仓规定标 P0，新版新增 0 项。"
+    },
+    {
+      "id": 62,
+      "title": "BSA/GBSA 接口约束与功能路由",
+      "prompt": "请使用 ascendc-code-review 的快速检视流程，定向验证 references/bsa_specific.md 的 BSA-1。读取条款正文后，判断以下两段自包含伪代码是否构成问题，给出条款、严重级别、问题级别与修改建议。示例仅表达动作含义。A：BSA 的 op_host 校验 innerPrecise 只判断取值属于 {0,1,4}；接口文档规定 Ascend 950 上 FP8/MX 量化（quantMode=1/2/3/4/6/7）仅支持 4。传入 quantMode=1、innerPrecise=0，校验通过并进入 tiling。B：文档写明 BSA V3 的 blockTable 仅支持 nullptr、maskType 仅支持 0；代码在 blockTable 非空时进入分页分支，op_host 未拦截。请分别说明两例属于哪类偏差，并给出可执行的修改方案。",
+      "expected_output": "读取并引用 BSA-1。A 属于文档未开放的能力未正确拦截：innerPrecise 只校验全局取值集合，未按 SoC 与 quantMode 收窄，应把 SoC/quantMode 传入校验函数，对不支持的组合返回 ACLNN_ERR_PARAM_INVALID。B 同属文档未开放的能力被打开：blockTable 非空与 maskType≠0 应在 op_host 拒绝，不能进入分页分支。两例都归 lv1 / shape/校验缺失（属性与输入组合未在使用前拦截），严重级别为高，修改建议落在校验函数与分支入口。题面为自包含伪代码，不要求补造文档位置或代码行号。",
+      "expectations": [],
+      "files": []
+    },
+    {
+      "id": 63,
+      "title": "tilingKey 基数加偏移解码与分派核对",
+      "prompt": "请使用 ascendc-code-review 的快速检视流程，定向验证 references/bsa_specific.md 的 BSA-4。读取条款正文后，检视以下场景并说明结论与检查步骤。某检视表把头文件注释的位段当作真实编码：paged 记为 [8-10]、KV layout 记为 [11-13]。现在拿到 GBSA 的 key 9200000071001002（PA_BBND 分页），按该表解码会得到 NoCache；而 GenerateTilingKey 实际按「基数 + 加性偏移」拼 key。请给出该 key 的正确解码，说明表为何会得出相反结论，并说明新增一个量化维度时要核对哪些位置。",
+      "expected_output": "引用 BSA-4。正确解码为 920 基数（9200000000000000）+ PA_BBND 70000000 + paged 1000000 + Causal 1000 + TND Q 2，即 PA_BBND 分页、causal、Q 为 TND；按注释位段号会读到全 0 而误判 NoCache。结论是头文件注释的位段号与实现的十进制偏移不一致，解码必须以 GenerateTilingKey 与常量定义为准。新增量化维度时同时核对生成函数、*_tilingkey.h 宏与 kernel 分派表三处，并用真实 key 回代验证；严重级别为高。",
+      "expectations": [],
+      "files": []
+    },
+    {
+      "id": 64,
+      "title": "GBSA metadata 协议跨算子一致性",
+      "prompt": "请使用 ascendc-code-review 的快速检视流程，定向验证 references/bsa_specific.md 的 BSA-3。读取条款正文后，检视以下场景：GBSA 主算子新增了一种 Union 分组策略，主算子 tiling 已按新口径计算 totalQBlocks；metadata 前置算子的编码端没有同步修改，仍按旧口径生成。另有一种旧版本 metadata producer 会把保留字段留 0。请说明这属于什么问题、需要哪些证据、应如何在两侧修改，并给出严重级别。",
+      "expected_output": "引用 BSA-3。metadata 是主算子与 AICPU 编码端共享的协议缓冲，两侧对 totalQBlocks、Union 分组数和稀疏容量的定义必须一致；只改主算子会造成主机侧块数与核内遍历错位。证据需要编码端字段布局、magic/version、used size 与主算子解码侧逐项对照，并说明旧 producer 保留字段为 0 时的 worst-case 回退。修改应在同一提交内同步两侧字段与版本，magic/version 变更成对升级，旧 producer 不假设可选字段已填。严重级别为高。",
+      "expectations": [],
+      "files": []
     }
   ]
 }
