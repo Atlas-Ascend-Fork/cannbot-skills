@@ -47,9 +47,9 @@ _NO_DOWNLOAD = os.environ.get("DOCS_DIAGRAM_NO_DOWNLOAD") == "1"
 
 
 def locate_fonts():
-    """定位/下载 HarmonyOS Sans 双字体（拉丁+简中），返回已就绪 ttf 路径列表。"""
+    """定位/下载 HarmonyOS Sans SC（含拉丁字形），返回已就绪 ttf 路径列表。"""
     cache_dir = os.path.join(os.path.expanduser("~"), ".cache", "docs-diagram-draw")
-    targets = ("HarmonyOS_Sans.ttf", "HarmonyOS_Sans_SC.ttf")
+    targets = ("HarmonyOS_Sans_SC.ttf",)
     out = [
         os.path.join(cache_dir, t)
         for t in targets
@@ -63,7 +63,7 @@ def locate_fonts():
     try:
         import tempfile
 
-        sys.stderr.write("[info] 本地 HarmonyOS Sans 字体不全，从官方渠道下载...\n")
+        sys.stderr.write("[info] 本地 HarmonyOS Sans SC 字体缺失，从官方渠道下载...\n")
         req = urllib.request.Request(FONT_URL, headers={"User-Agent": "Mozilla/5.0"})
         data = urllib.request.urlopen(req, timeout=60).read()
         with tempfile.TemporaryDirectory() as td:
@@ -344,14 +344,30 @@ def _font_installed_win_mac():
             "/Library/Fonts",
             "/System/Library/Fonts",
         ]
+    has_sc = False
     for d in dirs:
         try:
             for name in os.listdir(d):
-                if "harmonyos" in name.lower():
-                    return True
+                low = name.lower()
+                if "harmonyos" in low and "sc" in low:
+                    has_sc = True
         except OSError:
             continue
-    return False
+    return has_sc
+
+
+def _fc_families():
+    """Return the set of fontconfig family names (lowercase)."""
+    r = subprocess.run(
+        ["fc-list", ":", "family"], capture_output=True, text=True, timeout=30
+    )
+    families = set()
+    for line in (r.stdout or "").splitlines():
+        for name in line.split(","):
+            name = name.strip().lower()
+            if name:
+                families.add(name)
+    return families
 
 
 def _ensure_system_font():
@@ -363,16 +379,16 @@ def _ensure_system_font():
     打印安装指引（Windows 双击安装 / macOS 拷入 ~/Library/Fonts），不代写注册表。"""
     if sys.platform.startswith("linux"):
         try:
-            r = subprocess.run(["fc-list"], capture_output=True, text=True, timeout=30)
-            if "HarmonyOS Sans" in (r.stdout or ""):
+            families = _fc_families()
+            if "harmonyos sans sc" in families:
                 return
         except Exception:
             return  # 无 fontconfig 的环境，跳过（drawio 自行回退）
         ttfs = locate_fonts()
         if not ttfs:
             sys.stderr.write(
-                "[warn] 系统未安装 HarmonyOS Sans，且字体获取失败——drawio 导出的文字位图"
-                "将使用回退字体，不符合'中英文统一 HarmonyOS Sans'规范\n"
+                "[warn] 系统未安装 HarmonyOS Sans SC，且字体获取失败——drawio 导出的文字位图"
+                "将使用回退字体，不符合'中英文统一 HarmonyOS Sans SC'规范\n"
             )
             return
         dest_dir = os.path.join(os.path.expanduser("~"), ".fonts")
@@ -389,7 +405,7 @@ def _ensure_system_font():
                 ["fc-cache", "-f", dest_dir], capture_output=True, timeout=120
             )
         sys.stderr.write(
-            "[info] HarmonyOS Sans（拉丁+简中）已装入 %s（drawio 文字固化可用）\n"
+            "[info] HarmonyOS Sans SC（含拉丁字形）已装入 %s（drawio 文字固化可用）\n"
             % dest_dir
         )
         return
@@ -399,32 +415,57 @@ def _ensure_system_font():
     ttfs = locate_fonts()
     if not ttfs:
         sys.stderr.write(
-            "[warn] 系统未安装 HarmonyOS Sans，且字体下载失败——drawio 导出的文字位图"
+            "[warn] 系统未安装 HarmonyOS Sans SC，且字体下载失败——drawio 导出的文字位图"
             "将使用回退字体\n"
         )
         return
     for ttf in ttfs:
         if os.name == "nt":
             sys.stderr.write(
-                "[提示] 系统未安装 HarmonyOS Sans，字体已下载到：\n  %s\n"
+                "[提示] 系统未安装 HarmonyOS Sans SC，字体已下载到：\n  %s\n"
                 '  双击该文件并选择"安装"（仅当前用户即可）。\n' % ttf
             )
         else:
             sys.stderr.write(
-                "[提示] 系统未安装 HarmonyOS Sans，字体已下载到：\n  %s\n"
+                "[提示] 系统未安装 HarmonyOS Sans SC，字体已下载到：\n  %s\n"
                 "  将该文件拷入 ~/Library/Fonts 即完成安装（macOS 无需注册）。\n" % ttf
             )
     if os.name == "nt":
         sys.stderr.write(
-            "  官方发布页：https://developer.huawei.com/consumer/cn/design/harmonyos-symbol/\n"
+            "  官方发布页：https://developer.huawei.com/consumer/cn/doc/doccenter-ux-design/font-0000001828772001\n"
         )
 
 
+def _image_first_svg(path):
+    """Move <image> children before <foreignObject> inside each <switch>."""
+    svg_ns = "http://www.w3.org/2000/svg"
+    ET.register_namespace("", svg_ns)
+    ET.register_namespace("xlink", "http://www.w3.org/1999/xlink")
+    tree = ET.parse(path)
+    root = tree.getroot()
+    for sw in root.iter("{%s}switch" % svg_ns):
+        children = list(sw)
+        images = [c for c in children if c.tag == "{%s}image" % svg_ns]
+        if not images:
+            continue
+        others = [c for c in children if c.tag != "{%s}image" % svg_ns]
+        for c in children:
+            sw.remove(c)
+        for c in images + others:
+            sw.append(c)
+    tree.write(path, encoding="utf-8", xml_declaration=True)
+
+
 def cmd_render(args):
-    """渲染 = drawio 官方 CLI：-x -f svg -e（嵌入绘图副本/图片/字体，官方默认行为）。"""
+    """渲染 = drawio 官方 CLI：-x -f svg -e；默认只做 image-first。"""
     _ensure_system_font()
     out = args.output or (re.sub(r"\.(drawio|xml)$", "", args.input) + ".drawio.svg")
     rc = _run_drawio(["-x", "-f", "svg", "-e", args.input, "-o", out], out)
+    if rc == 0 and not args.keep_drawio_order:
+        try:
+            _image_first_svg(out)
+        except Exception as e:
+            sys.stderr.write("[warn] image-first 后处理失败: %s\n" % e)
     if rc == 0:
         print("已生成: %s（%.1f KB）" % (out, os.path.getsize(out) / 1024.0))
     return rc
@@ -551,8 +592,24 @@ def _style_get(style, key):
     return None
 
 
+def _set_all_font_family(tree, family):
+    """Set fontFamily on all text-bearing cells and rewrite inline HTML fonts."""
+    for el in tree.getroot().iter():
+        for key in ("value", "label"):
+            val = el.get(key)
+            if not val:
+                continue
+            new = re.sub(r"font-family\s*:\s*[^;\"]+", "font-family:" + family, val)
+            if new != val:
+                el.set(key, new)
+        if el.tag == "mxCell":
+            style = el.get("style") or ""
+            if el.get("vertex") == "1" or el.get("edge") == "1" or el.get("value"):
+                el.set("style", _style_put(style, "fontFamily", family))
+
+
 def cmd_edit(args):
-    """按 --set 指令修改存量元素；新增节点/连线仍由工作流手写 XML。"""
+    """按 --set 指令修改存量元素；id=* 可对全图设置 fontFamily。"""
     specs = []
     for raw in args.set:
         seg = raw.split(",", 1)  # id=X,KEY=VALUE（VALUE 可含逗号）
@@ -571,6 +628,9 @@ def cmd_edit(args):
                 % (key, value)
             )
             return 1
+        if cid == "*" and key != "fontFamily":
+            sys.stderr.write("[错误] id=* 仅支持 fontFamily\n")
+            return 1
         if key == "value" or key in EDIT_STYLE_KEYS or key in EDIT_GEO_KEYS:
             specs.append((cid, key, value))
         else:
@@ -585,6 +645,14 @@ def cmd_edit(args):
             )
             return 1
     tree, model = _edit_load_model(args.input)
+
+    # ---- 全局字体先执行，随后逐元素 --set 可覆盖 ----
+    wildcard_fonts = [v for c, k, v in specs if c == "*" and k == "fontFamily"]
+    for family in wildcard_fonts:
+        _set_all_font_family(tree, family)
+        print("[edit] *: fontFamily -> %s（全图）" % family)
+    element_specs = [(c, k, v) for c, k, v in specs if c != "*"]
+
     cells = _edit_cells(model)
     by_id = {}
     for mx, owner in cells:
@@ -593,7 +661,7 @@ def cmd_edit(args):
 
     # ---- 第一遍：全量校验（原子性）+ 快照 ----
     plan = []
-    for cid, key, value in specs:
+    for cid, key, value in element_specs:
         if cid not in by_id:
             sys.stderr.write("[错误] 元素 id 不存在: %s\n" % cid)
             return 1
@@ -635,8 +703,11 @@ def cmd_edit(args):
         )
 
     tree.write(args.output, encoding="utf-8", xml_declaration=True)
-    n_el = len(set(p[2] for p in plan))
-    print("已修改 %d 处（%d 个元素），保存: %s" % (len(plan), n_el, args.output))
+    if not plan and wildcard_fonts:
+        print("已统一字体为 %s，保存: %s" % (wildcard_fonts[-1], args.output))
+    else:
+        n_el = len(set(p[2] for p in plan))
+        print("已修改 %d 处（%d 个元素），保存: %s" % (len(plan), n_el, args.output))
     return 0
 
 
@@ -649,6 +720,11 @@ def main():
     )
     p.add_argument("input", help="输入 .drawio/.xml 文件")
     p.add_argument("-o", "--output", help="输出路径（默认 输入名.drawio.svg）")
+    p.add_argument(
+        "--keep-drawio-order",
+        action="store_true",
+        help="保留 drawio 默认的 foreignObject 在前顺序（默认会把 image 移到 foreignObject 前）",
+    )
     p.set_defaults(func=cmd_render)
 
     p = sub.add_parser(

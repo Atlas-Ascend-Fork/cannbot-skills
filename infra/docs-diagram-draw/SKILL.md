@@ -25,15 +25,18 @@ description: CANN 文档配图自动绘图/改图工具。为 CANN 开源仓文�
 脚本均位于本 skill 目录 `scripts/` 下（相对路径按 skill 根解析）。
 
 ```bash
-# 渲染：调用 drawio 官方 CLI（drawio -x -f svg -e），嵌入绘图副本/图片/字体全为官方行为
-python3 scripts/drawio_svg.py render <输入.drawio> [-o 输出.drawio.svg]
+# 渲染：调用 drawio 官方 CLI（drawio -x -f svg -e）；默认只做 image-first：
+#   - 把 <image> 调到 <foreignObject> 前（--keep-drawio-order 可保留原顺序）
+python3 scripts/drawio_svg.py render <输入.drawio> [-o 输出.drawio.svg] [--keep-drawio-order]
 
 # 提取：调用 drawio 官方 CLI（drawio -x -f xml），从 .drawio.svg 取回 drawio XML（改图第一步）
 python3 scripts/drawio_svg.py extract <输入.drawio.svg> -o <输出.drawio>
 
 # 改图执行器：按指令修改存量元素（白名单键校验+快照+diff 摘要；不直接手改 XML）
+#   id=* 仅用于 fontFamily：全图统一字体；随后逐元素 --set 可覆盖
 python3 scripts/drawio_svg.py edit <提取稿.drawio> -o <改后稿.drawio> \
-    --set id=<元素id>,<键>=<值>   # 可重复；白名单=矩阵 ✅ 键；白名单外/不存在 id 整体拒绝
+    --set 'id=*,fontFamily=HarmonyOS Sans SC' \
+    --set id=<元素id>,<键>=<值>
 
 # 规范源漂移检查：源仓最新 commit 对比 references/sources.manifest 指纹（发版前跑；0=一致 1=漂移 2=离线）
 bash scripts/check_sources.sh
@@ -52,10 +55,12 @@ render/extract 是 drawio 桌面版 CLI 的薄包装（渲染本体不在本技�
   无显示环境自动经 xvfb-run 调用。
 edit 仅依赖 Python3 标准库。
 
-**HarmonyOS Sans**（运行时依赖，双字体：拉丁 `HarmonyOS_Sans.ttf` 族名 "HarmonyOS Sans" 使
-`fontFamily=harmonyOS sans` 精确命中 + 简中 `HarmonyOS_Sans_SC.ttf` 承接中文字形回退）：首次使用
-自动从华为官方渠道下载，缓存到 `~/.cache/docs-diagram-draw/`；Linux render 前自动装入 `~/.fonts/`
-并 fc-cache（Windows/macOS 下载后打印安装指引，不代装；linux 系统已装则跳过）。
+**HarmonyOS Sans SC**（运行时依赖，`HarmonyOS_Sans_SC.ttf` 族名 "HarmonyOS Sans SC"，同时覆盖
+简中与拉丁字形）：首次使用自动从华为官方渠道下载，缓存到 `~/.cache/docs-diagram-draw/`；Linux render
+前自动装入 `~/.fonts/` 并 fc-cache（Windows/macOS 下载后打印安装指引，不代装；linux 系统已装则跳过）。
+渲染时不会改字体；规范化改图且用户选择“字体统一”时，edit 加
+`--set 'id=*,fontFamily=HarmonyOS Sans SC'`，才会把字体统一为 `HarmonyOS Sans SC`。
+注意：该 TTF 必须可用，否则中英文都会落到系统回退字体。
 
 ## 规范速查
 
@@ -63,7 +68,7 @@ edit 仅依赖 Python3 标准库。
 
 | 项 | 规则 |
 | --- | --- |
-| 字体 | 中英文统一 HarmonyOS Sans；一般文本 14px，突出文本 16px，下限 10px；文字方向从左到右、字头朝上 |
+| 字体 | 中英文统一 HarmonyOS Sans SC；一般文本 14px，突出文本 16px，下限 10px；文字方向从左到右、字头朝上 |
 | 用色 | 色板三组（优先级从高到低）：默认色 `#C2D5FE`>`#B0F0E2`>`#B9E9FC`>`#E0E2E6`>`#FEE2BA`警示>`#FAB9B6`警示；高亮色 `#5478FB`>`#03B5A5`>`#2AA6F3`>`#FB8F2B`>`#CD0000`（强调，白字，非必要不用、避免大面积）；中性色 文字`#202329`/边框`#686D75`/填充`#E0E2E6`+`#EDEFF2`+`#F4F5F7`+`#FFFFFF`。画新图内容色 ≤3 种（不计中性色）；改图（工作流二）不受 ≤3 约束——有彩色按矩阵附录二优先级取色，保类型区分不归一 |
 | 线条 | 线宽 0.75pt（style 写 `strokeWidth=0.75`，渲染输出为 1px，浏览器可见），颜色 `#686D75`；虚线 `dashed=1;dashPattern=4 2` |
 | 节点 | 高 32pt；默认宽 148pt，宽度档位取模板实际值（44/64/72/80/108/148/180），超出档位随场景设定、保持整体和谐；圆角 4px；文字 14px 居中，默认色 `#202329`；开始/结束为 52×52 圆 `#686D75` 白字；判断菱形 148×72 |
@@ -134,6 +139,9 @@ edit 仅依赖 Python3 标准库。
 python3 scripts/drawio_svg.py render <图名>.drawio
 ```
 
+渲染默认把 `<image>` 放到 `<foreignObject>` 前；如需保留 drawio 默认顺序，加 `--keep-drawio-order`。
+字体不会自动改；只有规范化改图且用户选择“字体统一”时，才在 edit 阶段加 `--set 'id=*,fontFamily=HarmonyOS Sans SC'`。
+
 渲染后核对：
 
 - 输出文件存在且体积与图内元素量相称。
@@ -151,7 +159,7 @@ python3 scripts/drawio_svg.py render <图名>.drawio
 
    **模式 A：规范化调整（推荐）**——按通用规范批量执行，用户只需做三个选择：
    - **颜色**：① 规范色板自动映射（一对一入板，附录二判定链，不改变业务含义）【推荐】；② 保持原色不动（跳过颜色类）
-   - **字体**：① 规范默认（统一 HarmonyOS Sans）【推荐】；② 保持原字体不动（仅颜色/容器规范化）；③ 自定义字体。字号规范化暂不支持——需改字号走模式 B 点名
+   - **字体**：① 规范默认（统一 HarmonyOS Sans SC；edit 时加 `--set 'id=*,fontFamily=HarmonyOS Sans SC'`）【推荐】；② 保持原字体不动（仅颜色/容器规范化，不加 `id=*` 字体设置）；③ 自定义字体。字号规范化暂不支持——需改字号走模式 B 点名
    - **容器**：① 画布档位规格化（按内容宽自动归 300/600/920 档，见下节规则）【推荐】；② 保持原容器尺寸
    其余类别按矩阵规则默认执行。
    用户确认选择后：全图扫描 → 按规则推导每个元素目标值 → 生成 edit 指令集批量执行（另存，原图不动，不满意可重来）。

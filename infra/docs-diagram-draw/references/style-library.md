@@ -36,7 +36,7 @@
 **默认节点（主要内容 #C2D5FE）**
 
 ```
-whiteSpace=wrap;html=1;rounded=1;strokeColor=#C2D5FE;strokeWidth=0.75;align=center;verticalAlign=middle;arcSize=4;absoluteArcSize=1;fontFamily=harmonyOS sans;fontSize=14;fontColor=#202329;fillColor=#C2D5FE;
+whiteSpace=wrap;html=1;rounded=1;strokeColor=#C2D5FE;strokeWidth=0.75;align=center;verticalAlign=middle;arcSize=4;absoluteArcSize=1;fontFamily=HarmonyOS Sans SC;fontSize=14;fontColor=#202329;fillColor=#C2D5FE;
 ```
 
 **次要节点（#E0E2E6）**：上串中 3 处色值换为 `#E0E2E6`（strokeColor/fillColor）。
@@ -46,7 +46,7 @@ whiteSpace=wrap;html=1;rounded=1;strokeColor=#C2D5FE;strokeWidth=0.75;align=cent
 **强调节点（#5478FB，白字，无边框）**
 
 ```
-whiteSpace=wrap;html=1;rounded=1;strokeColor=none;strokeWidth=0.75;align=center;verticalAlign=middle;arcSize=4;absoluteArcSize=1;fontFamily=harmonyOS sans;fontSize=14;fontColor=#FFFFFF;fillColor=#5478FB;
+whiteSpace=wrap;html=1;rounded=1;strokeColor=none;strokeWidth=0.75;align=center;verticalAlign=middle;arcSize=4;absoluteArcSize=1;fontFamily=HarmonyOS Sans SC;fontSize=14;fontColor=#FFFFFF;fillColor=#5478FB;
 ```
 
 **强调节点 2（#03B5A5，白字，无边框）**：`fillColor` 换为 `#03B5A5`。
@@ -54,19 +54,19 @@ whiteSpace=wrap;html=1;rounded=1;strokeColor=none;strokeWidth=0.75;align=center;
 **开始/结束（圆，52×52，#686D75 白字）**
 
 ```
-ellipse;whiteSpace=wrap;html=1;fillColor=#686D75;strokeColor=none;fontFamily=harmonyOS sans;fontSize=14;fontColor=#FFFFFF;
+ellipse;whiteSpace=wrap;html=1;fillColor=#686D75;strokeColor=none;fontFamily=HarmonyOS Sans SC;fontSize=14;fontColor=#FFFFFF;
 ```
 
 **判断节点（菱形，148×72，#FEE2BA）**
 
 ```
-rhombus;whiteSpace=wrap;html=1;shapeInside=1;rounded=1;strokeColor=#FEE2BA;strokeWidth=0.75;align=center;verticalAlign=middle;arcSize=4;fontFamily=harmonyOS sans;fontSize=14;fillColor=#FEE2BA;fontColor=#202329;
+rhombus;whiteSpace=wrap;html=1;shapeInside=1;rounded=1;strokeColor=#FEE2BA;strokeWidth=0.75;align=center;verticalAlign=middle;arcSize=4;fontFamily=HarmonyOS Sans SC;fontSize=14;fillColor=#FEE2BA;fontColor=#202329;
 ```
 
 **数据节点（平行四边形，148×32，#B9E9FC）**
 
 ```
-shape=parallelogram;perimeter=parallelogramPerimeter;whiteSpace=wrap;html=1;shapeInside=1;fixedSize=1;rounded=1;strokeColor=#B9E9FC;strokeWidth=0.75;align=center;verticalAlign=middle;arcSize=4;fontFamily=harmonyOS sans;fontSize=14;fontColor=#202329;fillColor=#B9E9FC;roundedPerimeter=1;
+shape=parallelogram;perimeter=parallelogramPerimeter;whiteSpace=wrap;html=1;shapeInside=1;fixedSize=1;rounded=1;strokeColor=#B9E9FC;strokeWidth=0.75;align=center;verticalAlign=middle;arcSize=4;fontFamily=HarmonyOS Sans SC;fontSize=14;fontColor=#202329;fillColor=#B9E9FC;roundedPerimeter=1;
 ```
 
 ## 线条与箭头
@@ -77,7 +77,7 @@ shape=parallelogram;perimeter=parallelogramPerimeter;whiteSpace=wrap;html=1;shap
 **实线箭头（默认）**
 
 ```
-edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#686D75;strokeWidth=0.75;fontFamily=harmonyOS sans;fontSize=14;startArrow=none;startSize=9;endArrow=block;endSize=2;
+edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#686D75;strokeWidth=0.75;fontFamily=HarmonyOS Sans SC;fontSize=14;startArrow=none;startSize=9;endArrow=block;endSize=2;
 ```
 
 **虚线箭头**：上串追加 `dashed=1;dashPattern=4 2;`
@@ -93,20 +93,20 @@ edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#686D75;strokeWidth=0
 **白色画布容器**（图的底板，宽 920/600/300 三档，高自适应）
 
 ```
-rounded=0;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=none;fontFamily=harmonyOS sans;
+rounded=0;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=none;fontFamily=HarmonyOS Sans SC;
 ```
 
 **层级/分组框**（无填充实线边框，默认首选）
 
 ```
-rounded=0;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#686D75;strokeWidth=0.75;fontFamily=harmonyOS sans;fontSize=14;align=left;verticalAlign=top;spacingLeft=8;spacingTop=8;fontColor=#202329;
+rounded=0;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#686D75;strokeWidth=0.75;fontFamily=HarmonyOS Sans SC;fontSize=14;align=left;verticalAlign=top;spacingLeft=8;spacingTop=8;fontColor=#202329;
 ```
 
 需要弱化分组边界（如流程图中的可选分组、回路圈定）时可改用虚线：追加 `dashed=1;dashPattern=4 2;`。
 
 层级规则：一个层级框 → 无填充 + `#686D75` 实线边框；多于一个层级 → 最小层级用 `#EDEFF2` 填充无边框（`fillColor=#EDEFF2;strokeColor=none;`），其余层级同上实线框。
 
-**分组 group**（纯逻辑容器，不渲染）：`style="group;fontFamily=harmonyOS sans;"`，子元素 `parent` 指向 group id、坐标相对 group。
+**分组 group**（纯逻辑容器，不渲染）：`style="group;fontFamily=HarmonyOS Sans SC;"`，子元素 `parent` 指向 group id、坐标相对 group。
 
 ## 图片节点
 
@@ -119,7 +119,7 @@ shape=image;html=1;verticalLabelPosition=bottom;labelBackgroundColor=none;vertic
 
 ## 字体
 
-- 全部元素（含边、容器）显式带 `fontFamily=harmonyOS sans;`
+- 全部元素（含边、容器）显式带 `fontFamily=HarmonyOS Sans SC;`
 - 一般文本 14px；突出文本 16px；下限 10px
 - 中文/英文统一 HarmonyOS Sans；导出 .drawio.svg 时按需子集化内嵌字体
 

@@ -117,7 +117,7 @@ fill=none 的层级框/线框/异形描边（花括号等）属于"有描边"，
 
 | 属性 | 含义 | 权限 | 规则 |
 | --- | --- | --- | --- |
-| `fontFamily` | 字体族名（string） | 规范化 ✅ / 自定义 ✅ | 规范化：全元素→harmonyOS sans（用户选"保持原字体"则跳过该组）；自定义：点名 |
+| `fontFamily` | 字体族名（string） | 规范化 ✅ / 自定义 ✅ | 规范化：全元素→HarmonyOS Sans SC（用户选"保持原字体"则跳过该组）；edit 时加 `--set 'id=*,fontFamily=HarmonyOS Sans SC'` 才应用到输出；自定义：点名 |
 | `fontSize` | style 层基准字号 px | 规范化 ⛔ / 自定义 ✅ | 自定义：点名改字号（如节点改 14px） |
 
 ### 3.3 形状键（顶点）
