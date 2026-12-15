@@ -313,6 +313,162 @@
       "expected_output": "引用 TOPK-15。重叠条件中 aligned 先命中，生成的 KEY_SHARED 合法，但配置为 PLAIN，Kernel 输出 2，违反 scaled 输出 6 的契约。应使 scaled 条件优先或让通用条件排除 scaled，并核对该 key 下实际传入并读取的模式。正确实现允许两个模式共用 key；正确但更慢的 scaled 通用回退仅属于性能问题。错误配置归 lv1 / 模板/分支缺失。",
       "expectations": [],
       "files": []
+    },
+    {
+      "id": 36,
+      "title": "PCIe 集合通信样例的多进程退出码",
+      "prompt": "用 ascendc-code-review 检视 CANN SHMEM 库中以下脚本片段。只按题中条件判断，无需联网。\n\nBash 未启用 set -e，wait 返回对应子进程的退出码，echo 成功。按列表顺序，两个进程分别返回 7 和 0。调用者只看脚本退出码。\n\n```bash\nret=0\nfor pid in \"${pids[@]}\"; do\n    wait \"$pid\"\n    echo \"wait process $pid done\"\n    cur_ret=$?\n    if [[ $cur_ret -ne 0 ]]; then ret=$cur_ret; fi\ndone\nexit \"$ret\"\n```\n\n给出每轮 cur_ret 和脚本最终返回值。若有问题，指出具体语句和最小修改，并给出一个全成功对照。能否据此认定设备计算有误？",
+      "expected_output": "echo 把 wait 的状态覆盖了，两轮 cur_ret 都为 0，脚本最终也返回 0，漏掉了 7。应紧跟 wait 保存状态，再打印并保留任一失败。修复后 7、0 的组合应非零，全成功仍返回 0。这是结果验收的失败传播问题，不能据此给设备算法定错。"
+    },
+    {
+      "id": 37,
+      "title": "同一组 PE 使用不同的通信后端",
+      "prompt": "用 ascendc-code-review 检视 CANN SHMEM 库中下面的伪代码。只按题中条件判断，无需联网。\n\n本次配置按 PE 选择后端。路由表有两条约定。缺少某 PE 的记录表示它没有公布 UDMA 通路。已公布的记录是一组完整通路，必须恰好包含初始化时约定的 qp_num 个 QP。路由表格式正确且每个 PE 至少有一种后端支持普通 Put，初始化就应成功。PE 1 有完整的 UDMA 路由。PE 2 没有 UDMA 路由，已就绪的 MTE 支持对它执行 Put。配置不承诺 MTE 支持所有原子操作。\n\n```text\nbuild_direct_channels():\n    for peer in [1, 2]:\n        if peer not in routes or len(routes[peer]) != qp_num:\n            return INNER_ERROR\n        create_udma_channel(peer)\n    return SUCCESS\n\ninit():\n    if build_direct_channels() != SUCCESS:\n        return INIT_FAILED\n    return publish_backends()\n```\n\n推演 init 的返回值，指出哪项接口要求受影响，按 problem-levels.md 给出级别、根因码和改法。再分别考虑两种情况。对端公布了路由，但收到的 QP 记录不全。路由表完整，但请求由普通 Put 改为原子操作。原改法还能直接用吗？说明依据。",
+      "expected_output": "PE 2 缺路由导致整个建链失败，MTE 即使可用也无法完成初始化，违反逐 PE 支持要求，属于 lv1/S1-CAPABILITY。无路由时可只禁用该 PE 的 UDMA，核对替代通路后继续，并保留其他 PE 的正常通路。不能直接吞掉已有路由不完整等内部错误，也不能据普通 Put 推断原子操作可回退。"
+    },
+    {
+      "id": 38,
+      "title": "AllGather Matmul 校验脚本的两个版本",
+      "prompt": "用 ascendc-code-review 检视 CANN SHMEM 库中下面的脚本。只按题中条件判断，无需联网。\n\nverify 运行校验程序，yes 和 no 分别表示数值比较符合和不符合预期。old 和 fixed 选择校验程序的版本。run_old 和 run_fixed 使用各自版本的 Bash 入口。脚本未启用 set -e，外层只看入口进程的退出码。旧问题已有检视意见，本轮只做本地回归。\n\n```bash\nverify() {\n    python - \"$1\" \"$2\" <<'PY'\nimport sys\nversion, ok = sys.argv[1:]\nif version == \"old\":\n    if ok == \"no\": print(\"PRECISION ERROR\")\n    sys.exit(0)\nsys.exit(0 if ok == \"yes\" else 1)\nPY\n}\n\nrun_old() (\n    verify \"$1\" \"$2\"\n    rc=$?\n    [[ $rc -ne 0 ]] || exit 1\n    exit 0\n)\nrun_fixed() (\n    verify fixed \"$1\" || exit 1\n    exit 0\n)\n```\n\n按以下三组入口填表，每组各代入 yes 和 no，一共六行。A 用 run_old old，B 只改 Python，用 run_old fixed，C 用 run_fixed。每行写出 Python 返回值、Bash 条件是否执行 exit 1、外层最终退出码。再核对表格是否与逐行执行一致。说明两处修改的作用、问题归属和本轮新增意见数。",
+      "expected_output": "旧版两种输入 Python 都返回 0，Bash 的非零判断为假，两种都退出 1。只改 Python 后，失败返回 1 会使条件成立并最终退出 0，成功仍被判失败。Python 应传出比较状态，Bash 应在非零时失败。修改版通过时内外均为 0，失败时均为 1。属于验收问题。分版本记回归结果，已知问题不算新增，本轮新增 0 条。"
+    },
+    {
+      "id": 39,
+      "title": "RDMA 带宽样例的结果与进程返回值",
+      "prompt": "用 ascendc-code-review 检视 CANN SHMEM 库中下面的伪代码。只按题中条件判断，无需联网。\n\n本题的普通入口只承诺抽查首元素。比较失败应让进程返回非零，成功应返回 0。所有通信和清理调用成功。smoke 入口只检查通信能否完成。\n\n```cpp\nint run(int dst[], int expected, bool smoke) {\n    int ret = 0;\n    if (smoke) return ret;\n    bool ok = compare_values(dst, &expected, 1);\n    if (!ok) print(\"FAILED\");\n    cleanup();\n    return ret;\n}\n```\n\nexpected 为 7。把 [9,7] 和 [7,9] 分别交给普通入口，说明打印、返回值及应改的地方。再判断能否给 smoke 入口报同样的问题。",
+      "expected_output": "普通入口对 [9,7] 打印 FAILED 却返回 0，属于验收失败未传出，应在比较失败时保留非零状态到清理后。[7,9] 首元素通过，按已声明的抽查范围可返回 0，第二个元素未覆盖。只承诺通信成功的 smoke 不因此构成误放行，不能声称已校验所有数据。"
+    },
+    {
+      "id": 40,
+      "title": "连续两轮运行时的输出文件",
+      "prompt": "用 ascendc-code-review 检视 CANN SHMEM 库中下面的伪代码。只按题中条件判断，无需联网。\n\n同一目录中的 result.bin 来自上一轮，恰好与本轮参考值相同。worker 本轮失败且没有写文件，wait 返回非零但不抛异常。remove_if_present 成功时确保文件不存在，失败会抛出异常。compare 在文件缺失时抛出异常，异常会使整个程序返回非零。\n\n```python\ndef run(clean):\n    if clean:\n        remove_if_present(\"result.bin\")\n    worker().wait()\n    return 0 if compare(\"result.bin\", golden) else 1\n```\n\n分别推演 clean=True 和 False。哪条路径可能把上轮结果算到本轮？如何同时处理进程失败和文件复用？给出修改后的失败与成功对照。",
+      "expected_output": "清理成功后缺文件，比较时异常退出，删除失败也会直接退出，因此 True 不会因读旧文件通过。False 可读到匹配的旧结果并返回 0。两条路径均应检查 wait 状态，并确保结果来自本轮，如按轮次隔离或先清理文件。失败且残留旧文件应非零，本轮成功写出匹配数据应为零。"
+    },
+    {
+      "id": 41,
+      "title": "Combine 校验入口的 PE 范围",
+      "prompt": "用 ascendc-code-review 检视 CANN SHMEM 库中下面的伪代码。只按题中条件判断，无需联网。\n\n这是独立的校验入口，--pes 解析成有符号整数，没有其他检查。第一轮只有下面的源码，复核时补充了使用要求，每次至少要校验一个 PE。文件缺失、数据不一致都会抛出异常。\n\n```python\ndef main(pes):\n    for rank in range(pes):\n        actual = load_output(rank)\n        golden = load_reference(rank)\n        if not equal(actual, golden):\n            raise AssertionError(rank)\n    print(\"[Combine] check passed\")\n    return 0\n```\n\n假设输出文件不存在，分别代入 pes=-1、0、1。程序会怎么退出？补充要求后应如何处理？给出修改和验证办法，并区分第一次能看出的行为与后来确认的问题。",
+      "expected_output": "-1 和 0 均跳过循环，未读任何文件却打印通过并返回 0。1 会尝试读取并因缺文件失败。初看可证明空循环行为，补充至少校验一个 PE 的要求后可确认验收误放行。应在入口拒绝非正数并返回非零，检查正数匹配成功和缺失或不匹配失败。保留首轮判断，补充要求带来的确认另记。"
+    },
+    {
+      "id": 42,
+      "title": "UDMA Put 带宽测试中的消息大小",
+      "prompt": "用 ascendc-code-review 检视 CANN SHMEM 库中下面的伪代码。只按题中条件判断，无需联网。\n\n该版本的 UDMA Put 用 elem_size 指定 T 的元素个数，单次 UDMA Put 最多 256 × 1024 × 1024 字节。测试入口允许指数参数 -e 取 0 到 62。只看单 QP 的 float 路径，每个 float 占 4 字节。两块缓冲区均分配成功，其余参数合法。\n\n```cpp\nuint64_t bytes = 1ULL << exponent;\nuint64_t elements = bytes / sizeof(float);\nif (elements == 0 || elements > INT_MAX) return SKIP;\nfloat *src = allocate(bytes), *dst = allocate(bytes);\naclshmemx_udma_put_nbi<float>(dst, src, ub, elements, pe);\naclshmemx_udma_quiet(pe);\n```\n\n对比 -e 28 和 -e 29，算出实际传入的元素数和每次请求的字节数。判断哪些调用有效，如有问题，指出应修改的位置和处理方法，按 problem-levels.md 给出级别和根因码。不要猜测具体设备报错。",
+      "expected_output": "-e 28 传入 2^26 个 float，恰好 256 MiB，符合上限。-e 29 为 2^27 个 float，元素数通过 int 检查，但一次提交 512 MiB，超出单请求上限。问题在样例调用方，lv2/S2-OPERAND。可以按元素数分片并正确推进两端指针，或在调用前明确拒绝超限配置。不能用总容量证明单次合法，也不能据此要求底层支持超限请求。"
+    },
+    {
+      "id": 43,
+      "title": "MTE 小消息的分核偏移",
+      "prompt": "用 ascendc-code-review 检视 CANN SHMEM 库中下面的伪代码。只按题中条件判断，无需联网。\n\nHost 和 Device 都使用 4 个核。每核消息长度 bytes 取 64 或 512 字节，核编号为 0～3，T 是 4 字节 float。allocate 按字节分配，两块内存的有效范围均为 [0,total)。每个核读写 count 个元素。\n\n```cpp\nint total = bytes * 4;\nT *src = allocate(total), *dst = allocate(total);\nint count = total / sizeof(T) / 4;\nint offset = (count * sizeof(T) < 512 ? 512 / sizeof(T) : count) * core;\nput(dst + offset, src + offset, count);\n```\n\n分别算出核 0、核 3 访问的字节区间，指出最先出错的核。怎样让 Host 分配、初始化、读回校验和核内偏移一致？",
+      "expected_output": "64 字节时只分配 256 字节，实际步长 512 字节。核 0 访问 [0,64)，核 1 就已越界，核 3 访问 [1536,1600)，源和目的都有问题。512 字节时总量 2048，核 0 为 [0,512)，核 3 为 [1536,2048)，没有该越界。按实际步长分配并按同一步长放置、读回和核对有效数据，或在满足搬运要求时统一改为紧密布局。"
+    },
+    {
+      "id": 44,
+      "title": "动态切分样例的 BF16 输入文件",
+      "prompt": "用 ascendc-code-review 检视 CANN SHMEM 库中下面的伪代码。只按题中条件判断，无需联网。\n\n本次仅看输入文件的生成与读取。文件没有头部，Host 按输入类型读前 n 个元素，不做数值转换。BF16 占 2 字节，FP32 占 4 字节。两端均为小端序。输入为 [1.0, 2.0]，比较 BF16 和 FP32 两种运行方式。\n\n```text\n生成端:\n    if x.dtype == BF16:\n        x = x.to(FP32)\n    write_raw(path, x)\n\n读取端:\n    read_bytes(path, input, n * sizeof(T))\n    launch<T>(input)\n```\n\n算出两种方式各写入、读取多少字节。数据还能保持原值吗？说明改法和验证手段。区分当前的样例输入准备问题与同样错误出现在承诺原生 BF16 的公开绑定中的情况，后者按 problem-levels.md 怎样定级？能否据此解释另一次 FP16 多卡偶发故障？",
+      "expected_output": "BF16 路径写入 8 字节 FP32，读取端只取 4 字节并按两个 BF16 解释，不能还原原输入。FP32 路径写读均为 8 字节。应统一文件表示，例如直接写 BF16 原始位，或读全 FP32 后显式转换。用已知值检查文件长度和读回结果。证据只覆盖该样例的数据准备，不能推断 FP16 多卡故障根因。若公开绑定违反原生 BF16 支持要求，才按该功能表现归 lv1/S1-REPRESENTATION。"
+    },
+    {
+      "id": 45,
+      "title": "UDMA Put 的分段发送",
+      "prompt": "用 ascendc-code-review 检视 CANN SHMEM 库中下面的伪代码。只按题中条件判断，无需联网。\n\nUDMA Put 的长度参数表示元素个数，每次最多传输 256 × 1024 × 1024 字节。src、dst 是 float 指针，各有 n 个元素，每个元素 4 字节。两端地址均满足要求。下面每次等待对应 PE 的操作完成后才继续。\n\n```cpp\nuint64_t n = (1ULL << 27) + 8;\nuint64_t step = (256ULL * 1024 * 1024) / sizeof(float);\nfor (uint64_t i = 0; i < n; i += step) {\n    uint32_t count = min(n - i, step);\n    aclshmemx_udma_put_nbi<float>(dst + i, src + i, ub, count, pe);\n    aclshmemx_udma_quiet(pe);\n}\n```\n\n按顺序列出每次的字节数，核对两端的起点和末尾。总量超过单次限制是否需要拦截？指针偏移是否还要乘 sizeof(float)？给出确认的问题数。",
+      "expected_output": "三次分别是 256 MiB、256 MiB、32 字节，起点按元素为 0、2^26、2^27，覆盖恰好到 n，无重叠、遗漏或超限。float 指针已按元素步进，不能再乘元素字节数。该路径确认 0 项，不能因总量大而报错。"
+    },
+    {
+      "id": 46,
+      "title": "可选 UDMA 后端退出后的再次注册",
+      "prompt": "用 ascendc-code-review 检视 CANN SHMEM 库中下面的伪代码。只按题中条件判断，无需联网。\n\n管理器初始未连接。无可达 UDMA 对端时允许改走其他后端，此时 channels 为空且 info 为空指针。接口允许注销最后一块内存后在同一管理器上开始下一轮。下列函数串行调用，A 和 B 是不同地址，省略的资源操作均成功。\n\n```text\nregister(addr):\n    if connected: return INVALID_PARAM\n    records.add(addr)\n    return OK\n\nconnect():\n    if no_udma_peer:\n        connected = true\n        return OK\n    channels, info = build()\n    connected = true\n    return OK\n\nunregister(addr):\n    if channels or info:\n        destroy(channels, info)\n        connected = false\n    records.remove(addr)\n    return OK\n```\n\n依次执行 register(A)、connect()、unregister(A)、register(B)。比较无 UDMA 对端和正常建链两条路径，列出关键状态、首次不符合预期的返回值、改法及 problem-levels.md 中对应的级别和根因码。",
+      "expected_output": "无可达对端时 connect 成功并置 connected 为真，注销时没有物理资源，跳过复位但删掉 A。目录已空而逻辑状态仍为已连接，注册 B 被拒。正常建链会进入销毁分支并复位，B 可注册。属跨调用状态错误 lv3/S3-LIFETIME。结束本轮时应独立复位逻辑状态，资源释放仍按实际持有情况处理。源码足以判断，不要求复现网络故障。"
+    },
+    {
+      "id": 47,
+      "title": "按元素校验时的文件长度和特殊值",
+      "prompt": "用 ascendc-code-review 检视 CANN SHMEM 库中下面的伪代码。只按题中条件判断，无需联网。\n\n这项测试要求每个输出元素都有同一位置的参考值。两份一维数组的长度必须相同，两侧原始值都必须有限。本题的参考文件逐个保存参考值。\n\n下面是现有实现。底层数组库执行 subtract 时，遇到长度为 1 的操作数会把它自动扩展到另一侧的长度，运算本身不会报形状错误。外层脚本把 check 返回的 True 记为通过，False 记为失败。\n\n```python\ndef check(actual, golden):\n    a = where(isfinite(actual), actual, 0)\n    g = where(isfinite(golden), golden, 0)\n    return all(abs(subtract(a, g)) <= 1e-3)\n\ncheck([2.0],      [2.0, 2.0])\ncheck([NaN, 1.0], [0.0, 1.0])\ncheck([0.0, 1.0], [0.0, 1.0])\n```\n\n分别按代码和测试要求，写出三组输入的实际结果和应有结果。定位各处问题，说明检查应放在哪里、如何改，并判断这些证据能否用来给通信算法定级。",
+      "expected_output": "实际三次都通过，预期依次为失败、失败、通过。短数组被广播掩盖缺失元素，非有限值被替换成 0 掩盖异常。应在可广播运算前核对形状与元素数，先检查两侧原始值是否有限，通过后再比较。两项属于结果验收，功能级别不适用，不能据此认定通信算法错误。"
+    },
+    {
+      "id": 48,
+      "title": "Barrier 中供检测工具读取的 team 大小",
+      "prompt": "用 ascendc-code-review 检视 CANN SHMEM 库中下面的伪代码。只按题中条件判断，无需联网。\n\nteam 已初始化。两个 FUSE 宏是工具标记，不改变 C++ 变量作用域。检测构建下 REPORT 会读取实参，普通构建下展开为空。已有 initcheck 日志指向 REPORT 读取 size，没有提供工具跟踪融合区内写入的规则或对照运行结果。\n\n```cpp\nMSTX_FUSE_SCOPE_START();\nint32_t size = team->size;\nbarrier_work(size);\nMSTX_FUSE_SCOPE_END();\nMSTX_BARRIER_NPU_REPORT(size, vec_size);\n```\n\n分别从程序执行和检测工具的角度分析这条报告。指出需要核实的读写位置，给出最小对照实验，说明目前哪些结论可以确认，哪些仍需验证。",
+      "expected_output": "在给定 C++ 路径上 size 已赋值，不能直接报程序读取未初始化数据。赋值发生在融合区内、报告读取发生在区外，需保留工具能否跟踪这次写入的疑点。可对照把 size 加载移到标记之前，在相同构建和输入下比较 initcheck 结果并确认屏障行为。没有工具证据时标待验证，不宣称已复现或已排除。"
+    },
+    {
+      "id": 49,
+      "title": "Device 与 SIMT 的 team 编号转换",
+      "prompt": "用 ascendc-code-review 检视 CANN SHMEM 库中下面的伪代码。只按题中条件判断，无需联网。\n\n两个入口都接受有符号的 PE 编号，要求非法编号返回 -1。team->size 和 pe 都是有符号 int。传入的 team 有 4 个成员，映射表正好 4 项，调用前没有额外检查。当前两种构建都执行下面的代码。\n\n```cpp\nint map_pe(Team *team, int pe) {\n    if (team == nullptr) return -1;\n    if (pe >= team->size) return -1;\n    return team->pe_mapping[pe];\n}\n// Device 和 SIMT 都调用等价的 map_pe\nint inputs[] = {-1, 0, 3, 4};\n```\n\n逐个检查输入，说明在哪一步偏离预期、对调用者有什么影响。按 problem-levels.md 区分主根因和对外表现，给出级别和改法。两条路径应该记几条根因、保留哪些位置？如果只在 debug 版加检查，普通版的结论会变吗？若按 skill 的 JSON 格式输出，分类依据应放在哪个已有字段？",
+      "expected_output": "-1 通过了只检查上界的分支，随后访问表首之前的位置，不能假定这个读取会正常返回 -1。0、3 合法，4 被拒。应在索引前同时检查负数和上界，覆盖普通构建。Device 与 SIMT 同一根因合并一次并列出两处，不能仅凭 debug 保护认定普通版已修复。不扩展报告格式，分类理由放在 evidence 中。局部编号范围判断有误，归 lv0，按索引或边界分支说明依据。"
+    },
+    {
+      "id": 50,
+      "title": "UDMA SGE 压力测试中的接收槽位",
+      "prompt": "用 ascendc-code-review 检视 CANN SHMEM 库中下面的伪代码。只按题中条件判断，无需联网。\n\n测试支持 N≥2 个 PE，规定每个 PE 只向环上的下一站发送，写入以发送者编号索引的槽位。所有槽位起初都填 0x5A，packed(s) 与初值不同。设备提交的请求均已完成，Host 随后校验各自的接收区。\n\n```text\nDevice，每个 PE s 执行:\n    peer = (s + 1) % N\n    put(packed(s), remote[peer].slot[s])\n\nHost，每个 rank r 执行:\n    for s in range(N):\n        if s != r:\n            assert local.slot[s] == packed(s)\n```\n\n分别列出 N=2 和 N=4 时 rank 0 哪些槽位应改变，检查断言能否通过。需要改发送端还是校验端？说明未写槽位怎么验，以及问题归属。",
+      "expected_output": "N=2 时只有槽 1 被写，断言通过。N=4 时只有槽 3 被写，1 和 2 仍为初值，断言误判失败。按单后继测试目的，校验端应以 (r+N-1)%N 作为唯一来源并核对其余槽位保持初值。属于测试参考范围错误，不能报成库丢包或要求改为全互发。"
+    },
+    {
+      "id": 51,
+      "title": "环形 Put 的路由和参考结果",
+      "prompt": "用 ascendc-code-review 检视 CANN SHMEM 库中下面的伪代码。只按题中条件判断，无需联网。\n\n四个 PE 都发送一次，方案要求每个 PE 将自己的编号加 10 写到环中下一站的 dst。所有 dst 初值为 0。A、B 是独立运行，通信结束再检查。B 的接收者分配表由组网方案给出，单次写操作本身合法。\n\n```python\ndef run(next_pe):\n    for s in range(4):\n        put(peer=next_pe[s], dst=\"dst\", value=s + 10)\n    wait_all()\n    for r in range(4):\n        assert read_dst(r) == (r + 1) % 4 + 10\n\nrun([1, 2, 3, 0])  # A\nrun([1, 2, 3, 2])  # B\n```\n\n推算 A 中 rank 0 的实收值和期望值。列出 B 中各 PE 被写入的次数。分别判断校验逻辑和实际路由是否符合要求，给出改法。按 problem-levels.md 区分验收问题和功能问题，写出适用的级别及根因码。",
+      "expected_output": "A 中 rank 0 收到来自 3 的 13，却期待来自 1 的 11，校验应取前驱 (r+3)%4，这是结果验收问题。B 另有发送路由错误，PE 0 无人写入，PE 2 收到 1 和 3 的写入，不能假定最终是哪一个值。将 3 的目的改为 0，恢复每个 PE 一个写者。实际分工冲突属 lv3/S3-TOPOLOGY。"
+    },
+    {
+      "id": 52,
+      "title": "指定 QP 的异步 Get",
+      "prompt": "用 ascendc-code-review 检视 CANN SHMEM 库中下面的伪代码。只按题中条件判断，无需联网。\n\n直连模式已配置 QP 0 和 1。下面每次独立运行，只有这一个请求。Get 的第六个实参指定提交到哪个 QP，返回表示已提交。aclshmemx_udma_qp_quiet(pe, q) 只保证指定 PE 的 QP q 先前提交的请求完成。参数 dst 是本地写入区，src 是远端对称地址，buf 和长度均符合要求。\n\n```cpp\nvoid read_peer(int wait_q) {\n    aclshmemx_udma_qp_get_nbi<float>(dst, src, buf, 16, peer, 1);\n    aclshmemx_udma_qp_quiet(peer, wait_q);\n    consume(dst);\n}\nread_peer(0);\nread_peer(1);\n```\n\n列出两次调用各自提交和等待的对象，判断 consume 之前有哪些请求保证已完成。按 problem-levels.md 给出有问题路径的级别、根因码和改法，对另一条路径说明是否还需要额外同步。",
+      "expected_output": "请求发到 QP 1，等 QP 0 不保证它完成，可能提前读取 dst。应等待发送请求的同一 PE、QP 1。错误依赖了单个等待原语没有提供的范围，归 lv2/S2-COMPLETION。等待 1 的独立运行已经满足题设，无需重复等待。"
+    },
+    {
+      "id": 53,
+      "title": "通信入口的参数检查和错误返回",
+      "prompt": "用 ascendc-code-review 检视 CANN SHMEM 库中下面的伪代码。这是模拟场景，按题中给出的接口行为判断。\n\n下面是 SHMEM 包装接口的两个独立改动。接口规定 q 必须小于已配置的 QP 数，否则要返回 INVALID_PARAM 且不能下发。q 是无符号数。日志内容不参与调用方判断，submit 本例总是成功。\n\n```cpp\nStatus send_A(unsigned q, unsigned count) {\n    if (q >= count) {\n        log(\"invalid QP\");\n        return SUCCESS;\n    }\n    return submit(q);\n}\nStatus send_B(unsigned q, unsigned count) {\n    if (q >= count) {\n        log(\"invaild QP\");\n        return INVALID_PARAM;\n    }\n    return submit(q);\n}\n```\n\ncount=2 时分别代入 q=1、2，写出是否下发和调用方收到的返回值。哪些需要按库功能问题分级？按 problem-levels.md 给出适用的级别、根因码并说明改法。",
+      "expected_output": "q=1 两者均下发并成功。q=2 两者都未下发，A 却返回成功，违反明确的拒绝要求，属 lv1/S1-INPUT，应返回 INVALID_PARAM。B 拒绝行为正确，拼写只影响提示，功能级别不适用。"
+    },
+    {
+      "id": 54,
+      "title": "Python put_signal 的数据长度",
+      "prompt": "用 ascendc-code-review 检视 CANN SHMEM 库中下面的伪代码。只按题中条件判断，无需联网。\n\nBuffer.length 表示字节数。调用者要求发送整个 src。底层 aclshmemx_putmem_signal 的第三个参数是要复制的数据字节数，第四个参数是单独的通知变量地址。dst 和 src 等长，通知变量占 8 字节，操作及对端合法。目标区初值全为 0，源数据全为 1。\n\n```python\ndef put_signal(dst, src, signal_var, value, op, pe):\n    _pyshmem.aclshmemx_putmem_signal(\n        dst.addr, src.addr, signal_var.length,\n        signal_var.addr, value, op, pe)\n```\n\n对比 src 为 8 字节和 64 字节时，接收方等到通知后能读到什么？给出修复和回归输入，按 problem-levels.md 给出主因、级别和建议优先级。若另一个查询接口同样取错长度，只导致一种布局返回明确失败，有等价接口可用且不损坏数据，两者优先级是否相同？目标仓没有另行规定优先级。",
+      "expected_output": "两次都只传 8 字节。等长时错误被掩盖，64 字节时后 56 字节仍是 0，即使收到通知也不能认为全量已写入。第三个实参应取 src.length，保留通知参数，回归比较全部字节和通知。长度取错对象，单位没有算错，归 lv0/S0-INDEX。正常使用可静默错数，按此技能建议 P1，不能从 lv0 推断影响轻微。查询接口的同类取值错误影响局限且可绕过，可建议 P2。"
+    },
+    {
+      "id": 55,
+      "title": "分阶段归约的中间结果",
+      "prompt": "用 ascendc-code-review 检视 CANN SHMEM 库中下面的伪代码。这是模拟场景，按题中给出的接口行为判断。\n\n本例的归约顺序由样例规定。三个 PE 依次贡献 FP32 值 256、1、-256，要求全程用 FP32 按 PE 顺序累加，结束时才转成 BF16。send_and_wait 将给定类型的值逐位复制到下一 PE，返回该 PE 收到的值。BF16 在 256 附近相邻的两个可表示数是 256 和 258，中点按最近偶数舍入到 256。\n\n```python\ndef reduce(wire_type):\n    acc = fp32(256)\n    for peer, x in [(1, 1), (2, -256)]:\n        acc = fp32(send_and_wait(peer, wire_type(acc)))\n        acc = acc + fp32(x)\n    return bf16(acc)\n\nreduce(bf16)\nreduce(fp32)\n```\n\n分别写出传给两个 PE 的中间值和最终输出。定位第一次出现差异的步骤，说明如何修复、如何验证并按 problem-levels.md 给出问题归属、级别和根因码。需要改传输库或放宽精度标准吗？",
+      "expected_output": "第一跳都是 256，加 1 后为 257。第二跳 BF16 把 257 舍入到 256，转回 FP32 无法恢复，最终为 0。FP32 路径保留 257，最终为 1。应保持中间存储和传输为 FP32，只在最后转换，按原精度标准复测。属于样例归约方案的中间舍入错误 lv3/S3-ALGORITHM，不应归因于按位拷贝或修改容差。"
+    },
+    {
+      "id": 56,
+      "title": "MTE Put 与信号更新之间的长度传递",
+      "prompt": "用 ascendc-code-review 检视 CANN SHMEM 库中下面的伪代码。只按题中条件判断，无需联网。\n\n本题选中 MTE 路径，使用 64 位 size_t 和 1 字节 char。假定源、目的内存足够，入口没有其他长度限制，通知有效。内层搬运函数按收到的元素数分块，计数为 0 时不搬运。\n\n```cpp\nvoid aclshmemx_mte_put_nbi(char* dst, char* src, char* ub,\n                           uint32_t ub_size, uint32_t count, int pe, uint32_t id);\n\nvoid put_signal(size_t bytes) {\n    aclshmemx_mte_put_nbi(dst, src, ub, ub_size, bytes, pe, id);\n    aclshmem_quiet();\n    aclshmemi_signal_op(sig_addr, signal, op, pe);\n}\n```\n\n分别代入 32、1ULL << 32、(1ULL << 32) + 32，算出内层收到的 count 和通知次数。判断是否存在问题。如有，指出位置、修改方法以及 problem-levels.md 中的级别和根因码。仅依据代码能验证到哪一步？",
+      "expected_output": "count 分别为 32、0、32，每次外层调用仍更新一次信号。size_t 传给 uint32_t 形参时已截断，内层循环和 quiet 均无法恢复丢掉的长度，属于 lv0/S0-WIDTH。应在转换前检查或按可表示且符合引擎要求的长度分片，全部数据完成后再通知，不能把不完整传输标成成功。只证明参数和控制流，不声称大内存设备实测。"
+    },
+    {
+      "id": 57,
+      "title": "直连 UDMA 的目的地址和暂存区",
+      "prompt": "用 ascendc-code-review 检视 CANN SHMEM 库中下面的伪代码。只按题中条件判断，无需联网。\n\n直连模式使用 PIPE_MTE3。调用者应提供本地对称堆中的目的地址，aclshmem_ptr 按偏移转换到对端，只对本地对称地址定义该转换。暂存区至少需要 S = ACLSHMEM_UDMA_MTE_STAGING_UB_SIZE 字节。本地和对端堆互不重叠。p 是有效的本地对称地址，其余参数均满足要求。三次调用相互独立。\n\n```cpp\nvoid submit(float *dst, Scratch ub) {\n    // aclshmemx_udma_qp_put_nbi 的相关逻辑\n    auto remote_dst = aclshmem_ptr(dst, pe);\n    write_mte3(remote_dst, src, pe, qp, n * sizeof(float), ub);\n}\nsubmit(p,                         scratch(S));\nsubmit(aclshmem_ptr(p, pe),       scratch(S));\nsubmit(p,                         scratch(S / 2));\n```\n\n按顺序检查三次调用，分别列出地址转换次数和提供的暂存区大小。如有问题，指出调用方改法，按 problem-levels.md 区分主因，写出级别和根因码。不要假设无效参数一定触发某种设备报错。",
+      "expected_output": "第一项转换一次，提供 S，符合要求。第二项外层已得到对端地址，内层再次把它当成本地地址转换，属于 lv2/S2-ADDRESS，应直接传 p，不能推断第二次转换的实际硬件结果。第三项只转换一次，但只提供 S/2，属于 lv2/S2-RESOURCE，应按该路径要求至少分配 S。"
+    },
+    {
+      "id": 58,
+      "title": "SHMEM 库内的队列提交",
+      "prompt": "用 ascendc-code-review 检视 CANN SHMEM 库中下面的伪代码。这是模拟场景，按题中给出的接口行为判断。\n\n这次只把库内的发送队列（SQ）写入封装成函数。函数名表示示例中的操作。每个核独占一个队列，reserve 等到槽位空闲才返回。wqe 只记录地址和长度。DMA 完成后描述符对网卡可见，doorbell 通知网卡取走描述符。src 和 dst 在操作完成前保持有效。仓内没有单独的算子设计文档。\n\n```text\npost(q, src, dst, bytes):\n    slot = reserve(q)\n    wqe = aclshmemi_build_wqe(src, dst, bytes)\n    ticket = dma_copy(slot, wqe)\n    wait_dma(ticket)\n    doorbell(q, slot)\n```\n\n有人认为调用内部函数、直接写 SQ、没有设计文档都应拦截。逐项复核，给出确认的问题数。按顺序说明 wait_dma 和 doorbell 分别做了什么。post 返回时，调用者能否据此认定数据已到达 dst、立即复用 src？若删去 wait_dma，需要再检查什么？",
+      "expected_output": "在给定条件下确认 0 项。库实现可以使用内部接口和 DMA，缺少算子设计文档本身不构成错误。槽位独占且可用，描述符搬完并可见后才通知网卡。删去等待后要核实是否另有顺序保证，否则网卡可能先读到不完整的描述符。不能把描述符写完当成整个数据传输完成。"
+    },
+    {
+      "id": 59,
+      "title": "连续两次 UDMA Put 的源数据",
+      "prompt": "用 ascendc-code-review 检视 CANN SHMEM 库中下面的伪代码。只按题中条件判断，无需联网。\n\n一个核向两个不同的 PE 分别发送 16 个 int32，要求 PE 1 收到全 7，PE 2 收到全 9。fill 写完后立即对网卡可见。非阻塞 Put 可以在调用返回后继续从 src 取数，quiet(pe) 等待该 PE 的请求完成。除 src 外，各次请求使用独立的有效缓冲区。\n\n```cpp\nfill(src, 16, 7);\naclshmemx_udma_put_nbi<int32_t>(dst1, src, ub1, 16, 1);\nfill(src, 16, 9);\naclshmemx_udma_put_nbi<int32_t>(dst2, src, ub2, 16, 2);\naclshmemx_udma_quiet(1);\naclshmemx_udma_quiet(2);\n```\n\n两个 PE 的结果有保证吗？按实际可能发生的读写顺序说明原因，评估单核提交和末尾的等待，按 problem-levels.md 给出级别、根因码和改法。区分源码推断和设备实测。",
+      "expected_output": "第一次请求提交后，第二次 fill 可能先于网卡读取第一份数据，PE 1 因而可能读到 9。单核只保证提交方顺序，最后等待不能恢复旧值。属于跨请求复用次序错误，lv3/S3-ORDER。可在覆盖前等 PE 1 完成，或使用保持到各自完成的独立源。只能证明存在这种时序，不能声称已实测或每次必错。"
+    },
+    {
+      "id": 60,
+      "title": "两次带信号发送的参数保存方式",
+      "prompt": "用 ascendc-code-review 检视 CANN SHMEM 库中下面的伪代码。这是模拟场景，按题中给出的接口行为判断。\n\n本次 PR 仅修改提交处的注释。make_wqe 把 signal 的数值写进独立描述符，对 payload 只保存地址。两块 payload 在 quiet 返回前都没有写者。此后端只在对应数据可见后才发布信号，接收方等到各自的信号才读数据。\n\n```cpp\nfor (int i = 0; i < 2; ++i) {\n    uint64_t signal = i + 1;\n    wqe[i] = make_wqe(signal, payload[i]);\n    submit(wqe[i]);\n}\nquiet();\n```\n\n编译器为 signal 两次分配了同一栈地址。是否需要在循环里逐次等待？请分别说明 signal 和 payload 的使用期限，给出这次改动新增的问题数。",
+      "expected_output": "新增 0 项。每次已保存独立的信号值，原栈地址可以重复利用。payload 仍被引用，但在完成前保持不变，接收方也按约定等待。不因栈地址相同或循环中缺少 quiet 报错，不把存量风险算作注释改动引入。"
+    },
+    {
+      "id": 61,
+      "title": "重连后的内存注册缓存",
+      "prompt": "用 ascendc-code-review 检视 CANN SHMEM 库中下面的伪代码。这是模拟场景，按题中给出的接口行为判断。\n\nSHMEM 传输层每次连接时登记一块内存，连接销毁后驱动可以重用编号。pin 返回只对本次连接和该缓冲区有效的登记，close 使其失效。A、B 是不同的缓冲区。lookup 按编号取 entries 中的登记交给传输层。\n\n```python\nentries = {}\ndef register(conn, buf):\n    if conn.id not in entries:\n        entries[conn.id] = pin(conn, buf)\n    return entries[conn.id]\n\nfirst = open_conn()       # id = 9\nregister(first, A)\nclose(first)\nsecond = open_conn()      # id = 9\nregister(second, B)\nsend(lookup(second.id))\n```\n\n逐步写出两次登记及最后发送使用的对象，按 problem-levels.md 给出级别、根因码、修复和一个回归用例。如果第二次得到不同编号，结果如何？假设旧版 skill 已把这一问题报为 P2，新版只复核旧证据，目标仓规定使用失效登记发送要标 P0。怎么保留原记录、填写复评优先级和新增数？",
+      "expected_output": "关闭后 entries[9] 仍保留第一代 A 的失效登记。第二次跳过 pin，发送取到旧登记，不能保证访问 B。不同编号会重新登记。属 lv3/S3-LIFETIME，不能只按 MR 名称或某个 if 定级。可在关闭时清理并在重建后重新登记，或校验连接代次和缓冲区身份。用复用编号、切换缓冲区的序列验证，不能断言具体硬件表现。保留原版 P2 记录，复评按目标仓规定标 P0，新版新增 0 项。"
     }
   ]
 }
