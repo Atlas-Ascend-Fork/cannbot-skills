@@ -13,6 +13,7 @@
 
 import argparse
 import gc
+import hashlib
 import importlib
 import json
 import logging
@@ -22,6 +23,7 @@ import shutil
 import sys
 import time
 import traceback
+from pathlib import Path
 from typing import Dict, List, Optional, Tuple, Any
 from dataclasses import dataclass, field
 
@@ -35,6 +37,7 @@ try:
         _check_baseline_integrity,
         _resolve_work_dir,
         BaselineGateError,
+        check_reference_copy,
     )
 except ImportError:
     _check_baseline_integrity = None  # graceful: gate disabled if module missing
@@ -67,6 +70,8 @@ except ImportError:
 # 确保同目录下的 _log_utils 可被导入（脚本可能从其他工作目录调用）
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from _log_utils import setup_logger as _setup_logger_shared  # noqa: E402
+from _common_utils import load_implementation  # noqa: E402
+from _local_sources import SourceMismatch, check_sources, trace_sources  # noqa: E402
 from _common_utils import describe_input as _describe_input_shared  # noqa: E402
 from _common_utils import move_to_device  # noqa: E402
 from npu_preflight import load_preflight_options, run_preflight, write_preflight_result  # noqa: E402
@@ -115,6 +120,10 @@ class BenchmarkConfig:
     lock_frequency: bool = True
     lock_frequency_fail_action: str = "warn"  # "warn" | "error"
     freq_check_interval: float = 1.0
+    task_digest: Optional[str] = None
+    verified_implementation_sha256: Optional[str] = None
+    verified_sources: Optional[Dict[str, str]] = None
+    input_sha256: Optional[str] = None
 
 
 @dataclass
@@ -248,6 +257,8 @@ class BenchmarkResult:
     per_shape_results: List[SingleShapeResult] = field(default_factory=list)
     npu_preflight: Optional[Dict[str, Any]] = None
     failure_class: Optional[str] = None
+    implementation_sha256: Optional[str] = None
+    local_source_sha256: Optional[Dict[str, str]] = None
 
 
 @dataclass
@@ -941,11 +952,11 @@ def compute_overall(results: List[SingleShapeResult]) -> OverallAggregate:
     )
 
 
-def _load_benchmark_modules(config: BenchmarkConfig):
+def _load_benchmark_modules(config: BenchmarkConfig, impl_path, source):
     """导入 framework / impl 模块；返回三元组 (FrameworkModel, ModelNew, get_init_inputs)。"""
     sys.path.insert(0, config.verify_dir)
     torch_module = importlib.import_module(f"{config.op_name}_torch")
-    impl_module = importlib.import_module(f"{config.op_name}_{config.triton_impl_name}")
+    impl_module = load_implementation(impl_path, source)
     return torch_module.Model, impl_module.ModelNew, torch_module.get_init_inputs
 
 
@@ -1146,11 +1157,27 @@ def benchmark_implementations(config: BenchmarkConfig) -> BenchmarkResult:
 
     device = torch.device("npu")
 
-    input_groups = resolve_inputs(config.op_name, config.verify_dir)
-    model_spec = BenchmarkModelSpec(*_load_benchmark_modules(config))
-
-    per_shape_results = _benchmark_all_shapes(config, model_spec, input_groups, device)
-    return _assemble_result(config, preflight, per_shape_results)
+    impl = Path(config.verify_dir) / f"{config.op_name}_{config.triton_impl_name}.py"
+    source = impl.read_bytes()
+    digest = hashlib.sha256(source).hexdigest()
+    if config.verified_implementation_sha256 is not None and digest != config.verified_implementation_sha256:
+        raise VerifyGateError("实现与精度报告的 SHA-256 不一致，请重新验证本轮代码")
+    expected = config.verified_sources
+    if config.verified_implementation_sha256 is not None and not expected:
+        # Old entry-only reports must never authorize another local import.
+        expected = {impl.name: digest}
+    reference = Path(config.verify_dir) / f"{config.op_name}_torch.py"
+    try:
+        with trace_sources(impl, source, reference, expected) as local_sources:
+            input_groups = resolve_inputs(config.op_name, config.verify_dir)
+            model_spec = BenchmarkModelSpec(*_load_benchmark_modules(config, impl, source))
+            per_shape_results = _benchmark_all_shapes(config, model_spec, input_groups, device)
+    except SourceMismatch as exc:
+        raise VerifyGateError(f"{exc}; rerun verify.py") from exc
+    result = _assemble_result(config, preflight, per_shape_results)
+    result.implementation_sha256 = digest
+    result.local_source_sha256 = local_sources
+    return result
 
 
 def _perf_dict(p: PerformanceResult, with_launch: bool) -> Dict[str, Any]:
@@ -1188,6 +1215,8 @@ def result_to_dict(result: BenchmarkResult) -> Dict[str, Any]:
     """将 BenchmarkResult 转换为字典格式。"""
     base_dict: Dict[str, Any] = {
         "op_name": result.op_name,
+        "implementation_sha256": result.implementation_sha256,
+        "local_source_sha256": result.local_source_sha256,
         "warmup": result.warmup,
         "repeats": result.repeats,
         "max_retries": result.max_retries,
@@ -1241,8 +1270,8 @@ VERIFY_GATE_EXIT_CODE = 2
 class VerifyGateError(Exception):
     """L1 闸门未通过时抛出，由 main() 统一捕获并退出，避免在内部函数中调用 sys.exit。"""
 
-    def __init__(self, message: str = "", exit_code: int = VERIFY_GATE_EXIT_CODE):
-        super().__init__(message)
+    def __init__(self, message: str = "", exit_code: int = VERIFY_GATE_EXIT_CODE, *, reason="verify_required"):
+        super().__init__(f"[{reason}] {message}")
         self.exit_code = exit_code
 
 
@@ -1268,7 +1297,7 @@ def _load_verify_json(verify_json_path, triton_impl_name):
             "[L1 闸门] 拒绝执行 benchmark：未找到 verify_result 文件\n"
             "  expected: %s\n"
             "  triton_impl_name: %s\n"
-            "  请先运行 verify.py，或在确实不需要精度校验的场景下传 --verify_not_required",
+            "  请检查报告路径或先运行 verify.py",
             verify_json_path,
             triton_impl_name,
         )
@@ -1307,23 +1336,29 @@ def _emit_gate_failures(failures):
         )
 
 
-def check_verify_gate(verify_dir: str, triton_impl_name: str) -> None:
+def check_verify_gate(verify_dir: str, triton_impl_name: str, *, verified_sources=None,
+                      task_digest=None, input_sha256=None) -> str:
     """L1 闸门：benchmark 启动前必须确认对应 verify_result 全过。
 
     不通过时抛出 VerifyGateError（由 main 捕获并以非零码退出），
-    stderr 打印路径 / 计数 / failures 摘要，便于上游 agent 把错误等价映射到
-    verify 失败处理路径。
+    区分需要恢复报告、实际验证失败和调用参数错误。
     """
     verify_json_name = resolve_verify_json_name(triton_impl_name)
     verify_json_path = os.path.join(verify_dir, verify_json_name)
 
     verify_data = _load_verify_json(verify_json_path, triton_impl_name)
 
+    if not isinstance(verify_data, dict):
+        raise VerifyGateError("invalid verification report; rerun verify.py")
+    if verify_data.get("launch_contract_sha256") != task_digest:
+        raise VerifyGateError("verification belongs to a different task or predates task binding; rerun verify.py")
+    if verify_data.get("input_sha256") != input_sha256:
+        raise VerifyGateError("verification does not match frozen inputs; rerun verify.py")
     total = verify_data.get("total_cases", 0)
     passed = verify_data.get("passed_cases", 0)
-    failures = verify_data.get("failures", []) or []
+    failures = verify_data.get("failures")
 
-    if total == 0:
+    if type(total) is not int or total <= 0:
         logger.error(
             "[L1 闸门] 拒绝执行 benchmark：verify_result 中 total_cases=0\n"
             "  path: %s\n"
@@ -1332,6 +1367,9 @@ def check_verify_gate(verify_dir: str, triton_impl_name: str) -> None:
         )
         raise VerifyGateError("verify_result total_cases=0")
 
+    if (type(passed) is not int or not 0 <= passed <= total or not isinstance(failures, list)
+            or any(not isinstance(item, dict) for item in failures) or (passed == total) != (not failures)):
+        raise VerifyGateError("inconsistent verification summary; rerun verify.py")
     if passed != total:
         logger.error(
             "[L1 闸门] 拒绝执行 benchmark：精度校验未全通过\n"
@@ -1344,7 +1382,17 @@ def check_verify_gate(verify_dir: str, triton_impl_name: str) -> None:
             triton_impl_name,
         )
         _emit_gate_failures(failures)
-        raise VerifyGateError("verify_result 未全部通过")
+        raise VerifyGateError("verify_result 未全部通过", reason="verify_failed")
+    digest = verify_data.get("implementation_sha256")
+    if not isinstance(digest, str) or not digest:
+        logger.error("[L1 闸门] %s 缺少实现 SHA-256，请重新运行 verify.py", verify_json_path)
+        raise VerifyGateError("精度报告缺少实现 SHA-256，请用当前 verify.py 重新验证")
+    if verified_sources is not None:
+        sources = verify_data.get("local_source_sha256", {})
+        if not isinstance(sources, dict):
+            raise VerifyGateError("invalid local_source_sha256; rerun verify.py")
+        verified_sources.update(sources)
+    return digest
 
 
 def _build_argparser():
@@ -1472,12 +1520,30 @@ def _build_config(args, verify_dir):
     )
 
 
+def _check_verified_files(args, verify_dir, digest, sources):
+    """Reject stale reports before frequency setup or NPU preflight."""
+    entry = f"{args.op_name}_{args.triton_impl_name}.py"
+    if sources and sources.get(entry) != digest:
+        raise VerifyGateError("verification does not cover the executed entry")
+    try:
+        check_sources(verify_dir, sources or {entry: digest})
+    except SourceMismatch as exc:
+        raise VerifyGateError(f"{exc}; rerun verify.py") from exc
+
+
 def _check_gates(args, verify_dir):
     """L1 verify 闸门与基线完整性闸门。
 
     不通过时抛 VerifyGateError / BaselineGateError，由 main() 统一转成退出码，
     内部函数不直接调用 sys.exit。
     """
+    verified_digest = None
+    verified_sources = {}
+    task = _check_baseline_integrity(verify_dir, args.op_name) if _check_baseline_integrity else {}
+    digest = task.get("launch_contract_sha256")
+    inputs = task.get("input_sha256")
+    if inputs is not None:
+        check_reference_copy(verify_dir, args.op_name, inputs)
     if args.verify_not_required:
         managed_run = os.environ.get("CANNBOT_VERIFY_REQUIRED") == "1" or (
             _check_baseline_integrity is not None
@@ -1485,19 +1551,21 @@ def _check_gates(args, verify_dir):
         )
         if managed_run:
             logger.error("[L1 闸门] 工作流内不可使用 --verify_not_required")
-            raise VerifyGateError("工作流要求正式 verify 全部通过")
+            raise VerifyGateError("工作流要求正式 verify 全部通过", reason="invalid_arguments")
         logger.warning(
             "[L1 闸门] 已通过 --verify_not_required 跳过 verify 闸门检查 "
             "(triton_impl_name=%s)",
             args.triton_impl_name,
         )
     else:
-        check_verify_gate(verify_dir, args.triton_impl_name)
+        verified_digest = check_verify_gate(
+            verify_dir, args.triton_impl_name, verified_sources=verified_sources, task_digest=digest,
+            input_sha256=inputs
+        )
 
-    # Baseline gate: refuse to benchmark against a tampered baseline.
-    # Exit 3 = anchor missing (Phase 1 freeze skipped); Exit 4 = baseline modified.
-    if _check_baseline_integrity is not None:
-        _check_baseline_integrity(verify_dir, args.op_name)
+    if verified_digest is not None:
+        _check_verified_files(args, verify_dir, verified_digest, verified_sources)
+    return verified_digest, verified_sources or None, inputs, digest
 
 
 class FrequencyLockError(Exception):
@@ -1554,6 +1622,11 @@ def _run_and_emit(config, monitor_ctx, output):
         result = benchmark_implementations(config)
 
     result_dict = result_to_dict(result)
+    if config.input_sha256 is not None:
+        check_reference_copy(config.verify_dir, config.op_name, config.input_sha256)
+        result_dict["input_sha256"] = config.input_sha256
+    if config.task_digest is not None:
+        result_dict["launch_contract_sha256"] = config.task_digest
     if result.failure_class == "B":
         result_dict["status"] = "blocked"
     _emit_summary(result_dict)
@@ -1580,10 +1653,15 @@ def main():
         sys.exit(1)
 
     try:
-        _check_gates(args, verify_dir)
+        verified_digest, verified_sources, inputs, task_digest = _check_gates(args, verify_dir)
         config = _build_config(args, verify_dir)
+        config.verified_implementation_sha256 = verified_digest
+        config.verified_sources = verified_sources
+        config.task_digest = task_digest
+        config.input_sha256 = inputs
         monitor_ctx = _setup_frequency_monitor(config)
     except (VerifyGateError, BaselineGateError, FrequencyLockError) as e:
+        logger.error("%s", e)
         # 闸门/锁频未通过：以各自约定的退出码退出
         # （verify 闸门 2；基线 3=锚缺失、4=被篡改；锁频 1）
         sys.exit(e.exit_code)
@@ -1591,6 +1669,9 @@ def main():
     try:
         # 只要脚本正常跑完就 exit 0（由 Agent 读 JSON 判断）
         sys.exit(_run_and_emit(config, monitor_ctx, args.output))
+    except (VerifyGateError, BaselineGateError) as e:
+        logger.error("%s", e)
+        sys.exit(e.exit_code)
     except Exception as e:
         if monitor_ctx is not None:
             logger.warning("%s", format_frequency_report(monitor_ctx.report))

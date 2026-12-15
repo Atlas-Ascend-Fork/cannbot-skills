@@ -6,7 +6,7 @@
 """_baseline_integrity.py — shared baseline anchor verification.
 
 Imported by verify.py and benchmark.py. Checks that the working directory's
-{op_name}.py matches the sha256 recorded in {work_dir}/output/.baseline_anchor.json
+reference and optional case JSON match {work_dir}/output/.baseline_anchor.json
 (at the time Phase 1 freeze ran). If the anchor is missing or the digest differs,
 the script refuses to run (exit 3 / 4) to prevent comparing against a tampered
 baseline.
@@ -32,6 +32,8 @@ import json
 import logging
 import os
 from pathlib import Path
+
+from _launch_contract import DIGEST, checked_task
 
 logger = logging.getLogger(__name__)
 
@@ -59,6 +61,35 @@ def _sha256_of(path: Path) -> str:
         for chunk in iter(lambda: f.read(1 << 16), b""):
             h.update(chunk)
     return h.hexdigest()
+
+
+def input_digest(torch_digest: str, cases: Path) -> str:
+    """Bind the reference to the standard adjacent JSONL file, if present."""
+    if not cases.exists() and not cases.is_symlink():
+        return torch_digest
+    return hashlib.sha256((torch_digest + _sha256_of(cases)).encode("ascii")).hexdigest()
+
+
+def check_reference_copy(verify_dir, op_name, expected):
+    """Check the files used by get_input_groups before and after execution."""
+    folder = Path(verify_dir)
+    reference = folder / f"{op_name}_torch.py"
+    cases = folder / f"{op_name}.json"
+    # Batch runners also copy the cases next to the renamed reference for
+    # tasks that use Path(__file__).with_suffix(".json").
+    alias = reference.with_suffix(".json")
+    try:
+        source = _sha256_of(reference)
+        for path in (cases, alias):
+            if path == alias and not (path.exists() or path.is_symlink()):
+                continue
+            if input_digest(source, path) != expected:
+                raise BaselineGateError(
+                    f"[reference_copy] {reference.name} or {path.name} differs from frozen inputs; "
+                    "restore the original verification copies"
+                )
+    except OSError as exc:
+        raise BaselineGateError(f"[reference_copy] cannot read verification inputs: {exc}") from exc
 
 
 def _resolve_work_dir(verify_dir: str | os.PathLike) -> Path:
@@ -107,7 +138,7 @@ def _load_anchor(anchor_path: Path) -> dict:
         logger.error("[基线闸门] 锚文件损坏: %s (%s)", anchor_path, e)
         raise BaselineGateError("锚文件损坏", exit_code=ANCHOR_MISSING_EXIT_CODE) from e
 
-    if not anchor.get("torch_sha256"):
+    if not isinstance(anchor, dict) or not anchor.get("torch_sha256"):
         logger.error("[基线闸门] 锚文件缺少 torch_sha256 字段: %s", anchor_path)
         raise BaselineGateError("锚文件缺少 torch_sha256", exit_code=ANCHOR_MISSING_EXIT_CODE)
 
@@ -153,18 +184,24 @@ def _check_source_gate(anchor: dict, actual_hash: str) -> None:
         raise BaselineGateError("副本与源不一致", exit_code=BASELINE_TAMPERED_EXIT_CODE)
 
 
-def _check_baseline_integrity(verify_dir: str | os.PathLike, op_name: str) -> None:
+def _check_baseline_integrity(verify_dir: str | os.PathLike, op_name: str) -> dict:
     """Verify the baseline anchor matches the current {op_name}.py.
 
     Raises BaselineGateError(exit_code=3) if anchor missing/corrupt,
     BaselineGateError(exit_code=4) if the baseline or source digest mismatches.
-    Returns silently on success.
+    Returns the input digest and, for managed tasks, the task identity and reference device.
     """
     work_dir = _resolve_work_dir(verify_dir)
     anchor_path = work_dir / "output" / ANCHOR_FILENAME
     torch_path = work_dir / f"{op_name}.py"
 
     anchor = _load_anchor(anchor_path)
+    try:
+        if DIGEST in anchor and not isinstance(anchor[DIGEST], str):
+            raise ValueError("invalid launch contract digest")
+        task = checked_task(work_dir, anchor.get(DIGEST))
+    except (OSError, ValueError) as exc:
+        raise BaselineGateError(f"launch contract check failed: {exc}") from exc
     expected_hash = anchor["torch_sha256"]
 
     if not torch_path.is_file():
@@ -186,9 +223,22 @@ def _check_baseline_integrity(verify_dir: str | os.PathLike, op_name: str) -> No
         raise BaselineGateError("基线文件被篡改", exit_code=BASELINE_TAMPERED_EXIT_CODE)
 
     _check_source_gate(anchor, actual_hash)
+    # Legacy anchors only prove the Python source, never an adjacent JSON file.
+    expected = anchor.get("input_sha256", expected_hash)
+    try:
+        if input_digest(actual_hash, torch_path.with_suffix(".json")) != expected:
+            raise BaselineGateError("working case file differs from frozen inputs or was never frozen")
+        if anchor.get("source_path"):
+            source_cases = Path(anchor["source_path"]).with_suffix(".json")
+            if input_digest(actual_hash, source_cases) != expected:
+                raise BaselineGateError("user case file differs from frozen inputs")
+    except OSError as exc:
+        raise BaselineGateError(f"cannot check frozen case file: {exc}") from exc
+    task["input_sha256"] = expected
 
     logger.info(
         "[基线闸门] OK: %s 哈希匹配 freeze 锚 (%s...)",
         torch_path,
         expected_hash[:12],
     )
+    return task

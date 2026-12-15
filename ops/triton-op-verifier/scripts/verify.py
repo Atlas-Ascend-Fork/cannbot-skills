@@ -41,7 +41,7 @@ from dataclasses import dataclass
 # with after Phase 1 freeze. See _baseline_integrity.py for exit codes.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try:
-    from _baseline_integrity import _check_baseline_integrity, BaselineGateError
+    from _baseline_integrity import _check_baseline_integrity, BaselineGateError, check_reference_copy
 except ImportError:
     _check_baseline_integrity = None  # graceful: gate disabled if module missing
 
@@ -154,6 +154,8 @@ class VerifyOptions:
 # 确保同目录下的 _log_utils 可被导入（脚本可能从其他工作目录调用）
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from _log_utils import setup_logger as _setup_logger_shared  # noqa: E402
+from _common_utils import load_implementation  # noqa: E402
+from _local_sources import trace_sources  # noqa: E402
 from _common_utils import describe_input as _describe_input_shared  # noqa: E402
 from _common_utils import move_to_device as _move_to_device  # noqa: E402
 from _common_utils import collect_environment as _collect_environment  # noqa: E402
@@ -1226,12 +1228,12 @@ def run_single_case(
                 raise AssertionError(f"[用例 {case_idx}/{total_cases}] {str(e)}") from e
 
 
-def _load_verify_modules(op_name, verify_dir, triton_impl_name):
+def _load_verify_modules(op_name, verify_dir, impl_path, source):
     """导入 framework / impl 模块并解析关键符号。"""
     sys.path.insert(0, verify_dir)
     _arm_hidden_state_probe(os.path.join(verify_dir, f"{op_name}_torch.py"))
     torch_module = importlib.import_module(f"{op_name}_torch")
-    impl_module = importlib.import_module(f"{op_name}_{triton_impl_name}")
+    impl_module = load_implementation(impl_path, source)
     return {
         "torch_module": torch_module,
         "framework_cls": torch_module.Model,
@@ -1294,7 +1296,7 @@ def _try_run_case(modules, case_ctx: CaseContext, inputs, device, non_compute=Fa
     try:
         try:
             _attempt_case(
-                modules, case_ctx, inputs, device, GOLDEN_DEVICE_CPU, non_compute
+                modules, case_ctx, inputs, device, modules.get("golden_device") or GOLDEN_DEVICE_CPU, non_compute
             )
             return True, None
         except AccuracyError:
@@ -1302,7 +1304,7 @@ def _try_run_case(modules, case_ctx: CaseContext, inputs, device, non_compute=Fa
         except AssertionError:
             raise
         except Exception as cpu_err:
-            if not GOLDEN_DEVICE_AUTO:
+            if modules.get("golden_device") or not GOLDEN_DEVICE_AUTO:
                 raise
             logger.info(
                 "  [用例 %d/%d] golden 落 CPU 时执行失败，回退 golden 到 NPU 重试: %s: %s",
@@ -1435,8 +1437,17 @@ def verify_implementations(op_name, verify_dir, options=None):
 
     # Baseline gate: refuse to verify against a tampered baseline.
     # Exit 3 = anchor missing (Phase 1 freeze skipped); Exit 4 = baseline modified.
+    task = {}
     if _check_baseline_integrity is not None:
-        _check_baseline_integrity(verify_dir, op_name)
+        task = _check_baseline_integrity(verify_dir, op_name)
+        if "golden_device" in task and not GOLDEN_DEVICE_AUTO and task["golden_device"] != GOLDEN_DEVICE_CPU:
+            raise BaselineGateError(
+                f"[golden_device_conflict] CANNBOT_VERIFY_GOLDEN_DEVICE={GOLDEN_DEVICE_CPU} "
+                f"conflicts with frozen golden_device={task['golden_device']}. "
+                "Unset the override or match the frozen device and retry verify.py."
+            )
+
+        check_reference_copy(verify_dir, op_name, task["input_sha256"])
 
     output_path = options.output_path or os.path.join(verify_dir, "verify_result.json")
 
@@ -1445,44 +1456,27 @@ def verify_implementations(op_name, verify_dir, options=None):
         return 0, 0
 
     impl_path = Path(verify_dir) / f"{op_name}_{options.triton_impl_name}.py"
-    impl_sha256 = hashlib.sha256(impl_path.read_bytes()).hexdigest()
-    modules = _load_verify_modules(op_name, verify_dir, options.triton_impl_name)
-    verify_root = Path(verify_dir).resolve()
-    local_sources = {}
-    for module in tuple(sys.modules.values()):
-        filename = getattr(module, "__file__", None)
-        if not isinstance(filename, str) or not filename.endswith(".py"):
-            continue
-        path = Path(filename).resolve()
-        if (
-            path.is_relative_to(verify_root)
-            and path != Path(modules["torch_module"].__file__).resolve()
-        ):
-            local_sources[str(path.relative_to(verify_root))] = hashlib.sha256(
-                path.read_bytes()
-            ).hexdigest()
-    import torch
+    source = impl_path.read_bytes()
+    impl_sha256 = hashlib.sha256(source).hexdigest()
+    reference = Path(verify_dir) / f"{op_name}_torch.py"
+    with trace_sources(impl_path, source, reference) as local_sources:
+        modules = _load_verify_modules(op_name, verify_dir, impl_path, source)
+        modules["golden_device"] = task.get("golden_device")
+        import torch
 
-    # 在获取输入之前设置种子，确保随机生成的输入可复现
-    torch.manual_seed(0)
-    torch.npu.manual_seed(0)
+        # 在获取输入之前设置种子，确保随机生成的输入可复现
+        torch.manual_seed(0)
+        torch.npu.manual_seed(0)
 
-    input_groups, total_cases = resolve_input_provider(modules["torch_module"])
-    device = torch.device("npu")
+        input_groups, total_cases = resolve_input_provider(modules["torch_module"])
+        device = torch.device("npu")
 
-    # 环境指纹在跑 case 之前采集一次，避免任何早退路径下结果文件缺字段。
-    environment = _collect_env_from(options)
+        # 环境指纹在跑 case 之前采集一次，避免任何早退路径下结果文件缺字段。
+        environment = _collect_env_from(options)
 
-    passed_cases, failures = _run_all_cases(
-        modules, input_groups, total_cases, device, non_compute
-    )
-    if hashlib.sha256(impl_path.read_bytes()).hexdigest() != impl_sha256:
-        raise RuntimeError(f"Implementation changed during verification: {impl_path}")
-    for relative, digest in local_sources.items():
-        if hashlib.sha256((verify_root / relative).read_bytes()).hexdigest() != digest:
-            raise RuntimeError(
-                f"Verification source changed during execution: {relative}"
-            )
+        passed_cases, failures = _run_all_cases(
+            modules, input_groups, total_cases, device, non_compute
+        )
 
     # 既有 5 个字段的名称、含义、顺序保持不变，environment 只作为新增的尾部字段，
     # 以保证 benchmark.py 的 L1 verify 闸门等下游读取逻辑完全不受影响。
@@ -1496,8 +1490,11 @@ def verify_implementations(op_name, verify_dir, options=None):
         "environment": environment,
         "implementation_sha256": impl_sha256,
         "local_source_sha256": local_sources,
-        "golden_device_used": GOLDEN_DEVICE_USED,
+        **task,
+        "golden_device_used": task.get("golden_device", GOLDEN_DEVICE_USED),
     }
+    if "input_sha256" in task:
+        check_reference_copy(verify_dir, op_name, task["input_sha256"])
     _write_verify_result(output_path, result)
     _log_verify_summary(passed_cases, total_cases, output_path)
 
@@ -1621,7 +1618,7 @@ def _run_subprocess_mode(args, verify_dir):
     try:
         passed, total = verify_implementations(args.op_name, verify_dir, options)
     except BaselineGateError as e:
-        # 基线闸门未通过：以其约定退出码退出（3=锚缺失，4=被篡改）
+        logger.error("%s", e)
         return e.exit_code
     except Exception as e:
         logger.error("%s", e)
