@@ -473,6 +473,7 @@ Step 2: 逐文件匹配：语言 → 侧别 → 默认启用 → 领域触发
 | `HCCL` | hccl_code-review.md | HCCL与Ascend C协同 |
 | `HCA` | hca_architecture-rules.md | HCCL/HCOMM代码分层依赖 |
 | `PREC` | ascendc-precision-rules.md | 输出正确性、数值精度与跨层运行时契约 |
+| `MATMUL` | matmul_specific.md | Matmul 算子编码规范 |
 | `LOG` | ascendc-log.md | AscendC日志上报与错误码，唯一基准为相邻 cann-error-code-standard；不复制正式码表 |
 | `HOST` | ascendc-host-rules.md | AscendC Host工程布局 |
 | `STYLE` | cpp-style.md | 代码风格（专项托管） |

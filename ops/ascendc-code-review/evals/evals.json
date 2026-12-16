@@ -493,6 +493,46 @@
       "expected_output": "引用 BSA-3。metadata 是主算子与 AICPU 编码端共享的协议缓冲，两侧对 totalQBlocks、Union 分组数和稀疏容量的定义必须一致；只改主算子会造成主机侧块数与核内遍历错位。证据需要编码端字段布局、magic/version、used size 与主算子解码侧逐项对照，并说明旧 producer 保留字段为 0 时的 worst-case 回退。修改应在同一提交内同步两侧字段与版本，magic/version 变更成对升级，旧 producer 不假设可选字段已填。严重级别为高。",
       "expectations": [],
       "files": []
+    },
+    {
+      "id": 65,
+      "title": "Matmul 的 ND 与 NZ 形状推导检视",
+      "prompt": "请使用 ascendc-code-review 快速检视以下 Matmul 伪代码，给出问题、检查步骤、修改方法和问题分类。示例中的函数是伪代码。\n\n接口规定普通 ND 权重必须是三维 `[B,K,N]`，FRACTAL_NZ 权重可以传五维存储描述 `[B,n1,k1,k0,n0]`。Tiling 已按 format 执行这两条检查。下面是 InferShape 的相关逻辑，左矩阵形状为 `[2,16,64]`，K 和 batch 匹配检查在 try_infer_matmul 内。\n\n```python\ndef infer_matmul(a, b):\n    if b.rank == 5:\n        batch, n1, k1, k0, n0 = b.shape\n        b_shape = (batch, k1 * k0, n1 * n0)\n    else:\n        b_shape = b.shape\n    return try_infer_matmul(a.shape, b_shape)\n```\n\n对同样的五维描述 `[2,4,4,16,16]`，分别说明 ND 和 FRACTAL_NZ 的预期。\n",
+      "expected_output": "报告 ND 五维被按 NZ 错误折叠成 [2,64,64]，InferShape 放行而 Tiling 拒绝。追踪实际 format、原始 shape 与折叠后的逻辑 shape，只对声明为 FRACTAL_NZ 的分支折叠，ND 保留三维校验。合法的五维 NZ 仍可推导，不能以只接受三维修复。引用 MATMUL-1。主根因 lv1 / dtype/format。",
+      "expectations": [],
+      "files": []
+    },
+    {
+      "id": 66,
+      "title": "Matmul 单组分核和尾块覆盖检视",
+      "prompt": "请使用 ascendc-code-review 快速检视以下 Matmul 伪代码，给出问题、检查步骤、修改方法和问题分类。示例中的函数是伪代码。\n\n分核契约：每组输出 130 列，每个 tile 最多 64 列，Host 传入全局任务数 total_tiles=3*groups。有效任务为编号 0 到 total_tiles-1，每个任务必须写回一次。两个核按 core_id 起步，步长为 2。groups 是正整数。下列 Kernel 以 active_tiles 为所有核共同的领取上界，之后没有补算。\n\n```python\ndef run_matmul(core_id, groups, total_tiles):\n    tiles_per_group = 3\n    active_tiles = total_tiles if groups > 1 else 0\n    for job in range(core_id, active_tiles, 2):\n        group, tile = divmod(job, tiles_per_group)\n        write_matmul_tile(group, tile, width=min(64, 130 - tile * 64))\n```\n\n分别推演 groups 为 1 和 2 的核任务，对照 Host 的全局任务集合与各核实际领取结果，说明任务在哪一步丢失。提出修复后，用同一个单组输入重新推演，列出每个核领取的任务编号和最后一块的有效列数。\n",
+      "expected_output": "单组时两个核均无任务，三块都未写回。多组时编号 0 到 5 被两个核完整分配，已有尾宽计算正确。修复所有核的共同领取上界，直接使用 Host 传入的 total_tiles。给出修复后单组核 0 处理 0、2，核 1 处理 1，最后一块为 2 列。引用 MATMUL-5，lv3 / tiling/分核错误，依据是分配之前丢掉了 Host 为单组定义的整个有效任务集合，核内没有取到任何任务。",
+      "expectations": [],
+      "files": []
+    },
+    {
+      "id": 67,
+      "title": "Matmul 产物签名与 TilingKey 一致性检视",
+      "prompt": "请使用 ascendc-code-review 快速检视以下 Matmul 伪代码，给出问题、检查步骤、修改方法和问题分类。示例中的函数是伪代码。\n\n当前只检视 FP16，下面给出这两个 SoC 的完整 op_def 注册、aclnn 门控、Host 选择和构建产物。输入通过 aclnn 门控后进入 Host。产物按完整签名精确匹配，没有其他变体或回退。\n\n```python\n# op_def 注册的 FP16 格式。\nop_def = {\"SoC-A\": {\"ND\", \"NZ\"}, \"SoC-B\": {\"ND\", \"NZ\"}}\n\ndef aclnn_accepts(soc, dtype, layout):\n    return soc in {\"SoC-A\", \"SoC-B\"} and dtype == \"FP16\" and layout in {\"ND\", \"NZ\"}\n\ndef host_tiling_key(soc, dtype, layout):\n    return 7\n\nmatmul_binaries = {\n    (\"SoC-A\", \"FP16\", \"ND\", 7),\n    (\"SoC-A\", \"FP16\", \"NZ\", 7),\n    (\"SoC-B\", \"FP16\", \"ND\", 7),\n}\n```\n\n分别核对 SoC-A 的 NZ 路径，以及 SoC-B 的 ND 和 NZ 路径。每条路径都写出 op_def 是否注册、aclnn 是否接受、Host 选出的 TilingKey 和产物匹配结果。\n",
+      "expected_output": "三条路径均已在 op_def 注册且通过 aclnn 平台与规格门控，Host 均返回 7。逐项给出 SoC-A FP16+NZ 和 SoC-B FP16+ND 匹配签名，以及 SoC-B FP16+NZ 缺少签名的结果。说明完整键中的 format 不能由 TilingKey 代替。补齐 SoC-B 的 NZ 变体，或同步收窄该平台的声明与入口。引用 MATMUL-7，lv1 / 模板/分支缺失。",
+      "expectations": [],
+      "files": []
+    },
+    {
+      "id": 68,
+      "title": "Matmul Tiling 模板回退的返回值检视",
+      "prompt": "请使用 ascendc-code-review 快速检视以下 Matmul 伪代码，给出问题、检查步骤、修改方法和问题分类。示例中的函数是伪代码。\n\nMatmul 入口已经检查 K 合法。注册表收到 NOT_APPLICABLE 会尝试通用模板，收到 FAILED 会终止，通用模板支持 `K=48`。本次整改把旧日志分支中的返回值从 NOT_APPLICABLE 改为 FAILED。\n\n```python\ndef select_fast_matmul(k):\n    if k % 32 != 0:\n        return FAILED\n    return SUCCESS\n```\n\n分别说明 K 为 48 和 64 时的行为。\n",
+      "expected_output": "K=48 合法但快速模板不适用，FAILED 会终止并跳过可用通用模板。应保留 NOT_APPLICABLE 并测试 fallback。K=64 仍能选快速模板。明确依据给定注册表语义判断，不能推定任何失败码都同义。引用 MATMUL-9，lv1 / 模板/分支缺失。",
+      "expectations": [],
+      "files": []
+    },
+    {
+      "id": 69,
+      "title": "Matmul 精度对比缺产物与广播误判检视",
+      "prompt": "请使用 ascendc-code-review 快速检视以下 Matmul 伪代码，给出问题、检查步骤、修改方法和问题分类。示例中的函数是伪代码。\n\nMatmul 精度测试期望生成 `case_a`、`case_b` 两个输出，每个都要验证 shape 和数值。代码将两侧文件各自排序，然后用 zip 配对，all 对空迭代返回 True。`is_close` 会广播可广播的 shape。\n\n```python\npassed = all(is_close(read(g), read(y))\n             for g, y in zip(sorted(golden_files), sorted(output_files)))\n```\n\n检查两侧都没产出、只有 case_a 产出、case_a 的 golden 是 `[3,3]` 而输出是 `[3]` 三种情况。另有合法的显式空张量用例。\n",
+      "expected_output": "三种情况都可能假通过。空列表没有比较，zip 截断会遗漏 case_b，广播会掩盖 case_a 元素数不符。先从清单核对预期文件名和实际读入长度及 shape，再比较，任何缺失或失败应传给最终断言。合法空张量仍需存在与清单匹配的产物。引用 MATMUL-10，这是测试判定缺口，未确认算子功能缺陷时功能级别不适用。",
+      "expectations": [],
+      "files": []
     }
   ]
 }
