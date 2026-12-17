@@ -2,6 +2,8 @@
 
 本目录沉淀 **FA 族的 CANNBot-DSL 实现知识**（arch35 / A5），分两层组织；跨算子族的公共部分（五段链方法论、DSL 编程模型要点、证据纪律、建库规则）见 [CANNBot-DSL 公共实现知识](../../../common/arch35/cannbotdsl/index.md)，本目录不重复。[SparseFlashAttention（SFA）](assemble/index.md) 是目前唯一端到端验证过的完整实例（seed 逐位一致、37 步消融、多次盲测复现），在两层中作为贯穿示例引用——同构计算链（MLA-absorb、稀疏 FA、paged 解码）按"替换到同类算子"路径拓展，异构链按方法链逐层重建，SFA 只作示例对照，其结论不随之迁移。
 
+> **版本门禁（0.8.x）**：SFA 的端到端结论和代码均属于 DSL 0.7.0。这里只允许复用数学语义、流水建模和容量推导；`assemble/` 中的代码、类名和接口调用不得复制到 0.8.x 工程。当前实现必须改用 `cannbot-dsl-best-practice` 与实际安装包的公开接口重新验证，历史性能数据不作为当前版本收益证据。
+
 ## 第 1 层：optimize/ —— DSL FA 算子怎么优化（用 SFA 举例）
 
 讲优化手段本身：数学语义建模 → 流水建模（AIC+AIV 延迟线）→ 容量方程（四层法），每篇方法在前、SFA 实例在后。入口：[optimize/index.md](optimize/index.md)。

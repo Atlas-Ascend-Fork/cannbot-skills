@@ -153,4 +153,4 @@ cb.mem_copy(ub_tile, gm_tile)
 
 必须覆盖后续消费者会读取的全部字节，而不只是逻辑有效元素。只搬入 32 个 FP32、随后对 64 个元素归约且后半必须为零时，清零仍有语义，不能删除。原子累加初值、跨阶段可见写入和必要同步同样保留。
 
-同一 Buffer 连续两次 MTE2 纯写，若要求后一次覆盖前一次，仍需 `vec_sync_pipe(cb.PIPE.MTE2)` 等待前一次完成；该接口从 `cannbotdsl.ops.sync` 导入。`RingBuffer.next_write()/next_read()` 只是选槽并推进游标，不能代替完成等待。删除冗余操作后，应继续保持真实读写依赖及其余消费者的同步。
+同一 Buffer 连续两次 MTE2 纯写，若要求后一次覆盖前一次，仍需 `vec_pipe_barrier(cb.PIPE.MTE2)` 等待前一次完成；该接口从 `cannbotdsl.ops.sync` 导入。`RingBuffer.next_write()/next_read()` 只是选槽并推进游标，不能代替完成等待。删除冗余操作后，应继续保持真实读写依赖及其余消费者的同步。

@@ -4,7 +4,7 @@
 
 > 定位：本文回答盲测暴露的落地缺口——知识文档给了结构与数值，但没给 DSL 表达层的合法写法。
 > 与 [延迟线流水](../optimize/2-pipeline-modeling.md)、[Tiling 容量建模](../optimize/3-capacity-equations.md) 配套使用。
-> 所有骨架代码来自已验证、逐位一致的参考实现，可直接迁移。
+> 所有骨架代码来自 DSL 0.7.0 已验证、逐位一致的历史实现，只用于解释机制。当前 0.8.x 禁止直接迁移这些代码；`Channel`、`TensorViewSpec`、`ViewLayout`、`DelayLineGroup`、`reinterpret` 等接口须按 `cannbot-dsl-best-practice` 与当前公开 API 重写并重新验证。
 > **为什么需要本文**：盲测实证，知识文档给了结构与数值但没给 DSL 表达层的合法写法时，四大结构机制全部卡死在本文覆盖的缺口上（知识 v1 只能实施轻量机制，1.086×）。每条规则都对应一个真实翻车模式，不是风格建议。
 
 ## 1. L1/L0 视图声明规则（拆块拷贝的前提）

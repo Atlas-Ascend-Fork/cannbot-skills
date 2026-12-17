@@ -22,6 +22,8 @@ DAV_3510 目标的 Reg/MicroAPI 实施先按 [VF 范例库](references/common/ar
 
 **RegBase / Reg / MicroAPI / VF 知识及范例是 arch35 独占**；arch22 不进入该实现路线。其他路线也须核对精确 SoC 与目标 SDK 能力，不能凭算法名称推断兼容。
 
+**CANNBot-DSL 版本门禁**：FA 族 `arch35/cannbot-dsl/` 的 SFA 代码属于 DSL 0.7.0，只用于数学、流水和容量分析。使用 0.8.x 时禁止复制其中的 `Channel`、`produce/consume`、`TensorViewSpec`、`ViewLayout`、`DelayLineGroup` 和旧 `reinterpret` 写法；DSL API 与代码结构统一查询 `cannbot-dsl-best-practice` 及实际安装包。历史代码和收益不得作为当前版本的实现或性能证据。
+
 ## 算子分类体系
 
 按 **算子族（operator family）** 组织优化知识，同一族内所有变体共享同一份文档（如 `matmul`、`matmul_mxfp4`、`batch_matmul`、`matmul_a16w16` 等均归入 `matmul` 族；`matmul_all_reduce`、`allgather_matmul`、`matmul_reducescatter`、`alltoall_matmul` 等均归入 `mc2` 族）。如果该算子存在多个代际，则代际目录在算子族目录之下。如果某个代际存在多种实现方式，则语言目录在代际目录之下。

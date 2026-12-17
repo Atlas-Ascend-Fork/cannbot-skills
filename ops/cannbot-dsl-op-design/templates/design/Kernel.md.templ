@@ -122,34 +122,34 @@ class OperatorKernel:
     def __init__(self, tile_elems, input_dtype, output_dtype,
                  accumulator_dtype, pipeline_depth):
         self.tile_elems = tile_elems
-        self.input_ch = Channel(
-            MemLoc.UB, shape=(tile_elems,), dtype=input_dtype, depth=pipeline_depth
+        self.input_ring = RingBuffer(
+            MemLoc.UB, input_dtype, make_layout((tile_elems,)), depth=pipeline_depth
         )
-        self.output_ch = Channel(
-            MemLoc.UB, shape=(tile_elems,), dtype=output_dtype, depth=pipeline_depth
+        self.output_ring = RingBuffer(
+            MemLoc.UB, output_dtype, make_layout((tile_elems,)), depth=pipeline_depth
         )
         self.acc = None
         if accumulator_dtype is not None:
-            self.acc = Buffer(MemLoc.UB, (tile_elems,), accumulator_dtype)
+            self.acc = Buffer(MemLoc.UB, accumulator_dtype, make_layout((tile_elems,)))
 
     @jit
     def copy_in(self, gm_input, tile_id, valid):
         # coord 是 tile 编号；元素起点为 tile_id * tile_elems。
         gm_tile = tile_slice(gm_input, (self.tile_elems,), (tile_id,))
-        local = reinterpret(self.input_ch.produce(), shape=(valid,), stride=(1,))
+        local = from_tensor(self.input_ring.next_write(), layout=make_layout((valid,), stride=(1,)))
         mem_copy(local, gm_tile)
 
     @jit
     def compute(self, tile_id, valid, attr, workspace):
-        source = reinterpret(self.input_ch.consume(), shape=(valid,), stride=(1,))
-        target = reinterpret(self.output_ch.produce(), shape=(valid,), stride=(1,))
+        source = from_tensor(self.input_ring.next_read(), layout=make_layout((valid,), stride=(1,)))
+        target = from_tensor(self.output_ring.next_write(), layout=make_layout((valid,), stride=(1,)))
         # 抽象数学步骤：先按状态作用域初始化，再计算有效元素。
         formula_step(target, source, self.acc, workspace, tile_id, valid, attr)
 
     @jit
     def copy_out(self, gm_output, tile_id, valid):
         gm_tile = tile_slice(gm_output, (self.tile_elems,), (tile_id,))
-        local = reinterpret(self.output_ch.consume(), shape=(valid,), stride=(1,))
+        local = from_tensor(self.output_ring.next_read(), layout=make_layout((valid,), stride=(1,)))
         mem_copy(gm_tile, local)
 
     def __call__(self, gm_input: Tensor, gm_output: Tensor,
@@ -166,7 +166,7 @@ class OperatorKernel:
             self.copy_out(gm_output, tile_id, valid)
 ```
 
-示例的槽选择位于计算区外，尾块通过保留原分配的有效视图读写。`tile_slice` 使用 tile 坐标，`reinterpret` 引用原分配与存储身份；实际访问始终落在已分配范围内。Channel 的选槽操作只推进独立游标，数据完成与复用由真实访问及同步机制保证。`formula_step` 展开后，按目标版本验证完整计算链及尾部行为。
+示例的槽选择位于计算区外，尾块通过保留原分配的有效视图读写。`tile_slice` 使用 tile 坐标，`from_tensor` 引用原分配与存储身份；实际访问始终落在已分配范围内。RingBuffer 的选槽操作只推进独立游标，数据完成与复用由真实访问及同步机制保证。`formula_step` 展开后，按目标版本验证完整计算链及尾部行为。
 
 选择多阶段流水时用 §8 的实际角色调度替换上例顺序循环；给出任务索引与同步位置，并关联依赖编译器调度的机制证据。
 
@@ -180,4 +180,4 @@ class OperatorKernel:
 阶段 B: block 范围 B → 读已初始化槽 → 归并 → 写最终输出
 ```
 
-同一执行阶段内使用跨单元屏障时，核对参与者可同时驻留、完成通知与等待配对、状态命名空间及可见性；采用分阶段启动时给阶段边界。`channel_rewind` 示例的使用前提是相关槽无在途数据、所有参与者已经完成前一阶段。
+同一执行阶段内使用跨单元屏障时，核对参与者可同时驻留、完成通知与等待配对、状态命名空间及可见性；采用分阶段启动时给阶段边界。`onchip_rewind` 示例的使用前提是相关槽无在途数据、所有参与者已经完成前一阶段。

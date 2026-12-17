@@ -2,6 +2,8 @@
 
 本目录沉淀**跨算子族**的 CANNBot-DSL 实现知识（arch35 / A5）：五段链方法论、DSL 编程模型要点与证据纪律。各算子族的 DSL 实现知识（族语义、实例与模块）放在 `<族>/arch35/cannbot-dsl/`（如 [FlashAttention 族](../../../flash_attention/arch35/cannbot-dsl/index.md)），由族级 `guide.md` 索引；本目录只收公共部分，不重复族内内容。
 
+> **版本门禁（0.8.x）**：本目录及 FA 族实例的代码基于 DSL 0.7.0，仅作算法、流水和容量推导的历史参考。当前 0.8.x 已移除 `Channel`、`produce/consume`、`TensorViewSpec`、`ViewLayout`、`DelayLineGroup` 和旧 `reinterpret` 等接口，禁止复制这些代码到当前工程。当前 API 与编码结构以 `cannbot-dsl-best-practice` 和实际安装包为准；需要设备代码时，先按当前公开接口重写并完成最小编译，不能只做名称替换后宣称兼容。
+
 ## 五段链方法论（优化手段 → DSL 代码）
 
 | 层 | 回答的问题 | 承载位置 |

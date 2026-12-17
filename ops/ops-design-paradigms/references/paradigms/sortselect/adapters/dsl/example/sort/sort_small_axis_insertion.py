@@ -16,13 +16,11 @@ from sort_common import INSERTION_THREADS, key_dtype, ordered_key, dtype_bytes
 
 @cb.jit
 def copy_storage(dst, src, dst_start, src_start, count, item_bytes: cb.Constexpr[int]):
+    dst_bytes = dst.view(cb.dtypes.uint8)
+    src_bytes = src.view(cb.dtypes.uint8)
     cb.mem_copy(
-        cb.strided_slice(
-            dst.view(cb.dtypes.uint8), (dst_start * item_bytes,), (count * item_bytes,)
-        ),
-        cb.strided_slice(
-            src.view(cb.dtypes.uint8), (src_start * item_bytes,), (count * item_bytes,)
-        ),
+        dst_bytes[dst_start * item_bytes:(dst_start + count) * item_bytes],
+        src_bytes[src_start * item_bytes:(src_start + count) * item_bytes],
     )
 
 

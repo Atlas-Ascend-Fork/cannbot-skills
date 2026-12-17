@@ -317,9 +317,9 @@ for i in range(n_vec):
 **正例：为各路建立独立游标，访问后推进。**
 
 ```python
-xc = x.reinterpret()
-zc = z.reinterpret()
-yc = y.reinterpret()
+xc = cb.from_tensor(x)
+zc = cb.from_tensor(z)
+yc = cb.from_tensor(y)
 with cb.vf(mode="simd"):
     m = rr.create_mask(pattern="all", elem_bits=32)
     for i in range(n_vec):
@@ -546,9 +546,8 @@ for i in range(count):
 with cb.vf(mode="simd"):
     mask, _ = rr.update_mask(count, elem_bits=8)
     zero = rr.vdups(0, cb.dtypes.uint8, mask=mask)
-    packed = rr.vsqueeze_and_storeunalign_init(zero, mask=mask)
-    cursor = rr.vstore_unalign_begin(out_u8)
-    rr.vsqueeze_and_storeunalign(out_u8, offset, packed, cursor)
+    cursor = rr.vsqueeze_and_storeunalign_init(out_u8)
+    rr.vsqueeze_and_storeunalign(out_u8, offset, zero, cursor, mask=mask)
     rr.vsqueeze_and_storeunalign_finalize(out_u8, offset, cursor)
 ```
 

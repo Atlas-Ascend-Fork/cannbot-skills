@@ -26,7 +26,7 @@ for task in 本核任务:
 
 - `depth` 必须是正的编译期 Python 整数，按容量与在途数据的存活区间选择。
 - 跨核属性由实际访问推导，不传 `kind`；让实际读写操作可被编译器分析，手工同步的作用域见 [同步](synchronization.md)。
-- 先 `next_write()/next_read()` 取得 Tensor，再调用 `tile_slice` 或 `reinterpret`。创建视图不会再次推进游标。
+- 先 `next_write()/next_read()` 取得 Tensor，再调用 `tile_slice` 或 `from_tensor`。创建视图不会再次推进游标。
 - 游标推进必须在 VF 外完成，再把选出的 Tensor 传入 VF。把选择放到寄存器循环内会被拒绝。
 - 动态逻辑 shape 从静态分配派生视图，并保证访问范围不超出分配；见 [Workspace](workspace.md)。
 

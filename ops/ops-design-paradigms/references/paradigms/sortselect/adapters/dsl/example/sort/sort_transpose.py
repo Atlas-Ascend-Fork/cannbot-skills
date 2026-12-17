@@ -66,7 +66,7 @@ class SortTranspose:
             valid_cols = width - col_index * tile_cols
             if valid_cols > tile_cols:
                 valid_cols = cb.dtypes.int64(tile_cols)
-            tile_view = cb.reinterpret(
+            tile_view = cb.from_tensor(
                 self.tile,
                 x.dtype,
                 cb.make_layout(
@@ -109,14 +109,14 @@ class SortTranspose:
             # 完整覆盖 height，输出 tile 可在 UB 紧凑排列并连续写回。
             # 若仍保留固定行距，短行会被拆成大量小 DMA burst。
             count = valid_cols * height * self.words
-            tile_view = cb.reinterpret(
+            tile_view = cb.from_tensor(
                 self.tile, x.dtype, cb.make_layout((1, valid_cols, height, self.words))
             )
             source = cb.tile_slice(
                 source_view, (1, tile_cols, 64, self.words), (batch, col_index, 0, 0)
             )
             cb.mem_copy(tile_view, source, cb.copy_options(engine="nddma"))
-            flat_tile = cb.reinterpret(self.tile, x.dtype, cb.make_layout((count,)))
+            flat_tile = cb.from_tensor(self.tile, x.dtype, cb.make_layout((count,)))
             destination = cb.tile_slice(
                 output.view(outer, width * height * self.words),
                 cb.make_tiler((1, tile_cols * height * self.words), alignment=(1, 1)),
@@ -139,7 +139,7 @@ class SortTranspose:
         # 成对 uint32 重新解释为 uint64；仅改变视图，不做数值转换。
         x = x.view(cb.dtypes.uint64)
         output = output.view(cb.dtypes.uint64)
-        tile = cb.reinterpret(
+        tile = cb.from_tensor(
             self.tile,
             cb.dtypes.uint64,
             cb.make_layout((transpose_buffer_elements(self.tile_size),)),

@@ -48,7 +48,7 @@ TensorSpec(
 | `shape` | ND 静态维度非负；NZ 仅 rank 2/3、维度为正，动态 Dim 的下界至少为 1。共享逻辑维度复用同一 Dim 约束 |
 | `dtype` | 使用 DSL dtype 描述符，并与本次真实 Tensor 一致；计算类型仍由能力映射绑定 |
 | `stride` | 元素单位，项数与 rank 一致；ND 省略时为紧凑 stride，非连续输入显式描述；NZ 仅支持与逻辑 shape 对应的紧凑规格 |
-| `storage_format` | `"nd"` 或 `"nz"`，描述真实 GM Tensor，不代替片上 Channel 的物理布局 |
+| `storage_format` | `"nd"` 或 `"nz"`，描述真实 GM Tensor，不代替片上 RingBuffer 的物理布局 |
 
 `cannbotdsl.compile(host_entry, *parameter_specs)` 提前编译 `@host` 函数或绑定方法。规格顺序与形参一致：Tensor 使用 TensorSpec，运行时标量使用对应 DSL 类型描述符；执行返回的程序时传入当前真实 Tensor 和标量值。接受的动态尺寸与 stride 必须位于规格范围内，并被 Kernel 的取址、布局和搬运支持。影响布局、容量或代码的值才进入编译配置，不为每个本次尺寸或地址生成无意义变体。
 
@@ -108,7 +108,7 @@ def get_mem_size(mem_type: str) -> int: ...
 
 DSL 控制流得到的 `(mTaskOffset,nTaskOffset,mTaskValid,nTaskValid)` 与 generic 任务表一致。`tile_slice` 不能以任意元素偏移冒充 tile 编号；非标准起点与固定父布局的承接条件见 [视图映射](capability-mapping.md#22-gm-与片上视图)。
 
-每核资源在对应模板的生命周期边界建立，L1、L0 输入和 L0C 的槽推进各按其分配事件发生；任务基址变化不重建全部 Channel 或重置计数。驻留矩阵与完整任务组保持父视图，局部 K 目的窗口从零起点建立。无任务核不消费不存在的预载，也不等待从未发出的生产事件。
+每核资源在对应模板的生命周期边界建立，L1、L0 输入和 L0C 的槽推进各按其分配事件发生；任务基址变化不重建全部 RingBuffer 或重置计数。驻留矩阵与完整任务组保持父视图，局部 K 目的窗口从零起点建立。无任务核不消费不存在的预载，也不等待从未发出的生产事件。
 
 generic 的 gm2l1、l12l0、mmad、l0c2gm 阶段可由 `@jit` 组织，但阶段方法边界不替代真实同步。首轮、稳态、最后消费者和排空按 [所有权绑定](capability-mapping.md#4-所有权与同步绑定)核对；流水发射保留原窗口顺序及允许的重叠，不把提交顺序当作异步完成。
 

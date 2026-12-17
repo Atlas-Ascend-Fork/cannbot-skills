@@ -72,7 +72,7 @@ def eight_bits_sort(digits, byte_order, length):
     with cb.vf(mode="simd"):
         for step in cb.range_constexpr(BYTE_PARTITION_PASSES):
             mask8 = reg.create_mask(pattern="all", elem_bits=8)
-            cursor = reg.vstore_unalign_begin(byte_order)
+            cursor = reg.vsqueeze_and_storeunalign_init(byte_order)
             for chunk in range((length + VECTOR_BYTES - 1) // VECTOR_BYTES):
                 source = reg.vload(digits, chunk * VECTOR_BYTES)
                 index = reg.vreinterpret(
@@ -89,8 +89,7 @@ def eight_bits_sort(digits, byte_order, length):
                 )
                 for group in cb.range_constexpr(PARTITION_GROUPS):
                     selected = reg.veqs(digit, group, mask=mask8)
-                    compact = reg.vsqueeze_and_storeunalign_init(index, mask=selected)
-                    reg.vsqueeze_and_storeunalign(byte_order, 0, compact, cursor)
+                    reg.vsqueeze_and_storeunalign(byte_order, 0, index, cursor, mask=selected)
             reg.vsqueeze_and_storeunalign_finalize(byte_order, 0, cursor)
             reg.vmem_bar("vst_vld")
 
@@ -243,7 +242,7 @@ def extract_key_digit(
     byte: cb.Constexpr[int],
 ):
     # toolkit ConvertRegToWithShift：先选 32 位字，再移位、DeInterleave 压紧。
-    words = cb.reinterpret(
+    words = cb.from_tensor(
         keys,
         cb.dtypes.uint32,
         cb.make_layout((width * (2 if storage == cb.dtypes.uint64 else 1),)),
@@ -324,7 +323,7 @@ def extract_key_digit(
                 reg.vreinterpret_lanes(half0, cb.dtypes.uint8),
                 reg.vreinterpret_lanes(half1, cb.dtypes.uint8),
             )
-            packed = reg.vmerge(valid, packed, padding)
+            packed = reg.vselect(packed, padding, cond_mask=valid)
             reg.vstore(digits, chunk * VECTOR_BYTES, packed, mask8)
             frequency0 = reg.vadd(
                 frequency0,
@@ -363,12 +362,12 @@ def update_keys_and_ids(
     storage: cb.Constexpr,
 ):
     # toolkit UpdateValueAndIndexByLocalIndex / GatherAndStoreB64Elements。
-    source_words = cb.reinterpret(
+    source_words = cb.from_tensor(
         source,
         cb.dtypes.uint32,
         cb.make_layout((width * (2 if storage == cb.dtypes.uint64 else 1),)),
     )
-    destination_words = cb.reinterpret(
+    destination_words = cb.from_tensor(
         destination,
         cb.dtypes.uint32,
         cb.make_layout((width * (2 if storage == cb.dtypes.uint64 else 1),)),
@@ -479,11 +478,11 @@ def load_keys32(
     descending: cb.Constexpr[bool],
 ):
     # 与 AscendC LoadContiguousBatch/TwiddleInData 对齐：DMA 连续输入，SIMD 构键。
-    raw = cb.reinterpret(keys, dtype, cb.make_layout((width,)))
+    raw = cb.from_tensor(keys, dtype, cb.make_layout((width,)))
     count64 = cb.dtypes.int64(length)
     cb.mem_copy(
-        cb.strided_slice(raw, (0,), (count64,)),
-        cb.strided_slice(x, (source,), (count64,)),
+        raw[0:count64],
+        x[source:source + count64],
     )
     with cb.vf(mode="simd"):
         counter = reg.mask_counter(length)

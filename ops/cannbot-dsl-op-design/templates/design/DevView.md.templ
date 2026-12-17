@@ -56,9 +56,9 @@ flowchart LR
   ├─ ProviderCallable(本次 Tensor 与运行时参数)
   │    └─ Program.run @host
   │         └─ @kernel __call__: block→task→tile
-  │              ├─ CopyIn: GM→Channel/Buffer
+  │              ├─ CopyIn: GM→RingBuffer/Buffer
   │              ├─ Compute: @jit 阶段 / 可选 VF、matmul
-  │              └─ CopyOut: Channel/Buffer→GM
+  │              └─ CopyOut: RingBuffer/Buffer→GM
   └─ 返回输出
 
 独立 Golden / 黑盒、白盒、结构测试 → 只通过公开函数观察行为

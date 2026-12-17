@@ -38,8 +38,8 @@ mem_copy(slot, gm_tile)
 ```
 
 - `tile_slice` 保留父视图的跨度，尾块报告实际 extent；调用方仍要保证 tile 坐标在合法范围，不能依赖所有路径都做越界检查。
-- `reinterpret(tensor, dtype, make_layout(shape, stride), offset=offset_bytes)` 的 offset 单位是**字节**，stride 单位是目标 dtype 的**元素**。它只重解释存储；改变 dtype 不做数值 cast，改变 `data_format` 不会转换原有数据。
-- `permute(tensor, dims)` 创建零拷贝逻辑视图，能否被搬运取决于具体源/目标布局；例如 UB 转置视图直接搬到 GM 可能因缺少共同单位跨度轴而编译失败，不能把视图构造当成物理转置完成。
+- `from_tensor(tensor, dtype, make_layout(shape, stride=stride), offset=offset_bytes)` 的 offset 单位是**字节**，stride 单位是目标 dtype 的**元素**。它只重解释存储；改变 dtype 不做数值 cast，改变 `data_format` 不会转换原有数据。
+- `tensor.permute(*dims)` 创建零拷贝逻辑视图，能否被搬运取决于具体源/目标布局；例如 UB 转置视图直接搬到 GM 可能因缺少共同单位跨度轴而编译失败，不能把视图构造当成物理转置完成。
 - 格式转换由源、目标 Tensor 的布局决定；需显式搬运控制时用 `copy_options(...)`，传给 `mem_copy(dst, src, options=...)`。它不接受 `format_transform` 或 `dst_nd_arrangement`；不能假定 DMA 支持所有方向的 ND/NZ 转换，必要时用 VF 重排。
 - 分块格式的内侧 tile 边界须满足 fractal 对齐。合并 batch 与 rows 时，按实际索引映射和物理跨度检查全部元素的容量，不能只检查单个矩阵的 rows。
 

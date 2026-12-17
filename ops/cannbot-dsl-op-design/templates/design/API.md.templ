@@ -45,23 +45,23 @@ flowchart LR
 ```python
 # 设计伪代码：按本算子选择，不要求全部使用。
 source = tile_slice(gm_input, tile_shape, tile_coord)  # tile 编号，而非元素偏移
-mem_copy(input_channel.produce(), source, engine=verified_copy_engine)
-local_input = input_channel.consume()
+local_input = input_ring.next_write()
+mem_copy(local_input, source, options=verified_copy_options)
 
-# 需要矩阵阶段时：先记录 L1/L0A/L0B 的真实形状、转置和 Channel 深度，
+# 需要矩阵阶段时：先记录 L1/L0A/L0B 的真实形状、转置和 RingBuffer 深度，
 # 再以已验证的 matmul 参数替换下面抽象运算。
-# left = left_l0a.consume()
-# right = right_l0b.consume()
-# result = result_l0c.produce()
+# left = left_l0a.next_read()
+# right = right_l0b.next_read()
+# result = result_l0c.next_write()
 # matmul(result, left, right, init=is_first_accumulation)
 
 # 需要寄存器向量链时：列 VF 签名、mask、读写宽度与 tail 处理。
 # 当前参考版本采用 with vf(mode="simd")；
-# Channel 先在 VF 外选槽，再将所选 Tensor 传入 VF。
+# RingBuffer 先在 VF 外选槽，再将所选 Tensor 传入 VF。
 
-mem_copy(gm_output_tile, output_channel.consume())
+mem_copy(gm_output_tile, output_ring.next_read())
 ```
 
-片段中的 Channel 及缓冲按资源表预先定义，输出槽由前置计算写入后再消费。矩阵片段显式给目的对象，首次累加由初始化规则决定；当前步骤和后续写回之间的交接按生命周期核对。
+片段中的 RingBuffer 及缓冲按资源表预先定义，输出槽由前置计算写入后再消费。矩阵片段显式给目的对象，首次累加由初始化规则决定；当前步骤和后续写回之间的交接按生命周期核对。
 
-`make_copy_engine`/`CopyBlockMapping` 仅用于真正需要的格式变换或分块映射；`reinterpret`/`permute`/`tile_slice` 必须核对物理 stride 与容量；`matmul`、`vf` 和跨核同步只在算法需要时出现。对于每个被采用的调用，记录“为什么这个 API 能表达本步骤”和一个可执行的最小验证场景。
+`copy_options` 仅用于真正需要的搬运控制；`from_tensor`/`Tensor.permute`/`tile_slice` 必须核对物理 stride 与容量；`matmul`、`vf` 和跨核同步只在算法需要时出现。对于每个被采用的调用，记录“为什么这个 API 能表达本步骤”和一个可执行的最小验证场景。

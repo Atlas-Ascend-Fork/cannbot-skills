@@ -178,8 +178,8 @@ class NarrowRadixOneCore:
             if self.passes == 2:
                 if inner == 1:
                     cb.mem_copy(
-                        cb.strided_slice(self.original_values, (0,), (length,)),
-                        cb.strided_slice(x, (row_base,), (length,)),
+                        self.original_values[0:length],
+                        x[row_base:row_base + length],
                     )
             with cb.vf(mode="simt", thread=LOCAL_RADIX_THREADS):
                 tid = cb.dtypes.int32(cb.simt.thread_idx()[0])
