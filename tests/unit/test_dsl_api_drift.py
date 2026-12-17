@@ -26,7 +26,8 @@ CURRENT_GUIDES = [
     "ops/cannbot-dsl-op-design/templates/design/API.md.templ",
     "ops/cannbot-dsl-op-design/templates/design/Kernel.md.templ",
     "ops/ops-design-paradigms/references/paradigms/contraction/adapters/dsl/capability-mapping.md",
-    "ops/ops-design-paradigms/references/paradigms/scatterupdate/adapters/dsl/example/tensor_scatter_nd_update_dsl/tsnu_sort/sort_dsl.py",
+    "ops/ops-design-paradigms/references/paradigms/scatterupdate/adapters/dsl/example/"
+    "tensor_scatter_nd_update_dsl/tsnu_sort/sort_dsl.py",
     "ops/ops-design-paradigms/references/paradigms/sortselect/adapters/dsl/example/sort/radix.py",
     "ops/ops-design-paradigms/references/paradigms/sortselect/adapters/dsl/example/sort/sort_radix_more_core.py",
     "ops/ops-design-paradigms/references/paradigms/sortselect/adapters/dsl/example/sort/sort_radix_one_core.py",
