@@ -1,6 +1,6 @@
 ---
 name: ascendc-cross-gen-migration
-description: 当用户希望将已有 AscendC 算子工程跨架构迁移时使用。支持 DAV_2201→DAV_3510、DAV_2201→DAV_2002、DAV_3510→DAV_2201、DAV_3510→DAV_9201/DAV_9202。先选择路线，再执行契约分析、实现改造、构建、精度与性能验证；阶段细则与能力选择按所选路线执行。
+description: 当用户希望将已有 AscendC 算子工程跨架构迁移时使用。支持 DAV_2201→DAV_3510、DAV_2201→DAV_2002、DAV_2201→DAV_3002、DAV_3510→DAV_2201、DAV_3510→DAV_9201/DAV_9202。先选择路线，再执行契约分析、实现改造、构建、精度与性能验证；阶段细则与能力选择按所选路线执行。
 metadata:
   version: "3.5"
   date: "2026-11-12"
@@ -35,6 +35,7 @@ metadata:
 | DAV_2201 → DAV_3510 | [routes/2201-to-3510/route.md](routes/2201-to-3510/route.md) |
 | DAV_3510 → DAV_2201 | [routes/3510-to-2201/route.md](routes/3510-to-2201/route.md) |
 | DAV_2201 → DAV_2002 | [routes/2201-to-2002/route.md](routes/2201-to-2002/route.md) |
+| DAV_2201 → DAV_3002 | [routes/2201-to-3002/route.md](routes/2201-to-3002/route.md) |
 | DAV_3510 → DAV_9201 / DAV_9202 | [routes/3510-to-920x/route.md](routes/3510-to-920x/route.md) |
 
 **判定规则**：
@@ -91,7 +92,7 @@ metadata:
 | 1 迁移评估 | `routes/<路线>/stages/stage_1_assess.md` | `[GATE-1]` 的结果字段与通过条件由所属 `route.md` 和本阶段文件定义 |
 | 2 代码改造 | `routes/<路线>/stages/stage_2_implement.md` | `[GATE-2] FILES_MODIFIED=[...]` |
 | 3 编译安装 | `routes/<路线>/stages/stage_3_build.md` | `[GATE-3] BUILD=PASS INSTALL=PASS` |
-| 4 精度验证 | `routes/<路线>/stages/stage_4_precision.md` | `[GATE-4] PRECISION=N/N_PASS`（仅当 N_FAIL==0 时允许输出 PASS；否则输出 `PRECISION=N/M_PASS BLOCKED`）。用例 ≥30、覆盖全部契约 dtype/layout、通过 EXEC_NPU_CMD 绑定的 `torch.ops.npu` 调用真实实现；规模限制和专项用例按路线定义 |
+| 4 精度验证 | `routes/<路线>/stages/stage_4_precision.md` | `[GATE-4] PRECISION=N/N_PASS`（N_FAIL==0 时输出 PASS；存在失败时按所属路线处置——未获用户接受输出 `PRECISION=N/M_PASS BLOCKED`，已获接受按路线 CONDITIONAL 终态输出，豁免明细入报告）。用例 ≥30、覆盖全部契约 dtype/layout 与特殊值，aclnn 形态通过 EXEC_NPU_CMD 绑定、raw-launch 形态通过 npu 命名空间注册绑定，均须以 `torch.ops.npu` 调用真实实现；规模限制和专项用例按路线定义 |
 | 5 性能验证 | `routes/<路线>/stages/stage_5_performance.md` | `[GATE-5] PERF=COLLECTED`（仅当 10 项证据全部存在时允许输出；否则输出 `PERF=NOT_COLLECTED BLOCKED`） |
 | 6 收尾阶段（**由路线包定义**） | 阶段文件、执行条件及目标见所属 `route.md` | `[GATE-6]` 的结果字段与通过条件由路线定义；不得跨路线套用必做性、预算或收益阈值 |
 
@@ -159,7 +160,7 @@ API 用法知识（参数语义/签名/模式表）沉淀于 `ascendc-api-best-p
    - 所有计划用例均已执行（无 SKIPPED / NOT RUN）
    - N_PASS == N_TESTS（N_FAIL == 0）
    - 未通过修改 threshold / 跳过 case / 修改输入数据等方式规避失败
-   - 若存在 FAIL：MUST 输出 `[GATE-4] PRECISION=N/M_PASS BLOCKED`（M < N），并进入所属路线的 `stage_4_precision.md` 根因分析流程
+   - 若存在 FAIL：MUST 输出 `[GATE-4] PRECISION=N/M_PASS BLOCKED`（M < N），并进入所属路线的 `stage_4_precision.md` 根因分析流程；已按所属路线完成根因归类并获用户接受的非缺陷豁免，按该路线 CONDITIONAL 终态输出（豁免明细入报告），不视为规避
 
 9. **★ GATE-5 证据约束**——`[GATE-5] PERF=COLLECTED` 仅当 10 项证据全部存在时允许输出（见路线包 `routes/<路线>/stages/stage_5_performance.md` Gate 输出条件）。缺少任一证据时 MUST 输出 `[GATE-5] PERF=NOT_COLLECTED BLOCKED`。
 
@@ -170,7 +171,7 @@ API 用法知识（参数语义/签名/模式表）沉淀于 `ascendc-api-best-p
 1. 未完成阶段 0 环境验证前，禁止执行任何编译或测试操作
 2. 所有 Shell 命令 MUST 使用阶段 0 记录的变量（`${CANN_SET_ENV}`、`${PYTHON_PATH}`）
 3. 环境确认先复用用户已提供的配置与有效环境变量（如 CANN_PATH/set_env.sh、PYTHON_PATH、DEVKIT_PATH）；仅对缺失项询问，不重复索取已提供且有效的项。禁止自行探测 CANN 路径——检测不到时 MUST 向用户询问
-4. 精度测试 MUST 通过 `torch.ops.npu.算子名(...)` 调用（EXEC_NPU_CMD 标准方式）
+4. 精度测试 MUST 通过 `torch.ops.npu.算子名(...)` 调用（aclnn 形态经 EXEC_NPU_CMD、raw-launch 形态经 npu 命名空间注册绑定）
 5. 禁止使用 PyTorch 原生同名接口替代被测迁移实现；CPU 参考可按契约使用 PyTorch
 6. 禁止手动写 aclnn C API 调用（`aclnnXxxGetWorkspaceSize` + `aclnnXxx`）
 7. 编译通过不算完成——MUST 通过精度验证
@@ -192,7 +193,7 @@ API 用法知识（参数语义/签名/模式表）沉淀于 `ascendc-api-best-p
 | 跨路线套用 API 差异清单或实现约束 | 只使用所选路线包内的路线专属内容；公共资产按路线声明引用 |
 | 自行探测 CANN 路径（`find`/`locate`/扫描 `/home`），或重复索取用户已提供且有效的环境配置 | 先复用已有配置与有效环境变量，仅对缺失项询问；检测不到时向用户询问，不得猜测 |
 | 在 Shell 命令中写死路径 | 使用阶段 0 记录的 `${CANN_SET_ENV}`、`${PYTHON_PATH}` 变量 |
-| 用 `torch.gather`/`torch.acosh` 做精度测试 | 用 `torch.ops.npu.算子名(...)`（EXEC_NPU_CMD 绑定） |
+| 用 `torch.gather`/`torch.acosh` 做精度测试 | 用 `torch.ops.npu.算子名(...)`（aclnn 形态经 EXEC_NPU_CMD 绑定，raw-launch 形态经 npu 注册绑定） |
 | 用 `import ascend_kernel` 或 `torch.ops.aclnn.*` | 用 `torch.ops.npu.算子名(...)`（注册到 npu 命名空间） |
 | 手写 `aclnnXxxGetWorkspaceSize` + `aclnnXxx` | 用 `EXEC_NPU_CMD(aclnnXxx, ...)` 宏（参考 `torch_aclnn_helper.h`） |
 | 同一算子调用两次 `add_modules_sources` | 合并为一次调用，所有参数放在同一条中 |
