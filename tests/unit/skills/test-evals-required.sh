@@ -38,8 +38,14 @@ echo "with a non-empty top-level skill_name)."
 echo "Run time: ~5 seconds (no CLI needed)"
 echo ""
 
-# Domain dirs containing one-level skills (mirrors ST skill_dirs, plus runtime/)
-DOMAIN_DIRS=(ops model graph runtime infra tools)
+# Domain dirs containing one-level skills (与 tests/system/config/st-test.config
+# 的 skill_dirs、run-tests.sh 的 SKILL_ROOTS 保持一致)。
+DOMAIN_DIRS=(ops model graph runtime infra tools communication community/ops community/model)
+
+# evals 强制要求采用棘轮（ratchet）：存量缺口记录在一次性基线文件中，仅告警
+# （逐步补齐）；不在基线内的新增技能必须携带 evals/evals.json，否则判 FAIL。
+# 注意：不能用 git 历史判断“新增技能”——CI 为浅克隆，拿不到真实新增时间。
+LEGACY_BASELINE="$SCRIPT_DIR/../../system/config/evals-legacy-baseline.txt"
 
 total_skills=0
 pass_count=0
@@ -69,8 +75,14 @@ while IFS= read -r f; do
 
     evals_file="$skill_dir/evals/evals.json"
     if [ ! -f "$evals_file" ]; then
-        print_fail "S-EVAL-01: $skill_dir missing evals/evals.json"
-        fail_count=$((fail_count + 1))
+        rel_dir="${skill_dir#$SKILLS_DIR/}"
+        if [ -f "$LEGACY_BASELINE" ] && grep -qxF "$rel_dir" "$LEGACY_BASELINE"; then
+            print_warn "S-EVAL-01: $skill_dir 缺 evals/evals.json（存量基线内，待补齐）"
+            warn_count=$((warn_count + 1))
+        else
+            print_fail "S-EVAL-01: $skill_dir 新增技能缺少 evals/evals.json（新增技能必须携带）"
+            fail_count=$((fail_count + 1))
+        fi
         continue
     fi
 

@@ -1,0 +1,62 @@
+# Copyright (c) 2026 Huawei Technologies Co., Ltd.
+# This program is free software, you can redistribute it and/or modify it under the terms and conditions of
+# CANN Open Software License Agreement Version 2.0 (the "License").
+# Please refer to the License for details. You may not use this file except in compliance with the License.
+# THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED,
+# INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
+# See LICENSE in the root of the software repository for the full text of the License.
+
+# evals 存量缺口基线（一次性快照）：这些技能在本文件引入前已存在但缺 evals/evals.json，
+# 仅告警、不阻断；新增技能不在此表则必须携带 evals。补齐后请同步删除对应行。
+communication/hccl-env-check
+communication/hccl-env-setup
+communication/hccl-test-tool-hvm
+community/ops/ascendc-evolution-knowledge
+community/ops/ascendc-evolution-report
+community/ops/ascendc-evolution-strategies
+community/ops/ascendc-evolution-world-model
+community/ops/ascendc-ops-evaluation
+community/ops/catlass-python-bench
+community/ops/catlass-python-code-review
+community/ops/catlass-python-design
+community/ops/catlass-python-develop
+community/ops/catlass-python-knowledge
+community/ops/catlass-python-knowledge-upgrade
+community/ops/catlass-python-optimize
+community/ops/catlass-python-workflow
+community/ops/msprof-op-simulator-pipeline-analysis
+community/ops/openlibing-ssh-bug-reporter
+community/ops/ops-profile-pipeline
+community/ops/shmem-ops-code-gen
+community/ops/shmem-ops-code-review
+community/ops/shmem-ops-compile-debug
+community/ops/shmem-ops-correctness-eval
+community/ops/shmem-ops-design
+community/ops/shmem-ops-dev
+community/ops/shmem-ops-performance-eval
+community/ops/shmem-ops-performance-optim
+community/ops/shmem-ops-testcase-gen
+community/ops/shmem-ops-torch-bind
+community/ops/tilelang2ascend-case-simplifier
+community/ops/tilelang2ascend-operator-project-init
+community/ops/tilelang2ascend-precision-tuning
+community/ops/tilelang2ascend-tilelang-designer
+community/ops/tilelang2ascend-trace-recorder
+community/ops/tilelang2ascend-translator
+community/model/model-recommend-adaptation
+community/model/model-recommend-analysis
+community/model/model-recommend-ascend-env-baseline
+community/model/model-recommend-baseline-run
+community/model/model-recommend-core-limit-stress
+community/model/model-recommend-custom-op-dev
+community/model/model-recommend-delegate-convert
+community/model/model-recommend-delegate-graph-surgery
+community/model/model-recommend-fusion-pass-dev
+community/model/model-recommend-ge-graph-optimization
+community/model/model-recommend-memory-access-optimize
+community/model/model-recommend-optimization-loop
+community/model/model-recommend-plugin-dev
+community/model/model-recommend-precision-comparison
+community/model/model-recommend-regression-baseline-mgmt
+community/model/model-recommend-runtime-debug
+community/model/science-model-npu-migration
