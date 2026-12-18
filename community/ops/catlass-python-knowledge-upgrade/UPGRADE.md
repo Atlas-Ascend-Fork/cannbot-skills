@@ -1,7 +1,7 @@
 # 知识库升级入口（维护者）
 
 本文件只负责启动，不承载流程细节。适用于 **catlass-python-generator 插件维护者** 在
-`ascend-catlass-python` 发布新版本（如 v2.3）后更新知识库与版本基线。
+`ascend-catlass` 发布新版本（如 v2.3.0）后更新知识库与版本基线。
 
 - 不适用于算子设计、实现、调试、benchmark 或优化——那些走 `catlass-python-workflow`。
 - 本 Skill 与算子工作流**互斥**：执行升级时不要加载 `catlass-python-workflow`。

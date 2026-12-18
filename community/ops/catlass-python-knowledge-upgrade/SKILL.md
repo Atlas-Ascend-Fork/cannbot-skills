@@ -1,6 +1,6 @@
 ---
 name: catlass-python-knowledge-upgrade
-description: 维护 catlass-python-generator 知识库与版本基线。当用户提到 catlass 新版本发布、v2.3、ascend-catlass-python 升级、知识库更新、API 矩阵、样例路径失效或知识库漂移时使用；本版本不使用状态机脚本，按文本清单推进。
+description: 维护 catlass-python-generator 知识库与版本基线。当用户提到 catlass 新版本发布、v2.3、ascend-catlass 升级、知识库更新、API 矩阵、样例路径失效或知识库漂移时使用；本版本不使用状态机脚本，按文本清单推进。
 ---
 
 # CATLASS Python 知识库升级（维护者，清单引导）
@@ -73,7 +73,15 @@ description: 维护 catlass-python-generator 知识库与版本基线。当用�
 ### K0 预检
 
 - 确认目标版本与基线版本，记录 wheel 版本、tag、checkout 路径和当前分支；
-- 确认目标 ref 包含 DSL 包（存在 `core_api.py`）。
+- 确认目标 ref 包含 DSL 包（存在 `core_api.py`）；
+- **dist-info 与 `_version.py` 双核验**（2.3.0 升级实测教训）：环境里
+  `pip show`/`importlib.metadata` 报的版本可能来自脏安装——dist-info 标新版本而
+  `_version.py`、`core_api.__all__` 数量还是旧内核。版本核验必须同时比对
+  `catlass._version.version` 与 `core_api.__all__` 的长度，再与官方 wheel 的
+  `core_api.py` md5 对照；不一致时以 pip 官方源重装的干净环境为基线，并把脏状态
+  原样记录进 `ITERATIONS.md`，不得当作已对齐；
+- 共享环境的版本探测用 `importlib.metadata.version("ascend-catlass")`，包名统一为
+  `ascend-catlass`，版本统一为 `2.3.0`。
 
 ### K1 矩阵
 
@@ -81,6 +89,20 @@ description: 维护 catlass-python-generator 知识库与版本基线。当用�
 - 两者都必须记录 ref、版本、commit 和生成命令；
 - 生成 diff 并同时产出 `api_diff.md` 供人工阅读；
 - 生成目标版本 manifest 草案（`api_digest`、`commit`、`allowed_commits`）。
+
+**必须覆盖三个源文件**，只扫 `core_api.py` 会漏掉整个参数层：
+
+| 文件 | 对比维度 | 产物 |
+| --- | --- | --- |
+| `catlass/core_api.py` | 定义数、`__all__`、公共签名 | `api_diff.json` |
+| `catlass/runtime.py` | `_CORE_API_EXPORTS` 导出表 | `api_diff.json` |
+| `catlass/params.py` | 类增删、dataclass 字段、枚举成员 | `params_diff.json` |
+
+`params.py` 是参数包与硬件控制枚举的所在地（`CachePolicy`、`DsbTarget`、
+`DcciTarget`、`PostMode`、`CTRLValue`、`LogAlgo`、`ReduceMode` 等），这些类带
+**使用约束**（如 `copy(cache_policy=)` 要求至少一端为 GM、`DcciTarget.UB` 被 API
+拒绝），漏扫会让知识库缺失关键生成决策依据。用 AST 三层对比（类 / 字段 / 枚举成员），
+不要用文本 diff——枚举成员增删（如 `AtomicMode` 加 `MAX`/`MIN`）文本 diff 看不出来。
 
 脚本自行编写，放在升级工作区，不提交进插件；命令与 commit 必须可复现。
 
@@ -99,7 +121,12 @@ description: 维护 catlass-python-generator 知识库与版本基线。当用�
 
 - 按分类修改 `knowledge/ops/catlass-dsl/`，每个文件在 `knowledge_changes.md` 写明改了什么和依据；
 - 更新 `dsl_version` 与 manifest；
-- 新样例路径必须来自实际解析结果，不写“看起来像”的路径。
+- 新样例路径必须来自实际解析结果，不写"看起来像"的路径。
+
+**只描述当前版本**：知识卡写目标版本的现状，不留跨版本对比痕迹。禁止出现
+"X.Y 起新增"、"A→B"、"纯增量"、"旧版本曾…"、旧版本号、旧坑已修复之类的表述——
+其他版本当作不存在。基线声明（`manifest.yaml` 的 `dsl_version`/`tag`、脚注里标注
+固定提交所属 tag）属正常元数据，保留。实测结论直接写成当前行为，不加版本前缀。
 
 ### K4 验证
 

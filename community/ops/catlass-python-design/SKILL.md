@@ -234,9 +234,9 @@ case 规则：
    中间量；漏一步视为契约未完成。
    累加与归约顺序（K 分块与 `BK` 循环、是否 splitK、atomic add、分段归约、online softmax）、
    padding 与被 mask lane 的归约语义、NaN/Inf 传播一并写清。舍入模式的支持范围以目标
-   `ascend-catlass-python` 版本的包实际 API 能力为准，版本内不同子包也可能不一致，不支持时
+   `ascend-catlass` 版本的包实际 API 能力为准，版本内不同子包也可能不一致，不支持时
    写替代方案，不得按“应该支持”假设（例如 RINT 这类 round mode 在不同子包的支持情况
-   并不一致，2.2.0 仍在演进，必须按目标版本实测或查 API 确认）。容差按输出 dtype 写入
+   并不一致，必须按目标版本实测或查 API 确认）。容差按输出 dtype 写入
    definition（atol/rtol/matched_ratio/max_error_cap），debug 期不得放宽。
    **数学语义必须一致，实现精度可升档**：
    **数学语义（必须一致）**：算子定义、输入输出关系、mask 与索引、归并/散写（如 scatter）

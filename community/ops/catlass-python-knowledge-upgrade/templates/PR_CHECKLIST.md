@@ -4,7 +4,7 @@
 - [ ] `from` / `to` 两份矩阵均由**发布 tag** 生成，未使用 master 判定 API 增减
 - [ ] `api_diff` 已归档，新增/移除/签名变化均有对应处理
 - [ ] 所有 `review` 条目已给出结论，未直接写入知识库
-- [ ] `dsl_version` 全部为 `ascend-catlass-python <to>`
+- [ ] `dsl_version` 全部为 `ascend-catlass <to>`
 - [ ] 新条目 `sources` 的 commit 均在 manifest `allowed_commits` 内
 - [ ] 样例引用可被样例解析脚本核对，未写死 master-only 路径
 - [ ] manifest 已更新（`tag`、`commit`、`api_digest`、`api_count`、`examples_root`）

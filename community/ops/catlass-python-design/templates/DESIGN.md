@@ -9,7 +9,7 @@
 - **算子类别：** `<matmul、reduction、elementwise、attention 等>`
 - **目标：** `<这个算子解决什么问题，以及用户可以观察到的行为>`
 - **版本：** `1`
-- **目标 DSL 版本：** `<ascend-catlass-python X.Y.Z；默认 2.2.0>`
+- **目标 DSL 版本：** `<ascend-catlass X.Y.Z；默认 2.3.0>`
 - **执行模式：** `<remote-detached | remote-connected | local>`
 - **性能要求：** `<requested | none；只有用户明确要求性能、时延或加速比时才写 requested>`
 - **状态：** 草稿
@@ -122,7 +122,7 @@ kernel 或用户未要求单 kernel 时写 `merge_required: false`（此时 `mer
 
 - 是否含 MMAD：`<是 / 否>`；包含的 matmul 阶段：`<QK / PV / dK / dV ...>`；纯 vector
   算子写“否”并说明为何不适用
-- 知识条目：`knowledge/ops/catlass-dsl/guides/implementation_patterns/gemm_optimization_ladder`（须完整读取）
+- 知识条目：`knowledge/ops/catlass-dsl/guides/implementation_patterns/gemm_optimization_ladder.md`（须完整读取）
 - 目标级别：`<第 3 级（默认）/ 第 2 级（须写理由）>`；理由：`<tiling、容量、同步复杂度>`
 - 骨架验证 shape：`<主 matmul：M, N, K, dtype, batch>`；来源 dev 用例：`<uuid>`
 - 全部 matmul 阶段清单（逐行）：`<名称 / 所在 kernel 或阶段 / 预计占比 / 各自最大 dev shape(M,N,K,dtype,batch) / 来源 uuid；每个都要各自跑一次骨架评测>`
@@ -167,7 +167,7 @@ kernel 或用户未要求单 kernel 时写 `merge_required: false`（此时 `mer
 
 - reference 精度路径：`<输入 f16/bf16 是否先 .float() 再计算、结果按输出 dtype 还是 f32 转回；默认与 candidate 的转换点对应；candidate 升档或减少舍入时记录 deviation>`
 - 累加 / 归约顺序：`<K 分块与 BK 循环顺序、是否 splitK、atomic add、分段归约、online softmax 或整行一趟；实现精度高于标杆时，顺序、分块方式与舍入位置可按实现需要选择，不再要求逐项复现，写明标杆原实现、实现新选择、偏差量级与 deviation；同精度时允许顺序重排，但不得增加或提前舍入>`
-- 舍入 / 饱和 / 近似：`<cast 的 round mode（如 RINT，支持情况随子包而异）、f32→f16 溢出处理、HF32、exp/rcp 近似；模式支持范围以目标 ascend-catlass-python 版本的包实际 API 能力为准，不支持时写替代方案，不得按“应该支持”假设；升档替代标杆模式时写明误差界对照>`
+- 舍入 / 饱和 / 近似：`<cast 的 round mode（如 RINT，支持情况随子包而异）、f32→f16 溢出处理、HF32、exp/rcp 近似；模式支持范围以目标 ascend-catlass 版本的包实际 API 能力为准，不支持时写替代方案，不得按“应该支持”假设；升档替代标杆模式时写明误差界对照>`
 - 无效值与边界语义：`<padding 是否参与归约（sum 补 0 / max 补 -inf）、被 mask 的 lane、空输入、全 mask 行、NaN/Inf 传播>`
 - 容差口径（按输出 dtype 写死）：`<max_atol / max_rtol / required_matched_ratio / max_error_cap；debug 期不得放宽，放宽必须改设计并记录>`
 - 分段 matmul 判定：`<标杆是否把同一 matmul 的 K 维按外部预算分段逐段累加到同一输出；判定成立/不成立与依据（段间是否有其他读写、归约或非线性依赖）；成立时写明按完整 matmul 实现（单个输出 tile 的全部 K 贡献在同一次 launch 内完成、片内 fp32 等最高可用精度累加、累加器不跨 launch 落 GM、末尾一次舍入）、中间量预算按设备 HBM 反推的依据与显存账，以及 deviation 记录；若中间量放不下，写明提预算/改布局的实测结果与降级依据；不成立时写明按段实现的原因>`

@@ -17,7 +17,7 @@
 > 尾块、padding、多 dtype 分派与跨核交棒按 `DESIGN.md` 补充，补充时不得破坏缓冲与
 > 同步结构。
 >
-> 改完 tile 与 dtype 后先按 `knowledge/ops/catlass-dsl/guides/implementation_patterns/capacity_driven_tiling` 校核容量：
+> 改完 tile 与 dtype 后先按 `knowledge/ops/catlass-dsl/guides/implementation_patterns/capacity_driven_tiling.md` 校核容量：
 > 以 A5/3510 为例：L1 = 512KB、L0A = 64KB、L0B = 64KB、L0C = 256KB（其它型号以设备读取
 > 为准，容量与核数一律现读，不要照抄这里的数值）。该容量下默认参数
 > `BM/BN/BK/SK = 256/256/128/32` 在 f16 下 L0A、L0B 各占 32KB（双缓冲 = 2 份 × 16KB），
@@ -51,7 +51,7 @@
 - 每个片上缓冲使用独立 `tla.mutex`（id 全 kernel 唯一），lock/unlock 的 pipe 必须成对；
 - 禁止单缓冲 + 每个 copy 紧跟 lock/unlock 的串行写法。
 
-依据：`knowledge/ops/catlass-dsl/guides/implementation_patterns/gemm_optimization_ladder` 第 2、3 级。
+依据：`knowledge/ops/catlass-dsl/guides/implementation_patterns/gemm_optimization_ladder.md` 第 2、3 级。
 """
 
 import catlass.tla as tla
@@ -60,6 +60,8 @@ import catlass.tla as tla
 @tla.kernel
 def gemm_pipelined(a: tla.Tensor, b: tla.Tensor, c: tla.Tensor) -> None:
     """C[M, N] = A[M, K] @ B[K, N] 的分块骨架（单 batch）。"""
+    zero = 0
+    one = 1
     bm, bn, bk, sk = 256, 256, 128, 32
     # 契约：bk > sk 且 bk % sk == 0；不满足时先改参数再运行。
     dtype = a.ptr.dtype
@@ -81,7 +83,9 @@ def gemm_pipelined(a: tla.Tensor, b: tla.Tensor, c: tla.Tensor) -> None:
     m_l0b1 = tla.mutex("l0_b1", id=7)
     m_l0c = tla.mutex("l0_c", id=8)
 
-    # 第 2 级：L1 双侧双缓冲（具名指针；2.2.0 lowering 不支持列表推导式分配）
+    # 第 2 级：L1 双侧双缓冲（具名指针；如需批量分配可用
+    # [tla.allocate(...) for _ in tla.range_constexpr(N)]——builtin range 不行，
+    # 会被重写成 tla.range 而在 trace 期被拒）
     l1a0_ptr = tla.allocate(bm * bk, dtype, tla.AddressSpace.l1, 512)
     l1a1_ptr = tla.allocate(bm * bk, dtype, tla.AddressSpace.l1, 512)
     l1b0_ptr = tla.allocate(bk * bn, dtype, tla.AddressSpace.l1, 512)
@@ -115,22 +119,22 @@ def gemm_pipelined(a: tla.Tensor, b: tla.Tensor, c: tla.Tensor) -> None:
                 bg_head = tla.tile_view(b, tla.make_shape(bk, bn), tla.make_coord(0, nt))
                 al = tla.make_tensor_like(l1a0_ptr, ag_head)
                 bl = tla.make_tensor_like(l1b0_ptr, bg_head)
-                m_l1a0.lock(pipe=tla.arch.MTE2)
+                m_l1a0.lock(pipe=tla.pipes.MTE2)
                 tla.copy(al, ag_head)
-                m_l1a0.unlock(pipe=tla.arch.MTE2)
-                m_l1b0.lock(pipe=tla.arch.MTE2)
+                m_l1a0.unlock(pipe=tla.pipes.MTE2)
+                m_l1b0.lock(pipe=tla.pipes.MTE2)
                 tla.copy(bl, bg_head)
-                m_l1b0.unlock(pipe=tla.arch.MTE2)
-                m_l0c.lock(pipe=tla.arch.CUBE)
+                m_l1b0.unlock(pipe=tla.pipes.MTE2)
+                m_l0c.lock(pipe=tla.pipes.CUBE)
 
                 l1_phase = tla.as_numeric(zero)
                 for kb in tla.range(0, nk, 1):
                     if l1_phase == zero:
-                        m_l1a0.lock(pipe=tla.arch.MTE1)
-                        m_l1b0.lock(pipe=tla.arch.MTE1)
+                        m_l1a0.lock(pipe=tla.pipes.MTE1)
+                        m_l1b0.lock(pipe=tla.pipes.MTE1)
                     else:
-                        m_l1a1.lock(pipe=tla.arch.MTE1)
-                        m_l1b1.lock(pipe=tla.arch.MTE1)
+                        m_l1a1.lock(pipe=tla.pipes.MTE1)
+                        m_l1b1.lock(pipe=tla.pipes.MTE1)
 
                     if kb + 1 < nk:
                         ag_n = tla.tile_view(
@@ -144,19 +148,19 @@ def gemm_pipelined(a: tla.Tensor, b: tla.Tensor, c: tla.Tensor) -> None:
                         al_n = tla.make_tensor_like(na_ptr, ag_n)
                         bl_n = tla.make_tensor_like(nb_ptr, bg_n)
                         if l1_phase == zero:
-                            m_l1a1.lock(pipe=tla.arch.MTE2)
-                            m_l1b1.lock(pipe=tla.arch.MTE2)
+                            m_l1a1.lock(pipe=tla.pipes.MTE2)
+                            m_l1b1.lock(pipe=tla.pipes.MTE2)
                         else:
-                            m_l1a0.lock(pipe=tla.arch.MTE2)
-                            m_l1b0.lock(pipe=tla.arch.MTE2)
+                            m_l1a0.lock(pipe=tla.pipes.MTE2)
+                            m_l1b0.lock(pipe=tla.pipes.MTE2)
                         tla.copy(al_n, ag_n)
                         tla.copy(bl_n, bg_n)
                         if l1_phase == zero:
-                            m_l1a1.unlock(pipe=tla.arch.MTE2)
-                            m_l1b1.unlock(pipe=tla.arch.MTE2)
+                            m_l1a1.unlock(pipe=tla.pipes.MTE2)
+                            m_l1b1.unlock(pipe=tla.pipes.MTE2)
                         else:
-                            m_l1a0.unlock(pipe=tla.arch.MTE2)
-                            m_l1b0.unlock(pipe=tla.arch.MTE2)
+                            m_l1a0.unlock(pipe=tla.pipes.MTE2)
+                            m_l1b0.unlock(pipe=tla.pipes.MTE2)
 
                     ca_ptr = l1a0_ptr if l1_phase == zero else l1a1_ptr
                     cb_ptr = l1b0_ptr if l1_phase == zero else l1b1_ptr
@@ -169,21 +173,21 @@ def gemm_pipelined(a: tla.Tensor, b: tla.Tensor, c: tla.Tensor) -> None:
                     bb = tla.tile_view(bl_c, tla.make_shape(sk, bn), tla.make_coord(0, 0))
                     a0 = tla.make_tensor_like(l0a0_ptr, aa)
                     b0 = tla.make_tensor_like(l0b0_ptr, bb)
-                    m_l0a0.lock(pipe=tla.arch.MTE1)
-                    m_l0b0.lock(pipe=tla.arch.MTE1)
+                    m_l0a0.lock(pipe=tla.pipes.MTE1)
+                    m_l0b0.lock(pipe=tla.pipes.MTE1)
                     tla.copy(a0, aa)
                     tla.copy(b0, bb)
-                    m_l0a0.unlock(pipe=tla.arch.MTE1)
-                    m_l0b0.unlock(pipe=tla.arch.MTE1)
+                    m_l0a0.unlock(pipe=tla.pipes.MTE1)
+                    m_l0b0.unlock(pipe=tla.pipes.MTE1)
 
                     l0_phase = tla.as_numeric(zero)
                     for kk in tla.range(0, bk // sk, 1):
                         if l0_phase == zero:
-                            m_l0a0.lock(pipe=tla.arch.CUBE)
-                            m_l0b0.lock(pipe=tla.arch.CUBE)
+                            m_l0a0.lock(pipe=tla.pipes.CUBE)
+                            m_l0b0.lock(pipe=tla.pipes.CUBE)
                         else:
-                            m_l0a1.lock(pipe=tla.arch.CUBE)
-                            m_l0b1.lock(pipe=tla.arch.CUBE)
+                            m_l0a1.lock(pipe=tla.pipes.CUBE)
+                            m_l0b1.lock(pipe=tla.pipes.CUBE)
 
                         if kk + 1 < bk // sk:
                             aa_n = tla.tile_view(
@@ -197,19 +201,19 @@ def gemm_pipelined(a: tla.Tensor, b: tla.Tensor, c: tla.Tensor) -> None:
                             a0_n = tla.make_tensor_like(na0_ptr, aa_n)
                             b0_n = tla.make_tensor_like(nb0_ptr, bb_n)
                             if l0_phase == zero:
-                                m_l0a1.lock(pipe=tla.arch.MTE1)
-                                m_l0b1.lock(pipe=tla.arch.MTE1)
+                                m_l0a1.lock(pipe=tla.pipes.MTE1)
+                                m_l0b1.lock(pipe=tla.pipes.MTE1)
                             else:
-                                m_l0a0.lock(pipe=tla.arch.MTE1)
-                                m_l0b0.lock(pipe=tla.arch.MTE1)
+                                m_l0a0.lock(pipe=tla.pipes.MTE1)
+                                m_l0b0.lock(pipe=tla.pipes.MTE1)
                             tla.copy(a0_n, aa_n)
                             tla.copy(b0_n, bb_n)
                             if l0_phase == zero:
-                                m_l0a1.unlock(pipe=tla.arch.MTE1)
-                                m_l0b1.unlock(pipe=tla.arch.MTE1)
+                                m_l0a1.unlock(pipe=tla.pipes.MTE1)
+                                m_l0b1.unlock(pipe=tla.pipes.MTE1)
                             else:
-                                m_l0a0.unlock(pipe=tla.arch.MTE1)
-                                m_l0b0.unlock(pipe=tla.arch.MTE1)
+                                m_l0a0.unlock(pipe=tla.pipes.MTE1)
+                                m_l0b0.unlock(pipe=tla.pipes.MTE1)
 
                         ca0_ptr = l0a0_ptr if l0_phase == zero else l0a1_ptr
                         cb0_ptr = l0b0_ptr if l0_phase == zero else l0b1_ptr
@@ -226,27 +230,27 @@ def gemm_pipelined(a: tla.Tensor, b: tla.Tensor, c: tla.Tensor) -> None:
                             unit_flag=0b11 if is_last else 0b10,
                         )
                         if l0_phase == zero:
-                            m_l0a0.unlock(pipe=tla.arch.CUBE)
-                            m_l0b0.unlock(pipe=tla.arch.CUBE)
+                            m_l0a0.unlock(pipe=tla.pipes.CUBE)
+                            m_l0b0.unlock(pipe=tla.pipes.CUBE)
                         else:
-                            m_l0a1.unlock(pipe=tla.arch.CUBE)
-                            m_l0b1.unlock(pipe=tla.arch.CUBE)
+                            m_l0a1.unlock(pipe=tla.pipes.CUBE)
+                            m_l0b1.unlock(pipe=tla.pipes.CUBE)
                         l0_phase = one - l0_phase
 
                     if l1_phase == zero:
-                        m_l1a0.unlock(pipe=tla.arch.MTE1)
-                        m_l1b0.unlock(pipe=tla.arch.MTE1)
+                        m_l1a0.unlock(pipe=tla.pipes.MTE1)
+                        m_l1b0.unlock(pipe=tla.pipes.MTE1)
                     else:
-                        m_l1a1.unlock(pipe=tla.arch.MTE1)
-                        m_l1b1.unlock(pipe=tla.arch.MTE1)
+                        m_l1a1.unlock(pipe=tla.pipes.MTE1)
+                        m_l1b1.unlock(pipe=tla.pipes.MTE1)
                     l1_phase = one - l1_phase
 
-                m_l0c.unlock(pipe=tla.arch.CUBE)
-                m_l0c.lock(pipe=tla.arch.FIX)
+                m_l0c.unlock(pipe=tla.pipes.CUBE)
+                m_l0c.lock(pipe=tla.pipes.FIX)
                 tla.copy(
                     og,
                     l0_c,
                     tla.params.CopyL0C2DstParams(unit_flag=0b11),
                 )
-                m_l0c.unlock(pipe=tla.arch.FIX)
+                m_l0c.unlock(pipe=tla.pipes.FIX)
 ```

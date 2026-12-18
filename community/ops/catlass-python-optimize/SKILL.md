@@ -178,7 +178,7 @@ description: Iteratively optimize, speed up, benchmark, and profile one existing
    把这些成本移出计时窗口。
 
    若 fresh profile 中 `mac` 或 `mte2` 单项达到墙钟的 0.7 以上，本轮轴按
-   `knowledge/ops/catlass-dsl/guides/implementation_patterns/gemm_optimization_ladder` 的阶梯顺序选取（波次量化 → L1 双缓冲
+   `knowledge/ops/catlass-dsl/guides/implementation_patterns/gemm_optimization_ladder.md` 的阶梯顺序选取（波次量化 → L1 双缓冲
    → L0 双侧双缓冲），不要在同一阶段反复微调参数。
 
    若同时满足 `mac < 0.5`、`mte2 > 0.8`、`mac + mte2 < 1.5`，先排除带宽受限：若

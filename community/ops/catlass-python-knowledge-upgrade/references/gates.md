@@ -67,7 +67,7 @@
 
 - 每改一个文件，必须在 `knowledge_changes` 中记录：文件、章节、对应差异、改动理由。
 - 禁止"顺手"重写无关章节；禁止删除带来源脚注的条目来消除校验错误。
-- `dsl_version` 必须与 manifest 完全一致（`ascend-catlass-python X.Y.Z`）。
+- `dsl_version` 必须与 manifest 完全一致（`ascend-catlass X.Y.Z`）。
 - 新增知识条目必须带 `sources`，且来源 commit 在 manifest 的 `allowed_commits` 内。
 - 样例路径必须能通过样例解析脚本核对，禁止写死只在 master 存在的目录。
 
