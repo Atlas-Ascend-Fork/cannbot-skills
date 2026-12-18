@@ -1,0 +1,84 @@
+{
+  "skill_name": "aicpu-ops-debug",
+  "eval_mode": "text",
+  "evals": [
+    {
+      "id": 1,
+      "title": "日志组件标识与信息收集顺序",
+      "config": {
+        "max_tokens": 100000,
+        "ascend_platforms": ["A2"],
+        "eval_mode": "text"
+      },
+      "prompt": "AICPU 算子执行报错后，应如何在日志中按组件标识定位根因？各组件标识分别出现在什么日志位置、优先级如何？可以加载技能，不需要执行其他外部工具调用。",
+      "expected_output": "1. 回复应给出三个组件标识及优先级：[AICPU]（AICPU 算子内核，Device 侧，debug/device-*/ 中，优先级最高，算子内部日志根因总在这里）、[CCECPU]（CPU 调度框架，Device 侧，debug/device-*/ 中，用于确认 RunCpuKernel 调用链与错误传播）、[RUNTIME]（Runtime 层，Host 侧，debug/plog/ 中，用于确认 kernelName）\n2. 回复应给出信息收集顺序：先在 debug/device-*/ 搜 [AICPU] 找到算子内部具体报错行（含源文件名:行号），再搜 [CCECPU] 确认调度框架错误传播，最后在 [RUNTIME] 行确认具体算子名",
+      "expectations": [],
+      "files": []
+    },
+    {
+      "id": 2,
+      "title": "算子执行超时 E30008 排查",
+      "config": {
+        "max_tokens": 100000,
+        "ascend_platforms": ["A2"],
+        "eval_mode": "text"
+      },
+      "prompt": "训练过程中 AICPU 算子被超时 kill，日志报 E30008（AICPU operator execution timed out）。应如何定位这类超时问题？可以加载技能，不需要执行其他外部工具调用。",
+      "expected_output": "1. 回复应识别该问题属于算子执行超时类型，触发特征包括 E30008、aclrtSetOpExecuteTimeOut 相关报错\n2. 回复应给出排查路径：检查算子执行逻辑是否存在死循环或长耗时循环、是否存在异常大的 shape 导致计算量激增\n3. 回复应说明可结合超时配置（如 aclrtSetOpExecuteTimeOut）判断是算子逻辑耗时过长还是阈值设置过小，必要时通过 Profiling 采集算子耗时佐证",
+      "expectations": [],
+      "files": []
+    },
+    {
+      "id": 3,
+      "title": "自定义算子加载失败排查",
+      "config": {
+        "max_tokens": 100000,
+        "ascend_platforms": ["A2"],
+        "eval_mode": "text"
+      },
+      "prompt": "自定义 AICPU 算子运行时报 LoadCustAicpuSo failed，日志中有 dlopen error，涉及 libcust_aicpu_kernels.so。应如何定位？可以加载技能，不需要执行其他外部工具调用。",
+      "expected_output": "1. 回复应识别该问题属于自定义算子加载失败类型，关键特征是 CUST_KERNEL SO 加载错误（LoadCustAicpuSo failed、libcust_aicpu_kernels.so、dlopen error）\n2. 回复应给出排查路径：确认自定义算子包安装与 OPP 包完整性、so 文件路径与依赖库、dlopen 报错的具体原因（缺符号、权限、架构不匹配等）\n3. 回复应说明边界判定：自定义 AICPU 安装/加载失败归 OPS（自定义算子）侧继续排查",
+      "expectations": [],
+      "files": []
+    },
+    {
+      "id": 4,
+      "title": "引擎选择 unsupported 定界",
+      "config": {
+        "max_tokens": 100000,
+        "ascend_platforms": ["A2"],
+        "eval_mode": "text"
+      },
+      "prompt": "日志出现 Can't find any supported ops kernel and engine，且算子在 AICPU 引擎（aicpu_ascend_kernel）下报 unsupported。应如何定界与排查？可以加载技能，不需要执行其他外部工具调用。",
+      "expected_output": "1. 回复应识别该问题属于引擎选择失败类型，需要检查算子注册信息（如 aicpu_kernel.json、OpsKernelInfoStore）与信息库配置\n2. 回复应给出排查路径：确认算子是否有对应引擎实现、注册信息是否正确、before/after infer 与 infershape 逻辑是否导致引擎被排除\n3. 回复应说明该类问题不应先怀疑调度框架或驱动，应先从算子注册与引擎配置入手",
+      "expectations": [],
+      "files": []
+    },
+    {
+      "id": 5,
+      "title": "AICPU 算子精度问题定界",
+      "config": {
+        "max_tokens": 100000,
+        "ascend_platforms": ["A2"],
+        "eval_mode": "text"
+      },
+      "prompt": "某算子走 AICPU（Host CPU 实现）执行时计算结果与预期偏差较大，怀疑精度问题。应如何定界和排查？可以加载技能，不需要执行其他外部工具调用。",
+      "expected_output": "1. 回复应识别该问题属于算子精度类型，关键特征是 CpuKernel Compute 输出与预期偏差\n2. 回复应给出排查路径：先确认对比基准本身是否正确（标杆选择、dtype 与精度标准），再排查 C++ 实现逻辑（如 Eigen 在不同 CPU 架构上的向量化差异、x86 与 ARM 的浮点行为差异）\n3. 回复应强调结合环境信息（CPU 架构、CANN 版本）与决策树逐层排查，不能仅凭单次输出差异下结论",
+      "expectations": [],
+      "files": []
+    },
+    {
+      "id": 6,
+      "title": "问题边界判定",
+      "config": {
+        "max_tokens": 100000,
+        "ascend_platforms": ["A2"],
+        "eval_mode": "text"
+      },
+      "prompt": "AICPU 算子执行失败与 CPU 调度框架异常分别应该由哪类技能负责定位？TsdOpen 包加载失败又归属哪侧？可以加载技能，不需要执行其他外部工具调用。",
+      "expected_output": "1. 回复应给出边界判定：AICPU 算子执行失败归 OPS（AICPU 类型算子）侧定位\n2. QueueSchedule 等调度框架异常归 CPU 调度框架（cpu-schedule-debugger 技能）定位\n3. TsdOpen 包加载失败归 CPU 调度框架侧排查，自定义 AICPU 安装/加载失败仍归 OPS（自定义算子）侧",
+      "expectations": [],
+      "files": []
+    }
+  ]
+}
