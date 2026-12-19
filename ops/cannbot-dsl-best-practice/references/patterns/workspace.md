@@ -23,7 +23,7 @@ def workspace_bytes(rows, cols, row_stride, item_bytes, depth, alignment_bytes):
 
 Host 用 Tensor 分配 GM workspace，并在编译入口为每个必要参数声明 `TensorSpec`。设备内的 `Buffer/RingBuffer` 由片上资源规划管理；二者不能共用一个“总 workspace 字节数”替代各自容量检查。
 
-```text
+```python
 from cannbotdsl import Buffer, MemLoc, dtypes, from_tensor, make_layout
 
 # 在设备 DSL 中，valid_rows 是合法的运行时 i64 尺寸

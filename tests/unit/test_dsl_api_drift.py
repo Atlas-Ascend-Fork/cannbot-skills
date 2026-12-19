@@ -63,28 +63,39 @@ def python_units(path):
             lines.append(line)
 
 
+def call_name(call):
+    if isinstance(call.func, ast.Name):
+        return call.func.id
+    if isinstance(call.func, ast.Attribute):
+        return call.func.attr
+    return None
+
+
 class DslApiDriftTests(unittest.TestCase):
     def test_current_examples_avoid_removed_interfaces(self):
         for relative in CURRENT_GUIDES:
             path = ROOT / relative
-            for base_line, source in python_units(path):
+            units = list(python_units(path))
+            with self.subTest(file=relative, check="python_coverage"):
+                self.assertTrue(units, "current guide must contain a Python example")
+            for base_line, source in units:
                 with self.subTest(file=relative, line=base_line):
                     tree = ast.parse(source, filename=str(path))
                     for node in ast.walk(tree):
                         if not isinstance(node, ast.Call):
                             continue
-                        if isinstance(node.func, ast.Name):
-                            self.assertNotIn(node.func.id, REMOVED_NAMES)
-                        if isinstance(node.func, ast.Attribute):
-                            self.assertNotIn(node.func.attr, REMOVED_ATTRIBUTES)
-                            self.assertNotIn(node.func.attr, REMOVED_NAMES)
-                            keywords = {keyword.arg for keyword in node.keywords}
-                            if node.func.attr == "vsqueeze_and_storeunalign_init":
-                                self.assertNotIn("mask", keywords)
-                            if node.func.attr == "vsqueeze_and_storeunalign":
-                                self.assertIn("mask", keywords)
-                            if node.func.attr == "mem_copy":
-                                self.assertTrue({"engine", "transpose"}.isdisjoint(keywords))
+                        name = call_name(node)
+                        if name is None:
+                            continue
+                        self.assertNotIn(name, REMOVED_NAMES)
+                        self.assertNotIn(name, REMOVED_ATTRIBUTES)
+                        keywords = {keyword.arg for keyword in node.keywords}
+                        if name == "vsqueeze_and_storeunalign_init":
+                            self.assertNotIn("mask", keywords)
+                        if name == "vsqueeze_and_storeunalign":
+                            self.assertIn("mask", keywords)
+                        if name == "mem_copy":
+                            self.assertTrue({"engine", "transpose"}.isdisjoint(keywords))
 
     def test_fa_07_examples_are_isolated_from_current_generation(self):
         for relative in LEGACY_GATES:

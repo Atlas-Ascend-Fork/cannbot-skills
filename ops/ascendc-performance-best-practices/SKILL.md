@@ -47,6 +47,8 @@ DAV_3510 目标的 Reg/MicroAPI 实施先按 [VF 范例库](references/common/ar
 | Random 随机类 | RandomUniform, Dropout | — | 📋 规划中 |
 | SIMT 进阶优化 | 条件分支、离散索引等不规则操作（**编程模型层优化**；仅在算子族选定实现仍使用 SIMT 后叠加） | arch35（DAV_3510 / A5） | ✅ [性能优化指南](references/common/arch35/simt/optimization-guide.md) |
 
+涉及 `TCubeTiling → MatmulApiStaticTiling` 时，实施与答复必须明确“**Matmul 模板的第 5 个模板参数 = constexpr `MatmulApiStaticTiling`**”，并按[常量折叠策略](references/matmul/constant_folding_design.md)核对：`Init/REGIST` 传 `nullptr` 后再 `SetOrgShape`、调用点 shape 全程 `constexpr`、`singleCoreM/N/K` 填上界、尾块维度不常量化，且 `isTrans`、`BiasType` 与对象类型保持不变。
+
 “典型算子”只用于映射算子族，不代表每个变体在两代都有同等实现证据。arch22 MatMul 当前收录基础 MatMul/预加载/Split-K/缓存类策略，不提供 A5 MXFP4/MXFP8 实现；arch22 FA 当前以 FIA nonquant/MLA 源码为主要事实源，其他 FA 变体必须先证明共享 ABI、模板和 feature 路径，否则记录 `architecture_reference_gap`。
 
 > 未收录的算子族返回「该算子族优化知识暂未收录」。各族详细的优化类型、叠加关系、选型决策见该族 `references/<family>/` 目录。

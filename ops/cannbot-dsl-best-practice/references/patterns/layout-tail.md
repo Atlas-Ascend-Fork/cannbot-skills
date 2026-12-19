@@ -26,7 +26,7 @@ valid_cols = min(tile_cols, max(0, cols - col_begin))
 
 ## 视图与搬运使用不同接口
 
-```text
+```python
 from cannbotdsl import Buffer, MemLoc, dtypes, make_layout, tile_slice, mem_copy
 
 # FP16 GM → NZ L1；tile 尺寸须满足目标格式和搬运的对齐要求

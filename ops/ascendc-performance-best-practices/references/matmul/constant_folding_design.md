@@ -2,6 +2,8 @@
 
 > 适用：AscendC Matmul API；典型目标是 DAV_3510（A5），两代 API 语义一致，字段/签名以本地 `$ASCEND_HOME_PATH/include/` 与 `ascendc-docs-search` 核验为准。
 > 关联诊断：本技能负责策略与 tiling 修正建议；`aic_scalar_time` 的 bound 判定与适用门禁见 ascendc-perf-optimize `references/single-core-pipeline/scalar.md`（`aic_scalar_ratio ≥ 0.15` 且 shape 可固化/可取上界时推荐实施）。
+>
+> **核心形式（实施与答复必须明确）**：Matmul 模板的**第 5 个模板参数 = constexpr `MatmulApiStaticTiling`**，不能只泛称“使用编译期 tiling”。
 
 ## 1. 优化目标
 

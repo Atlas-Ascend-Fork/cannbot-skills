@@ -4,20 +4,20 @@
 
 ## 核心写法：先选择，再对 Tensor 操作
 
-以下为设备 DSL 结构伪码；示例每轮各选择一次写槽位与读槽位，编译器分析后续操作的资源访问。
+以下为设备 DSL 结构示例；`local_tasks`、`input_view`、`output_view` 和 `compute` 由实际实现定义。示例每轮各选择一次写槽位与读槽位，编译器分析后续操作的资源访问。
 
-```text
+```python
 from cannbotdsl import RingBuffer, MemLoc, dtypes, make_layout, mem_copy
 
 tiles = RingBuffer(MemLoc.UB, dtypes.float32,
                    make_layout((TILE_ROWS, TILE_COLS)), depth=DEPTH)
-for task in 本核任务:
+for task in local_tasks:
     write_tile = tiles.next_write()
-    mem_copy(write_tile, 当前任务的合法 GM 输入视图)
+    mem_copy(write_tile, input_view(task))
 
     read_tile = tiles.next_read()
-    对 read_tile 执行计算
-    mem_copy(当前任务的合法 GM 输出视图, read_tile)
+    compute(read_tile)
+    mem_copy(output_view(task), read_tile)
 ```
 
 `next_write()` 与 `next_read()` 从各自的零游标开始推进。实现需要保证任务、游标次数和实际访问对应；不能把一次 `next_read()` 当作等待数据的动作。一个已选 Tensor 的多个视图仍指向同一槽位，后续槽位复用会覆盖其内容。

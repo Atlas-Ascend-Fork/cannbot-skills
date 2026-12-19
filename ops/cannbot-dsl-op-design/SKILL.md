@@ -5,7 +5,7 @@ description: "根据算子规格编写分文件设计文档：数学语义、接
 
 # 算子方案设计
 
-模板中的 API 写法按 CANNBotDSL 0.8.5 核对。目标版本不同时，必须依据实际安装包或对应版本源码调整，不能混用旧版 Channel、produce/consume、reinterpret 等接口。
+模板中的 API 写法按 CANNBot-DSL 0.8.5 核对。目标版本不同时，必须依据实际安装包或对应版本源码调整，不能混用旧版 Channel、produce/consume、reinterpret 等接口。
 
 ## 输入
 

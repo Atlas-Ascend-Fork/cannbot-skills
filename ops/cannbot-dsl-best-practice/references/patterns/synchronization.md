@@ -59,19 +59,19 @@ vec_sync_wait(PIPE.MTE2, PIPE.V, LOAD_TO_VECTOR_EVENT)
 
 ## 集体同步与资源复用
 
-```text
+```python
 from cannbotdsl import BlockSync, PIPE, onchip_rewind
 
 # 以全部 AIV 汇合为例；其他参与关系选择对应的 BlockSync 场景
 phase_done = BlockSync("all_vec_to_vec", flag_id=PHASE_DONE_FLAG)
-if 本核有任务:
-    完成本核当前阶段
+if has_task:
+    run_current_phase()
 # 所有参与核均到达，不能放在“有任务”分支内
 phase_done.arrive(PIPE.MTE3)
 phase_done.wait(PIPE.MTE2)
 # 只有下一阶段显式复用片上地址时才需要，且旧存储已无后续访问
 onchip_rewind()
-进入下一阶段
+run_next_phase()
 ```
 
 `BlockSync` 按实际参与关系选择场景，并通过 `arrive(pipe)` 发布、`wait(pipe)` 等待。跨 block 的集体同步要求所有参与核都能取得进展，包括空任务核；核数查询与选择规则见 [编译与启动](compilation-launch.md)。纯 AIV 汇合可使用 `all_vec_to_vec`，纯 AIC 汇合可使用 `all_cube_to_cube`，其他核型和子核关系不能套用这两个场景。
