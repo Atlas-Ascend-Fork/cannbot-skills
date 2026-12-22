@@ -31,3 +31,7 @@ python -m accel_model.kernel.dag.gen MODEL --check
 物理转置、batch/broadcast、多归约轴及其他不支持组合会报错。
 公式被接受不代表支持任意实现结构，也不表示已经完成搜索。
 参数搜索和候选比较的输入分别见[DAG 搜索](dag-search.md)与[图搜索](graph-search.md)。
+
+## 多实现搜索
+
+给定数学语义并需要探索多个算法族或统一分派规则时，使用[算法描述与构图](algorithm-search.md)和[输入域示例](multi-case-search.md)。上面的固定 DAG 生成器仅生成符合其声明的模型。

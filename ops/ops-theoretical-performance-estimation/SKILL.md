@@ -1,6 +1,6 @@
 ---
 name: ops-theoretical-performance-estimation
-description: 从算子设计或计算流估算性能、分析瓶颈并比较方案，适用于设计期性能目标制定及 OpModel 建模与优化任务。提供 Ascend950 RegBase 纯 Vector Roofline 估算，以及 OpModel 建模、性能评估、DAG 寻优、联合寻优、空泡与数据流分析和设计文档生成；OpModel 支持范围取决于实际 wheel、模型与硬件配置。
+description: 从算子设计或计算流估算性能、分析瓶颈并比较方案，适用于设计期性能目标制定及 OpModel 建模与优化任务。提供 Ascend950 RegBase 纯 Vector Roofline 估算，以及 OpModel 建模、下界与候选估时、分核和流水搜索、联合优化、诊断及设计交接；OpModel 支持范围取决于实际 wheel、模型与硬件配置。
 ---
 
 # 算子理论性能估算
@@ -12,12 +12,17 @@ description: 从算子设计或计算流估算性能、分析瓶颈并比较方�
 | 任务 | 入口与范围 |
 | --- | --- |
 | Ascend950 / DAV_3510 RegBase 纯 Vector 的理论上限与目标时延 | 本文下方的 Roofline 流程，使用内置标定数据，无需安装 OpModel |
-| 明确使用 OpModel，或需要模型支持的 Cube / Vector / 混合计算、DAG 方案评估与搜索 | 读取 [OpModel 工作流入口](ops-opmodel-toolkit/SKILL.md)，按实际 wheel、模型、硬件配置与成本依据确认支持范围 |
+| 明确使用 OpModel，或需要 Cube / Vector / 混合算子的模型评估、候选估时、方案搜索和设计交接 | 读取 [OpModel 工作流入口](ops-opmodel-toolkit/SKILL.md)，按实际 wheel、模型、硬件配置与成本依据确认支持范围 |
 
 OpModel 子目录整体随本 skill 安装，包含工作流、示例、模板、脚本和独立评测。
 进入该路径时直接读取子目录的 `SKILL.md`，无需客户端将它单独发现为技能；将
 `OPMODEL_SKILL_DIR` 设置为该子目录的绝对路径。安装、建模与运行约束均按子入口执行，
 模型和结果保存在用户工作区。已有模型或指定方法的任务沿用其路径。
+
+进入 OpModel 路径后，优先使用已有环境或用户提供的离线 wheel。联网安装、升级或覆盖
+已有结果前确认授权范围，默认写入独立的新目录。若缺少兼容包或硬件配置，记录缺口和
+失败日志，说明可完成的静态检查及未验证项。保留原模型和约束，不能用 Roofline 的结果
+代替未完成的 OpModel 仿真。
 
 Roofline 结果是其建模假设下的时延下界。OpModel 可估算公式下界，也可给出声明硬件、成本与调度下的模型耗时。
 报告注明所用路径、完整 case 或局部范围及验证状态，不直接混用两者的排名或验收阈值。

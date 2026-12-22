@@ -1,0 +1,30 @@
+# 固定实现或只有一种可行结构时，在 single_reason 中说明理由。
+single_reason: null
+candidates:
+  - id: null
+    role: baseline
+    algorithm: null
+    dataflow: null
+    parallelism: null
+    reuse: null
+    storage: null
+    dependency: null
+    applicability: null
+    benefit: null
+    added_cost: null
+    risk: null
+    excluded: null
+  # 按需增删备选。已排除的备选填写具体原因，尚未评估的保持 null。
+  - id: null
+    role: alternative
+    algorithm: null
+    dataflow: null
+    parallelism: null
+    reuse: null
+    storage: null
+    dependency: null
+    applicability: null
+    benefit: null
+    added_cost: null
+    risk: null
+    excluded: null

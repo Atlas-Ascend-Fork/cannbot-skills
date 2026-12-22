@@ -1,0 +1,6 @@
+# Compare tilings of the same 64 rows with the existing dag_run stage boundaries.
+name: row_tile
+shape: {rows: 64}
+
+# replay_top sets the number of finalists to replay. top_k limits the reported rankings.
+search: {top_k: 3, replay_top: 3}

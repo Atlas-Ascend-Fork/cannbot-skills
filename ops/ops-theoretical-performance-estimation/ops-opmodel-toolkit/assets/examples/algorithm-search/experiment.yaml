@@ -1,0 +1,26 @@
+kind: algorithm_search
+semantic: semantic.yaml
+algorithm: algorithm.yaml
+hardware: ascend_950DT_9582
+costs: costs.yaml
+notifications:
+  mode: fixed_latency
+  cycles: 1
+  source: Assume one cycle per cross-engine dependency
+input_domain:
+  points:
+  - name: aligned
+    params: {R: 8, K: 16, N: 16}
+    seed: 4731
+  - name: tail
+    params: {R: 5, K: 19, N: 7}
+    seed: 4732
+  - name: unseen
+    role: holdout
+    params: {R: 7, K: 17, N: 11}
+    seed: 4733
+mapping:
+  cores: [1, 2]
+  budget: 4
+  placement: [staged]
+pipeline: {budget: 3, shortlist: 2, max_swaps: 1}

@@ -1,0 +1,29 @@
+version: 3
+hardware: ascend_950DT
+scope: windows
+spaces:
+  UB: {memory: UB, capacity: 544}
+slots:
+  work:
+    space: UB
+    size: 544
+    base: 0
+    fixed: true
+    views:
+      data:
+        size: 544
+        pitch: {baseline: 256, candidates: [256, 224], rows: 3, row_bytes: 32}
+events:
+  store: {}
+  copy: {after: [store]}
+windows:
+  - name: 跨步写
+    space: UB
+    phases:
+      - - {event: store, slot: work, view: data, role: write, mode: strided,
+           width: 32, blocks: 3, block_stride: 256, mask: 5}
+  - name: 搬运源
+    space: UB
+    phases:
+      - - {event: copy, slot: work, view: data, role: read, mode: dma,
+           width: 32, rows: 3, row_stride: 256}

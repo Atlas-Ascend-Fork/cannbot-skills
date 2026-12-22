@@ -1,0 +1,6 @@
+# List stages in readiness order. A contract result in steps may span stages.
+# Use unique version names in reads and writes. Put control dependencies in after.
+stages:
+  - {id: null, steps: [], reads: [], writes: [], after: []}
+# Keep cross-task reads out of reads. Specify producer, consumer, value, offset and initial.
+cross_task: []

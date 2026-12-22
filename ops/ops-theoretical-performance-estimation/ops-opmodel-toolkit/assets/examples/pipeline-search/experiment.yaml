@@ -1,0 +1,8 @@
+kind: pipeline_search
+semantic: semantic.yaml
+hardware: ascend_960
+budget: 12
+cost_source: 行归约教程的合成启动周期与每周期处理元素数
+vector_costs: {add: [2, 4], sum: [3, 4]}
+cases:
+  - {name: row_sum, params: {R: 3, C: 17}}

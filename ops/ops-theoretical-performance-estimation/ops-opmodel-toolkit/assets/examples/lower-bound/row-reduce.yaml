@@ -1,0 +1,7 @@
+hardware: ascend_950PR
+inputs:  {X: {shape: [9, 65], dtype: fp32, location: HBM}}
+outputs: {Y: {shape: [9], dtype: bf16, location: HBM}}
+formula: 'Y = cast(sum(X, axis=-1), "bf16")'
+finite:
+  rv_clock_ghz: 1.65
+  search: {max_candidates: 4}

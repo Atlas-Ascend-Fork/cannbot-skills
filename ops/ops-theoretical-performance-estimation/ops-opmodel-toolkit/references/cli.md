@@ -55,3 +55,21 @@ python -m accel_model.app.cli.agent_search --help
 `estimate_vf/search_vec_plans`，不要推测存在同名 CLI 或把 `vf_plans` 交给原生
 `search_bundle`。用户实现的编译反馈通过[反馈接口](framework/compile-feedback.md)接入，
 本工具集不提供通用编译命令。
+
+## Skill 脚本与可回放实验
+
+以下路径相对 `$OPMODEL_SKILL_DIR/scripts`，用 `python -IB` 从用户项目调用。脚本及资源随 Skill 提供，`python -m accel_model...` 的模块和硬件资源由已安装的发行包提供。
+
+| 任务 | 调用与输入 |
+|---|---|
+| 检查版本和缺失接口 | [check_interfaces.py](../scripts/check_interfaces.py) 或 `--list` |
+| 设计、检查与复核 | [validate_design.py](../scripts/new_operator/validate_design.py) 的 `init/check/prepare/review/status`，见[设计步骤](new-operator/design-workflow.md) |
+| 定义与运行 | `new_operator/check_consistency.py`、`validate.py`、`verify.py`、`check_deps.py`，输入要求见[模型验收](new-operator/validation.md) |
+| 估时 | `lower_bound/estimate.py INPUT` 和 `candidate_timing/estimate.py [--bound-only 或 --detailed] INPUT`，见[对照示例](perf-eval/lower-bound.md) |
+| 分核与复用 | `model_opt/auto_partition.py`、`model_opt/check_evidence.py`，见[负载均衡](model-opt/load-balance.md) |
+| 固定图细流水 | `python -m accel_model.app.cli.graph_search --experiment FILE --output NEW_DIR`，按[回放示例](new-operator/implementation-search.md)另用 `--replay-pipeline PLAN` |
+| 算法族与分派 | 同一实验入口，冻结后用 `--apply-domain-policy POLICY --input INPUT --output NEW_DIR`，见[跨形状示例](framework/multi-case-search.md) |
+| Bank 布局 | `python -m accel_model.app.cli.buffer_layout --manifest FILE --output NEW_JSON`，见[静态窗口示例](framework/bank-layout.md) |
+| 利用率与空泡 | `diagnostics/mfu_mbu.py` 读取[完整 case](diagnostics/utilization.md)，`diagnostics/pipe_gaps.py` 读取[原始 trace](dag-bubble-opt.md) |
+| 硬件 | `hardware/probe_hardware.py --offline`，生成与比对见[硬件准备](hardware-preparation.md)和[CANN 提取](hardware/cann.md) |
+| 交付绑定 | `shared/validate_delivery.py`，见[检查命令](shared/design-handoff.md#交付检查入口) |

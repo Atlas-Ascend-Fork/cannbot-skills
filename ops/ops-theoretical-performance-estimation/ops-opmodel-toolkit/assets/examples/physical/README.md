@@ -7,7 +7,9 @@
 在用户项目目录，激活已安装 OpModel 的环境后运行：
 
 ```bash
+test ! -e work/my_physical
 cp -R "$OPMODEL_SKILL_DIR/assets/examples/physical" work/my_physical
+chmod -R u+w work/my_physical
 opmodel work/my_physical --case work/my_physical/case.yaml \
   --output work/physical \
   --backend both --trace --gates capacity,assignment_coverage,region_coverage,quantity,runtime

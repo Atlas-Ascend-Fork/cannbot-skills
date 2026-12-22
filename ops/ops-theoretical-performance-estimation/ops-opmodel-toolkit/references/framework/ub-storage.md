@@ -32,13 +32,15 @@ cube:
 ## 固定 L1/UB
 
 ```yaml
-storage:
-  - {name: local, memory: UB, physical_bytes: 8192, slots: 1, owner: AIV_AGG}
+buffers:
+  - {name: local, mem: UB, physical_bytes: 8192, slots: 1, owner: AIV_AGG}
 ```
 
 `physical_bytes/slots` 为正整数或模型支持的参数表达式。UB 大小按每 AIV 给出，
 L1 按 AIC 给出；padding 和对齐空间包含在物理大小内。
-同名分配不再重复放入 `buffers`，逻辑版本结束不表示固定空间缩小。
+普通池和版本化分配统一在 `buffers` 登记，同名分配只声明一次。一个分配不能同时由普通 pool 和版本引用管理。固定占用按 `physical_bytes × slots` 计算，逻辑版本结束不会减少占用。
+
+版本引用可用 `use_pools: [{pool: local, slot: 0, version: 1, region: [0, 16, 0, 64]}]` 保留半开区域至消费指令完成。实际读写由端点或 `storage_reads/storage_writes` 指明。槽复用前核实所有重叠区域的末读和释放事件。
 
 move 操作数可引用固定分配：
 

@@ -1,23 +1,27 @@
 # 安装与环境
 
-默认通过华为云 PyPI 镜像安装兼容当前 Python 和平台的最新 OpModel 包，包括预发布版本。
+先核对当前环境的版本和所需接口，已有环境满足任务时直接复用。用户提供了可信
+wheel 和依赖时，优先用[离线安装](#离线安装)。需要联网安装或升级且用户尚未授权时，
+先确认可用的包源、目标环境和是否允许预发布版本。默认联网命令使用华为云 PyPI 镜像，
+选择兼容的最新版本，含预发布版本。仅允许稳定版时去掉 `--pre`。
 Python 范围以包声明的 `Requires-Python` 为准，操作系统、架构和 ABI 支持
 以发布的 wheel 标签为准。下面使用 Linux shell；运行前核对已安装包的实际接口。
 软件仿真无需 NPU 或 C/C++ 编译器。
 
 ## 安装完整 skill
 
-从 cannbot-skills 取得整个 `ops/ops-theoretical-performance-estimation/ops-opmodel-toolkit/` 目录，复制到客户端支持的
-技能目录，保留 `SKILL.md`、`references/`、`scripts/`、`assets/` 等子目录。
-例如可复制到用户算子项目的 `.agents/skills/ops-opmodel-toolkit/`；使用其他技能
-目录的客户端按其目录约定安装。已有目标目录时先比较用户改动。
+按客户端的安装方式选择一个入口，避免重复注册。已有目标目录时先比较用户改动。
 
-也可以随父技能 `ops-theoretical-performance-estimation` 整体安装，由父入口读取
-本目录的 `SKILL.md`。此时下方 `OPMODEL_SKILL_DIR` 应指向父技能内的
-`ops-opmodel-toolkit` 子目录，而非父技能根目录。
+- **随父技能安装**。安装整个 `ops-theoretical-performance-estimation` 目录。由父入口
+  读取 `ops-opmodel-toolkit/SKILL.md`，无需客户端单独发现子技能。
+  `OPMODEL_SKILL_DIR` 指向父技能内的 `ops-opmodel-toolkit` 子目录。
+- **独立安装**。从 cannbot-skills 复制整个
+  `ops/ops-theoretical-performance-estimation/ops-opmodel-toolkit/` 到客户端的技能目录，
+  例如用户算子项目的 `.agents/skills/ops-opmodel-toolkit/`，保留所有子目录。
+  通过客户端发现的 `ops-opmodel-toolkit` 同名入口调用，或让代理直接读取该目录的
+  `SKILL.md`。`OPMODEL_SKILL_DIR` 指向独立安装的目录。
 
-客户端发现 skill 后，通过 `ops-opmodel-toolkit` 同名入口调用；也可以要求代理
-读取本目录的 `SKILL.md`。Python 包需另外安装，pip 不会安装这些文档和示例。
+两种方式都需要另行安装 Python 包。pip 不会安装这些文档和示例。
 
 ## 设置资料路径和用户项目
 
@@ -31,10 +35,13 @@ export OPMODEL_SKILL_DIR="$PWD/.agents/skills/ops-opmodel-toolkit"
 test -f "$OPMODEL_SKILL_DIR/SKILL.md"
 export OPMODEL_WORKSPACE="$PWD/work"
 mkdir -p "$OPMODEL_WORKSPACE"
+export TMPDIR="$OPMODEL_WORKSPACE" TMP="$OPMODEL_WORKSPACE" TEMP="$OPMODEL_WORKSPACE"
+export PYTHONDONTWRITEBYTECODE=1
+export OP_DIR="$OPMODEL_WORKSPACE/operators/my_operator"
 ```
 
 完整 case 输出不能位于系统 `/tmp` 下；搜索会话必须位于 `OPMODEL_WORKSPACE`
-的子目录。相对的 `work/` 均指当前用户项目中的目录。每次实验使用新的输出目录。
+的子目录。将 Python 缓存和编译、预测的临时文件留在用户环境，避免向 Skill 与安装包写入。相对的 `work/` 均指当前用户项目中的目录。每次实验使用新的输出目录。
 
 ## 联网安装 wheel
 
@@ -59,7 +66,7 @@ pip 根据环境兼容性与依赖约束选择版本，说明见 [pip 安装文�
 
 ## 离线安装
 
-在与目标 Python/平台相同的联网环境中，下载当前兼容的最新 OpModel wheel 及其依赖：
+已有完整的本地 wheel 和依赖时跳过下载。否则，在获准联网且与目标 Python/平台相同的环境中准备安装包。
 
 ```bash
 python -m pip download --pre --index-url https://repo.huaweicloud.com/repository/pypi/simple --only-binary=:all: \
@@ -96,3 +103,21 @@ python -c "from importlib.metadata import version; print(version('opmodel'))"
 
 环境记录只对应本次验证；后续升级后重新运行项目检查并保存新的记录。
 安装后可直接运行目标模型；需要演示时参阅[最小 MatMul 示例](quickstart.md)。
+
+## 指定本地 wheel
+
+本轮已提供发行文件时，在独立环境中设置 `OPMODEL_WHEEL` 为该文件的绝对路径。先核对解释器、架构、wheel 的 Python 和 ABI 标签。manylinux 的 glibc 下限必须与当前系统兼容，可从 `python -m pip debug --verbose` 查看可用标签。离线时将依赖文件放在 `WHEELHOUSE`。
+
+```bash
+python -m pip install --no-index --find-links "$WHEELHOUSE" "$OPMODEL_WHEEL"
+python -m pip check
+python -IB "$OPMODEL_SKILL_DIR/scripts/check_interfaces.py"
+```
+
+按[版本与验证](distribution.md)对所用功能运行冒烟与回归。这里只消费已有发行文件。若可选编译器、硬件包、VF 运行库或设备不可用，保留对应能力缺口。
+
+## 独立工作区
+
+`OPMODEL_SKILL_DIR` 指向随附脚本和模板的安装根目录。将 `OPMODEL_WORKSPACE` 指到用户可写的绝对路径，置于 Skill、安装包和系统临时目录以外。此目录可以不受 Git 管理。模型放在 `operators/`，设计草稿放在 `plans/`，搜索、跟踪和验证分别使用新的子目录，避免写回模型原件。文档使用 `work/…` 的示例假定从用户项目根目录运行并按上文设置工作区。换目录时同步调整示例路径。
+
+用激活环境的 Python 运行脚本，无需额外设置模块搜索路径。建议设置 `PYTHONDONTWRITEBYTECODE=1` 避免生成缓存。只读取可信来源的模型，运行前检查 Python hooks 和自定义评价器。纯设计表和文档检查只需要 Python 和 PyYAML，仿真、估时和搜索需安装相应版本的 OpModel。先检查[能力矩阵](capabilities.md)，必要时按[升级排查](troubleshooting.md)保留具体缺失接口。

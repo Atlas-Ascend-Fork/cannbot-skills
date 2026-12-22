@@ -1,0 +1,18 @@
+# operations 对应 task_graph.implementation，instructions 按静态指令位置列出种类。
+stages:
+  - id: null
+    operations: []
+    instructions: []
+    wait_for: []
+    schedule: null
+    publish: null
+    cost: null
+    # 每项含 name、steps（契约结果名列表）、axis、precision、rounding、write、calls、cost。
+    vfs: []
+outputs:
+  - {name: null, writer: null, extent: null}
+# 预期生效的声明值。点分路径按文件根定位，含列表时用从零开始的下标。
+# costs 与 search 各保留至少一项实际约束，可补充其他五份定义中的关键约束。
+bindings:
+  costs: {}
+  search: {}

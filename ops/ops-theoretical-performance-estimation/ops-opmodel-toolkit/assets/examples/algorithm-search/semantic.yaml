@@ -1,0 +1,46 @@
+dimensions:
+  R: {default: 8, min: 1, max: null}
+  K: {default: 16, min: 1, max: null}
+  N: {default: 16, min: 1, max: null}
+tensors:
+- {name: X, shape: [R, K], dtype: fp32, role: input}
+- {name: W, shape: [K, N], dtype: fp32, role: input}
+- {name: B, shape: [N], dtype: fp32, role: input}
+- {name: product, shape: [R, N], dtype: fp32, role: temporary}
+- {name: bias, shape: [R, N], dtype: fp32, role: temporary}
+- {name: Y, shape: [R, N], dtype: fp32, role: output}
+operations:
+- name: product
+  operation: contraction
+  inputs:
+  - {tensor: X, version: 0}
+  - {tensor: W, version: 0}
+  outputs:
+  - {tensor: product, version: 0}
+  attrs: {}
+  state_effects: []
+- name: bias
+  operation: broadcast
+  inputs:
+  - {tensor: B, version: 0}
+  outputs:
+  - {tensor: bias, version: 0}
+  attrs:
+    axes: [0]
+  state_effects: []
+- name: Y
+  operation: add
+  inputs:
+  - {tensor: product, version: 0}
+  - {tensor: bias, version: 0}
+  outputs:
+  - {tensor: Y, version: 0}
+  attrs: {}
+  state_effects: []
+outputs:
+- {tensor: Y, version: 0}
+layouts: []
+final_state_versions: []
+numeric: {mode: tolerance, atol: 0.0001, rtol: 0.0001, equal_nan: false}
+tensor_numeric: []
+transform_sources: [split, reduction, materialize, route, schedule]

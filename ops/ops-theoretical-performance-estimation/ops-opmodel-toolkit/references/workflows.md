@@ -4,15 +4,18 @@
 
 | 用户输入与目标 | 工作流 | 交付 |
 | --- | --- | --- |
-| shape、精度与驻留边界，可附公式，求下界或有限批次时间 | [公式下界](perf-eval/lower-bound.md) | 默认给分组 Roofline 与必经首尾；可选双侧梯形参考，详细模式给候选提交时间 |
+| shape、精度与驻留边界，可附公式，求下界或有限批次时间 | [公式下界](perf-eval/lower-bound.md) | 按语义给必要工作量下界；给定候选后另列条件下界、梯形参考或有限排程提交时间 |
 | 公共模型 ID 或模型目录，固定方案求耗时 | [性能评估](perf-eval.md) · [运行入口](python-api.md) | 同一完整 case 的耗时、范围、瓶颈 |
-| 固定实现只调 tile、分核或缓冲；或明确允许比较不同实现结构 | [DAG 寻优](agent-dag-opt.md) | 分别按 `tune` 或 `explore` 评价，记录实际覆盖并复评 |
-| 从公式或实现新建模型 | [新算子建模](new-operator.md) | 完整语义、case 分派、固定定义和验证结果 |
+| 固定实现只调 tile、分核或缓冲；或比较不同实现结构 | [DAG 寻优](agent-dag-opt.md) | 分别按 `tune` 或 `explore` 评价，记录实际覆盖并复评 |
+| 从公式新建或按指定实现复现 | [新算子建模](new-operator.md) · [分阶段设计](new-operator/design-workflow.md) | 默认比较可行实现族、等价 VF 和细阶段流水；复现和单点基线按限定范围 |
 | 新建或修改 VF，或改变其分片 | [VF 成本](framework/vf-costs.md) · [Vec 计划](framework/vec-plans.md) | 逐调用记录编译预测或公式估算的来源，初筛可用指令流搜索 |
 | 已有 trace 查空泡、或要求看 stage 连接 | [空泡分析](dag-bubble-opt.md) · [数据流图](dag-dataflow-graph.md) | 观察窗、等待依据或静态连接；要求验证假设时再安排对照实验 |
 | 完整 case 的计算或 HBM 带宽利用率 | [MFU 与 MBU](analysis.md#完整-case-的-mfu-与-mbu) | 工作量、整机峰值、有效周期与指标 |
 | 实现与模型联合优化，或搬运参数需要复校 | [联合寻优](joint-optimization/guide.md) · [搬运契约](framework/transfer-contracts.md) | 正确性、实测和模型反馈；按覆盖与偏差决定复校 |
 | 将已有候选交给开发实现 | [设计交接](opmodel-design-gen.md) | 每个实现模板的设计、调用点、VF 函数体、回放和验收 |
+| 硬件匹配、INI 与搬运参数 | [只读探测](hardware/read-only-probe.md) · [CANN 参数](hardware/cann.md) · [独立复校](hardware/transfer-calibration.md) | 记录 SKU、版本、声明、消费依据及资格 |
+| 多实现族与跨形状方案 | [逐族搜索](model-opt/family-evolution.md) · [分派复验](framework/multi-case-search.md) | 逐族预算、覆盖与冻结策略在留出形状上的结果 |
+| 审查模型或交付 | [共享验收](shared/acceptance.md) · [交付检查](shared/design-handoff.md#交付检查入口) | 逐项限定结论，核对模板、用例与运行身份 |
 
 公式下界、固定方案、参数搜索和结构探索各自的完成条件见[性能评估](perf-eval.md)。接续任务保留已冻结的输入、硬件、成本和有效观察。
 
@@ -20,7 +23,7 @@
 
 ```text
 使用 ops-opmodel-toolkit，把这份算子公式建立成可运行的模型。
-先确认完整 shape、数值语义和成本来源，交付固定 case 与建模验证结果。
+先确认完整 shape、数值语义和成本来源，先建立固定 case，再按预算比较可行实现和细流水，交付模型与验证记录。
 ```
 
 ```text

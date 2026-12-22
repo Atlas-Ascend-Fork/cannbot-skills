@@ -1,0 +1,4 @@
+- name: one
+  overrides: {M: 128, N: 128, K: 256, num_groups: 1, num_tasks: 1}
+- name: two
+  overrides: {M: 256, N: 128, K: 256, num_groups: 2, num_tasks: 1}

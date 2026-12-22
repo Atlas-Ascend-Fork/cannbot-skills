@@ -1,0 +1,16 @@
+# Count each physical pool once, using the bytes available to one execution unit.
+# If capacity is unknown, use null and document what still needs verification.
+basis: null
+pools:
+  - {id: null, mem: null, capacity_bytes: null}
+# bytes is the size of one slot before alignment. List slot IDs in version order.
+# Use null for local storage absent from operator.buffers and explain why.
+buffers:
+  - name: null
+    model_buffer: null
+    pool: null
+    bytes: null
+    align: null
+    slots: null
+    versions:
+      - {value: null, slot: null, producer: null, consumers: [], release: null}

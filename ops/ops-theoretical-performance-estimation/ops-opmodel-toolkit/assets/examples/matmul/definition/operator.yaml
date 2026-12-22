@@ -42,9 +42,6 @@ buffers:
 pipeline:
   phases:
   - - C1
-  tokens:
-    M:
-    - C1
   dataflow: []
 params:
   use_unitflag: 0

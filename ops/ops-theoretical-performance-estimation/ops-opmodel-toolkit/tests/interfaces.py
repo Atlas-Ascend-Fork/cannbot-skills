@@ -42,7 +42,7 @@ def base_model(name):
         hardware="ascend_950DT",
         params=dict(rows=16, cols=32, num_tasks=1, num_groups=1),
         buffers=[],
-        pipeline=dict(phases=[["Copy"]], tokens={}, dataflow=[]),
+        pipeline=dict(phases=[["Copy"]], dataflow=[]),
     )
     return root, op
 
@@ -79,6 +79,8 @@ def python_stage():
 def physical_stage():
     root = Path("work/physical_python")
     shutil.copytree(ROOT / "assets/examples/physical", root)
+    for path in (root, *root.rglob("*")):
+        path.chmod(path.stat().st_mode | 0o200)
     dag_path = root / "definition/dag.yaml"
     dag = yaml.safe_load(dag_path.read_text())
     stage = dag["kernels"].pop("Vector")

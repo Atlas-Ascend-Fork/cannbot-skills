@@ -7,13 +7,13 @@
 ## 推导拓扑
 
 先列每项计算与搬运的输入、输出、实际执行单元、消费者及状态读写，再划分 stage。
-stage 是建模单元，phase 决定阶段推进，token 表示软件计算顺序；三者不等于物理核。
+stage 是建模单元，phase 决定阶段推进，完成顺序由生产者信号与消费者等待决定。阶段划分不能代替物理核映射。
 物理 AIC/AIV 交接须另外声明 owner、区域与协议，见[物理执行](../framework/physical-execution.md)。
 
 | 需要确定的内容 | 推导依据 |
 | --- | --- |
 | phase | 真实可重叠工作、阶段交接与容量；固定一种分法不能证明其他划分无效 |
-| token | M/VEC 上的软件顺序；保留实现要求的递推，不为无关工作增加门控 |
+| 完成依赖 | 生产指令声明 `signals`，消费指令用 `after` 等待，跨阶段用 `dataflow` 连接。递推保留真实偏移与首项初始化 |
 | dataflow | 同一逻辑值的生产者与消费者，包含组内/跨组 task 身份 |
 | buffer | 存储层、每槽物理字节、并发版本、取得与最后使用边界 |
 | 参数域 | 语义限制、dtype/对齐、硬件容量及实现可调范围 |
@@ -35,7 +35,7 @@ stage 是建模单元，phase 决定阶段推进，token 表示软件计算顺�
 | `semantic.yaml` | 数学语义、输入输出与独立参考；覆盖、归约、状态及数值标准 |
 | `workload.yaml` | 公开 case 输入、默认值与派生；shape、tile、逐核投影保持可追溯 |
 | `split.yaml` | 任务空间、原子约束与逐核参数；异构 task 不靠平均数替代 |
-| `operator.yaml` | 硬件引用、参数、buffer、phase、token、dataflow、运行策略 |
+| `operator.yaml` | 硬件引用、参数、buffer、phase、完成依赖、dataflow、运行策略 |
 | `dag.yaml` | 真实指令、循环、条件、搬运形状、dtype、pool 与依赖 |
 | `costs.yaml` | 成本来源、单位、适用域、实现绑定及未知项 |
 
@@ -106,7 +106,7 @@ Python Stage 的注册与接口见[Python Stage](python-stages.md)。
 | 不规则但有限的任务声明 | 用 workload 推导或 `Stage.build(context)` 生成 DAG | Python 构图不提供任意运行时分支 |
 | 多种模板 | 每份模板保留完整定义、适用域及独立运行入口 | 一个模板通过不能替其他模板背书 |
 
-形成推导表后再填 phase、token、dataflow 与 buffer；可行起点不是唯一最优方案。
+形成推导表后再填 phase、完成依赖、dataflow 与 buffer；可行起点不是唯一最优方案。
 变换搬运和跨步读取按[搬运契约](../framework/transfer-contracts.md)区分逻辑量、实际读写和物理容量。
 写 YAML 时给复杂表达式及成本假设说明来源；注释用于解释设计依据，不复制框架实现。
 

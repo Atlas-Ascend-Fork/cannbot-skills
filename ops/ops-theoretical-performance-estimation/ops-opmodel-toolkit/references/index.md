@@ -18,10 +18,18 @@ OpModel 用模型描述算子的计算、搬运、任务分配和资源约束，
 教程中的命令以同一个可编辑的[矩阵乘示例](../assets/examples/matmul/README.md)演示。请从用户项目目录运行示例命令，并通过 `OPMODEL_SKILL_DIR` 定位本 skill，使用 `work/` 保存结果。
 重复运行时选择新的输出目录。
 
+## 从任务进入
+
+[工作流索引](workflows.md)按输入和交付范围选择入口。新建算子按[六阶段设计](new-operator/design-workflow.md)、[模型校验](new-operator/validation.md)、[实现搜索](new-operator/implementation-search.md)推进。已有模型可直接[评估或寻优](perf-eval.md)。正式交付复用[验收](shared/acceptance.md)与[开发交接](shared/design-handoff.md)。
+
 ## 按问题查阅
 
 | 问题 | 文档 |
 | --- | --- |
+| 区分公式下界和给定排程 | [理论下界](lower-bound/theory.md)、[条件估时](lower-bound/candidate-timing.md) |
+| 检查分核、复用与证据 | [负载均衡](model-opt/load-balance.md)、[资格与复用](model-opt/evaluation-contract.md) |
+| 分析 MFU、MBU、空闲区间与依赖 | [利用率](diagnostics/utilization.md)、[流水空泡](dag-bubble-opt.md) |
+| 核对平台参数与模型差异 | [只读探测](hardware/read-only-probe.md)、[配置对照](hardware/cann.md)、[独立验证](hardware/identification.md) |
 | 模型文件、存储/控制字段、搜索调用和验证范围 | [框架参考](framework/index.md) |
 | 模型每个文件负责什么、表达式怎么写 | [模型配置参考](model-reference.md) |
 | 如何确认目标、来源和配置 | [硬件准备](hardware-preparation.md)、[硬件配置](hardware.md) |

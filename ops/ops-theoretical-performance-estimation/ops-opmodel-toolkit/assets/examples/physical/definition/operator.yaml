@@ -35,7 +35,6 @@ pipeline:
   phases:
   - - Cube
     - Vector
-  tokens: {}
   dataflow: []
 run:
   split_strategy:

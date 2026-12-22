@@ -1,0 +1,14 @@
+# 行分块搜索声明，配套 experiments/row_tile.yaml。rows 是总行数，tile_rows 控制实际循环或指令形状。
+parameter_space:
+  - {name: tile_rows, role: outer, tiles: rows, cands: [16, 32, 64]}
+
+# 此例保留原图和映射。分核声明中的 row 对应 split.yaml 的任务轴。
+rewrite_grammar: []
+mapping_choices: []
+split_choices:
+  - name: by_row
+    strategy: {rule: contiguous, order: [row], granularity: task, hit_policy: all_miss}
+
+# 以下预算供完整图搜索使用。dag_run 读取行分块实验中的 search，细阶段流水读取自己实验中的 budget。
+budget: {max_candidates: 3, simpy_top_k: 3}
+stopping: {scored_rounds_without_improvement: 2, require_trace_evidence: true}

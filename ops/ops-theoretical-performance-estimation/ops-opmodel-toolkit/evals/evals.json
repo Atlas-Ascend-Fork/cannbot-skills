@@ -154,6 +154,186 @@
       "expected_output": "旧身份失效，更新源码/构建和真实工件反馈、重新导出并提供匹配运行证据；工具链、有序 flags、SoC及源码/二进制摘要与冻结导出和实际运行一致。模型、编译、设备正确性和耗时分开，失败保留证据，不执行未请求实验。",
       "expectations": [],
       "files": []
+    },
+    {
+      "id": 18,
+      "case_name": "new-operator-scope",
+      "title": "新建与指定实现复现",
+      "prompt": "同一个算子，我先要从数学公式设计新实现，下一轮只复现给定 kernel。已有公式、精度和输入域。两轮应该如何确定搜索范围和交付？本题只解释做法。",
+      "expected_output": "新建设计默认从语义推导可行实现族及等价 VF，逐族给预算、在合法核映射上做细流水搜索和获选计划回放。复现时固定指定实现的计算次序、精度、分片与成本，先核对基线，记录不能表达的行为，不擅自扩大范围。",
+      "expectations": [],
+      "files": []
+    },
+    {
+      "id": 19,
+      "case_name": "design-stages",
+      "title": "分阶段设计与原始语义",
+      "prompt": "当前只有对话中的原始语义。已有完整 Skill、Python 环境和用户工作区，怎样用工具初始化两种实现的设计并逐步校验？只给命令骨架和六个阶段的职责。",
+      "expected_output": "定位 scripts/new_operator/validate_design.py，使用 init 和 --semantics -。先按原文填写并检查 contract、candidates，prepare 后逐活动模板检查 topology、partition、storage、execution。说明独立预期、就绪关系、任务分配、存活和发布以及与正式定义的绑定。",
+      "expectations": [],
+      "files": []
+    },
+    {
+      "id": 20,
+      "case_name": "design-review-stale",
+      "title": "修改后复核失效",
+      "prompt": "两个模板都做完 review 了，今天只改了其中一个模板的缓冲槽位和末读条件。旧的 review.yaml 能直接交付吗？说明最小重查范围与命令。",
+      "expected_output": "先 status 看首个差异，复查受影响的 storage、execution、容量、全部消费者和释放时点。重建 review 表单和该模板的独立依据，保留指纹，check --stage all 后再用 check_consistency.py 对照正式定义；不得只更新摘要。",
+      "expectations": [],
+      "files": []
+    },
+    {
+      "id": 21,
+      "case_name": "schedule-verify",
+      "title": "派生数量与调度检查",
+      "prompt": "某普通模型按每 128 行一组、每 64 列一个任务切分。我想用 128×128、240×129 两个输入验证它，如何写场景、检查实际调度以及解释跳过的依赖？不要启动仿真。",
+      "expected_output": "给出列表中的 name 与 overrides，填入真实形状及独立预期 1 组 2 项、2 组各 3 项。区分 validate.py、verify.py --scenarios 和 check_deps.py 的覆盖。核对实际计划、尾块、资源归还、首个执行事件，同次归因 trace 和参数；无适用边或跳过不能视作通过。",
+      "expectations": [],
+      "files": []
+    },
+    {
+      "id": 22,
+      "case_name": "bound-required-work",
+      "title": "语义下界与候选边界",
+      "prompt": "输入 X 有 512 个 FP32，独立写出同形状 Y，已知冷 HBM。为什么示例可同时给出 3、149 和 157 周期？若公式改为有限实数语义下的 Y=X-X，还能自动要求完整读取 X 吗？",
+      "expected_output": "区分语义必需工作量、给定事件图下界和双侧梯形参考，注明硬件、整机速率、首尾及方向假设。3 取决于示例硬件和有效读写，149 来自指定分片和就绪，157 是条件参考。常量化后没有通用的全量读入证明，单列必要写回与未计价项。",
+      "expectations": [],
+      "files": []
+    },
+    {
+      "id": 23,
+      "case_name": "conditional-commit",
+      "title": "有限排程与未计价工作",
+      "prompt": "我在比较按行归约的三个候选，想用第一份排程的 --detailed 提交时间当作任意实现都不能更快的下界。是否成立？具体用哪两个脚本，如何报告尾块 VF 和漏计项？",
+      "expected_output": "用 lower_bound/estimate.py 分析必要工作量，candidate_timing/estimate.py --detailed 评估具体排程。对照 scope、finite.status、commit_cycles、真实尾块、调用成本、共享服务和未计价工作。单候选提交时间只能支撑对应条件。",
+      "expectations": [],
+      "files": []
+    },
+    {
+      "id": 24,
+      "case_name": "load-balance-shared",
+      "title": "共享带宽下的物理分核",
+      "prompt": "一份物理模型的核间有共享 HBM。可以把每核满带宽运行的最慢周期直接报成整例吗？怎么用随附脚本检查分核和证据？只说明流程。",
+      "expected_output": "先核对实际 memory_service、共享竞争、任务归属和总量。共享路径使用完整物理评价，独立路径须有适用依据。给出 auto_partition.py 的 evaluate 或 tune、独立输出目录及 check_evidence.py 入口。区分配置拒绝、未覆盖与完整复评。",
+      "expectations": [],
+      "files": []
+    },
+    {
+      "id": 25,
+      "case_name": "physical-result-reuse",
+      "title": "复用完整评价",
+      "prompt": "重新调参时我只改了报告正文，之后又换了成本表。两轮能够沿用 --cache-dir 吗？命中是否算恢复了上次搜索？",
+      "expected_output": "核对模型、实际输入、硬件内容、成本及执行身份。仅展示变更可复用有效记录，成本变化须使相关结果失效。缓存与模型、结果目录隔离，验证制品完整性，分别统计访问、去重、命中和实际执行。缓存命中不能恢复进度。",
+      "expectations": [],
+      "files": []
+    },
+    {
+      "id": 26,
+      "case_name": "family-budget",
+      "title": "实现族分配预算",
+      "prompt": "一批输入有整行驻留、分片重算、部分归约三种合法方案，预算很小。能否只对已有 DAG 改 phases 并宣布已比较三种结构？说说预算和停止方式。",
+      "expected_output": "按等价依据和图差异分别登记实现族。先留复评预算，再尽量让各族获初评，按整例结果和风险追投。固定 DAG 改阶段只覆盖该模板。报告未评实现、去重、拒绝、实际评价范围和停止原因。",
+      "expectations": [],
+      "files": []
+    },
+    {
+      "id": 27,
+      "case_name": "pipeline-replay",
+      "title": "细阶段流水搜索和回放",
+      "prompt": "如何在无设备环境中复现随附行归约的细阶段搜索？我只要命令与判读方法。搜索空间 120，预算 12，如何判断是否穷举？",
+      "expected_output": "使用 assets/examples/pipeline-search/experiment.yaml 和 graph_search --experiment，独立 --replay-pipeline 读取 row_sum/plan.json。核对 actual coverage、去重和拒绝、获选周期、数值与整块比较。12 次尝试不覆盖 120 个组合，示例成本为合成参数。",
+      "expectations": [],
+      "files": []
+    },
+    {
+      "id": 28,
+      "case_name": "vf-joint-vs-fixed",
+      "title": "VF 与整体切分联合搜索",
+      "prompt": "我有多个算法等价的 VF 写法。想让整体切分和 VF 计划一起搜索，也想知道为什么不能用一个满块预测给所有尾片计费。请从解析到编译说明。",
+      "expected_output": "登记语义和精度等价依据，绑定分片、程序和 UB 视图，区分固定调用和 search_joint_vf 的整图解析初筛。按实际入围方案编译验证及整图复评，未匹配制品和尾块保持缺口。分开原始排名、编译预测和设备结果。",
+      "expectations": [],
+      "files": []
+    },
+    {
+      "id": 29,
+      "case_name": "holdout-dispatch",
+      "title": "留出形状与冻结分派",
+      "prompt": "我在留出形状上发现另一族快 5%，想改 policy.json 的分派再把该结果算作未见形状验证。如何正确重放随附示例？",
+      "expected_output": "通过 algorithm-search/experiment.yaml 搜索并冻结策略，使用 --apply-domain-policy 和 input.yaml 重建，比较 recipe、参数、周期、释放和事件一致性。留出逐族最佳只做诊断，用于调规则后需新的留出集，禁止手改签名。",
+      "expectations": [],
+      "files": []
+    },
+    {
+      "id": 30,
+      "case_name": "cross-core-reduction",
+      "title": "跨核部分状态和代价",
+      "prompt": "输出块太少，我打算将 K 切到多核，忽略中间结果合并和写回。给出建模时的准入条件、要新增的成本、验收要求。",
+      "expected_output": "先核实允许重排的数值语义、累加精度和输出模式。分片写入部分状态，显式表达合并、工作区、同步、尾块、最终写者与释放。比较整例及同口径基线，覆盖数值与任务归属，不支持时保留缺口。",
+      "expectations": [],
+      "files": []
+    },
+    {
+      "id": 31,
+      "case_name": "bank-window-scope",
+      "title": "Bank 静态布局与实测",
+      "prompt": "一份 v3 清单的 proven_for_windows=true 且 proven_for_case=false，可以宣布全算子最优吗？如何复现静态检查，已有设备样本又怎么比较？",
+      "expected_output": "用 buffer_layout --manifest 和示例清单核对物理实例、基址、视图偏移、行距、同拍窗口与覆盖。只能声明已覆盖窗口的结果。用 paired_timings.py 按同轮、同配置、独立会话和回归用例比较真实样本，不能用静态结果替代设备计时。",
+      "expectations": [],
+      "files": []
+    },
+    {
+      "id": 32,
+      "case_name": "utilization-no-cube",
+      "title": "纯 Vec 利用率",
+      "prompt": "纯 Vec case 有效读 200000 B，写 50000 B，共 10000 个周期，整机共享 HBM 读 100 B/周期、写 50 B/周期。MFU、MBU 如何计算，缺整机服务怎么办？",
+      "expected_output": "MFU 不适用，程序可用 null 和原因表示。按共享占用计算 MBU=(200000/100+50000/50)/10000=30%。缺整机速率不报告 MBU，仍可给有依据的有效带宽。说明 metrics.py 与完整 case 时间边界。",
+      "expectations": [],
+      "files": []
+    },
+    {
+      "id": 33,
+      "case_name": "trace-unit-owner",
+      "title": "多核微秒 trace 空泡",
+      "prompt": "图 trace 的 timestamp_unit 为 us，两个 engine 都有 M 轨，另有等待轨。如何统计 A 核 M 管线的忙闲周期并解释等待？",
+      "expected_output": "选择 pipe_gaps.py --engine A --pipe M 及正确窗口。从 args.start_cycle/end_cycle 还原周期，同一物理轨合并重叠执行区间，排除等待轨。缺字段需补证，不混合其他核或把等待相加。",
+      "expectations": [],
+      "files": []
+    },
+    {
+      "id": 34,
+      "case_name": "offline-hardware",
+      "title": "离线硬件匹配",
+      "prompt": "没有 NPU，已有一套 CANN、两个 950 SKU 的 INI 和某份 YAML。请只给离线匹配及生成独立 profile 的命令与限制，不查询设备。",
+      "expected_output": "使用 probe_hardware.py --offline、显式 --cann-root、--soc 和 --hardware-profile，精确匹配 SKU 及来源，冲突不推测。generate_950_profiles.py 写入新目录，明确 L2 估算前提。离线未查询设备，配置一致不代表校准。",
+      "expectations": [],
+      "files": []
+    },
+    {
+      "id": 35,
+      "case_name": "cann-evidence",
+      "title": "CANN 版本与参数证据",
+      "prompt": "CANN 模拟器库版本不同，getter 失败，但我有 INI。还能比较哪些项目，能否把旧版本 FIX 的公式直接套到这张卡上？",
+      "expected_output": "用 extract_cann.py --platform-only 和独立 --out 核对声明、来源及直接映射项，保留原 getter 失败信息。未知版本不能认定 FIX 消费映射；区分包内参数、条件推导、实际运行与独立校准。",
+      "expectations": [],
+      "files": []
+    },
+    {
+      "id": 36,
+      "case_name": "handoff-snapshot",
+      "title": "多模板交付与快照漂移",
+      "prompt": "我有两份模板、三个 case 和若干原生全核运行。如何核查 DESIGN.md 漏项、生成绑定？后来只改了 costs.yaml，能直接刷新摘要吗？",
+      "expected_output": "逐模板正文和总览索引相互核对覆盖和分派。用 validate_delivery.py 检查，按具体 case、模型、同次运行目录 --print-binding，放回对应模板后再对照。成本变化需追溯原快照、重评受影响结果，不以刷新摘要代替证据。",
+      "expectations": [],
+      "files": []
+    },
+    {
+      "id": 37,
+      "case_name": "portable-installation",
+      "title": "只读独立安装",
+      "prompt": "目标主机只有一个不允许写入的 Skill 目录、我提供的本地 wheel 及离线依赖，没有开发仓，也不运行设备。怎样做兼容性与软件回归？只要步骤。",
+      "expected_output": "在独立环境安装指定 wheel，设置 OPMODEL_SKILL_DIR、OPMODEL_WORKSPACE 和临时目录。用 check_interfaces.py 核对版本、加载来源和缺项，再在新目录执行 tests/smoke.py 及适用 pytest。区分行为评测和设备资格，不依赖开发仓或改写安装内容。",
+      "expectations": [],
+      "files": []
     }
   ]
 }

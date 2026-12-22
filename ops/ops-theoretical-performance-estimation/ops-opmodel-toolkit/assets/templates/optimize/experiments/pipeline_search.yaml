@@ -1,0 +1,16 @@
+# Search fine-grained stages. Resolve the operator root relative to this file.
+# Use its hardware and complete case definitions.
+kind: pipeline_search
+operator: ../..
+
+# Budget per case. This matmul and cast example uses M=33 to exercise a tail tile.
+budget: 32
+cases:
+  - name: matmul_cast
+    params: {M: 33, N: 32, K: 16}
+
+# The cast pair gives startup cycles per call and elements per cycle.
+# Replace the case and cost assumptions for the target operator. When pipeline_graph.py
+# provides costs and their source, remove both fields below.
+vector_costs: {cast: [1, 16]}
+cost_source: Synthetic cast cost for the matmul example
