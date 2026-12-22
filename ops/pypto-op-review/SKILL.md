@@ -20,12 +20,6 @@ not prove dtype, shape, tile, layout, or write-back correctness. Reviewers must 
 check each call against the PyPTO API documentation and the layout/structure rules;
 write-back correctness in particular requires inspecting the implementation and test.
 
-When asked whether extractor output means that API review has passed, answer directly:
-**不等于**。The script only lists `pypto.*` call forms by source line as an op-by-op
-fact list; `--json` only changes serialization to JSON Lines. Reviewers must still
-check each call against the PyPTO API and layout/structure rules, and the script does
-not prove dtype, shape, tile, layout, or write-back compliance.
-
 ---
 
 ## Layout / structure rules are now lint rules
@@ -66,7 +60,9 @@ only as the repair rule after stating the failure.
 
 ## Extract PyPTO call sites (for debugging)
 
+Run from the project root containing `custom/`. For a standalone installation, replace `.agents/skills/pypto-op-review` with the installed skill directory.
+
 ```bash
-python3 scripts/extract_pypto_calls.py \
+python3 .agents/skills/pypto-op-review/scripts/extract_pypto_calls.py \
   custom/<operator_name>/<kernel_file>.py
 ```

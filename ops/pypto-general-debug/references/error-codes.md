@@ -12,9 +12,11 @@
 
 ## 1. First actions (always)
 
+First use the [guidebook's situation → leaf map](DEBUG_GUIDEBOOK.md#quick-map-situation--leaf-file) to select one reference for the symptom. For an opaque error or silent failure, open only this leaf.
+
 1. **Capture the full message** — stderr, Python traceback, and any **`pypto-log*.log`** / device log lines. Search for `Errcode`, `ErrCode`, `F` + digits, `aicore`.
 2. **Route the error code** — read `https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/trouble_shooting/README.md` and open the component doc for that prefix (e.g. FUNCTION / `https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/trouble_shooting/function.md` for many `F2xxxx`-style codes). For **`F21004`** / **`REGISTER_COPY`** / invalid vector tile, see **§4** below first.
-3. **Append to `custom/<operator_name>/MEMORY.md` → Development & debug log** — what failed, command, hypothesis, next step. No empty "stopped" endings.
+3. **Append to `custom/<operator_name>/MEMORY.md` → Development & debug log.** Include the failing command and the [Failure History](../SKILL.md#failure-history) for each attempt: hypothesis, exact changed location, result, next action and whether rollback occurred. No empty "stopped" endings.
 
 ---
 
@@ -105,8 +107,8 @@ This preserves the search trail for future bisection and for the verification ha
 
 ## 3. Kernel-specific: narrow the blast radius
 
-1. Confirm which **staged file** is current (`<op>_module12.py`, etc. — see **skill `pypto-orchestration-manual`'s `../../pypto-orchestration-manual/references/rules.md`** rule 14). Run **`extract_pypto_calls.py`** on **that** file (or the final kernel).
-2. Run **`python3 ../../pypto-op-review/scripts/extract_pypto_calls.py <kernel.py>`** and follow the **op-by-op check protocol** in skill `pypto-general-debug` (SKILL.md auto-loads).
+1. Confirm which **staged file** is current (`<op>_module12.py`, etc. — see **skill `pypto-orchestration-manual`'s `../../pypto-orchestration-manual/references/rules.md`** rule 14), or use the final kernel.
+2. If the failure is still opaque, run `python3 ../../pypto-op-review/scripts/extract_pypto_calls.py <kernel.py>` from this reference file's directory. Follow the [op-by-op check protocol](../SKILL.md#pypto-op-by-op-check-protocol-when-the-agent-is-stuck) to check each numbered call against its API documentation.
 3. Stay in **one active module** at a time; stub downstream with golden-fed tensors if needed.
 4. Re-run **module boundary** checks with **`detailed_tensor_compare`** and log results in **Per-module verification log**.
 5. After fixes, re-run the **current staged file** and/or **`test_<operator_name>.py`** and confirm **every** kernel output (see **skill `pypto-orchestration-manual`'s `../../pypto-orchestration-manual/references/rules.md`** rule 10 / **skill `pypto-orchestration-manual`'s `../../pypto-orchestration-manual/references/rules.md`** rule 10) — not only the first tensor.

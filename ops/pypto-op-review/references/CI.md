@@ -19,3 +19,5 @@ Every `custom/<operator_name>/` directory must satisfy the requirements below: M
 | `pypto.view` rank consistency (not a reshape) | OL52 |
 | `set_cube_tile_shapes` m/k/n = `[L0, L1]`, 0<L0<=L1, L1%L0==0; tile args are literals | OL48 |
 | `pypto.loop` present for dynamic-axis iteration | OL23 / OL43 |
+
+For the rules active in an assembled CANNBot OpenCode workspace, open `.opencode/hooks/pypto-op-lint/rules.json` from the workspace root. With only the standalone review skill installed, the extractor is available and hook checks require a workspace with the Tensor plugin.
