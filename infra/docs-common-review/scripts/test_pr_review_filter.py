@@ -652,6 +652,7 @@ class FilterEndToEndTest(unittest.TestCase):
                 "kept": 4,
                 "dedup_removed": 1,
                 "dropped_existing": 3,
+                "cross_file_kept": 0,
                 "files_in_diff": 3,
             },
         )
@@ -711,6 +712,7 @@ class FilterEndToEndTest(unittest.TestCase):
                 "kept": 1,
                 "dedup_removed": 0,
                 "dropped_existing": 1,
+                "cross_file_kept": 0,
                 "files_in_diff": 3,
             },
         )
@@ -728,3 +730,113 @@ class FilterEndToEndTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ParseDiffStatusTest(unittest.TestCase):
+    """parse_diff_statuses：新增/删除文件状态识别。"""
+
+    @classmethod
+    def setUpClass(cls):
+        fd, cls.path = tempfile.mkstemp(suffix=".diff")
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(DIFF)
+        cls.statuses = prf.parse_diff_statuses(cls.path)
+
+    @classmethod
+    def tearDownClass(cls):
+        os.remove(cls.path)
+
+    def test_added_file(self):
+        self.assertEqual(self.statuses.get("docs/新增文档.md"), "added")
+
+    def test_deleted_file(self):
+        self.assertEqual(self.statuses.get("docs/gone.md"), "deleted")
+
+    def test_modified_file_not_listed(self):
+        self.assertNotIn("docs/README.md", self.statuses)
+        self.assertNotIn("docs/no-count.md", self.statuses)
+
+
+class CrossFileSyncKeepTest(unittest.TestCase):
+    """索引文件同步检查跨文件锚定：引用 diff 新增/删除文件的问题视为 PR 引入保留。
+
+    该类问题的锚定行在索引文件（应补/应删条目处），通常不在变更 hunk 内，
+    原红线规则会误判为存量剔除——修复后按引用文件归属判定。
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        fd, cls.path = tempfile.mkstemp(suffix=".diff")
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(DIFF)
+        cls.ranges = prf.parse_diff(cls.path)
+        cls.statuses = prf.parse_diff_statuses(cls.path)
+
+    @classmethod
+    def tearDownClass(cls):
+        os.remove(cls.path)
+
+    def sync_issue(self, file, line, desc):
+        it = issue(file, line, item="compliance-check", level="严重")
+        it["rule_name"] = "索引文件同步检查"
+        it["description"] = desc
+        return it
+
+    def test_line_outside_hunk_normally_dropped(self):
+        it = self.sync_issue(
+            "/w/docs/README.md", 2, "新增文件 docs/新增文档.md 未被任何产品索引文件链接"
+        )
+        self.assertFalse(prf.issue_kept(it, self.ranges, 3)[0])
+
+    def test_sync_ref_in_diff_hit(self):
+        it = self.sync_issue(
+            "/w/docs/README.md", 2, "新增文件 docs/新增文档.md 未被任何产品索引文件链接"
+        )
+        self.assertEqual(prf.sync_ref_in_diff(it, self.statuses), "docs/新增文档.md")
+
+    def test_sync_ref_not_in_diff(self):
+        it = self.sync_issue(
+            "/w/docs/README.md", 2, "新增文件 docs/other.md 未被任何产品索引文件链接"
+        )
+        self.assertIsNone(prf.sync_ref_in_diff(it, self.statuses))
+
+    def test_other_rule_name_not_rescued(self):
+        it = issue("/w/docs/README.md", 2, item="compliance-check")
+        it["rule_name"] = "产品型号命名合规检查"
+        it["description"] = "新增文件 docs/新增文档.md 相关的存量问题"
+        self.assertFalse(prf.issue_kept(it, self.ranges, 3)[0])
+        # 非 索引文件同步检查 规则不进入跨文件保留（cmd_filter 侧按 rule_name 门控）
+
+    def test_cmd_filter_keeps_cross_file_sync_issue(self):
+        result = {
+            "issues": [
+                self.sync_issue(
+                    "/w/docs/README.md",
+                    2,
+                    "新增文件 docs/新增文档.md 所在目录下的文档属于产品文档范围，"
+                    "但该文件未被任何产品索引文件链接，索引未同步修改",
+                ),
+                issue("/w/docs/README.md", 2, item="punctuation-check"),
+            ]
+        }
+        with tempfile.TemporaryDirectory() as td:
+            rp = os.path.join(td, "r.json")
+            op = os.path.join(td, "o.json")
+            cp = os.path.join(td, "c.json")
+            with open(rp, "w", encoding="utf-8") as fh:
+                json.dump(result, fh, ensure_ascii=False)
+            args = mock.Mock(
+                diff=self.path, result=rp, output=op, comments=cp, context=3
+            )
+            prf.cmd_filter(args)
+            with open(op, encoding="utf-8") as fh:
+                out = json.load(fh)
+            with open(cp, encoding="utf-8") as fh:
+                comments = json.load(fh)
+        self.assertEqual(out["stats"]["kept"], 1)
+        self.assertEqual(out["stats"]["dropped_existing"], 1)
+        self.assertEqual(out["stats"]["cross_file_kept"], 1)
+        self.assertEqual(out["issues"][0]["rule_name"], "索引文件同步检查")
+        # 跨文件保留的问题不作行内评论（锚定行不在变更 hunk 内）
+        self.assertFalse(comments[0]["inline"])
+        self.assertIn("docs/README.md:2", comments[0]["body"].splitlines()[0])

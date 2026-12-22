@@ -5,6 +5,11 @@ const path = require('path');
 class TagChecker {
   constructor(configPath, mdFilePath, totalJsonPath, repoName) {
     this.config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+    // npu 取值单源化：唯一数据源为 references/npus.json（npu_mapping 的取值集合），
+    // 兼容保留 this.config.npus 数组形态供校验逻辑使用
+    if (!this.config.npus && this.config.npu_mapping) {
+      this.config.npus = Object.values(this.config.npu_mapping);
+    }
     this.mdFilePath = mdFilePath;
     this.totalJsonPath = path.resolve(totalJsonPath);
     this.repoName = repoName;
@@ -20,7 +25,7 @@ class TagChecker {
       unmatched_start: '请确保每个开始标记都有对应的结束标记，检查标记是否正确闭合',
       mismatched_id: '请确保开始标记和结束标记的ID序号保持一致',
       duplicate_end: '请删除重复的结束标记，确保每个标记只闭合一次',
-      invalid_npu: '请使用配置文件中定义的有效NPU值，参考npus.json配置文件',
+      invalid_npu: '请使用配置文件中定义的有效NPU值，参考references/npus.json配置文件',
       npu_hierarchy: '请确保子标记的npu必须是父标记npu的子集',
       invalid_ref_format: '请确保位置标签格式为 <!-- @ref: 仓名/res/.../xx_res.md#idxxxxx -->',
       invalid_ref_repo: '请确保位置标签中的仓名与文档所在仓一致',
@@ -524,7 +529,7 @@ function main() {
   const mdPath = args[0];
   const totalJsonPath = args[1];
   const repoName = args[2];
-  const configPath = path.join(__dirname, 'npus.json');
+  const configPath = path.join(__dirname, '..', 'references', 'npus.json');
 
   if (!fs.existsSync(mdPath)) {
     console.log(`错误: 路径 ${mdPath} 不存在`);

@@ -445,3 +445,25 @@ int32_t ret = AddExample(x, y, out, num);
 **图3** 运行流程
 
 ![运行流程](run_flow.svg)
+
+## 新增检测规则扩样四（产品型号命名合规）
+
+本节为产品型号命名合规检查扩样区域（纯增量追加，不改动既有内容，既有行号不变）。
+
+规范命名样例（不应报错）：Ascend 960PR&960DT系列产品、Ascend 950PR&950DT系列产品、Atlas A3系列产品、Atlas A2系列产品、Atlas 200I/500 A2推理产品、Atlas推理系列产品、Atlas训练系列产品、IPV350、Hisilicon5162A、KirinX90处理器系列产品、Kirin9020处理器系列产品、Kirin9030处理器系列产品、Kirin9050处理器系列产品、KirinDev0001处理器系列产品、KirinDev0002处理器系列产品、KirinDev0003处理器系列产品。
+
+型号变体样例（应报错，每行一处变体）：
+
+- 变体一：Ascend 950。
+- 变体二：950PR系列。
+- 变体三：Ascend 950PR。
+- 变体四：Atlas A3系列。
+- 变体五：A2系列产品。
+- 变体六：Ascend950。
+- 变体七：950PR & 950DT。
+- 变体八：Ascend 950PR/950DT系列产品。
+- 变体九：Kirin 9020。
+- 变体十：IPV 350。
+- 变体十一：5162A。
+- 变体十二：Atlas 200I/500 A2。
+- 变体十三：麒麟9020。

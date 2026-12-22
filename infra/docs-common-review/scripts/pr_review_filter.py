@@ -58,6 +58,10 @@ DEFAULT_CONFIG = os.path.join(
 DEFAULT_BASE_URL = "https://api.gitcode.com/api/v5"
 # aggregate.js 聚合规范化后 rule_group 恒为该值；邻近判重的规则标识不采纳它，避免泛化误配
 GENERIC_RULE_GROUP = "通用规则"
+# 索引文件同步检查：问题锚定在索引文件（应补/应删条目处，通常不在变更 hunk 内），
+# 判定依据是 diff 中新增/删除的产品文档文件——跨文件锚定场景不按行号距离剔除
+SYNC_RULE_NAME = "索引文件同步检查"
+SYNC_REF_PATH_RE = re.compile(r"[\w\-./\\]+\.md")
 
 
 def unquote_path(s):
@@ -122,6 +126,43 @@ def parse_diff(diff_path):
     return ranges
 
 
+def parse_diff_statuses(diff_path):
+    """解析 diff 中各文件的增删状态，返回 {仓库相对路径: 'added'|'deleted'}（仅收录这两种）。
+
+    新增文件以 `new file mode` + `+++ b/<path>` 识别；删除文件以 `deleted file mode`
+    + `--- a/<path>` 识别（删除文件的 +++ 侧为 /dev/null）。
+    """
+    statuses = {}
+    current = None
+    status = None
+    with open(diff_path, encoding="utf-8", errors="replace") as fh:
+        for raw in fh:
+            line = raw.rstrip("\n")
+            if line.startswith("diff --git "):
+                if current and status in ("added", "deleted"):
+                    statuses[current] = status
+                current, status = None, None
+            elif line.startswith("new file mode"):
+                status = "added"
+            elif line.startswith("deleted file mode"):
+                status = "deleted"
+            elif line.startswith("--- "):
+                rest = line[4:].strip()
+                if rest.startswith("a/"):
+                    rest = rest[2:]
+                if rest != "/dev/null":
+                    current = unquote_path(rest)
+            elif line.startswith("+++ "):
+                rest = line[4:].strip()
+                if rest.startswith("b/"):
+                    rest = rest[2:]
+                if rest != "/dev/null":
+                    current = unquote_path(rest)
+    if current and status in ("added", "deleted"):
+        statuses[current] = status
+    return statuses
+
+
 def norm_path(p):
     p = str(p).replace("\\", "/")
     while p.startswith("./"):
@@ -174,6 +215,21 @@ def issue_kept(issue, ranges, context):
     if line is None:
         return True, matched
     return in_ranges(line, ranges[matched], context), matched
+
+
+def sync_ref_in_diff(issue, statuses):
+    """索引文件同步检查的跨文件锚定识别：description/snippet 中引用的文件路径
+    出现在 diff 的新增或删除文件里时返回该路径（问题由 PR 引入）；否则 None。
+    """
+    text = one_line(str(issue.get("description") or "")) + " " + one_line(
+        str(issue.get("snippet") or "")
+    )
+    for tok in SYNC_REF_PATH_RE.findall(text):
+        tok = norm_path(tok)
+        for p, st in statuses.items():
+            if tok == p or tok.endswith("/" + p) or p.endswith("/" + tok):
+                return p
+    return None
 
 
 def one_line(s):
@@ -235,6 +291,7 @@ def dedup_comments(comments):
 def cmd_filter(args):
     try:
         ranges = parse_diff(args.diff)
+        statuses = parse_diff_statuses(args.diff)
     except OSError as e:
         print(f"读取 diff 失败: {e}", file=sys.stderr)
         sys.exit(2)
@@ -248,20 +305,31 @@ def cmd_filter(args):
     all_issues = result if isinstance(result, list) else (result.get("issues") or [])
     issues, dedup_removed = dedup_issues(all_issues)
     kept, dropped, comments = [], 0, []
+    cross_file = 0
     for issue in issues:
         ok, matched = issue_kept(issue, ranges, args.context)
+        if not ok and str(issue.get("rule_name") or "") == SYNC_RULE_NAME:
+            # 跨文件锚定保留：问题由 diff 中新增/删除的文件引入（锚定行不在变更
+            # hunk 内，仅入报告不作行内评论）
+            ref = sync_ref_in_diff(issue, statuses)
+            if ref is not None:
+                matched = next(
+                    (p for p in ranges if file_matches(issue_path(issue), p)), None
+                )
+                ok = True
+                cross_file += 1
         if not ok:
             dropped += 1
             continue
         line = parse_int(issue.get("line_number"))
         kept.append(issue)
-        inline = bool(line) and in_strict(line, ranges[matched])
+        inline = bool(line) and matched is not None and in_strict(line, ranges[matched])
         comments.append(
             {
-                "file": matched,
+                "file": matched or norm_path(issue_path(issue)),
                 "line": line,
                 "inline": inline,
-                "body": render_body(issue, matched, line, inline),
+                "body": render_body(issue, matched or norm_path(issue_path(issue)), line, inline),
                 "rule_item": str(issue.get("rule_item") or ""),
                 "rule_name": str(issue.get("rule_name") or ""),
             }
@@ -274,6 +342,7 @@ def cmd_filter(args):
             "kept": len(kept),
             "dedup_removed": dedup_removed,
             "dropped_existing": dropped,
+            "cross_file_kept": cross_file,
             "files_in_diff": len(ranges),
         },
     }
@@ -285,7 +354,8 @@ def cmd_filter(args):
             json.dump(comments, fh, ensure_ascii=False, indent=2)
             fh.write("\n")
     print(
-        f"kept={len(kept)} dropped_existing={dropped} total={len(issues)} files_in_diff={len(ranges)}"
+        f"kept={len(kept)} dropped_existing={dropped} cross_file_kept={cross_file} "
+        f"total={len(issues)} files_in_diff={len(ranges)}"
     )
 
 
