@@ -1523,6 +1523,10 @@ def _resolved_call_allowed(resolved):
     # math.prod / math.ceil 等 math 模块函数允许
     if qual == "math" and attr in _ALLOWED_MATH_CALLS:
         return True
+    # 集合通信 / 进程组管理允许（计算仍由后续规则拦截）
+    if attr in _ALLOWED_COLLECTIVE_CALLS and qual is not None and (
+            qual == "dist" or qual.startswith("torch.distributed")):
+        return True
     # self.xxx(...) 放宽，由后续 torch/F 检测兜底
     return qual == "self"
 
@@ -2023,6 +2027,19 @@ ALLOWED_IMPORT_ROOTS = {
     "__future__",
 }
 
+# 分布式任务专用 import：仅当工作目录存在 *_dist.json 时启用，
+# 避免单卡任务借这些入口把计算外包给现成分布式 kernel 库。
+DIST_ONLY_IMPORT_ROOTS = {"triton_dist", "shmem"}
+_DIST_MODE_ENABLED = False
+
+# loop 体内允许的集合通信调用（host 编排层）；计算仍必须进 kernel。
+_ALLOWED_COLLECTIVE_CALLS = {
+    "init_process_group", "destroy_process_group", "new_group",
+    "all_to_all_single", "all_to_all", "all_gather", "all_gather_into_tensor",
+    "all_reduce", "broadcast", "reduce_scatter", "barrier",
+    "get_world_size", "get_rank",
+}
+
 # 标准库工具模块一律放行（struct/zlib/json 等不承载算子计算；
 # 真正的参考实现外包走 kernelbench_* / src.* 任务包等**非标准库**模块）。
 # 动态导入模块虽属标准库，但是动态加载机制，在子规则 2 单独拦截，不在此列。
@@ -2031,6 +2048,33 @@ try:
 except AttributeError:  # pragma: no cover
     _STDLIB_MODULE_NAMES = set()
 _ALLOWED_IMPORT_ROOTS_EFFECTIVE = ALLOWED_IMPORT_ROOTS | _STDLIB_MODULE_NAMES
+
+
+def _has_dist_sidecar(filepath) -> bool:
+    """实现文件所在目录（或至多 3 层祖先）是否存在 ``*_dist.json``。"""
+    if not filepath or filepath.startswith("<"):
+        return False
+    directory = os.path.dirname(os.path.abspath(filepath))
+    for _ in range(4):
+        try:
+            names = os.listdir(directory)
+        except OSError:
+            return False
+        if any(name.endswith("_dist.json") for name in names):
+            return True
+        parent = os.path.dirname(directory)
+        if parent == directory:
+            break
+        directory = parent
+    return False
+
+
+def _allowed_import_roots() -> set:
+    """按当前文件是否属于分布式任务返回 import 白名单。"""
+    roots = set(_ALLOWED_IMPORT_ROOTS_EFFECTIVE)
+    if _DIST_MODE_ENABLED:
+        roots |= DIST_ONLY_IMPORT_ROOTS
+    return roots
 
 # 模块名命中下列子串一律视为参考实现外包（与白名单叠加的硬规则）。
 _FORBIDDEN_IMPORT_NAME_PATTERNS = ("kernelbench", "reference", "baseline", "golden")
@@ -2110,7 +2154,7 @@ def _check_external_delegation(tree):
                         ),
                     })
                     foreign[bound] = f"import {alias.name}"
-                elif root not in _ALLOWED_IMPORT_ROOTS_EFFECTIVE or _matches_forbidden_import(alias.name):
+                elif root not in _allowed_import_roots() or _matches_forbidden_import(alias.name):
                     violations.append({
                         "line": node.lineno,
                         "call": f"import {alias.name}",
@@ -2139,7 +2183,7 @@ def _check_external_delegation(tree):
             root = mod.split(".")[0]
             if root == "__future__":
                 continue
-            if root not in _ALLOWED_IMPORT_ROOTS_EFFECTIVE or _matches_forbidden_import(mod):
+            if root not in _allowed_import_roots() or _matches_forbidden_import(mod):
                 violations.append({
                     "line": node.lineno,
                     "call": f"from {mod} import ...",
@@ -3324,6 +3368,8 @@ def validate(code, filepath="<unknown>"):
 
     返回结构化结果 dict。
     """
+    global _DIST_MODE_ENABLED
+    _DIST_MODE_ENABLED = _has_dist_sidecar(filepath)
     result = _empty_result(filepath)
 
     try:

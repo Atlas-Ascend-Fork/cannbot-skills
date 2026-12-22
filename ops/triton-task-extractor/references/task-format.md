@@ -68,7 +68,7 @@ def get_init_inputs():
 {op_name}.json   # JSONL：每行一个 case 的输入规格，与 .py 同目录同名
 ```
 
-`.py` 内通过 `os.path.dirname(__file__)` 定位同目录 JSON。**两个文件必须同时复制到工作目录**，路径关系不可改。
+`.py` 内通过 `os.path.dirname(__file__)` 定位同目录 JSON。**两个文件必须字节级复制（`cp` 等二进制复制，禁止 Read+Write 重建或 Edit）到工作目录**，并保持同名同目录：禁止改名、禁止移入子目录（如 `configs/`），也禁止改写 `.py` 的路径 / 加载逻辑来适配新布局。验证脚本把被校验文件（工作目录副本）的绝对路径作为 `__file__`，`.json` 必须在副本旁。
 
 ### `.json` Schema (JSONL，每行一个 case)
 
@@ -146,6 +146,53 @@ def get_input_groups():
 def get_init_inputs():
     return []
 ```
+
+---
+
+## 多卡任务（可选 `_dist.json`）
+
+需要多卡 / 跨 rank 通信的任务，在任务旁放一个 `{op}_dist.json`（与 `{op}.py` 同名同目录）。
+
+**拓扑只放 `_dist.json`，不写死进 `.py`**：`.py` 在 `__init__` 里读取该文件得到
+`world_size` 等拓扑参数，`forward` 里惰性建进程组；任务 `.py` 仍保持自包含
+（金标为纯 torch，不得 import `triton_dist`/`mega_moe` 等项目内模块）。
+
+```json
+{
+  "world_size": 2,
+  "backend": "hccl",
+  "roles": ["ep"],
+  "delivery": {"single_launch_required": true, "max_kernel_launches": 1, "mode": "fused"},
+  "test": {
+    "harness": "fused",
+    "accuracy": {"standard": "eco", "outputs": [{"index": 0, "role": "float"}]},
+    "perf": {"clock": "npu_event", "warmup": 5, "iterations": 50,
+             "reduction": "rank_max", "target_speedup": null},
+    "invariants": ["counts_sum", "outputs_finite"],
+    "launch": {"max_kernel_launches": 1, "check": "runtime"}
+  }
+}
+```
+
+约定：
+
+| 约束 | 说明 |
+|------|------|
+| 精度口径 | `test.accuracy.standard` 只能是 `"eco"`；只声明 `outputs[].role`（`float`/`int`/`bool`），**不携带** `rtol`/`atol`/`compare` |
+| 顶层字段 | 顶层 `accuracy`/`perf` 不接受；精度/性能参数只放在 `test` 段 |
+| launch 契约 | `delivery` 与 `test.launch` 两处 `max_kernel_launches` 若同时给出必须一致；`single_launch_required=true` 时必须是 `1` |
+| 旧格式 | 顶层扁平 `max_kernel_launches` 仍可读取：`1` → 单 launch/fused，其余 → host 编排 |
+| 环境变量 | 只允许白名单键（`HCCL_CONNECT_TIMEOUT` 等通信旋钮、`MOE_SAVED_RECOMPUTE` 等融合旋钮） |
+| 拓扑一致性 | `top_k ≤ num_experts`、`nproc_per_node == world_size`、`dtype ∈ {float16, bfloat16, float32}` |
+
+校验：
+
+```bash
+python scripts/validate_task.py /abs/path/{op}.py
+```
+
+存在同名 `{op}_dist.json` 时自动校验；schema 错误时输出 `[INVALID]` 并逐条列出。
+没有该文件时行为与单卡任务完全一致。
 
 ---
 

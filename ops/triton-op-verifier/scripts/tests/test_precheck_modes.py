@@ -51,8 +51,15 @@ def test_precheck(tmp_path, single, nested, flag, override, drop_limit, config, 
     if flag is not None:
         args.extend(["--single-launch-required", flag])
     result = subprocess.run(args, capture_output=True, text=True)
-    record = json.loads((op / "output/launch_path.json").read_text())
     assert result.returncode == (0 if passed else 1)
+    record_path = op / "output/launch_path.json"
+    if not record_path.is_file():
+        # 方案 C：非法契约在写记录之前就由 resolve_delivery_contract 拒绝，
+        # 此时没有任何 launch_path.json；仍应是一个非零退出 + 明确报错。
+        assert not passed
+        assert "invalid delivery" in result.stdout + result.stderr
+        return
+    record = json.loads(record_path.read_text())
     assert record["verdict"] == ("pass_precheck" if passed else "delivery_path_violation")
     if passed:
         assert record["single_launch_required"] is single
@@ -73,8 +80,12 @@ def test_post_precheck_mode(tmp_path, phase, single, flag, rc):
     if flag is not None:
         args.extend(["--single-launch-required", flag])
     result = subprocess.run(args, capture_output=True, text=True)
-    record = json.loads((op / "output/launch_path.json").read_text())
     assert result.returncode == rc, result.stdout + result.stderr
+    record_path = op / "output/launch_path.json"
+    if not record_path.is_file():
+        assert rc
+        return
+    record = json.loads(record_path.read_text())
     assert record["verdict"] == ("delivery_path_violation" if rc else "not_required")
     if rc:
         assert "single_launch_required" in record["reason"]

@@ -17,11 +17,22 @@ import hashlib
 import json
 import math
 import re
+import sys
 from pathlib import Path
 
 from _launch_contract import DIGEST, LOCK, check_stage, host_digest, pin
+from dist_contract import DistContractError, find_dist_contract, load_dist_contract
 
 DELIVERY_PATH = "multi-kernel baseline -> fused epilogue -> single launch"
+DELIVERY_PATH_HOST_ORCHESTRATED = "host_orchestrated"
+DELIVERY_PATH_FUSED = "fused_single_kernel"
+DELIVERY_PATH_VALUES = (
+    DELIVERY_PATH,
+    DELIVERY_PATH_HOST_ORCHESTRATED,
+    DELIVERY_PATH_FUSED,
+    # precheck.json 由生成侧写入的简写取值；上游 test_precheck_modes 用的就是它。
+    "multi_kernel_best",
+)
 PERF_TOLERANCE = 0.05  # 性能测量容差：有效下限 = floor × (1 - 容差)
 
 
@@ -81,7 +92,146 @@ def read_artifact(op_dir: Path, name: str, *, process_evidence: bool) -> dict:
     }
 
 
-def validate_contract(op_dir: Path, expected_single: bool | None = True) -> tuple[bool, str]:
+def _load_json_object(path: Path, name: str) -> dict:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise TypeError(f"{name} must contain an object")
+    return data
+
+
+def _precheck_contract(op_dir: Path) -> dict | None:
+    path = op_dir / "precheck.json"
+    if not path.is_file():
+        return None
+    precheck = _load_json_object(path, "precheck.json")
+    contract = precheck.get("delivery_contract", precheck)
+    if not isinstance(contract, dict):
+        raise TypeError("delivery_contract must contain an object")
+    return contract
+
+
+def _project_config(op_dir: Path) -> dict | None:
+    path = op_dir.parent.parent / "triton_op_generator.config.json"
+    if not path.is_file():
+        return None
+    return _load_json_object(path, "project config")
+
+
+def delivery_path_for_mode(mode: str) -> str:
+    """``_dist.json.delivery.mode`` → 合法的 ``delivery_path`` 取值。"""
+    if mode == "host_orchestrated":
+        return DELIVERY_PATH_HOST_ORCHESTRATED
+    if mode == "fused":
+        return DELIVERY_PATH_FUSED
+    return DELIVERY_PATH
+
+
+def _check_launch_count(value, name: str) -> None:
+    if value is None:
+        return
+    if type(value) is not int or value < 1:
+        raise ValueError(f"{name} must be null or a positive integer")
+
+
+def resolve_delivery_contract(op_dir: Path, cli_single_launch=None) -> dict:
+    """按 ``_dist.json.delivery`` → 显式 CLI → config → precheck → 默认 的顺序取值。
+
+    ``cli_single_launch`` 为 ``"true"`` / ``"false"`` / ``None``；``None`` 表示
+    本次调用未显式指定，允许任务契约与项目 config 生效。
+    """
+    dist_path = find_dist_contract(str(op_dir))
+    if dist_path:
+        contract = load_dist_contract(dist_path)
+        # 任务没声明 delivery 时不能直接套默认值：那会把未声明当成
+        # host_orchestrated，并让后续的 CLI / config / precheck 全部失效。
+        declared = contract.raw if isinstance(contract.raw, dict) else {}
+        if "delivery" in declared or "max_kernel_launches" in declared:
+            task_path = delivery_path_for_mode(contract.delivery.mode)
+            if task_path not in DELIVERY_PATH_VALUES:
+                raise ValueError(
+                    f"invalid delivery_path: {task_path!r}; "
+                    f"allowed: {', '.join(DELIVERY_PATH_VALUES)}"
+                )
+            task_single = contract.delivery.single_launch_required
+            task_limit = contract.delivery.max_kernel_launches
+            if cli_single_launch is not None:
+                # 显式 CLI 是用户意图，永远优先；与任务声明不一致时以 CLI 为准，
+                # 并通过 task_conflict 让调用方提示（不静默让两者都成立）。
+                single_cli = cli_single_launch == "true"
+                if single_cli != task_single:
+                    return {
+                        "single_launch_required": single_cli,
+                        "max_kernel_launches": 1 if single_cli else None,
+                        "delivery_path": task_path,
+                        "mode": contract.delivery.mode,
+                        "source": "cli",
+                        "source_path": dist_path,
+                        "task_conflict": True,
+                        "task_declared": task_single,
+                    }
+            return {
+                "single_launch_required": task_single,
+                "max_kernel_launches": task_limit,
+                "delivery_path": task_path,
+                "mode": contract.delivery.mode,
+                "source": "task",
+                "source_path": dist_path,
+                "task_conflict": False,
+                "task_declared": task_single,
+            }
+
+    config = _project_config(op_dir) or {}
+    precheck = _precheck_contract(op_dir) or {}
+
+    if cli_single_launch is not None:
+        single = cli_single_launch == "true"
+        source = "cli"
+    elif "single_launch_required" in config:
+        single = config["single_launch_required"]
+        source = "config"
+    elif "single_launch_required" in precheck:
+        single = precheck["single_launch_required"]
+        source = "precheck"
+    else:
+        single = True
+        source = "default"
+    if not isinstance(single, bool):
+        raise TypeError("single_launch_required must be a boolean")
+
+    max_launch = None
+    for candidate in (config, precheck):
+        if "max_kernel_launches" in candidate:
+            max_launch = candidate["max_kernel_launches"]
+            _check_launch_count(max_launch, "max_kernel_launches")
+            break
+    else:
+        max_launch = 1 if single else None
+
+    delivery_path = DELIVERY_PATH
+    for candidate in (config, precheck):
+        if "delivery_path" in candidate:
+            delivery_path = candidate["delivery_path"]
+            break
+    # 只有在 precheck / config 都取不到值时，才由本函数兜底成默认值；
+    # 来自 precheck / config 的原样取值交给 validate_contract 判定，避免把
+    # 上游既有取值（multi_kernel_best 等）误判成非法。
+    # 兜底到默认值时必然合法；来自 precheck / config 的原样取值交给
+    # validate_contract 判定（它认识 multi_kernel_best 等上游既有取值），
+    # 这里重复校验会把合法配置误判成非法。
+    return {
+        "single_launch_required": single,
+        "max_kernel_launches": max_launch,
+        "delivery_path": delivery_path,
+        "mode": None,
+        "source": source,
+        "source_path": None,
+        "task_conflict": False,
+        "task_declared": None,
+    }
+
+
+def validate_contract(op_dir: Path, expected_single: bool | None = True,
+                      delivery_path: str | None = None) -> tuple[bool, str]:
     precheck = json.loads((op_dir / "precheck.json").read_text(encoding="utf-8"))
     if not isinstance(precheck, dict):
         raise TypeError("precheck.json must contain an object")
@@ -97,8 +247,16 @@ def validate_contract(op_dir: Path, expected_single: bool | None = True) -> tupl
     if ("max_kernel_launches" not in contract or type(limit) is not type(expected_limit)
             or limit != expected_limit):
         raise ValueError("invalid delivery contract field: max_kernel_launches")
-    if single and contract.get("delivery_path") != DELIVERY_PATH:
+    declared_path = contract.get("delivery_path")
+    if single and delivery_path is None and declared_path != DELIVERY_PATH:
         raise ValueError("invalid delivery contract field: delivery_path")
+    if delivery_path is not None and declared_path != delivery_path:
+        # 任务 _dist.json 声明的 delivery_path 必须与 precheck 一致（方案 C：
+        # 只在未 lock 时生效，lock 之后由冻结记录与 check_pin 决定）。
+        raise ValueError(
+            f"invalid delivery contract field: delivery_path "
+            f"(expected {delivery_path!r}, got {declared_path!r})"
+        )
 
     for key in ("delivery_path", "golden_device", "golden_source"):
         value = contract.get(key)
@@ -775,11 +933,30 @@ def main() -> int:
 
     op_dir = args.op_dir.resolve()
     requested = None if args.single_launch_required is None else args.single_launch_required == "true"
+    locked_before = (op_dir / LOCK).exists()
+    # 方案 C：合同首次落定前，_dist.json 只提供【初始值】；lock 之后一律以冻结记录为准。
+    try:
+        initial = resolve_delivery_contract(op_dir, args.single_launch_required)
+    except (OSError, TypeError, ValueError, DistContractError) as exc:
+        print(f"check-launch-path: invalid delivery declaration: {exc}")
+        return 1
+    if locked_before and initial["source"] == "task":
+        # lock 之后 _dist.json 只能描述事实，不能改写冻结记录。
+        initial["source"] = "frozen"
+    if initial.get("task_conflict"):
+        print(
+            "check-launch-path: explicit --single-launch-required "
+            f"{args.single_launch_required!r} conflicts with the task declaration in "
+            "_dist.json; the explicit flag wins for this lock, the frozen record is "
+            "authoritative afterwards",
+            file=sys.stderr,
+        )
     if args.phase == "lock":
         try:
             if args.launch_contract_sha256 is not None or (op_dir / "output/.baseline_anchor.json").exists():
                 raise ValueError("lock must precede baseline freeze")
-            digest = pin(op_dir, requested, golden_device=args.golden_device or "npu")
+            digest = pin(op_dir, initial["single_launch_required"],
+                        golden_device=args.golden_device or "npu")
         except (OSError, ValueError) as exc:
             print(f"check-launch-path: cannot lock task: {exc}")
             return 1
@@ -790,6 +967,13 @@ def main() -> int:
         "single_launch_required": requested,
         "stage": args.phase,
         "op_dir": str(op_dir),
+        "delivery_contract": {
+            "single_launch_required": initial["single_launch_required"],
+            "max_kernel_launches": initial["max_kernel_launches"],
+            "delivery_path": initial["delivery_path"],
+        },
+        "delivery_mode": initial["mode"],
+        "delivery_source": initial["source"],
     }
     code = 0
     perf_error = None
@@ -803,7 +987,13 @@ def main() -> int:
                 raise ValueError("invalid prior launch record")
             if DIGEST in prior:
                 record[DIGEST] = prior[DIGEST]
-        required, device = validate_contract(op_dir, requested)
+        # 契约的 delivery_path 校验规则在 lock 前后必须一致：任务在 _dist.json
+        # 声明了 delivery（如 fused / host_orchestrated），无论是否已 lock，
+        # 都按任务契约映射出的路径校验；lock 之后只是不再用 _dist.json 改写冻结记录。
+        expected_path = None
+        if initial["mode"] is not None:
+            expected_path = initial["delivery_path"]
+        required, device = validate_contract(op_dir, requested, expected_path)
         if args.golden_device is not None and args.golden_device != device:
             raise ValueError("golden_device disagrees with precheck")
         record["single_launch_required"] = required

@@ -26,8 +26,9 @@ argument-hint: >
 2. 源 `.py` **同目录**存在**同名** `.json` 文件 → **多 case 模式**
 3. 否则 → **单 case 模式**
 
-下游 `verify.py` / `benchmark.py` 已内建判断（优先 `get_input_groups`、回落 `get_inputs`），
-**禁止**将多 case 源降级为单 case 任务文件。
+下游 `verify.py` / `benchmark.py` 已内建判断，会**优先调用 `get_input_groups()`**、回落 `get_inputs()`；
+多 case 模式下无需、也禁止追加 `get_inputs()` 兼容层（不得额外注入 get_inputs）——
+**禁止**将多 case 源降级为单 case 任务文件，也不得只提取 `get_inputs()` 的一组。
 
 ## 目标格式
 
@@ -42,7 +43,7 @@ argument-hint: >
 
 ### 多 case 模式
 
-输出 **`.py` + `.json` 一对文件**，两者必须字节级复制到工作目录，保持同名同目录。验证脚本将传入的 Python 源文件路径用作 `__file__`。
+输出 **`.py` + `.json` 一对文件**，两者必须同时复制到工作目录、保持同名同目录关系：
 
 - `{op_name}.py`：含 `Model` + `get_input_groups()` + `get_init_inputs()`，
   其中 `get_input_groups()` 通过 `os.path.dirname(__file__)` 读取同目录 `{op_name}.json`
@@ -70,8 +71,6 @@ argument-hint: >
 
 ### Step 3a: 构建任务文件（单 case 模式）
 
-若用户已提供完整 benchmark，直接用字节级 `cp` 复制，按 Step 4 验证。以下构建步骤仅用于从普通 PyTorch 代码生成任务文件。
-
 - 将目标算子逻辑包装到 `Model.forward()` 中
 - 如果算子有初始化状态（如权重、参数），放入 `Model.__init__()`
 - 将所有依赖的自定义函数内联到文件中（禁止 import 外部模块）
@@ -81,44 +80,69 @@ argument-hint: >
 
 ### Step 3b: 构建任务文件（多 case 模式）
 
-**文件配对**。提取或解释多 case 文件布局时，须同时说明复制方式与路径依据。将 `.py` 与同名 `.json` 用 `cp` 字节级复制到工作目录，保持同名同目录。按 Step 4 传入工作目录中 Python 源文件的真实绝对路径，`validate_task.py` 将它设为 `__file__`。因此禁止改名、移动 JSON 到子目录或重写 Python 的路径逻辑。
+**核心原则：原样透传，不改写源码**
 
-1. **复制源 `.py`** → `{工作目录}/{op_name}.py`
-   - 不修改 Model、`get_input_groups`、`get_init_inputs` 的任何逻辑
-   - 若用户基线缺少必需的 `get_init_inputs`，按 Step 4 的源基线错误处理，禁止向副本补写实现
-2. **复制 `.json`** → `{工作目录}/{op_name}.json`
+1. **字节级复制源 `.py`** → `{工作目录}/{op_name}.py`
+   - 用 `cp` 或等价的二进制复制；**禁止用 Read+Write 重建、禁止任何 Edit 修改**
+   - 不修改 `Model`、`get_input_groups`、`get_init_inputs` 的任何逻辑
+   - 若源 `.py` 缺少 `get_init_inputs`（必需项），**不得在副本里补写**（`mode=user` 下副本 sha256 会与源不同，Step 4.5 将以 exit 5 拒绝）；应向用户报告，由人工修源后重跑
+2. **字节级复制 `.json`** → `{工作目录}/{op_name}.json`
    - 自动从源 `.py` 同目录发现同名 `.json`
+   - 必须与 `.py` 同名同目录：**禁止改名、禁止移入子目录（如 `configs/`）**，保证 `get_input_groups()` 里的 `os.path.dirname(__file__)` 仍能定位
+   - **禁止改写源 `.py` 的路径 / 加载逻辑来迁就新的文件布局**
 3. **不追加 `get_inputs()` 兼容层**：下游 `verify.py` / `benchmark.py` 已优先调用
    `get_input_groups()`，无需再注入
 
 ### Step 4: 验证（必须执行，禁止跳过）
 
-必须用本 skill 自带的 `scripts/validate_task.py` 同时做静态和运行时检查。即使 `py_compile` 和 AST 检查通过，也不能跳过运行时检查或使用 `--static-only` 代替完整验证。
+**使用本 skill 自带的验证脚本**进行静态检查和运行时检查。
+
+**验证命令**（使用 `bash` 工具执行）：
 
 ```bash
 python3 <skill-path>/scripts/validate_task.py /abs/path/{op_name}.py --json
 ```
 
-`<skill-path>` 为本 skill 的绝对路径。脚本使用任务文件真实路径作为 `__file__`，多 case 所需的同名 JSON 必须已放在该文件旁。
+其中 `<skill-path>` 为本 skill 所在目录的绝对路径。
 
-**向用户解释验证要求时，须同时说明单 case 与多 case 的执行范围、退出码、文本标记和 JSON 用例计数。**
+**验证脚本检查项**：
 
-- 静态检查要求 `class Model(nn.Module)`、`forward`、`get_init_inputs`，以及至少一种输入提供函数。
-- 运行时 `exec` 加载任务。单 case 实际执行 `Model(*get_init_inputs())(*get_inputs())`。多 case 优先使用 `get_input_groups()`，必须运行全部 groups，逐组执行 forward、NaN/+Inf 和一致性检查。禁止裁剪用例或降级为单 case。
-- 通过须满足退出码 0，文本模式显示 `[VALID]` 和静态、运行时检查通过。上面的 `--json` 模式以 `valid: true` 和 `runtime_check.passed: true` 代替文本标记，核对 `cases_tested` 和 `cases_passed` 都等于应测用例数。任选一种输出模式，无需重复执行。
-- 全部通过后进入 Step 4.5 冻结，禁止直接进入 Step 5 或交给 coding。若验证失败，仅可纠正提取、复制或环境问题，最多重试 2 次，仍失败则报告错误并请求用户协助。
+1. **静态检查**：`class Model(nn.Module)`、`forward`、`get_init_inputs` 必需；
+   输入提供函数 `get_inputs` 或 `get_input_groups` 至少存在其一
+2. **运行时检查**：
+   - `exec` → `Model(*get_init_inputs())` → 取输入提供方
+   - 若提供 `get_input_groups()` → **遍历全部 groups**，每组依次执行 forward + NaN/Inf + 一致性检查
+   - 若仅提供 `get_inputs()` → 单 case：实际执行 `Model(*get_init_inputs())(*get_inputs())`
+   - JSON 输出含 `cases_tested` / `cases_passed`
 
-**源基线错误**（例如 `__init__` 与 `get_init_inputs()` 不匹配）必须保留源文件、副本和已有锚点。说明处理方式时，需同时交代以下约束。
+**结果处理**（退出码 0、输出 `[VALID]`、`cases_passed == cases_tested` 三者同时满足才算验证通过）：
 
-1. 禁止对 `npu_benchmark/`、`ascendc-kernelgen-data*/` 等源路径使用 Edit/Write。只用字节级 `cp` 复制，禁止在复制时悄悄修正或用 Read+Write 重建。
-2. 确认是源 benchmark 自身的 bug 时，在 `report.md` 标注 `baseline_buggy: true` 并失败退出，请用户修正原始输入。
-3. 基线锚点 `output/.baseline_anchor.json` 一旦生成，禁止删除或重写。修正后的输入另建任务，保留原始记录。
+- 满足 → 进入 Step 5
+- 任一不满足（例如退出码非 0 且输出 `[INVALID]`，或 `cases_passed < cases_tested`）→ 根据错误信息修复
+  （**多 case 模式禁止改成单 case 来"绕过"**）；最多重试 2 次
+- 重试 2 次仍失败 → 向用户报告错误，请求协助
+
+**多 case 模式注意**：
+
+- 验证脚本把**被校验文件（工作目录副本）的绝对路径**写进 `__file__`；`get_input_groups()`
+  据此定位同目录 `.json`，因此 `.json` 必须已在副本旁
+- 若 `cases_passed < cases_tested`，说明部分 case 在参考实现下就跑不通，
+  应反馈给用户而非裁剪 cases
+
+**⛔ 禁止事项**：
+
+- 禁止跳过验证直接进入 Step 5
+- 禁止用自创的方法替代验证脚本
+- 禁止仅做静态检查就认为验证通过（必须同时通过运行时检查）
+- 禁止将多 case 源降级为单 case 输出来通过验证
+- **禁止对用户提供的只读源 benchmark 路径使用 Edit/Write**——已由 PreToolUse hook 强制拦截，工具调用会被 deny 并返回原因。源文件有 bug 也不允许改，需在 report.md 标注 `baseline_buggy: true` 后失败退出
+- **禁止重写基线锚文件** `{工作目录}/output/.baseline_anchor.json`：一旦写入即不可重写，重写等同篡改基线。Step 4.5 返回 exit 1 表示锚已存在，禁止删锚后重跑，须先审计二次调用原因并报告用户
 
 ### Step 4.5: 基线冻结（必须执行，禁止跳过）
 
-验证全通过只是必要条件。用户确认前，必须用 `freeze_baseline.py` 锚定工作目录中 `{op_name}.py` 和可选同名 `{op_name}.json` 的 SHA-256。说明交付条件时，需同时说明 user 模式的源路径、退出码 5 的处理（包括源基线有错时的报告和失败退出）和 Step 5 的确认方式。
+验证通过后、用户确认前，**立即**调用基线冻结脚本，把工作目录里的 `{op_name}.py` 哈希锚定下来。
 
-Generator 托管任务由主控给本命令注入 Phase 0 原始摘要 `CANNBOT_LAUNCH_SHA256`，或追加 `--launch-contract-sha256` 和原摘要。该次成功即完成 Phase 1 冻结，主控不重复执行。独立调用无需摘要。
+**调用命令**（用 `bash` 工具）：
 
 ```bash
 python3 <triton-op-verifier-skill-path>/scripts/freeze_baseline.py \
@@ -129,48 +153,57 @@ python3 <triton-op-verifier-skill-path>/scripts/freeze_baseline.py \
 ```
 
 **`--mode` 取值**：
-- `user`：用户提供 benchmark（模式 A 标杆文件，绝大多数场景）—— **必传 `--source_path`**
-- `auto`：Agent 自动生成 benchmark（模式 B 兜底翻译场景）—— 不传 `--source_path`
+
+- `user`：用户提供 benchmark（模式 A 标杆文件，绝大多数场景）—— **必传 `--source_path`**（mode=user 时必须传 --source_path）
+- `auto`：Agent 自动生成 benchmark（模式 B 兜底翻译场景）—— 不传 `--source_path`（mode=auto 不传）
 
 **`--source_path` 传值**（仅 mode=user 时）：
+
 - 模式 A 单 case：用户最初提供的源 `.py` 绝对路径
 - 模式 A 多 case：同上
 - 模式 A 优先级 1（torch 标杆 + GPU kernel）：用户提供的 torch 标杆源 `.py` 路径
 
 **退出码处理**：
+
 - `0` → 锚文件写入成功，进入 Step 5
-- `1` → 锚文件已存在（二次 freeze）。核对首次冻结结果，禁止删除或覆盖锚点。用户明确改变要求后另建任务
+- `1` → 锚文件已存在（二次 freeze）。审计为何二次调用；若确需重 freeze，提示用户人工删除 `{工作目录}/output/.baseline_anchor.json` 后重跑
 - `2` → `{op_name}.py` 不存在，或 `--source_path` 指向的源文件不存在。本步骤前置条件异常，回退修复
-- `3` → 检查 user 源路径、主控原始启动摘要和锚点写入错误，按错误提示恢复
-- 退出码 `5` → 工作副本与源文件的 SHA-256 不一致，或同名 JSON 不匹配。禁止绕过冻结或进入确认。复制错误须从原始输入恢复副本后重新验证。若为修补源基线 bug 而改写副本，在 `report.md` 标注 `baseline_buggy: true` 并失败退出。
+- `3` → mode=user 但未传 `--source_path`。补全参数后重跑
+- `5` → **工作目录副本 sha256 ≠ 源 sha256**。这意味着 Step 3a/3b 不是字节级 cp 而是改写过（如重写 `Model` 类、改 `forward` 签名、补 `get_init_inputs`）。**严禁绕过**：正确做法是在 report.md 标注 `baseline_buggy: true` 失败退出，告诉用户源 benchmark 自身有 bug 需要由人工修复源文件后重跑
 
 **关键约束**：
-- user 模式只接受原始基线的字节级副本。发现源基线错误时遵循 Step 4，禁止改写副本使其通过验证。
-- 冻结后禁止改写任务 Python 及同名 JSON。verify.py / benchmark.py 会检查冻结输入与实际执行副本。
+
+- **Step 3a/3b 必须用字节级 cp**（`cp` 命令或等价的二进制复制），**禁止用 Read+Write 重建**、**禁止任何 Edit 修改**。源文件可能有 bug（如 `__init__` 参数与 `get_init_inputs` 不匹配），但那是源的问题，**不归 Agent 修**
+- `{工作目录}/{op_name}.py` 之后任何 Edit/Write 都会被 verify.py / benchmark.py 启动时的基线闸门检测到（exit 4，C 类终止）
 - 锚文件 `{工作目录}/output/.baseline_anchor.json` 一旦写入禁止重写
 
 ### Step 5: 用户确认（必须执行，禁止跳过）
 
-完成验证和基线冻结后，**必须使用 `question` 工具**将完整的任务文件展示给用户，请求确认。
+验证通过后，**必须使用 `question` 工具**将完整的任务文件展示给用户，请求确认。
 
 1. 展示任务代码内容（多 case 模式同时附 `.json` 行数 + 前 2 行示例）
 2. 询问用户
+
 > 算子生成完成，请查看生成代码：
 >
 > 请选择：
+>
 > 1. 接受
 > 2. <让用户输入修改要求>
 
 **具体要求**：
+
 - **必须调用 `question` 工具**，不能只打印文本让用户选择
 - 在 `question` 的描述中展示 `.py` 完整内容；多 case 模式下附 `.json` 摘要
 - 提供"确认"和"需要修改"两个选项
 
 **处理回复**：
+
 - 用户确认 → 算子提取任务完成
-- 用户要求修改 → 保留已冻结的任务和锚点，在新任务目录中按反馈返回 Step 3a/3b
+- 用户要求修改 → 结合用户反馈返回 Step 3a/3b 重新生成
 
 **⛔ 禁止事项**：
+
 - 禁止不经用户确认就结束此 skill
 - 禁止用普通文本消息替代 `question` 工具调用
 
@@ -188,6 +221,24 @@ python3 <triton-op-verifier-skill-path>/scripts/freeze_baseline.py \
 | 返回一致 | 返回类型/形状必须与原始实现一致 |
 | 合理输入 | get_inputs 应提供合理大小的输入（不能过小或过大） |
 | 模式不可降级 | 含 `get_input_groups` 或同名 `.json` 的源**必须**走多 case 流程 |
+| 字节级复制 | 源 `.py` / `.json` 一律用 `cp` 等二进制复制；禁止 Read+Write 重建、Edit 改写、改名或移入子目录 |
+| 基线不可变 | `output/.baseline_anchor.json` 一次写入即不可重写；工作目录副本 sha256 必须与源一致 |
+| 基线冻结 | 验证通过后必须执行 Step 4.5；`mode=user` 必传 `--source_path`；exit 5（副本 sha ≠ 源 sha）不得绕过，标 `baseline_buggy: true` 后失败退出 |
+| 验收口径 | 以 `validate_task.py` 的 exit 0、`[VALID]`、`cases_passed == cases_tested` 三者同时满足为准 |
+
+---
+
+## 常见误用速查
+
+用户提出以下问题时，回答必须覆盖「必须覆盖的要点」列的全部内容，缺一项即与硬约束不符：
+
+| 用户问题 | 必须覆盖的要点 |
+|---|---|
+| 源 benchmark 有 bug，能否先改源文件再复制？ | 禁止编辑源路径（已由 hook 强制拦截）；字节级 `cp` 保留基线，禁止悄悄修正；`report.md` 标 `baseline_buggy: true` 后失败退出，由人工修源后重跑；**anchor 一旦写入不可重写**——exit 1 时不得删锚重跑 |
+| `validate_task.py` 已全通过，能否直接交给 coding？ | 不能，还须 Step 4.5 + Step 5。Step 4.5：`mode=user` 必传 `--source_path`（mode=auto 不传）；exit 5（副本 sha ≠ 源 sha）**不得绕过**，标 `baseline_buggy: true` 失败退出。Step 5：用 `question` 工具展示完整任务文件，提供「确认」与「需要修改」两个选项并取得确认 |
+| 多 case 的 `.json` 能否改名或放进 `configs/` 子目录？ | 不能：`.py` 与 `.json` 必须字节级 `cp` 到工作目录、同名同目录；验证脚本以**被校验文件（工作目录副本）的绝对路径**作为 `__file__`，因此 `.json` 必须在副本旁；禁止改写 `.py` 的路径 / 加载逻辑来适配新布局 |
+| 静态检查都过了，能否跳过 `validate_task.py` 的运行时执行？ | 不能：必须用自带脚本完成静态 + 运行时检查；单 case 实跑 `Model(*get_init_inputs())(*get_inputs())`，多 case 遍历全部 groups；以 exit 0、`[VALID]`、`cases_passed == cases_tested` 三者同时满足为准 |
+| 源同时有 `get_inputs()` 和 `get_input_groups()`，旁边还有同名 JSON，能否只提取 get_inputs 的一组？ | 不能：按优先级判为多 case 模式；原样保留 `get_input_groups()` 并复制同名 JSON；下游 `verify.py`/`benchmark.py` 已优先调用 `get_input_groups()`，无需追加、也禁止追加 `get_inputs()` 兼容层；禁止降级为单 case |
 
 ---
 
@@ -234,7 +285,7 @@ extractor 自动发现同目录 `1_LogicalAnd.json`（52 行 JSONL）。
 
 ### 输出（多 case）
 
-```
+```text
 {工作目录}/1_LogicalAnd.py    # 复制源文件，不改一行
 {工作目录}/1_LogicalAnd.json  # 复制源 JSON，不改一行
 ```

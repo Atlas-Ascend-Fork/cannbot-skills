@@ -50,6 +50,13 @@ VERIFIER_SCRIPTS = os.path.abspath(
 )
 if VERIFIER_SCRIPTS not in sys.path:
     sys.path.insert(0, VERIFIER_SCRIPTS)
+from dist_contract import (  # noqa: E402
+    DistContractError,
+    delivery_contract,
+    dist_path_for,
+    load_dist_contract,
+    resolve_test_config,
+)
 from npu_preflight import load_preflight_options, run_preflight  # noqa: E402
 
 logger = logging.getLogger("triton_task_extractor.validate_task")
@@ -391,6 +398,33 @@ def check_runtime(code: str, file_path: str = None) -> dict:
 
 
 # ---------------------------------------------------------------------------
+# 多卡任务契约（可选）
+# ---------------------------------------------------------------------------
+
+def check_dist_contract(file_path: str) -> dict:
+    """校验任务旁的 ``{op}_dist.json``；任务没有该文件时行为不变。"""
+    dist_path = dist_path_for(file_path)
+    if dist_path is None:
+        return {"present": False, "passed": True, "path": None,
+                "errors": [], "summary": None}
+
+    try:
+        contract = load_dist_contract(dist_path)
+    except DistContractError as exc:
+        return {"present": True, "passed": False, "path": dist_path,
+                "errors": exc.errors or [str(exc)], "summary": None}
+
+    summary = {
+        "world_size": contract.world_size,
+        "backend": contract.backend,
+        "delivery": delivery_contract(contract),
+        "test": resolve_test_config(contract),
+    }
+    return {"present": True, "passed": True, "path": dist_path,
+            "errors": [], "summary": summary}
+
+
+# ---------------------------------------------------------------------------
 # 入口与输出
 # ---------------------------------------------------------------------------
 
@@ -421,6 +455,22 @@ def _emit_static_failure(result: dict, want_json: bool) -> None:
         logger.error("建议: %s", result["suggestion"])
 
 
+def _emit_dist_failure(result: dict, want_json: bool) -> None:
+    dist_result = result["dist_check"]
+    result["error"] = "_dist.json 契约校验失败"
+    result["suggestion"] = (
+        "修正 _dist.json 的字段类型/取值；拓扑与交付契约只放在该文件，不写进任务 .py"
+    )
+    if want_json:
+        logger.info("%s", json.dumps(result, ensure_ascii=False, indent=2))
+        return
+    logger.error("[INVALID] _dist.json 契约校验失败")
+    logger.error("文件: %s", dist_result["path"])
+    for error in dist_result["errors"]:
+        logger.error("  - %s", error)
+    logger.error("建议: %s", result["suggestion"])
+
+
 def _emit_runtime_failure(result: dict, want_json: bool) -> None:
     runtime_result = result["runtime_check"]
     result["error"] = runtime_result["error"]
@@ -448,6 +498,14 @@ def _emit_success(result: dict, want_json: bool, static_only: bool) -> None:
     check_type = "静态" if static_only else "静态+运行时"
     logger.info("[VALID] 代码符合算子任务格式（%s检查通过）", check_type)
     logger.info("包含组件: %s", ", ".join(static_result["found"]))
+    dist_result = result.get("dist_check") or {}
+    if dist_result.get("present"):
+        logger.info(
+            "多卡契约: world_size=%s, delivery.mode=%s, harness=%s",
+            dist_result["summary"]["world_size"],
+            dist_result["summary"]["delivery"]["mode"],
+            dist_result["summary"]["test"]["harness"],
+        )
     if not static_only and result.get("cases_tested"):
         logger.info(
             "运行时测试 cases: %s/%s 全部通过",
@@ -480,6 +538,12 @@ def main():
 
     if not static_result["passed"]:
         _emit_static_failure(result, args.json)
+        sys.exit(1)
+
+    dist_result = check_dist_contract(args.file)
+    result["dist_check"] = dist_result
+    if not dist_result["passed"]:
+        _emit_dist_failure(result, args.json)
         sys.exit(1)
 
     if not args.static_only:

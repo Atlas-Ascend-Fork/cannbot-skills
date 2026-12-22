@@ -78,14 +78,6 @@ ALLCLOSE_TOLS_STR = {
 ALLCLOSE_DEFAULT_TOLS = ALLCLOSE_TOLS_STR["float32"]
 
 
-class AccuracyError(AssertionError):
-    """精度判定失败异常，附带结构化 metrics 便于下游统计。"""
-
-    def __init__(self, message, metrics):
-        super().__init__(message)
-        self.metrics = metrics
-
-
 # 隐藏状态对齐探针（见 hidden_state_probe.py）。缺失时优雅降级，不阻断验证。
 try:
     from hidden_state_probe import probe as _hidden_state_probe
@@ -163,6 +155,10 @@ from _common_utils import detect_cache_override as _detect_cache_override  # noq
 from npu_preflight import load_preflight_options, run_preflight, write_preflight_result  # noqa: E402
 from eco_limits import REQUIRED_MATCHED_RATIO as ECO_MATCHED_RATIO  # noqa: E402
 from eco_limits import ULP_FACTOR, eco_supports, elementwise_limit, get_eco_tols  # noqa: E402
+# 阈值判定实现收敛到 accuracy.py（单卡与融合/多卡共用同一份判定逻辑）
+from accuracy import AccuracyError  # noqa: E402,F401 - 供本模块及下游 import verify.AccuracyError
+from accuracy import eco_metrics as _eco_metrics_impl  # noqa: E402
+from accuracy import format_eco_error as _format_eco_error_impl  # noqa: E402
 
 logger = logging.getLogger("triton_op_verifier.verify")
 
@@ -968,71 +964,16 @@ def _format_accuracy_error(golden, actual, data_type, metrics, arrays):
 
 
 def _eco_metrics(golden, actual, data_type):
-    """按生态开源精度标准计算指标：逐元素混合容差通过率 + 逐元素绝对上限越限数。"""
-    import torch
+    """按生态开源精度标准计算指标：逐元素混合容差通过率 + 逐元素绝对上限越限数。
 
-    rtol, atol, lim_const = get_eco_tols(data_type)
-    golden_f = golden.to(torch.float64)
-    actual_f = actual.to(torch.float64)
-    abs_diff = (actual_f - golden_f).abs()
-    abs_golden = golden_f.abs()
-    mixed_bound = atol + rtol * abs_golden
-    matched_mask = abs_diff <= mixed_bound
-    total = matched_mask.numel()
-    matched_ratio = float(matched_mask.sum()) / total if total else 1.0
-    limit = elementwise_limit(abs_golden, data_type)
-    over_mask = abs_diff > limit
-    over_count = int(over_mask.sum())
-    ratio_ok = matched_ratio >= ECO_MATCHED_RATIO
-    metrics = {
-        "standard": "eco-open-source",
-        "out_dtype": str(data_type),
-        "atol": atol,
-        "rtol": rtol,
-        "max_abs_error_limit": lim_const,
-        "ulp_factor": ULP_FACTOR,
-        "matched_ratio": matched_ratio,
-        "required_matched_ratio": ECO_MATCHED_RATIO,
-        "max_abs_error": float(abs_diff.max()) if total else 0.0,
-        "max_abs_golden": float(abs_golden.max()) if total else 0.0,
-        "max_abs_error_violation_count": over_count,
-        "total_finite": total,
-        "checks": {"matched_ratio": ratio_ok, "max_abs_error": over_count == 0},
-    }
-    return (
-        (ratio_ok and over_count == 0),
-        metrics,
-        {"abs_diff": abs_diff, "limit": limit, "matched_mask": matched_mask},
-    )
+    实现已迁到 ``accuracy.eco_metrics``，本函数仅保留原调用点以零改验证主流程。
+    """
+    return _eco_metrics_impl(golden, actual, data_type)
 
 
 def _format_eco_error(golden, actual, metrics, arrays):
-    """构造生态标准的报错信息，含前若干个越限位置。"""
-    import torch
-
-    checks = metrics.get("checks", {})
-    msg = (
-        f"验证失败[生态开源精度标准] dtype={metrics.get('out_dtype')}: "
-        f"matched_ratio={metrics.get('matched_ratio'):.6f} "
-        f"(req>={metrics.get('required_matched_ratio')}, ok={checks.get('matched_ratio')}), "
-        f"max_abs_error={metrics.get('max_abs_error'):.6e} "
-        f"(逐元素上限=max(常数{metrics.get('max_abs_error_limit'):.3e}, 32*ULP, atol+rtol*|golden|), "
-        f"越限={metrics.get('max_abs_error_violation_count')}"
-        f"/{metrics.get('total_finite')}, ok={checks.get('max_abs_error')})\n"
-    )
-    over = torch.where(arrays.get("abs_diff") > arrays.get("limit"))[0]
-    show = min(10, len(over))
-    if show:
-        msg += f"前 {show} 个越限位置:\n"
-    for i in range(show):
-        idx = int(over[i])
-        msg += (
-            f"  位置[{idx}]: framework={float(golden[idx]):.6e}, "
-            f"impl={float(actual[idx]):.6e}, "
-            f"|diff|={float(arrays.get('abs_diff')[idx]):.6e} "
-            f"(允许<={float(arrays.get('limit')[idx]):.6e})\n"
-        )
-    return msg
+    """构造生态标准的报错信息，含前若干个越限位置（实现见 accuracy.format_eco_error）。"""
+    return _format_eco_error_impl(golden, actual, metrics, arrays)
 
 
 def _check_accuracy_eco(golden, actual, data_type):

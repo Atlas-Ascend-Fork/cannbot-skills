@@ -4,6 +4,7 @@ description: >
   算子代码验证 Skill — 按照标准验证流程验证生成的内核代码。
   创建验证项目文件，调用 scripts/verify.py 运行验证，验证通过后
   调用 scripts/benchmark.py 进行性能测试并收集结果。
+  任务带 `_dist.json` 时改用 scripts/fused_verify.py / scripts/fused_bench.py。
   触发：当用户需要验证 Triton 算子代码功能正确性或采集其性能数据时使用。
 argument-hint: >
   输入：generated-code-path、task-file-path、op-name、warmup、repeats。
@@ -254,10 +255,12 @@ NaN/Inf 位置不一致）是判定结论，直接上报不重试，避免把真
 [1. 创建验证项目] → 两个文件
     ↓
 [2. 执行验证脚本] → scripts/verify.py --op_name ...
+    （任务带 _dist.json 时：torchrun scripts/fused_verify.py）
     ↓
 [3. 收集验证结果]
     ↓
 [验证通过] → [4. 执行性能测试] → scripts/benchmark.py --op_name ...
+    （任务带 _dist.json 时：torchrun scripts/fused_bench.py）
     ↓
 [5. 收集性能结果]
     ↓
@@ -728,6 +731,41 @@ benchmark.py 按 `--triton_impl_name` 查找下表报告。Phase 4 必须在运�
 
 ---
 
+## 多卡 / 融合算子测试（任务带 `_dist.json`）
+
+验证目录存在 `{op_name}_dist.json` 时，Step 2 与 Step 4 改用本 skill 的 fused 脚本；`verify.py` / `benchmark.py` 只用于无 `_dist.json` 的单卡任务。脚本按 `_dist.json` 的 `world_size` / `test.accuracy` / `test.perf` / `test.invariants` 运行，精度阈值仍由 `accuracy.py` 统一提供（任务不可覆盖）。
+
+**精度（Step 2 替代）**：
+
+```bash
+ASCEND_RT_VISIBLE_DEVICES=$(seq -s, 0 $((W-1))) \
+torchrun --nproc_per_node=$W \
+  <本skill目录>/scripts/fused_verify.py \
+  --op_name <op_name> --verify_dir <verify_dir> \
+  --impl-name triton_ascend_impl --cases all --output verify_result.json
+```
+
+链路自检（金标与实现同源，仅验证多卡通信）：加 `--self-check --cases 0`。`W=1` 可直接用 `python3` 启动，脚本跳过 `init_process_group`。本机 torchrun 不要加 `--standalone`（IPv6 c10d 会卡死）；卡隔离只用 `ASCEND_RT_VISIBLE_DEVICES`。
+
+**性能（Step 4 替代）**：
+
+```bash
+torchrun --nproc_per_node=$W \
+  <本skill目录>/scripts/fused_bench.py \
+  --op_name <op_name> --verify_dir <verify_dir> \
+  --impl-name triton_ascend_impl --output <perf_result.json>
+```
+
+- 计时协议：`warmup=5`、`iterations=50`，逐次 `all_reduce` 取该轮最慢 rank；前向默认 `npu_event`，反向默认 `host_wall`，可用 `--clock` 覆盖。
+- 加速比：单 case `baseline median / candidate median`，总体取几何平均；达标线默认 `target_speedup=1.0`，结果记录 `threshold_source`。
+- `--stage multi_kernel` 时任一 case 或几何平均低于 `1.0×(1−0.05)` → exit 2（不得进入融合）；`target_reached` 只写报告，不决定退出码。
+- `--check-launch-count` 另起一次 profiler 计数 kernel 启动（按运行/case/rank 隔离采集目录），实现模块须声明 `DIST_KERNEL_NAMES`；各 rank 计数有效性统一汇总，启动数取各 rank 最大值判定，超限或未命中均写 `contract_conflict=true`。
+- 实现模块按 `ModelNew` 约定加载（兼容旧 `Model`）；`get_init_inputs` 优先取金标模块，缺省回落实现模块。`case_idx` 从 1 开始编号，与 `check_launch_path.py` 的 1..N 契约一致。
+
+**结果字段**：两个脚本都保留 `total_cases` / `passed_cases` / `failed_cases` / `speedup_vs_torch`，与 `verify.py` / `benchmark.py` 同名同义，Phase 3/4 读取逻辑无需特判；`fused_verify` 另带 `harness` / `accuracy_standard` / `implementation_sha256` / `golden_device_used`。任务已锁定时两个报告都会带 `launch_contract_sha256` / `input_sha256`（正式门禁绑定字段），可直接回放 `check_launch_path.py --phase fusion`。
+
+---
+
 ## 脚本位置
 
 验证脚本位于本 skill 的 `scripts/` 目录：
@@ -735,11 +773,17 @@ benchmark.py 按 `--triton_impl_name` 查找下表报告。Phase 4 必须在运�
 | 脚本 | 用途 |
 |------|------|
 | `scripts/validate_triton_impl.py` | 退化预检查（AST 静态分析） |
-| `scripts/verify.py` | 验证正确性 |
-| `scripts/benchmark.py` | 测试性能 |
-| `scripts/eco_limits.py` | 生态开源精度标准阈值表（`verify.py` §一 唯一权威来源） |
+| `scripts/verify.py` | 验证正确性（单卡） |
+| `scripts/benchmark.py` | 测试性能（单卡） |
+| `scripts/fused_verify.py` | 多卡 / 融合算子精度（任务带 `_dist.json`） |
+| `scripts/fused_bench.py` | 多卡 / 融合算子性能（任务带 `_dist.json`） |
+| `scripts/accuracy.py` | 精度判定唯一实现（单卡与多卡共用） |
+| `scripts/dist_contract.py` | `_dist.json` 契约解析与校验 |
+| `scripts/eco_limits.py` | 生态开源精度标准阈值表（`accuracy.py` 唯一权威来源） |
 
 **CLI 参数**：
 - `validate_triton_impl.py`: `<file_path>`, `[--json]`
 - `verify.py`: `--op_name`, `--verify_dir`, `--triton_impl_name`, `--timeout`, `--output`, `--non-compute`, `--fresh-cache`, `--keep-cache`
 - `benchmark.py`: `--op_name`, `--verify_dir`, `--triton_impl_name`, `--warmup`, `--repeats`, `--output`, `--skip_framework`, `--framework_latency_ms`, `--verify_not_required`, `--lock-frequency`, `--lock-frequency-fail-action`, `--freq-check-interval`
+- `fused_verify.py`: `--op_name`, `--verify_dir`, `--impl-name`（别名 `--triton_impl_name`）, `--cases`, `--self-check`, `--output`
+- `fused_bench.py`: `--op_name`, `--verify_dir`, `--impl-name`（别名 `--triton_impl_name`）, `--cases`, `--clock`, `--warmup`, `--iterations`, `--stage`, `--check-launch-count`, `--output`

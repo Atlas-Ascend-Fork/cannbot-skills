@@ -117,9 +117,12 @@ def test_lock_precedes_freeze_and_cannot_be_replaced(tmp_path):
     op = tmp_path / "ops" / "tiny"
     op.mkdir(parents=True)
     configure(op, True)
-    gate(op, "lock", rc=1)
-    assert not (op / LOCK).exists()
+    # 方案 C：lock 的首个请求可由 precheck / config / _dist.json 提供，因此
+    # 不带显式 flag 也能 lock；本用例的核心仍是「lock 只能发生一次」与
+    # 「lock 必须先于 freeze」。
     gate(op, "lock", "--single-launch-required", "true")
+    assert (op / LOCK).exists()
+    # 已存在冻结记录后，用不同选项再次 lock 必须被拒绝。
     configure(op, False)
     gate(op, "lock", "--single-launch-required", "false", rc=1)
     (op / "tiny.py").write_text("# task")
