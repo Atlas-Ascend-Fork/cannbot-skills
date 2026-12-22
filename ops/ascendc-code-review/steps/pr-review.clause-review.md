@@ -33,6 +33,7 @@ workflow 按 plan-design 产出的检视计划，单波并行派发子 Agent（�
 - 先 Read diff 了解变更范围，再 Read 完整源码追溯变量来源
 - 严格按假设检验驱动流程执行（H0/H1、证据收集、自信值计算）。**例外**：若条例的专属检视方法已声明不走假设检验（如 cpp-style 的 16 条、ascendc-sunset-api 的 SUNSET-1/2），按专属方法执行，不收集证据分值；此类条款 FAIL/SUSPICIOUS 的 yaml 提交时使用对应 category（cpp-style → `category: style`，SUNSET-* → `category: sunset`），不带 evidence/confidence 字段（collector 已豁免校验）
 - 提交每条结果前，对照条款中「输出结论须显式覆盖」等要求和任务列出的各条路径，逐项写明输入或分支、保护条件和结论。用现有结果字段记录合法边界和证据缺口，同一条款内同时存在违规与合法路径时分别说明。
+- **problem_desc 写作要求**（FAIL/SUSPICIOUS 条目必读）：面向 PR 作者，5 秒可懂——第一句话直接给结论（哪里错了、怎么改），一两句说明原因或后果即可。禁止：贴代码片段（行内评论已锚定在目标行上）、检视方法论术语（"按条款规定"、"假设检验"）、无关文件对比、超过 3 句仍未出现结论的长铺垫。**fix_suggestion 应标注涉及的具体行号**（如 :510、:517、:536、:588），方便 PR 作者快速定位所有需要修改的位置。示例：`队列槽位数写死为 3，应命名为常量。同文件已有具名先例 DOUBLE_BUFFER = 2。3 是写回流水深度，直接决定 UB 占用，裸数字无法 grep 检索。`
 - 所有条款检视完成后，**将每条结果按下方 yaml schema 通过 curl 提交到 collector 端点**。提交命令模板：
   ```
   curl -s -X POST "http://127.0.0.1:{collector_port}/submit?clause={条例ID}" --data-binary @- <<'YAML_EOF'

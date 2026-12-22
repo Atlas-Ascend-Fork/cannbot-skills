@@ -6,6 +6,8 @@
 # Please refer to the License for details. You may not use this file except in compliance with the License.
 # THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED,
 # INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
+# See LICENSE in the root of the software repository for the full text of the License.
+#
 """从 YAML 检视发现生成行内 PR 评论正文（格式固化，不依赖 LLM）。
 
 输入：单条 YAML 发现文件（子 Agent 产出，含 clause_id/clause_title/severity/problem_desc/fix_suggestion）
@@ -17,6 +19,7 @@
   python3 workflow.format_inline_comment.py --yaml {finding.yaml} --review-time "16 分 28 秒"
   python3 workflow.format_inline_comment.py --json '{"clause_id":"LOG-2",...}'
 """
+
 import argparse
 import importlib.util
 import json
@@ -346,12 +349,20 @@ def brand_lines():
     - 署名：斜体、保持原有大小写、深炭灰 #42453f、0.3px 轻微字距
     - _LOGO_B64 为空时降级为纯文字署名
     """
-    logo_tag = (f'<img src="data:image/png;base64,{_LOGO_B64}" height="40" '
-                f'style="vertical-align: middle; margin-right: 8px;" '
-                f'alt="cannbot-review"/>') if _LOGO_B64 else ""
-    brand_text = ('<span style="font-style: italic; '
-                  'letter-spacing: 0.3px; color: #42453f;">'
-                  'Powered by cannbot-review</span>')
+    logo_tag = (
+        (
+            f'<img src="data:image/png;base64,{_LOGO_B64}" height="40" '
+            f'style="vertical-align: middle; margin-right: 8px;" '
+            f'alt="cannbot-review"/>'
+        )
+        if _LOGO_B64
+        else ""
+    )
+    brand_text = (
+        '<span style="font-style: italic; '
+        'letter-spacing: 0.3px; color: #42453f;">'
+        "Powered by cannbot-review</span>"
+    )
     return [f"{logo_tag} {brand_text}".strip(), "", "---", ""]
 
 
@@ -396,10 +407,52 @@ def format_comment(d: dict) -> str:
     lines += [
         header,
         "",
-        f"**问题分析**：{desc}",
+        f"**问题描述**：{desc}",
     ]
     if suggestion:
         lines += ["", f"**修改建议**：{suggestion}"]
+    return "\n".join(lines)
+
+
+def format_pass_comment(head_sha: str = "") -> str:
+    """检视通过评论正文（PR 级结论，非行内）：品牌区 + 结论段 + 可选隐藏 head 标记。
+
+    仅在去重后无任何待发布候选时使用，用于向 PR 回写「已检视且通过」的正向信号。
+    正文结论文本脚本固化（确定性，agent 禁止改写）；品牌区复用 brand_lines，
+    与行内评论样式同源，不漂移。**不带耗时徽标**（pass 评论无行内锚点，耗时无意义）。
+
+    head_sha 非空时追加 HTML 注释标记 `<!-- cannbot-review head {sha12} -->`：
+    页面上不可见，但评论原始 body 可被后续检视的 reviewed-check 正则解析，
+    用于"是否已检视 / 是否过期"的精确 head SHA 比对。
+    """
+    lines = brand_lines()
+    lines += ["**检视结论**：本次检视未发现问题 ✅"]
+    if head_sha:
+        short = head_sha[:12]
+        lines += ["", f"<!-- cannbot-review head {short} -->"]
+    return "\n".join(lines)
+
+
+ALREADY_REVIEWED_TEXT = (
+    "该 PR 当前版本已检视过，检视结果见本 PR 已有检视意见。代码更新后再触发将重新检视。"
+)
+ALREADY_REVIEWED_MARKER = "<!-- cannbot-review already-reviewed -->"
+
+
+def format_already_reviewed_comment() -> str:
+    """「已检视」回执评论正文（PR 级）：品牌区 + 固定正文 + 隐藏类型标记。
+
+    reviewed-check 判定 need_review=false 时，在评论触发模式下向 PR 回写的说明评论。
+    带品牌区（logo + 署名），让读者明确这是 cannbot-review 能力的回执；正文不带
+    head SHA、不带评论条数（对用户无意义）。
+
+    末尾隐藏标记 `<!-- cannbot-review already-reviewed -->`：页面上不可见，reviewed-check
+    据此把回执与「检视证据」（diff_comment / 带 head 标记的 pass 评论）区分开，
+    避免把回执误当成一次检视、导致判定自我循环。正文与标记由脚本固化，确定性输出。
+    """
+    lines = brand_lines()
+    lines += [ALREADY_REVIEWED_TEXT]
+    lines += ["", ALREADY_REVIEWED_MARKER]
     return "\n".join(lines)
 
 
@@ -408,13 +461,44 @@ def main():
     group = ap.add_mutually_exclusive_group(required=True)
     group.add_argument("--yaml", help="YAML 发现文件路径")
     group.add_argument("--json", help="JSON 格式的单条发现")
-    ap.add_argument("--review-time", default="",
-                    help='检视耗时（阶段3 统计的纯流程耗时值，如 "16 分 28 秒"；'
-                         "报告无该行（无等待）时即总耗时）；缺省则评论尾部不带耗时标识")
+    group.add_argument(
+        "--pass-comment",
+        action="store_true",
+        help="输出「检视通过」评论正文（PR 级，无 FAIL/SUSPICIOUS 候选时使用）",
+    )
+    group.add_argument(
+        "--already-reviewed",
+        action="store_true",
+        help="输出「已检视」回执评论正文（PR 级纯文本，reviewed-check 判定无需重检时使用）",
+    )
+    ap.add_argument(
+        "--review-time",
+        default="",
+        help='检视耗时（阶段3 统计的纯流程耗时值，如 "16 分 28 秒"；'
+        "报告无该行（无等待）时即总耗时）；缺省则评论尾部不带耗时标识。"
+        "仅行内评论使用，pass 评论不带耗时徽标",
+    )
+    ap.add_argument(
+        "--head-sha",
+        default="",
+        help="检视 head SHA（仅 --pass-comment 使用，非空时以 HTML 注释追加"
+        " `<!-- cannbot-review head {sha12} -->`，供 reviewed-check 精确比对）",
+    )
     args = ap.parse_args()
+
+    # 检视通过评论：品牌区 + 结论段 + 可选隐藏 head 标记（不带耗时徽标）
+    if args.pass_comment:
+        print(format_pass_comment(args.head_sha))
+        return 0
+
+    # 已检视回执评论：纯文本，脚本固化
+    if args.already_reviewed:
+        print(format_already_reviewed_comment())
+        return 0
 
     if args.yaml:
         import yaml
+
         with open(args.yaml, encoding="utf-8") as f:
             d = yaml.safe_load(f)
     else:
@@ -423,8 +507,10 @@ def main():
     # 输入防护——与 assemble_report.py 的非 dict 防护口径一致（空文件/列表输入
     # 报语义错误退出，而非 AttributeError traceback）
     if not isinstance(d, dict):
-        print(f"错误: 输入必须是 mapping（yaml/json 对象），实际类型: {type(d).__name__}",
-              file=sys.stderr)
+        print(
+            f"错误: 输入必须是 mapping（yaml/json 对象），实际类型: {type(d).__name__}",
+            file=sys.stderr,
+        )
         return 2
 
     # 正文 = 品牌区 + 三段结构 + 可选尾部耗时标识（唯一定义见 timing_badge_lines）

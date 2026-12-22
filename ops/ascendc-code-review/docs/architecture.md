@@ -26,7 +26,8 @@ ascendc-code-review/
 │   ├── common.{step}.md            跨场景公共（env-check、plan-design、line-verify、
 │   │                                report-write、report-filter）
 │   ├── file-review.{step}.md       文件检视（clause-review）
-│   ├── pr-review.{step}.md         PR检视（code-fetch、clause-review、line-verify）
+│   ├── pr-review.{step}.md         PR检视（reviewed-check、code-fetch、clause-review、
+│   │                                line-verify、inline-pr-comment）
 │   └── ...
 │
 ├── references/                      规则文档，按领域命名：{domain}.md
