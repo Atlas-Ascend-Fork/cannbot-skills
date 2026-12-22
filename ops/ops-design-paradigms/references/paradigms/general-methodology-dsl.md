@@ -8,4 +8,4 @@
 4. **DSL Kernel**：从公式推导阶段、任务坐标、搬运、计算、写回、Channel/Buffer 生命周期和同步。按实际路径选择 Cube、Vector 或单一路径；不套样例配置。
 5. **验证**：用独立 Golden 覆盖支持的 dtype、shape、layout、分支、尾块、特殊值和错误路径。记录所用 API 的来源与尚待验证的设备行为。
 
-设计中的分支 ID 只用于文档引用。Host 与 Kernel 的参数契约由实际 Python/DSL 调用确定，不需要 AscendC 的 TilingKey、TilingData、OpDef 或 C++ Kernel 结构。
+设计中的分支 ID 只用于文档引用。Host 与 Kernel 的参数契约由实际 Python/DSL 调用确定，不需要 AscendC 的 TilingKey、TilingData、OpDef 或 C++ Kernel 结构；替代物依次为：**TilingKey →** host 侧路径分派 + 每路径独立编译实例（或 `cb.const_expr` 编译期分支）；**TilingData →** params Tensor（GM int64 数组，手工 ABI）承载运行期标量 + `cb.Constexpr` 承载编译期配置；**OpDef / C++ Kernel →** `@host` / `@kernel` Python 函数（SIMT 数据面为 `with cb.vf(mode="simt")`）。工作流要求产出以上述 AscendC 产物命名的设计文档时，文件名与章节骨架从工作流，内容载体按上述替代关系填写；目标范式已有 DSL 适配层的，以其 `adapters/dsl/index.md` 的「工作流产物名映射」小节为准（例：[sliding_window/adapters/dsl/index.md](sliding_window/adapters/dsl/index.md) §7）。

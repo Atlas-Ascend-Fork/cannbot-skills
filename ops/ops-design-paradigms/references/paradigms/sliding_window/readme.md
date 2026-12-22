@@ -29,12 +29,12 @@ SlidingWindow（滑动窗口聚合）范式覆盖池化类算子（整数规则�
 
 ## 支持范围
 
-- **开发语言**：AscendC（`__simt_vf__` 正向窗口聚合 + 反向输入驱动路由，分支 C 标量原子）；dsl 适配层见下方未来支持计划
+- **开发语言**：AscendC（`__simt_vf__` 正向窗口聚合 + 反向输入驱动路由，分支 C 标量原子）；CANNBotDSL（`vf(mode="simt")` SIMT 数据面，正向窗口聚合 + argmax 双输出含同算子草稿，反向路由暂只有适配层文档）
 - **芯片**：Ascend 950PR / 950DT（arch35）及以上；目标芯片不支持 SIMT 时不进入本范式，改走通用方法论论证非 SIMT 路线
-- **版本**：SIMT 需 CANN ≥ 9.2.0
+- **版本**：DSL 0.8.0；SIMT 需 CANN ≥ 9.2.0（cannbot-dsl 仓配套 9.2.1）
 - **覆盖算子族**：正向 WindowAggregate（池化聚合 max/avg/lp/sum/adaptive）；反向 GradRoute 三分支（A 反窗口枚举 / B argmax 路由 / C 原子散射）
 - **布局**：覆盖 NCHW 与 NHWC 两种 4D 布局（知识层差异见 generic/scene.md 布局维度一节；SIMT 示例模板以 NCHW 为准，NHWC 路线由多路线包的 TilingKey 分派承接）
 
 ## 未来支持计划
 
-- CANNBotDSL 适配层（`vf(mode="simt")` 正反向路线 + 同算子草稿）：按双语言范式惯例补充，接入前 DSL 侧能力真值未登记
+- 反向 grad 的 DSL 示例代码：反向两段 launch / argmax 路由的 DSL 表达已写入适配层文档（adapters/dsl/kernel-entrance.md §4、adapters/dsl/window-ops.md §4），内嵌示例当前仅覆盖正向
