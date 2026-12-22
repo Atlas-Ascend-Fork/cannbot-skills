@@ -513,6 +513,38 @@ class GeneratorBoundaryTests(unittest.TestCase):
             text=True,
         )
 
+    def test_include_guard_requires_matching_define(self):
+        result = self.generate()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        header = self.out / "ins_temp_probe.h"
+        original = header.read_text()
+
+        variants = {
+            "correct": original,
+            "missing-define": original.replace("#define INS_TEMP_PROBE_H\n", ""),
+            "mismatched-define": original.replace(
+                "#define INS_TEMP_PROBE_H\n", "#define OTHER_H\n"
+            ),
+            "missing-endif": original.replace("#endif // INS_TEMP_PROBE_H\n", ""),
+        }
+        for name, text in variants.items():
+            with self.subTest(variant=name):
+                header.write_text(text)
+                report = check_template.check_one(
+                    str(self.repo), str(self.out / "ins_temp_probe.cc"), strict_new=True
+                )
+                guard_errors = [
+                    (level, rid)
+                    for level, rid, _, _ in report.items
+                    if rid == "R-NAME-004" and level == "ERROR"
+                ]
+                if name == "correct":
+                    self.assertEqual(guard_errors, [])
+                else:
+                    self.assertTrue(guard_errors)
+
+        header.write_text(original)
+
     @unittest.skipUnless(
         shutil.which("g++"), "requires g++ for offline generated-stub behavior"
     )
