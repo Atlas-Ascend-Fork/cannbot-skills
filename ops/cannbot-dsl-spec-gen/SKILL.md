@@ -44,9 +44,8 @@ description: "生成或校验 CANNBot-DSL 算子 spec.yaml（算子的 L0 数学
 
 **步骤**：
 
-1. **读 `registries/category_enum.yaml`**：26 类 category 的定义 + 示例算子列表。逐条对照算子功能，找到匹配的 category。
-2. **读 `registries/paradigm_enum.yaml`**：28 项 paradigm 的分组和优先级。按 category 确定必含 paradigm，再按需追加辅助 paradigm。
-3. **读 `registries/category_paradigm_map.yaml`**：确认 category ↔ paradigm 必含映射（stage 2 会校验此映射）。
+1. **单选主类**。按算子的主要数学目的，从 `registries/category_enum.yaml` 的 26 类中选定 `op.category`。涉及广播时，说明广播的作用。例如，`add` 用广播对齐输入后相加，归入 `Broadcast`。单纯扩展或重排数据的 `tile`、`reshape` 归入 `LayoutTransform`。
+2. **多选能力标签**。按 `registries/category_paradigm_map.yaml` 将所选主类的全部必含范式纳入 `op.paradigms`，再对照 `registries/paradigm_enum.yaml` 的 28 项定义补充实际用到的辅助范式。stage 2 校验必含映射。
 
 **决策示例**：
 
@@ -61,7 +60,6 @@ description: "生成或校验 CANNBot-DSL 算子 spec.yaml（算子的 L0 数学
 
 | 易混淆对 | 区分依据 |
 |---------|---------|
-| **Broadcast** vs **LayoutTransform** | Broadcast = 广播是计算的**手段**（add/mul 需要先对齐 shape 再计算）；LayoutTransform = 数据重组织本身就是**目的**（tile/reshape/transpose 不涉及计算） |
 | **IndexGather** vs **LayoutTransform** | IndexGather = 按**整数索引数组**采集元素（gather/embedding）；LayoutTransform = 按**规则**重排/扩展/裁剪（reshape/tile/slice 的索引是确定性推导而非自由索引） |
 | **Reduction** vs **ArgReduce** | Reduction = 输出**值**（sum/max）；ArgReduce = 输出**索引**（`argmax`/`argmin`） |
 
@@ -94,16 +92,19 @@ python3 scripts/generate_spec.py \
 
 ### 3.2.1 官方全集下的完整支持与不支持范围
 
-新生成规格固定 `support_universe: huawei-cann-types-2026-10-15`，全集来自用户提供的
+**说明全量覆盖时，必须同时交代补集成立的前提和例外。** 只有确认清单已穷尽支持范围，才能把其余项判为不支持。仅有示例或范围未确认时，先核实完整范围，不得把示例当作穷尽清单。
+
+- **普通生成**只保留明确声明的 `unsupported_dtypes` 和 `unsupported_layouts`，不推断未列项。
+- **全量生成**使用 `--complete-support-contract`，按官方全集逐个输入、输出计算补集。
+
+全量规格固定 `support_universe: huawei-cann-types-2026-10-15`，全集来自用户提供的
 华为 DataType / Format 文档，统一登记在 `schemas/op-spec.json`：
-`$defs.official_dtype.enum` / `$defs.official_format.enum` 定义完整枚举，
+`$defs.official_dtype.enum` / `$defs.official_format.enum` 定义完整枚举（该快照有 42 个 dtype、57 个 format），
 `x-support-catalog` 保存名称映射和上下文限制。生成器与校验器均直接读取该 schema。
 每个输入、输出都必须满足：
 
 - `dtype_set` 与 `unsupported_dtypes` 互斥，并集等于官方 dtype 全集。
 - `supported_layouts` 与 `unsupported_layouts` 互斥，并集等于官方 format 全集。
-- 支持集合是当前算子契约的完整范围；生成器按全集计算补集。若资料只是示例或支持范围
-  尚未确认，应先核实完整范围，不能把生成的骨架当成已确认的算子规格。
 - 已有规格同时声明某项支持与不支持时，先按可信需求核实该项是否支持，再修正规格。
   处理未确认的冲突见 [stage 2 规则](references/stage-rules.md)。
 - CLI 的 `--inputs` 指定完整输入 dtype；输出 dtype 从 `supported_combinations` 投影生成。
@@ -119,6 +120,7 @@ python3 scripts/generate_spec.py \
   属性、芯片或组合条件继续在对应契约和边界说明中表达；不编造运行时拒绝错误码。
 
 ```text
+--complete-support-contract \
 --supported-formats "input.x:ND,NCHW;output.y:ND" \
 --unsupported-dtypes "input.x:int8,int32;output.y:int8,int32"
 ```
@@ -174,7 +176,7 @@ stage 1 检查枚举、必填项及重复值；stage 2 拒绝遗漏、重叠、�
 在自动化算子工作流中按已确认需求直接产出 `spec.yaml` 时，遵循最小契约面与默认精度策略：
 
 1. **契约面与目录边界**：仅需读取 [references/spec-authoring.md](references/spec-authoring.md) 与 `schemas/op-spec.json` 直接编写 `spec.yaml`，无需运行交互式向导，也无需扫描 `registries/`、`examples/`、`templates/` 或 `scripts/evaluators/` 源码。只写有明确需求来源或可严格推导的约束；复杂公式可采用 schema 已支持的 `textual_only`；确无适用参考 API 时 `reference_oracle` 标注真实 `absent` 及原因，参考实现由下游 Golden 完成。
-2. **默认精度比较策略（防示例参数覆盖）**：用户或来源规格已给出的精度策略、阈值数值、参考计算和舍入语义完整保留，示例参数仅提供参考，不能覆盖用户已明确指定的标准（完整规则见 [references/spec-authoring.md](references/spec-authoring.md) `numerical_tolerance` 节与 `schemas/op-spec.json`）：
+2. **默认精度比较策略（防示例参数覆盖）**：完整保留用户或来源规格明确要求的精度策略、阈值、参考计算和舍入语义。区分参考计算与生产实现，不能仅根据 Golden 的写法限制等价实现。示例参数不能覆盖已确认标准（完整规则见 [references/spec-authoring.md](references/spec-authoring.md) `numerical_tolerance` 节与 `schemas/op-spec.json`）：
    - 用户未明确指定其他比较规则时，浮点输出默认使用两阶段比较 `staged_relative`；
    - 整型或需绝对误差上限、余弦相似度门槛的输出，按已确认需求使用 `bitwise_equal`、`max_absolute`（配有限非负 `atol`，误差等于阈值也通过）或 `cosine_similarity`（配 `min_similarity`，范围 `[-1, 1]`）。
 
@@ -330,9 +332,10 @@ pip install pyyaml jsonschema numpy pytest
 
 #### 完整字段列表
 
-以下字段以 `spec.yaml` 为唯一真值源，禁止从 `REQUIREMENTS.md` 正文重新推导、覆盖或自行扩展：
+说明字段归属或处理冲突时，先完整说明 L0 契约的范围，再区分测试配置（§8.2）。
 
-其中 dtype、shape、数学语义（`math_semantics.formula`，以及 oracle、invariants、composition）、边界行为和数值容差均属于 L0 契约。下游 skill / agent 必须直接消费 spec.yaml，不得从 REQUIREMENTS.md 重新推导或覆盖数学语义及上述字段；发现缺失、冲突或需变更时，返回 spec 生成与评审流程修订并重新校验后再继续。
+- **L0 契约**。dtype、shape、数学语义（`math_semantics.formula`、oracle、invariants、composition）、边界行为和数值容差均以 `spec.yaml` 为唯一真值源。
+- **冲突处理**。下游不得从 `REQUIREMENTS.md` 重新推导、覆盖或扩展这些字段。发现缺失、冲突或需变更时，退回规格生成与评审流程，修订并重新校验后再继续。
 
 | # | 字段 | 说明 | spec 生成 | 测试 |
 |---|------|------|:---------:|:----:|
@@ -366,8 +369,7 @@ pip install pyyaml jsonschema numpy pytest
 
 ### 8.2 测试配置管理
 
-- **设计原则**：L0 规格只包含算子数学约束；测试生成参数由下游 skill 独立管理
-- **下游职责**：`ascendc-st-design` skill 在 `operators/{op}/tests/st/design/02_测试配置.yaml` 中定义测试参数
+- **下游职责**：`ascendc-st-design` 在 `operators/{op}/tests/st/design/02_测试配置.yaml` 中独立管理测试生成参数，不写回 `spec.yaml` 的 `test_matrix`
 - **边界/极端数据**：`boundary_conditions` / `extreme_inputs` 仍保留在 spec.yaml（是算子语义，不是测试参数）
 
 ### 8.3 上游与下游
@@ -392,7 +394,3 @@ pip install pyyaml jsonschema numpy pytest
 | spec 独立评审 | 17 条 SPEC-\* 条款逐项对照 spec ↔ REQUIREMENTS，输出评审报告 |
 
 详见 [references/usage-scenarios.md](references/usage-scenarios.md)。
-
-### 支持域声明与排除项
-
-普通生成模式只保留明确声明的 unsupported_dtypes / unsupported_layouts，不从未列入支持集推导排除项。只有调用方明确确认支持清单完整时，才使用 `--complete-support-contract`，按固定 support_universe 生成完整补集并接受完整分区校验。

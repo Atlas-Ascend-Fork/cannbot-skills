@@ -30,6 +30,7 @@ FILLS = {
     "values",
     "arange",
     "normal",
+    "uniform",
     "zeros",
     "ones",
     "constant",
@@ -100,6 +101,19 @@ def validate_fill(case_id, name, value):
         fill == "constant" and not isinstance(value.get("value"), (int, float))
     ):
         fail(f"{case_id}.{name} has an unsupported fill recipe")
+    if fill == "uniform":
+        low, high = value.get("low"), value.get("high")
+        if (
+            not dtype.startswith(("float", "bfloat"))
+            or any(
+                type(x) not in (int, float) or not -math.inf < x < math.inf
+                for x in (low, high)
+            )
+            or low > high
+        ):
+            fail(
+                f"{case_id}.{name}: uniform requires floating dtype and finite low <= high"
+            )
     if fill in (
         "nan_one",
         "pos_inf_one",

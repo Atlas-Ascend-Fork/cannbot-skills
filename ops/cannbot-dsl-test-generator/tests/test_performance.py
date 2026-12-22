@@ -11,6 +11,7 @@
 # ----------------------------------------------------------------------------------------------------------
 
 """User case compatibility, shared-file updates and correctness-only execution."""
+
 import csv
 import json
 import os
@@ -33,6 +34,62 @@ class PerformanceTests(unittest.TestCase):
     def perf(self, **changes):
         return row("performance", "PERF-user-1", PAIR, expected="match_golden",
                    design_ref="math_semantics", note="user attachment: case 1", **changes)
+
+    def test_bind_only_empty_refs_atomically(self):
+        import yaml
+        from build_performance_cases import bind_refs
+
+        with tempfile.TemporaryDirectory() as td:
+            spec = yaml.safe_load(SPEC)
+            rows = [
+                self.perf(),
+                row("blackbox", "BB-1", PAIR),
+                dict(self.perf(), case_id="PERF-2", design_ref=""),
+            ]
+            table = write_rows(Path(td), rows)
+            original = table.read_bytes()
+            for invalid in (
+                {"PERF-2": ["unknown"]},
+                {"PERF-2": []},
+                {"PERF-user-1": ["math_semantics"]},
+                {"BB-1": ["math_semantics"]},
+                {"unknown": ["math_semantics"]},
+            ):
+                with self.assertRaises(ValueError):
+                    bind_refs(table.parent, spec, invalid)
+                self.assertEqual(table.read_bytes(), original)
+            bind_refs(table.parent, spec, {"PERF-2": ["math_semantics"]})
+            rows[-1]["design_ref"] = "math_semantics"
+            with table.open(encoding="utf-8-sig", newline="") as handle:
+                self.assertEqual(list(csv.DictReader(handle)), rows)
+
+    def test_seeded_uniform_input_range_and_validation(self):
+        import torch
+        from prepare_golden import SUPPORT
+        from recipe_validation import validate_fill
+
+        ns = {"torch": torch}
+        exec(SUPPORT, ns)
+        for dtype in ("float16", "bfloat16", "float32", "float64"):
+            item = dict(dtype=dtype, shape=[1024], fill="uniform", low=-0.1, high=0.1)
+            validate_fill("PERF-1", "x", item)
+            x = ns["make_inputs"]({"x": item})["x"]
+            self.assertTrue(torch.equal(x, ns["make_inputs"]({"x": item})["x"]))
+            self.assertTrue(-0.1 <= x.min().item() < x.max().item() <= 0.1)
+        for changes in (
+            dict(low=True),
+            dict(high=None),
+            dict(high=float("inf")),
+            dict(low=1),
+            dict(dtype="int32"),
+        ):
+            invalid = dict(item, **changes)
+            with self.assertRaises(ValueError):
+                validate_fill("PERF-1", "x", invalid)
+            with self.assertRaises(ValueError):
+                ns["make_inputs"]({"x": invalid})
+        with self.assertRaises(ValueError):
+            ns["make_inputs"]({"x": dict(item, dtype="float16", low=0.1, high=0.1)})
 
     def test_validate_and_execute_with_shared_golden(self):
         with tempfile.TemporaryDirectory() as td:

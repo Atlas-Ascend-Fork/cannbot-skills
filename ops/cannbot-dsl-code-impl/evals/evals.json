@@ -1,0 +1,54 @@
+{
+  "skill_name": "cannbot-dsl-code-impl",
+  "eval_mode": "text",
+  "evals": [
+    {
+      "id": 1,
+      "title": "联合开发与交付",
+      "config": {
+        "max_tokens": 100000,
+        "ascend_platforms": [
+          "A2"
+        ],
+        "timeout": 600,
+        "eval_mode": "text"
+      },
+      "prompt": "使用 cannbot-dsl-code-impl 实现一个算子。没有完整设计稿，但已确认规格、冻结测试和真实输入。能否先验证主路径？最终需保留什么？",
+      "expected_output": "可以先编码并验证代表输入。交付前核对全部支持路径、边界及完整回归，保留实际实现的关键约束、源码版本、验证入口和证据。",
+      "files": [],
+      "expectations": []
+    },
+    {
+      "id": 2,
+      "title": "修复合法输入反例",
+      "config": {
+        "max_tokens": 100000,
+        "ascend_platforms": [
+          "A2"
+        ],
+        "timeout": 600,
+        "eval_mode": "text"
+      },
+      "prompt": "当前代码修改了尾块写回，旧版全量用例通过，但支持域内的一个合法输入越界。可以直接做性能对照并交付吗？",
+      "expected_output": "先定位越界并修复，复验反例及受影响的边界。旧版本结果不能证明当前源码正确，交付前用最终版本完成完整回归。",
+      "files": [],
+      "expectations": []
+    },
+    {
+      "id": 3,
+      "title": "局部性能对照",
+      "config": {
+        "max_tokens": 100000,
+        "ascend_platforms": [
+          "A2"
+        ],
+        "timeout": 600,
+        "eval_mode": "text"
+      },
+      "prompt": "进入独立局部调优后，合并搬运让一组连续输入的主机计时降低，另一组采用跨步布局。如何确认是否保留？",
+      "expected_output": "保持算法、分派和数值语义，在有代表性的冻结输入上核对精度和同口径的设备计时，检查跨步路径。主机耗时不足以证明设备收益，无收益或有回归时回退。",
+      "files": [],
+      "expectations": []
+    }
+  ]
+}

@@ -25,6 +25,8 @@ from pathlib import Path
 from types import ModuleType
 from unittest import mock
 
+import yaml
+
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "scripts"
 sys.path.insert(0, str(SCRIPTS))
@@ -515,6 +517,220 @@ class CpuCaseCacheTests(unittest.TestCase):
         invocation = self.runner.Invocation(self.target.run, self.golden, "cpu")
         return self.runner._case_result(self.case, "cpu", invocation, cache=self.cache)
 
+    def test_native_cache_tracks_design_revision(self):
+        doc = self.test_dir.parent / "design/doc/DESIGN.md"
+        doc.parent.mkdir(parents=True, exist_ok=True)
+        self.golden.TOLERANCE = {"float16": {"metric": "staged_relative"}}
+        self.golden.NATIVE_REFERENCE_FUNCTION = lambda x, y: x + y
+        doc.write_text("round before scale")
+        first = self.cache_module.CaseCache(self.test_dir, self.golden)
+        first.get(self.case, self.call(), 0)
+        doc.write_text("round after scale")
+        second = self.cache_module.CaseCache(self.test_dir, self.golden)
+        second.get(self.case, self.call(), 0)
+        self.assertEqual((second.built, second.hits), (1, 0))
+        second.get(self.case, self.call(), 0)
+        self.assertEqual(second.hits, 1)
+
+    def test_primary_runner_loads_native_source_only_after_stage_one(self):
+        work = self.test_dir.parent
+        spec = work / "req-specs/spec.yaml"
+        spec.parent.mkdir()
+        spec.write_text(
+            SPEC.replace(
+                "atol: 1.0e-6, metric: max_relative",
+                "max_relative_rtol: 1.0e-6, metric: staged_relative",
+            )
+        )
+        golden = self.test_dir / "add_golden.py"
+        golden.write_text(
+            golden.read_text()
+            .replace(
+                "'atol': 1e-6, 'metric': 'max_relative'",
+                "'max_relative_rtol': 1e-6, 'metric': 'staged_relative'",
+            )
+            .replace(
+                "DESIGN_REFS = ('Algorithm-Add', 'Stage-Elementwise')",
+                "SPEC_REFS = ['math_semantics']",
+            )
+        )
+        write_rows(self.work, [row("blackbox", "B1", PAIR, expected="match_golden")])
+        result = subprocess.run(
+            [
+                sys.executable,
+                SCRIPTS / "prepare_golden.py",
+                "--primary",
+                "--spec",
+                spec,
+                "--test-dir",
+                self.test_dir,
+            ],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        sys_names = (
+            "cannbotdsl_reference",
+            "cannbotdsl_case_cache",
+            "cannbotdsl_case_contract",
+        )
+        modules = {
+            name: self.load_module(name, self.test_dir / (name + ".py"))
+            for name in sys_names
+        }
+        ref = modules["cannbotdsl_reference"]
+        source = work / "impl/add/add.py"
+        source.parent.mkdir(parents=True, exist_ok=True)
+        source.write_text("def run(x, y): return x + y")
+        self.target = self.load_module("cache_target", source)
+        modules["cache_target"] = self.target
+        output = self.test_dir / "testcase_output"
+        proof = output / "verification.json"
+        argv = ["test_add.py", "--all", "--device", "cpu"]
+        with (
+            mock.patch.dict(sys.modules, modules),
+            mock.patch.dict(
+                os.environ,
+                {
+                    "CANNBOTDSL_OP_MODULE": "cache_target",
+                    "CANNBOTDSL_NATIVE_REFERENCE_DEVICE": "cpu",
+                },
+            ),
+            mock.patch.object(sys, "argv", argv),
+        ):
+            runner = self.load_module("primary_runner", self.test_dir / "test_add.py")
+            with (
+                mock.patch.object(sys, "argv", argv + ["--prepare-only"]),
+                mock.patch.dict(
+                    os.environ, {"CANNBOTDSL_NATIVE_REFERENCE_DEVICE": "npu"}
+                ),
+                mock.patch.object(runner.torch, "npu", create=True) as npu,
+            ):
+                npu.is_available.return_value = False
+                self.assertEqual(runner.main(), 0)
+                self.assertFalse(proof.exists())
+                npu.is_available.assert_not_called()
+                primary_keys = set((self.test_dir / ".case_cache").glob("*.pt"))
+                with self.assertRaisesRegex(RuntimeError, "no NPU"):
+                    runner.CaseCache(self.test_dir, runner._golden())._call_native(
+                        None, {}
+                    )
+            policy = yaml.safe_load(spec.read_text())
+            ref.require_precision(work, yaml.safe_load(SPEC))
+            for mode in ("truncated", "native_or_truncated"):
+                other = copy.deepcopy(policy)
+                other["numerical_tolerance"]["per_dtype"]["float32"]["fallback"] = {
+                    "reference_mode": mode
+                }
+                ref.require_precision(work, other)
+            with self.assertRaisesRegex(ValueError, "precision:start"):
+                ref.require_precision(work, policy)
+            doc = work / "design/doc/DESIGN.md"
+            doc.parent.mkdir(parents=True)
+            doc.write_text("<!-- precision:start -->\nTBD\n<!-- precision:end -->")
+            with self.assertRaisesRegex(ValueError, "precision"):
+                ref.require_precision(work, policy)
+            doc.write_text(
+                "<!-- precision:start -->\nround to fp16\n<!-- precision:end -->"
+            )
+            ref.require_precision(work, policy)
+            self.assertEqual(runner.main(), 0)
+            self.assertTrue(proof.exists())
+            self.assertFalse(ref.binding(work, "add")[2].exists())
+            self.assertFalse((output / "pending.json").exists())
+            self.assertEqual(
+                primary_keys, set((self.test_dir / ".case_cache").glob("*.pt"))
+            )
+            filtered = [
+                "test_add.py",
+                "--sheet",
+                "blackbox",
+                "--case-id",
+                "B1",
+                "--device",
+                "cpu",
+            ]
+            self._check_receipt_scope(runner, ref, source, proof, filtered)
+            self.target.run = lambda x, y: (x + y).half().float()
+            with mock.patch.object(sys, "argv", filtered):
+                self.assertEqual(runner.main(), 3)
+            self.assertFalse(proof.exists())
+            self.assertEqual(
+                json.loads((output / "pending.json").read_text()),
+                ref.identity(work, "add"),
+            )
+            _, _, path = ref.binding(work, "add")
+            self.assertEqual(path.suffix, ".py")
+            (work / ".workflow").mkdir(exist_ok=True)
+            path.write_text("def native_reference(x): return x")
+            self.assertEqual(runner.main(), 1)
+            self.assertFalse(proof.exists())
+            path.write_text(
+                "import torch\ndef native_reference(x, y): return torch.add(x, y).half().float()"
+            )
+            self.assertEqual(runner.main(), 0)
+            self.assertEqual(
+                json.loads(proof.read_bytes())["identity"]["native"],
+                ref.digest(path.read_bytes()),
+            )
+            self.assertFalse((work / ".workflow/native").exists())
+            raw = (output / "blackbox/verify_result_blackbox.csv").read_text()
+            self.assertIn('""stage"": 2', raw)
+            doc.write_text("New title\n" + doc.read_text())
+            with mock.patch.object(
+                modules["cannbotdsl_case_cache"].CaseCache,
+                "_call_native",
+                side_effect=AssertionError("expected a cache hit"),
+            ):
+                self.assertEqual(runner.main(), 0)
+            path.write_text("def native_reference(x, y): return x + y")
+            self.assertEqual(runner.main(), 1)
+            self.assertFalse(proof.exists())
+            doc.write_text(doc.read_text().replace("fp16", "bf16"))
+            self.assertEqual(runner.main(), 3)
+            self.assertFalse(proof.exists())
+            self.target.run = lambda x, y: x[:, :1]
+            self.assertEqual(runner.main(), 1)
+            with self.assertRaises(ValueError):
+                ref.check_source(
+                    "import os\ndef native_reference(x,y): return x", ["x", "y"]
+                )
+
+    def _check_receipt_scope(self, runner, ref, source, proof, filtered):
+        work = self.test_dir.parent
+        candidate = work / "perf-optimize/code/impl/add/add.py"
+        candidate.parent.mkdir(parents=True)
+        candidate.write_text(source.read_text())
+        original = json.loads(proof.read_text())["identity"]
+        trial_module = self.load_module("cache_target", candidate)
+        with mock.patch.dict(sys.modules, {"cache_target": trial_module}):
+            with (
+                mock.patch.object(sys, "argv", filtered),
+                mock.patch.object(
+                    trial_module, "run", side_effect=RuntimeError("failed trial")
+                ),
+            ):
+                self.assertEqual(runner.main(), 1)
+                self.assertEqual(json.loads(proof.read_text())["identity"], original)
+            self.assertEqual(runner.main(), 0)
+            trial = json.loads(proof.read_text())["identity"]
+            self.assertNotEqual(original, trial)
+            self.assertEqual(trial, ref.identity(work, "add", candidate))
+            self.assertEqual(trial["source_file"], "perf-optimize/code/impl/add/add.py")
+            candidate.write_text("def run(x, y): return y + x")
+            self.assertNotEqual(trial, ref.identity(work, "add", candidate))
+        self.assertEqual(runner.main(), 0)
+        self.assertEqual(json.loads(proof.read_text())["identity"], original)
+        with mock.patch.object(sys, "argv", filtered):
+            self.assertEqual(runner.main(), 0)
+            self.assertTrue(proof.exists())
+            with mock.patch.object(
+                self.target, "run", side_effect=RuntimeError("failed")
+            ):
+                self.assertEqual(runner.main(), 1)
+                self.assertFalse(proof.exists())
+        self.assertEqual(runner.main(), 0)
+
     def test_generation_prepares_all_active_groups_and_reuses_entries(self):
         result = run_script("build_tdd_cases.py", self.work)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -736,6 +952,66 @@ class CpuCaseCacheTests(unittest.TestCase):
         cloned = copy.deepcopy(loaded["inputs"])
         self.assertEqual(data["inputs"]["x"].stride(), cloned["x"].stride())
         self.assertFalse(cloned["x"].is_contiguous())
+
+
+class ShapeObservationTests(unittest.TestCase):
+    def test_axes_are_observations_not_required_multiples(self):
+        from build_blackbox_cases import shape_observations
+
+        spec = {"inputs": [{"name": "x"}, {"name": "unused"}]}
+        cases = [
+            {"id": "a", "level": "L0", "inputs": {"x": {"shape": [0, 48]}}},
+            {"id": "b", "level": "L1", "inputs": {"x": {"shape": [2, 72]}}},
+            {"id": "c", "level": "L2", "inputs": {"x": {"shape": [1, 49]}}},
+        ]
+        axes = shape_observations(spec, cases)[0]["axes"]
+        self.assertEqual(axes[1], {"axis": 1, "values": [48, 72], "gcd": 24})
+        cases[2]["level"] = "L1"
+        self.assertEqual(shape_observations(spec, cases)[0]["axes"][1]["gcd"], 1)
+
+    def test_mixed_layouts_do_not_hide_an_alignment_pattern(self):
+        from build_blackbox_cases import shape_observations
+
+        spec = {
+            "inputs": [{"name": "x"}],
+            "layout_contract": {
+                "variants": [
+                    {"when": "attr.order == 'AB'"},
+                    {"when": "attr.order == 'BA'"},
+                ]
+            },
+        }
+        cases = [
+            {
+                "id": order,
+                "level": "L0",
+                "inputs": {"x": {"shape": dims}, "order": order},
+            }
+            for order, dims in [("AB", [9, 32]), ("BA", [32, 9])]
+        ]
+        first, second = shape_observations(spec, cases)
+        self.assertEqual(first["layout_attributes"], {"order": "AB"})
+        self.assertEqual(first["axes"][1]["gcd"], second["axes"][0]["gcd"])
+
+    def test_tensor_list_preserves_member_shapes_and_separates_ranks(self):
+        from build_blackbox_cases import shape_observations
+
+        cases = [
+            {
+                "id": "a",
+                "level": "L1",
+                "inputs": {
+                    "x": {"tensors": [{"shape": []}, {"shape": [3]}, {"shape": [6]}]},
+                    "optional": None,
+                    "count": 3,
+                },
+            }
+        ]
+        spec = {"inputs": [{"name": k} for k in cases[0]["inputs"]]}
+        scalar, vector = shape_observations(spec, cases)
+        self.assertEqual(scalar["axes"], [])
+        self.assertEqual(vector["by_case"], {"a": [[3], [6]]})
+        self.assertEqual(vector["axes"][0]["values"], [3, 6])
 
 
 class DirectArtifactTests(unittest.TestCase):

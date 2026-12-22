@@ -304,6 +304,9 @@ def zero_buffers(value):
         raise ValueError("output buffers must contain only Tensors, containers or None")
 
 
+DEFER_NATIVE = False
+
+
 def load_golden(path):
     path = Path(path)
     source = path.read_bytes()
@@ -316,10 +319,17 @@ def load_golden(path):
     exec(compile(source, str(path), "exec"), module.__dict__)
     policies = getattr(module, "TOLERANCE", {})
     native = getattr(module, "NATIVE_REFERENCE_FUNCTION", None)
-    needs_native = any(isinstance(value, dict) and value.get("metric") == "staged_relative"
-                       and value.get("fallback", {}).get("reference_mode", "native") == "native"
-                       for value in policies.values())
-    if needs_native or hasattr(module, "NATIVE_REFERENCE_FUNCTION"):
+    needs_native = any(
+        isinstance(value, dict)
+        and value.get("metric") == "staged_relative"
+        and value.get("fallback", {}).get("reference_mode", "native") == "native"
+        for value in policies.values()
+    )
+    if DEFER_NATIVE and hasattr(module, "NATIVE_REFERENCE_FUNCTION"):
+        raise ValueError("primary Golden cannot define its own native reference")
+    if (needs_native and not DEFER_NATIVE) or hasattr(
+        module, "NATIVE_REFERENCE_FUNCTION"
+    ):
         if not callable(native) or native is getattr(module, "GOLDEN_FUNCTION", None):
             raise ValueError("NATIVE_REFERENCE_FUNCTION must bind a separate independent reference")
     module.__cannbotdsl_source_hash__ = hashlib.sha256(source).hexdigest()
@@ -363,15 +373,19 @@ class CaseCache:
         self.native_device = os.environ.get("CANNBOTDSL_NATIVE_REFERENCE_DEVICE", "cpu").strip().lower()
         if self.native_device not in {"cpu", "npu"}:
             raise ValueError("CANNBOTDSL_NATIVE_REFERENCE_DEVICE must be cpu or npu")
-        if self.native_device == "npu":
-            if not hasattr(torch, "npu") or not torch.npu.is_available() or torch.npu.device_count() < 1:
-                raise RuntimeError("NPU native reference requested but no NPU is available")
+        if not DEFER_NATIVE:
+            self._check_native_device()
         self.identity = {
             "version": CACHE_VERSION,
             "golden": golden.__cannbotdsl_source_hash__,
             "torch": str(torch.__version__),
-            "native_device": self.native_device,
+            "native_device": "deferred" if DEFER_NATIVE else self.native_device,
         }
+        # A native reference can depend on the reduction order and rounding
+        # boundaries in DESIGN even when the Python entry point is unchanged.
+        design = Path(test_dir).parent / "design/doc/DESIGN.md"
+        if design.is_file() and self._needs_native():
+            self.identity["design"] = hashlib.sha256(design.read_bytes()).hexdigest()
         self.hits = 0
         self.built = 0
 
@@ -393,7 +407,20 @@ class CaseCache:
                 kwargs[name] = inputs[name]
         return kwargs
 
+    def _check_native_device(self):
+        if self.native_device == "npu":
+            if (
+                not hasattr(torch, "npu")
+                or not torch.npu.is_available()
+                or torch.npu.device_count() < 1
+            ):
+                raise RuntimeError(
+                    "NPU native reference requested but no NPU is available"
+                )
+
     def _call_native(self, reference, kwargs):
+        if DEFER_NATIVE:
+            self._check_native_device()
         native_kwargs = _move_tensors(kwargs, self.native_device)
         result = reference(**copy.deepcopy(native_kwargs))
         return _move_tensors(result, "cpu")
