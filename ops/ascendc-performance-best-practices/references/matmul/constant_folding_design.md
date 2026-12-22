@@ -58,6 +58,11 @@ mm.SetOrgShape(oriM, oriN, oriKa, oriKb, oriN2);
 4. **不得改变对象类型**：静态 tiling 类型与 Matmul 对象类型绑定，替换类型 ≠ 等价优化。
 5. 改动后跑精度用例（逐位/容差按原口径）；`aic_scalar_time` 收益以完整调用 msprof Task Duration 与 scalar 分段核验，不以单点推断。
 
+**实施要点自检清单（MatMul API 常量折叠）**：
+
+- 用 **constexpr `MatmulApiStaticTiling`** 作为 Matmul 模板的第 5 个参数（替代运行时 `TCubeTiling` 路径）；tiling 常量随类型进入编译期。
+- **调用点 shape 必须全程 constexpr**——能写常量表达式的都写 constexpr；shape 可固化或可取上界的场景才适用本策略（编译报 tiling 非常量即调用点 shape 未全程 constexpr）。
+
 ## 6. 实施常见问题
 
 | 现象 | 根因 | 处理 |
