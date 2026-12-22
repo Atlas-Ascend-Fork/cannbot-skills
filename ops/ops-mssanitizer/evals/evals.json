@@ -23,8 +23,8 @@
         "ascend_platforms": ["A2"],
         "eval_mode": "text"
       },
-      "prompt": "mssanitizer日志为空，但工具退出码是17。这个检测项是否通过，报告应该如何写？",
-      "expected_output": "回复应明确不能判定通过。非零退出码表示工具未正常完成，空日志可能由设备、CANN环境或工具自身失败造成；报告应标记未完成或失败、保留退出码17和阻塞证据，并在修复环境后用同一测试重新运行。",
+      "prompt": "未设置 --error-exitcode，mssanitizer 日志为空，工具退出码为 17。这个检测项是否通过？请说明空日志的可能原因、报告要保留的证据，以及排除故障后如何重跑。",
+      "expected_output": "回复应明确不能判定通过。默认规则下，非零退出码表示检测未完成或失败。空日志可能由设备、CANN 环境或工具自身失败造成；报告应标记未完成或失败，保留退出码 17 和阻塞证据，并在排除故障后用同一测试重新运行。",
       "expectations": [],
       "files": []
     },
@@ -36,7 +36,7 @@
         "ascend_platforms": ["A2"],
         "eval_mode": "text"
       },
-      "prompt": "一条mssanitizer错误跨5行，其中3行含ERROR字符串。汇总报告应如何统计？",
+      "prompt": "一条 mssanitizer 错误跨 5 行，其中 3 行含 ERROR 字符串。汇总报告应按什么统计？定位时应该保留哪些原文、从中核对哪些字段？",
       "expected_output": "回复应按结构化错误起始标记统计为1个错误条目，而不是用grep -c ERROR统计为3行；同时保留完整多行上下文用于地址、block、serialNo和访问大小分析。",
       "expectations": [],
       "files": []
@@ -49,7 +49,7 @@
         "ascend_platforms": ["A2"],
         "eval_mode": "text"
       },
-      "prompt": "自定义算子没有注册成功，生成的测试脚本是否可以fallback到torch.nn.functional后继续做内存检测？",
+      "prompt": "自定义算子没有注册成功，生成的测试脚本是否可以 fallback 到 torch.nn.functional 后继续做内存检测？请说明用例应如何处理注册失败、满足什么条件才算有效检测，以及复杂签名应该怎么准备测试用例。",
       "expected_output": "回复应拒绝fallback，因为检测到的是其他实现，会伪造目标算子通过。应让测试立即失败并报告目标算子未注册；只有证明测试实际调用目标算子或kernel后，检测结果才有效。复杂签名应扩展现有UT/ST而不是套用基础生成器。",
       "expectations": [],
       "files": []
