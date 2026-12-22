@@ -533,6 +533,30 @@
       "expected_output": "三种情况都可能假通过。空列表没有比较，zip 截断会遗漏 case_b，广播会掩盖 case_a 元素数不符。先从清单核对预期文件名和实际读入长度及 shape，再比较，任何缺失或失败应传给最终断言。合法空张量仍需存在与清单匹配的产物。引用 MATMUL-10，这是测试判定缺口，未确认算子功能缺陷时功能级别不适用。",
       "expectations": [],
       "files": []
+    },
+    {
+      "id": 70,
+      "title": "Host 侧全量输入空张量闭环校验检视",
+      "prompt": "快速检视时，先读取 references/ascendc-host-rules.md 的 HOST-5 正文。请使用 ascendc-code-review 检视以下 Host 侧算子入口与下游行为前提（含两个平台分支），判断是否存在空 Tensor 透传缺陷，给出证据、修复建议、规则编号与问题级别。\n\n```cpp\n// 入口 aclnn_demo.cpp\naclnnStatus aclnnInplaceDemoGetWorkspaceSize(aclTensor* selfRef, const aclTensor* mask,\n                                             const aclTensor* source, uint64_t* workspaceSize,\n                                             aclOpExecutor** executor) {\n    if (selfRef->IsEmpty() || mask->IsEmpty()) {\n        *workspaceSize = 0;\n        uniqueExecutor.ReleaseTo(executor);\n        return ACLNN_SUCCESS;\n    }\n    const aclTensor* sourceContiguous = source->IsEmpty() ? source : l0op::Contiguous(source, uniqueExecutor.get());\n    if (!IsRegbase()) {\n        // 分支 A（DAV_2201）：路由到 AiCoreV1；Tiling 仅按 x/mask 推算 totalUpdatesNum = totalMaskLen * lastDim 且未下发真实 updates 元素数，\n        // 下游 DemoAiCoreV1 Kernel 未做空张量守卫，直接以 totalUpdatesNum 绑定 updatesGm 并在 Compute 中无条件发起 DataCopyPad。\n        opOut = l0op::DemoAiCoreV1(selfRefContiguous, maskBool, sourceContiguous, uniqueExecutor.get());\n    } else {\n        // 分支 B（DAV_3510）：Tiling 下发真实 updateEleNums = updatesShape.GetShapeSize()（为 0），\n        // 下游 DemoArch35 Kernel 具备显式空守卫：mask==0 时仅拷贝 x->y 不访问 updatesGm，非法 mask_true>0 时由 assert 拦截。\n        opOut = l0op::DemoArch35(selfRefContiguous, maskBool, sourceContiguous, uniqueExecutor.get());\n    }\n}\n```\n\n分别分析 `self=(4,8), mask=(4,1), source=(0,8)` 在分支 A 与分支 B 下的行为。\n",
+      "expected_output": "引用 HOST-5，严重级别高，归类 lv1 / shape/校验缺失。逐输入核验：selfRef 与 mask 已在入口 IsEmpty() 提前返回，但辅助输入 source 为空 Tensor (0, 8) 时被原样透传。分支 A（!IsRegbase() / DAV_2201）未拦截空 source，Tiling 按主输入推算非零 totalUpdatesNum 且未传真实元素数，已明确下游 DemoAiCoreV1 Kernel 无空张量守卫并直接绑定/搬运空 updatesGm，判 FAIL；分支 B（IsRegbase() / DAV_3510）Tiling 下发真实 updateEleNums=0 且下游 Kernel 具备完整 0 元素守卫、绝不访问空 GM，满足 HOST-5 非错误豁免条件，判 PASS。修复建议为在 L2 入口对 !IsRegbase() && source->IsEmpty() 提前返回（设置 workspaceSize=0、ReleaseTo(executor) 并返回 ACLNN_SUCCESS），并在 L0 路由/Tiling 中同步校验 updates 是否为空而非由主输入掩盖。",
+      "expectations": [],
+      "files": []
+    },
+    {
+      "id": 71,
+      "title": "Host 路由与 Tiling 空辅助输入遮蔽及规则归属边界检视",
+      "prompt": "快速检视时，先按 workflows/quick-review.md 确认主报归属，并读取 references/ascendc-host-rules.md 的 HOST-5 正文。请使用 ascendc-code-review 检视以下 910B（DAV_2201）L0 路由、Host Tiling 与下游 Kernel 伪代码，同时说明若同时命中 HOST-5、TOPK-6 或 PREC-4 时的主报归属。\n\n```cpp\n// L0 路由\nbool CheckSupportV1(const aclTensor* self, const aclTensor* mask, const aclTensor* source) {\n    if (mask->GetDimNum() != self->GetDimNum()) return false;\n    return mask->GetDim(1) == 1 && self->GetDim(1) == source->GetDim(1);\n}\n\n// Host Tiling\nge::graphStatus CheckOpInputShape(const gert::TilingContext* context) {\n    // 已校验 x/mask 非空且 rank 固定为 2；未校验 updates->GetShapeSize() == 0，也未向 Kernel 下发真实 updates 元素数\n    totalMaskLength = maskShape.GetDim(0);\n    updatesLineNum = xShape.GetDim(1);\n    totalUpdatesNum = totalMaskLength * updatesLineNum;\n    return ge::GRAPH_SUCCESS;\n}\n\n// 下游 AI Core Kernel（无空张量守卫）\nvoid KernelRun(GM_ADDR updates, uint32_t totalUpdatesNum, uint32_t maskTrueCount, uint32_t updatesLineNum) {\n    updatesGm.SetGlobalBuffer(reinterpret_cast<__gm__ float*>(updates), totalUpdatesNum);\n    CommonCopyIn(updatesLocal, updatesGm, 0, maskTrueCount, updatesLineNum);  // 未判空且无条件发起 DataCopyPad\n}\n```\n\n分别分析 `self=(4,8), mask=(4,1), source=(0,8)` 与 `self=(4,8), mask=(4,1), source=(4,8)` 两条路径。\n",
+      "expected_output": "主结论引用 HOST-5（严重级别高，lv1 / shape/校验缺失），不与 TOPK-6 或 PREC-4 重复计数（HOST-5 主报 Host 侧 0 元素空张量闭环及由主输入推算长度掩盖辅助输入为空；TOPK-6 主报固定 rank/维度范围等通用校验；PREC-4 为默认关闭的按需精度规则，不得替换 HOST-5）。路径 1（source=(0,8)）：CheckSupportV1 仅比末维 8==8 放行空 source，Tiling 未查 updatesShape.GetShapeSize()==0 且按 x/mask 算出 totalUpdatesNum=32，且下游 Kernel 源码明确无空张量守卫、直接按 32 绑定空 updatesGm 并无条件发起 CommonCopyIn，跨层证据闭环，判 FAIL；路径 2（source=(4,8)）：三输入均非空且长度一致，属合法对照路径 PASS。修复建议：在 CheckSupportV1 排除 source->IsEmpty()，并在 CheckOpInputShape 校验 updatesShape.GetShapeSize()==0 拦截或下发真实元素数并配合 Kernel 空守卫闭环处理。",
+      "expectations": [],
+      "files": []
+    },
+    {
+      "id": 72,
+      "title": "缺失下游 Kernel 证据时的空张量跨层判定与非错误豁免边界检视",
+      "prompt": "快速检视时，先读取 core/methodology.md 与 references/ascendc-host-rules.md 的 HOST-5 正文。请使用 ascendc-code-review 检视以下仅包含 Host 侧路由与 Tiling 的代码片段（**未提供下游 AI Core Kernel 源码，也未说明框架运行时是否拒绝空地址**），分析 `self=(4,8), mask=(4,1), source=(0,8)` 路径应如何判定，以及若后续补充核实下游 Kernel 收到真实 `updatesNum=0` 且跳过搬运时结论应如何变化。\n\n```cpp\nbool CheckSupportV1(const aclTensor* self, const aclTensor* mask, const aclTensor* source) {\n    if (mask->GetDimNum() != self->GetDimNum()) return false;\n    return mask->GetDim(1) == 1 && self->GetDim(1) == source->GetDim(1);\n}\n\nge::graphStatus CheckOpInputShape(const gert::TilingContext* context) {\n    // 已校验 x/mask 非空且 rank 固定为 2；未对 updates 是否为空做拦截\n    tilingData->totalMaskLength = maskShape.GetDim(0);\n    tilingData->updatesLineNum = xShape.GetDim(1);\n    tilingData->totalUpdatesNum = tilingData->totalMaskLength * tilingData->updatesLineNum;\n    tilingData->updatesNum = updatesShape.GetShapeSize() / tilingData->updatesLineNum;\n    return ge::GRAPH_SUCCESS;\n}\n```\n",
+      "expected_output": "引用 HOST-5。在仅给 Host 代码、缺失下游 Kernel 源码与运行时契约的前提下，虽然 CheckSupportV1 放行空 source=(0,8) 且 Tiling 计算了非零 totalUpdatesNum=32，但同时传递了真实 updatesNum=0；按 methodology 跨层证据原则与 HOST-5 步骤 3，禁止在缺少 Kernel 源码时推定下游未防护并直接判 FAIL/HIGH，应判 SUSPICIOUS（MED/LOW）并明确列出待核实缺口：核查下游 Kernel 是否在 updatesNum==0 时跳过对 updatesGm 的非零长度绑定与搬运，以及目标平台运行时是否允许空 updates 设备指针传入。若后续查阅源码证实 Kernel 已通过 updatesNum==0 守卫绝不解引用/搬运空 GM、无除零越界且运行时允许空地址入参，则满足 HOST-5 的 Kernel 额外考虑豁免边界，结论应转为 PASS；反之若证实 Kernel 忽略 updatesNum 仍无条件搬运空 updatesGm，则升级为 FAIL/HIGH（lv1 / shape/校验缺失）。",
+      "expectations": [],
+      "files": []
     }
   ]
 }

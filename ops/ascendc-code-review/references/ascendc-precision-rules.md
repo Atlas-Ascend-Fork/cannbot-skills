@@ -198,7 +198,7 @@ if (input->GetShapeSize() == 0) {
 
 1. 所有对称输入应使用相同 rank/shape 校验；只校验 input0 不能证明 optional 或辅助输入安全。
 2. 空 tensor 合法时必须核对输出 shape、清零和 Kernel 退出路径，不能只依赖循环零次。
-3. 固定 rank 的 Host/Tiling 输入 Shape 校验缺失由 TOPK-6 主报，本条不重复计数；本条只补充动态维、optional、空 tensor、辅助输入及其组合契约。纯错误消息或提示文案问题按对应文档/日志规则处理。
+3. 固定 rank 的 Host/Tiling 输入 Shape 校验缺失由 TOPK-6 主报，Host 侧全量输入空张量（0 元素）入口/路由/Tiling 闭环及防未防护透传至 AI Core 由 HOST-5 主报，本条均不重复计数；本条（按需精度规则）仅补充动态维、optional、合法空张量的输出语义及 Kernel 消费端精度契约。纯错误消息或提示文案问题按对应文档/日志规则处理。
 
 ### 专属检视方法
 
