@@ -37,7 +37,7 @@ if len(sys.argv) < 2 or sys.argv[1] not in VALID_STAGES:
     sys.exit(2)
 
 stage = sys.argv[1]
-# 必须在 import cannbotdsl 之前设置：管线阶段由环境变量控制
+# 必须在编译前设置：JIT 路径在编译时读取管线阶段环境变量
 os.environ["CANNBOTDSL_PIPE_STAGE"] = stage
 
 HERE = os.path.dirname(os.path.abspath(__file__))

@@ -59,21 +59,27 @@ vec_sync_wait(PIPE.MTE2, PIPE.V, LOAD_TO_VECTOR_EVENT)
 
 ## 集体同步与资源复用
 
-```text
-from cannbotdsl import global_sync_all, onchip_rewind
+跨核同步使用 `BlockSync`，按生产者、消费者和参与范围选择场景。下例以所有 AIV 之间的阶段同步为例；其他角色组合使用对应的 `all_*` 或 `block_*` 场景。
 
+```text
+from cannbotdsl import BlockSync, onchip_rewind
+
+stage_sync = BlockSync("all_vec_to_vec", flag_id=STAGE_SYNC_FLAG_ID)
 if 本核有任务:
     完成本核当前阶段
-# 所有参与核均到达，不能放在“有任务”分支内
-global_sync_all()
+# 所有参与核均执行配对的 arrive/wait，不能放在“有任务”分支内
+stage_sync.arrive(SOURCE_PIPE)
+stage_sync.wait(DESTINATION_PIPE)
 # 只有下一阶段显式复用片上地址时才需要，且旧存储已无后续访问
 onchip_rewind()
 进入下一阶段
 ```
 
-`global_sync_all()` 用于整个 launch 的屏障。launch 必须满足单驻留波次要求：参与同步的核型有足够有效核数容纳全部 block；否则可能等待尚未被调度的 block。核数查询与选择规则见 [编译与启动](compilation-launch.md)。
+`BlockSync.arrive(pipe)` 在源流水线的先前工作完成后发布通知，`wait(pipe)` 阻塞目标流水线的后续工作；每个接收者按每次到达等待一次。本核其他流水线的先后依赖分别用 `vec_pipe_barrier()` 或 `cube_pipe_barrier()` 建立，不能用本核流水屏障替代跨核通知。
 
-默认屏障使用固定的三个 flag ID；有重叠的手工协议时，使用 `flag_ids=(FUNNEL_IN, CROSS_BLOCK, FUNNEL_OUT)` 明确规划三个互不相同、位于 `[0, 15]` 的 ID，避免冲突。手工 block arrive/wait 配对必须保持相同 mode。
+跨 block 同步要求 launch 满足单驻留波次：参与同步的核型有足够有效核数容纳全部 block，否则可能等待尚未被调度的 block。核数查询与选择规则见 [编译与启动](compilation-launch.md)。
+
+`flag_id` 位于 `[0, 15]`；共享接收者和 ID 空间且生命周期重叠的通知使用不同 ID。动态 ID 必须在所有参与者上得到相同的合法值。
 
 `onchip_rewind(reset_sync_id=True)` 声明地址、Buffer ID 和计数器分配阶段边界；它不插入硬件屏障、不释放仍被使用的存储，也不重置 RingBuffer 的读写游标。`reset_sync_id=False` 保留计数器分配阶段，也不能替代同步。普通阶段衔接仅需建立实际依赖，无需机械调用 rewind。
 

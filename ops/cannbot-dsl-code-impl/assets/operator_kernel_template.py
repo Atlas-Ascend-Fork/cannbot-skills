@@ -100,7 +100,7 @@ class OpKernel:
                     PREPARE_OPERANDS_FROM_VALID_VIEW(
                         src, output_tile, k_begin + current
                     )
-                    matmul(acc, LEFT_L0A, RIGHT_L0B, init=(current == 0))
+                    acc = matmul(acc, LEFT_L0A, RIGHT_L0B, init=(current == 0))
             # 有嵌套 K 循环时，init 只在本输出的首次实际乘加为真。
             # 多输入通道按各自生命周期推进。
 
@@ -158,7 +158,7 @@ def op_name(public_arguments):
     # 若缓存编译结果，键覆盖策略及影响生成代码的 tiling、规格、dtype、布局和目标。
     PREPARE_OUTPUT_WORKSPACE_AND_TENSOR_SPECS
     # 编译时按 Host 签名顺序传入 TensorSpec、运行时标量的类型、各特化参数的值。
-    launch = cb.compile(
+    with cb.compile(
         launch_kernel,
         *TENSOR_SPECS,
         cb.dtypes.int32,
@@ -167,14 +167,14 @@ def op_name(public_arguments):
         tiling.input_slots,
         tiling.ahead,
         tiling.groups,
-    )
-    # 显式编译的产物只接收 Tensor 和运行时标量；当前逻辑任务数可逐次变化。
-    launch(*RUNTIME_TENSORS, tiling.task_count)
+    ) as launch:
+        # 显式编译的产物只接收 Tensor 和运行时标量；当前逻辑任务数可逐次变化。
+        launch(*RUNTIME_TENSORS, tiling.task_count)
     return PUBLIC_RESULT
 
 
-# 对照本轮 DSL 参考仓 docs/zh/guide/programming/：
-# model/model-overview.md、model/tiling-parameters.md：入口、Tiling、Host 与 Kernel。
-# model/matrix/matrix-accumulation.md：跨 K 块的累加器作用域与首次初始化。
-# advanced/onchip-memory.md、model/cube-and-mix.md：槽位推进、跨单元分区与同步。
-# compilation/staging.md：const_expr 选择编译期路径，设备值用普通 if 分派。
+# 对照本轮 DSL 参考仓：
+# docs/usage/HOST_KERNEL_JIT.md：入口、Host 与 Kernel 调用约定。
+# python/cannbotdsl/ops/matmul.py：跨 K 块累加及返回目标 View 的契约。
+# docs/usage/ONCHIP_STORAGE.md、docs/usage/RING_BUFFER.md：存储、选槽与同步。
+# docs/usage/LOOPS.md：循环生成条件；const_expr 选择编译期路径，设备值用普通 if 分派。
