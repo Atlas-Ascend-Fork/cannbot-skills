@@ -208,7 +208,7 @@ def build_interface(source_root: Path, strict: bool = True) -> Dict[str, Any]:
         "tool": "msobjdump",
         "provenance": {
             "asc_tools_commit": git_commit(source_root),
-            "generated_by": "tools/npu-objdump-toolkit/scripts/gen_interface.py",
+            "generated_by": "tools/tool-npu-objdump/scripts/gen_interface.py",
             "note": (
                 "接口面语义快照（参数、字段映射、跟踪文案）。"
                 "变更需重新生成并随 PR 评审；不做整文件哈希，无关重构不触发。"
@@ -237,7 +237,7 @@ def semantic_payload(interface: Dict[str, Any]) -> str:
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Regenerate the npu-objdump-toolkit interface snapshot."
+        description="Regenerate the tool-npu-objdump interface snapshot."
     )
     parser.add_argument(
         "--source-root",
@@ -304,7 +304,7 @@ def check_snapshot(
     LOGGER.error(
         "[ERROR]: msobjdump interface changed but the skill snapshot is stale.\n"
         "Regenerate and review:\n"
-        "  python3 tools/npu-objdump-toolkit/scripts/gen_interface.py \\\n"
+        "  python3 tools/tool-npu-objdump/scripts/gen_interface.py \\\n"
         "    --source-root <asc-tools root>\n"
         "Then review SKILL.md / references / evals for semantic changes "
         "(new options need classification in OPTION_CLASS) and commit together."

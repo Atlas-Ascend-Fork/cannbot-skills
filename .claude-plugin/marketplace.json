@@ -364,7 +364,7 @@
         "./tool-exception-dump",
         "./tool-npu-compute",
         "./tool-npu-check",
-        "./npu-objdump-toolkit",
+        "./tool-npu-objdump",
         "./tool-aml"
       ]
     },

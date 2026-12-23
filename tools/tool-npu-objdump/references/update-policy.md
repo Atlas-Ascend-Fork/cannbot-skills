@@ -19,7 +19,7 @@
 
 ## 快照更新（PR 期）
 
-1. `python3 tools/npu-objdump-toolkit/scripts/gen_interface.py --source-root <asc-tools 根目录>` 重新生成 `interface.json`。
+1. `python3 tools/tool-npu-objdump/scripts/gen_interface.py --source-root <asc-tools 根目录>` 重新生成 `interface.json`。
 2. 新增 `add_argument` 选项必须先在 `gen_interface.py` 的 `OPTION_CLASS` 中分类，否则生成直接失败——这是刻意的守护点，强制评审者对每个新选项表态。
 3. 语义变化（选项增删改、字段映射增删、跟踪文案改写）需同步修订 `SKILL.md`、references 和 eval；无关重构不改变快照（提取语义而非整文件哈希，误报率低）。
 4. 快照 provenance 记录生成时的 commit，仅作溯源；HEAD 前移不算漂移，不参与 `--check` 比较。

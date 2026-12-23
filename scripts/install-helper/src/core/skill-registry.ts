@@ -265,7 +265,7 @@ const STATIC_SKILL_CATEGORIES: SkillCategory[] = [
       { id: "asys-toolkit", description: "CANN 一键式故障信息收集工具 asys 使用指导。覆盖故障信息收集（collect）、业务复跑收集（launch）、软硬件与 Device 状态查询（info）、健康检查（health）、综...", source: "tools" },
       { id: "msaicerr-toolkit", description: "msaicerr 工具使用技能。用于：(1) 分析 AI Core Error 问题的故障信息，输出 info.txt 辅助定位，(2) 将 Dump 文件解析为 .bin/.npy 文件（算子...", source: "tools" },
       { id: "msnpureport-toolkit", description: "msnpureport 工具使用技能。用于：(1) 导出 Device 侧系统类日志和维测信息（单次导出、常驻进程连续导出），(2) 查询 Device 维测配置（日志级别、Coremask、加...", source: "tools" },
-      { id: "npu-objdump-toolkit", description: "使用 npu-objdump/msobjdump 分析 Ascend 算子编译产物。触发：查看元数据、提取 device ELF、反汇编 AIC/AIV 指令，或结合报错日志中的异常 PC 定位...", source: "tools" },
+      { id: "tool-npu-objdump", description: "使用 npu-objdump/msobjdump 分析 Ascend 算子编译产物。触发：查看元数据、提取 device ELF、反汇编 AIC/AIV 指令，或结合报错日志中的异常 PC 定位...", source: "tools" },
       { id: "tool-exception-dump", description: "昇腾 NPU AI Core Error 系统化诊断工作流：环境与输入检查、故障信息收集、场景判定与报错行定位、错误类型识别、单算子复现、证据链汇聚与修复建议，基于 msaicerr/asys ...", source: "tools" },
       { id: "tool-npu-check", description: "npu-check NPU 运行正确性检查工具使用指导，覆盖检查能力、运行配置、命令用法和报告结论边界。触发：用户明确询问 npu-check、memcheck、synccheck，或要求解读 ...", source: "tools" },
       { id: "tool-npu-compute", description: "使用 npu-compute 采集和分析 NPU 性能指标，帮助用户生成或执行采集命令、查询工具支持的指标，并依据带宽、流水线、存储访问和资源冲突等采集结果定位性能问题。支持按指标集合（Set，...", source: "tools" },

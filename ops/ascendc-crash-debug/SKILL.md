@@ -25,7 +25,7 @@ description: Ascend C 算子卡死/崩溃/内存错误调试路由技能。用�
     │
     ├─ 日志包含 AIC/AIV Error、EXCP DS、ERR_INFO 或异常 PC？
     │   ├─ 先保留同一次故障的 kernelName、core type 和完整寄存器；TilingKey 已知时记录
-    │   └─ 需要定位具体指令 → npu-objdump-toolkit 异常 PC 精确反汇编
+    │   └─ 需要定位具体指令 → tool-npu-objdump 异常 PC 精确反汇编
     │
     └─ 偶发崩溃/怀疑内存错误导致异常？
         └─ 内存错误主动检测 → mssanitizer
@@ -44,7 +44,7 @@ description: Ascend C 算子卡死/崩溃/内存错误调试路由技能。用�
 | **Segmentation Fault** | 空指针解引用 / 内存越界 | GDB 分析 coredump → bt 查看调用栈；如堆栈不清晰 → [mssanitizer 内存检测](references/memcheck/) |
 | **Abort** | 断言失败 / 异常终止 | GDB 分析 coredump → 检查断言条件 |
 | **栈溢出** | 递归过深 / 大数组 | 检查 Kernel 内数组大小 |
-| **aic/aiv error** | 内存访问越界 / 非对齐访问 / 非法指令 | 检查 DataCopy 长度、32B 对齐；已有 EXCP DS、ERR_INFO 或异常 PC 且需要具体指令时，使用 [npu-objdump-toolkit](skill:npu-objdump-toolkit) 的异常 PC 精确反汇编；需要主动检测内存错误时使用 [mssanitizer](references/memcheck/) |
+| **aic/aiv error** | 内存访问越界 / 非对齐访问 / 非法指令 | 检查 DataCopy 长度、32B 对齐；已有 EXCP DS、ERR_INFO 或异常 PC 且需要具体指令时，使用 `tool-npu-objdump` 的异常 PC 精确反汇编；需要主动检测内存错误时使用 [mssanitizer](references/memcheck/) |
 | **AIV 卡死** | 跨核同步缺失 | 检查 CrossCoreWaitFlag 对应 SetFlag |
 | **drain 卡死** | 未发送 AIV→AIC flag | 检查 flag 发送链路 |
 | **偶发崩溃无法复现** | 内存踩踏 / 竞争条件 | [mssanitizer 内存检测](references/memcheck/)（加 -g 编译选项定位） |
@@ -57,7 +57,7 @@ description: Ascend C 算子卡死/崩溃/内存错误调试路由技能。用�
 | 程序卡死/超时 | Kernel 无响应、挂起 | [Kernel 挂起调试](references/crash_workflow.md) |
 | Buffer 冲突/死锁 | Alloc/Free 不配对、同步缺失 | [Buffer 问题排查](references/crash_workflow.md) |
 | 内存错误主动检测 | 越界读写/多核踩踏/非对齐访问/内存泄漏/偶发崩溃 | [mssanitizer 内存检测](references/memcheck/) |
-| AIC/AIV 异常指令定位 | 已有 AIC/AIV Error 日志、EXCP DS/ERR_INFO 或异常 PC，需要查看对应指令 | [npu-objdump-toolkit](skill:npu-objdump-toolkit) 的异常 PC 精确反汇编 |
+| AIC/AIV 异常指令定位 | 已有 AIC/AIV Error 日志、EXCP DS/ERR_INFO 或异常 PC，需要查看对应指令 | `tool-npu-objdump` 的异常 PC 精确反汇编 |
 
 ## 执行检查点
 
@@ -78,7 +78,7 @@ INCREMENTAL_SKILLS=ascendc-crash-debug bash tests/unit/skills/test-content.sh
 git diff --check
 ```
 
-验证应覆盖 Segmentation Fault、Kernel 卡死、内存踩踏和 AIC/AIV Error 四类路由；其中 AIC/AIV Error 用例需要确认会在已有 ERR_INFO/异常 PC 且用户要求具体指令时进入 `npu-objdump-toolkit`，普通稳定精度误差和 561xxx Kernel 查找错误不进入该分支。
+验证应覆盖 Segmentation Fault、Kernel 卡死、内存踩踏和 AIC/AIV Error 四类路由；其中 AIC/AIV Error 用例需要确认会在已有 ERR_INFO/异常 PC 且用户要求具体指令时进入 `tool-npu-objdump`，普通稳定精度误差和 561xxx Kernel 查找错误不进入该分支。
 
 ## 详细资源
 

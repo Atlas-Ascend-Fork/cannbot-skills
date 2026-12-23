@@ -1,5 +1,5 @@
 ---
-name: npu-objdump-toolkit
+name: tool-npu-objdump
 description: 使用 npu-objdump/msobjdump 分析 Ascend 算子编译产物。触发：查看元数据、提取 device ELF、反汇编 AIC/AIV 指令，或结合报错日志中的异常 PC 定位指令时。
 ---
 
@@ -62,13 +62,13 @@ python3 scripts/check_interface.py --tool "$OBJDUMP_CMD"
 改动本 Skill 或脚本后，至少运行 Python 语法检查、Skill 结构/内容检查和 `git diff --check`。ERR_INFO 算术回归应确认 CCU `0x32b510506c8000e9` 与 MTE `0xd9000000e9` 都得到 `0x367a4`；真实对象回归还要确认 AIC/AIV 物理符号分别可反汇编，窄窗口包含目标对象 PC，错误符号和越界偏移返回非零。
 
 ```bash
-python3 -m py_compile tools/npu-objdump-toolkit/scripts/*.py
-python3 tools/npu-objdump-toolkit/scripts/decode_err_info_pc.py \
+python3 -m py_compile tools/tool-npu-objdump/scripts/*.py
+python3 tools/tool-npu-objdump/scripts/decode_err_info_pc.py \
   --error-type MTE --err-info 0xd9000000e9 \
   --pc-base 0x36000 --direct-offset 0x7a4
-INCREMENTAL_SKILLS=npu-objdump-toolkit bash tests/unit/skills/test-structure.sh
-INCREMENTAL_SKILLS=npu-objdump-toolkit bash tests/unit/skills/test-content.sh
-python3 tools/npu-objdump-toolkit/scripts/gen_interface.py \
+INCREMENTAL_SKILLS=tool-npu-objdump bash tests/unit/skills/test-structure.sh
+INCREMENTAL_SKILLS=tool-npu-objdump bash tests/unit/skills/test-content.sh
+python3 tools/tool-npu-objdump/scripts/gen_interface.py \
   --source-root /path/to/asc-tools --check
 git diff --check
 ```

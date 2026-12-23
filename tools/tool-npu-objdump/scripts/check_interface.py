@@ -9,7 +9,7 @@
 # INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
 # See LICENSE in the root of the software repository for the full text of the License.
 # ----------------------------------------------------------------------------------------------------------
-"""Stateless interface probe for npu-objdump-toolkit.
+"""Stateless interface probe for tool-npu-objdump.
 
 纯函数式检查：(当前安装的 -h 输出, references/interface.json) -> 结论。
 无缓存、无 accept 流程：任何会话、任何机器，同样输入得到同样答案。
@@ -232,7 +232,7 @@ def probe(interface: Dict[str, Any], tool: Optional[str]) -> Dict[str, Any]:
 
 
 def human_summary(result: Dict[str, Any]) -> str:
-    lines = ["npu-objdump-toolkit interface check: %s" % result["status"]]
+    lines = ["tool-npu-objdump interface check: %s" % result["status"]]
     presence = result.get("tool_presence", {})
     lines.append(
         "tool: %s (%s)"

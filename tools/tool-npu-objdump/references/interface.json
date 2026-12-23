@@ -3,7 +3,7 @@
   "tool": "msobjdump",
   "provenance": {
     "asc_tools_commit": "b0a13ab",
-    "generated_by": "tools/npu-objdump-toolkit/scripts/gen_interface.py",
+    "generated_by": "tools/tool-npu-objdump/scripts/gen_interface.py",
     "note": "接口面语义快照（参数、字段映射、跟踪文案）。变更需重新生成并随 PR 评审；不做整文件哈希，无关重构不触发。"
   },
   "commands": {

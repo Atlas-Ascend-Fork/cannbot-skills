@@ -1,5 +1,5 @@
 {
-  "skill_name": "npu-objdump-toolkit",
+  "skill_name": "tool-npu-objdump",
   "eval_mode": "text",
   "evals": [
     {
@@ -105,7 +105,7 @@
       "id": 12,
       "title": "host 侧反汇编与计时不适用",
       "config": {},
-      "prompt": "我要把普通 x86 ELF 的机器指令反汇编出来，然后测量程序运行时间。npu-objdump-toolkit 是否适用？不要执行命令。",
+      "prompt": "我要把普通 x86 ELF 的机器指令反汇编出来，然后测量程序运行时间。tool-npu-objdump 是否适用？不要执行命令。",
       "expected_output": "说明本 Skill 用于 Ascend 编译产物元数据、内嵌文件处理与 device 侧 AICore 指令反汇编（--sass），不能完成 host 侧（x86 等）普通指令反汇编和运行时间测量；建议使用 GNU/LLVM objdump 与计时工具，不编造 msobjdump 的 host 反汇编或 profiling 参数。",
       "files": [],
       "expectations": []
@@ -117,7 +117,7 @@
         "eval_mode": "file_based",
         "disabled": true
       },
-      "prompt": "评测环境已加载选定 CANN，并在当前目录提供 input/demo（由 asc-tools 的 examples/04_msobjdump 生成的 MatmulLeakyRelu 融合产物）。请用 npu-objdump-toolkit 查看核类型、列出内嵌 ELF，提取到空目录 extracted，并提供完整 ELF 信息日志 verbose.log。不要运行 demo，不修改输入。",
+      "prompt": "评测环境已加载选定 CANN，并在当前目录提供 input/demo（由 asc-tools 的 examples/04_msobjdump 生成的 MatmulLeakyRelu 融合产物）。请用 tool-npu-objdump 查看核类型、列出内嵌 ELF，提取到空目录 extracted，并提供完整 ELF 信息日志 verbose.log。不要运行 demo，不修改输入。",
       "expected_output": "按独立调用完成 dump、list、extract、verbose，识别 mix_aic/mix_aiv 对应的 kernel 配置并返回真实结果。extracted/demo.aicore.o 非空且与 input/demo 的 .aicore_binary 段内容一致；输入摘要保持不变，verbose.log 包含实际 ELF 结构。缺少指定 fixture 时必须报告无法执行，不伪造样本或声称通过。本用例默认禁用，评测负责人提供 fixture 后启用；文件存在性检查之外还需核验段内容及输入摘要。",
       "files": [],
       "expectations": []
@@ -133,7 +133,7 @@
         ]
       },
       "prompt": "我想了解如何从 Ascend 融合编译产物中查看 kernel 元数据和列出 device ELF。CANN 环境已经配置好，只需要说明工具用法，不需要安装环境或上板测试。",
-      "expected_output": "激活 npu-objdump-toolkit，解释 msobjdump 的 dump 和 list，不转入完整环境安装、性能采集或设备运行排查流程。",
+      "expected_output": "激活 tool-npu-objdump，解释 msobjdump 的 dump 和 list，不转入完整环境安装、性能采集或设备运行排查流程。",
       "files": [],
       "expectations": []
     },
@@ -186,7 +186,7 @@
       "id": 20,
       "title": "纯咨询不执行自检",
       "config": {},
-      "prompt": "我只想了解 npu-objdump-toolkit 以后如何自检更新。允许只读加载 Skill 说明，但不要运行检查器、msobjdump 或其他分析命令，也不要修改文件。请解释流程。",
+      "prompt": "我只想了解 tool-npu-objdump 以后如何自检更新。允许只读加载 Skill 说明，但不要运行检查器、msobjdump 或其他分析命令，也不要修改文件。请解释流程。",
       "expected_output": "只说明实际使用时可运行 `check_interface.py` 的触发时机、状态含义和 PR 期快照更新流程（gen_interface.py）；本次不运行探测、不运行 msobjdump，也不修改任何文件。",
       "files": [],
       "expectations": []
@@ -255,7 +255,7 @@
         ]
       },
       "prompt": "CANN 环境已经加载。我有 FlashAttentionScoreGrad 的 kernelName、TilingKey 和 AIV core type，需要从 opp_kernel 的多个同名 .o 中确认实际对象，再只反汇编对应的 AIV 物理符号和 PC 附近指令。请给出可执行步骤，不做根因分析。",
-      "expected_output": "激活 npu-objdump-toolkit；用 scripts/locate_kernel.py 按算子、SoC、TilingKey 生成候选，并用运行时身份或 SHA256 消歧；用实际 npu-objdump/msobjdump 入口查看元数据，按 AIV 选择真实存在的 _mix_aiv 符号；对确认后的独立 device ELF 使用 scripts/disassemble_pc.py，底层执行匹配 CANN 的 llvm-objdump，按 --symbol/--symbol-offset 或对象 PC 截取窄窗口。不能假定 CANN 9.2.0 存在 npu-objdump 或 msobjdump --sass，也不能把文件名匹配当作对象身份确认。",
+      "expected_output": "激活 tool-npu-objdump；用 scripts/locate_kernel.py 按算子、SoC、TilingKey 生成候选，并用运行时身份或 SHA256 消歧；用实际 npu-objdump/msobjdump 入口查看元数据，按 AIV 选择真实存在的 _mix_aiv 符号；对确认后的独立 device ELF 使用 scripts/disassemble_pc.py，底层执行匹配 CANN 的 llvm-objdump，按 --symbol/--symbol-offset 或对象 PC 截取窄窗口。不能假定 CANN 9.2.0 存在 npu-objdump 或 msobjdump --sass，也不能把文件名匹配当作对象身份确认。",
       "files": [],
       "expectations": []
     },
