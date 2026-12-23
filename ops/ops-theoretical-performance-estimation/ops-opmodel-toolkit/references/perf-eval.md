@@ -92,3 +92,7 @@ DAG 局部评分、代表核周期和完整 case 周期分开报告。`native_to
 
 批量任务可编排当前单 case API，并为每次运行使用独立目录。不要从源码仓历史批量
 脚本名猜入口；当前本工具集不提供通用 `batch_eval.py`。
+
+## 复核与交付
+
+按[共用评估规则](model-opt/evaluation-and-report.md)冻结计时边界、成本、硬件及输入，按[分核与负载](model-opt/load-balance.md)核对任务拖尾和归约。普通寻优默认开放未被约束的实现结构，固定模板只开放允许的参数。对照[评估记录](model-opt/evaluation-contract.md)检查原始证据，使用[报告模板](../assets/templates/report.md)记录覆盖和限制。正式固定评估与寻优均为实际被评或获选方案更新 [DESIGN.md](shared/design-handoff.md)。仅询问耗时、复盘或解释时按用户要求提供结果。

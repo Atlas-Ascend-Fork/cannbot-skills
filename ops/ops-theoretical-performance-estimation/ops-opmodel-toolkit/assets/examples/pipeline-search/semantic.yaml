@@ -1,0 +1,27 @@
+dimensions:
+  R: {default: 3, min: 1, max: 64}
+  C: {default: 17, min: 1, max: 256}
+tensors:
+  - {name: X, shape: [R, C], dtype: fp32, role: input}
+  - {name: Y, shape: [R, C], dtype: fp32, role: input}
+  - {name: T, shape: [R, C], dtype: fp32, role: temporary}
+  - {name: S, shape: [R], dtype: fp32, role: output}
+operations:
+  - name: add_inputs
+    operation: add
+    inputs: [{tensor: X, version: 0}, {tensor: Y, version: 0}]
+    outputs: [{tensor: T, version: 0}]
+    attrs: {}
+    state_effects: []
+  - name: sum_rows
+    operation: sum
+    inputs: [{tensor: T, version: 0}]
+    outputs: [{tensor: S, version: 0}]
+    attrs: {axes: [1]}
+    state_effects: []
+outputs: [{tensor: S, version: 0}]
+layouts: []
+final_state_versions: []
+numeric: {mode: exact, atol: 0, rtol: 0, equal_nan: false}
+tensor_numeric: []
+transform_sources: [split, reduction, materialize, route, schedule]

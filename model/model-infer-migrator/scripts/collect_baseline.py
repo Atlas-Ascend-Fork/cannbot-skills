@@ -10,7 +10,7 @@
 # ----------------------------------------------------------------------------------------------------------
 """Collect baseline performance metadata for a model.
 
-Parses prefill/decode timing from ModelRunner inference logs, collects
+Parses prefill/decode timing from framework scheduler or standalone runner logs, collects
 environment information (NPU model, CANN/torch versions), and writes
 baseline_metadata.json.
 
@@ -35,25 +35,34 @@ logger = logging.getLogger(__name__)
 # Argument parsing
 # ---------------------------------------------------------------------------
 
+
 def parse_args():
     parser = argparse.ArgumentParser(
         description="Collect NPU inference baseline metadata."
     )
     parser.add_argument(
-        "--log-file", dest="log_file", required=True,
+        "--log-file",
+        dest="log_file",
+        required=True,
         help="Path to the inference log file, or directory containing log_{rank}.log.",
     )
     parser.add_argument(
-        "--output", default="./agentic/baseline/baseline_metadata.json",
+        "--output",
+        default="./agentic/baseline/baseline_metadata.json",
         help="Output path for the JSON metadata file.",
     )
     parser.add_argument(
-        "--yaml-file", dest="yaml_file", default="",
+        "--yaml-file",
+        dest="yaml_file",
+        default="",
         help="YAML config file; recorded as yaml_path in output, parsed for model_name / exe_mode.",
     )
     parser.add_argument(
-        "--rank", type=int, default=1,
-        help="Rank ID to read when --log-file is a directory (default 1; rank 0 stdout may be truncated by tee).",
+        "--rank",
+        type=int,
+        default=0,
+        help="Rank ID to read when --log-file is a directory (default 0, the only rank on a single card; "
+        "use 1 on multi-card runs because rank 0 stdout may be truncated by tee).",
     )
     parser.add_argument(
         "--model-source", default="", help="Model source URL (e.g. HF link)."
@@ -71,9 +80,11 @@ def parse_args():
         try:
             with open(args.yaml_file, encoding="utf-8") as fh:
                 import yaml  # optional dependency
+
                 cfg = yaml.safe_load(fh)
-                args.model_name = cfg.get("model_name", "")
-                args.exe_mode = cfg.get("model_config", {}).get("exe_mode", "eager")
+                model_cfg = cfg.get("model_config", {})
+                args.model_name = model_cfg.get("model_name", cfg.get("model_name", ""))
+                args.exe_mode = model_cfg.get("exe_mode", "eager")
         except ImportError:
             logger.warning("PyYAML not installed; cannot read --yaml-file")
         except (OSError, ValueError) as exc:
@@ -86,7 +97,23 @@ def parse_args():
 # Log parsing
 # ---------------------------------------------------------------------------
 
-def parse_log(log_path, model_name):
+
+def _step_pattern(stage):
+    """Match one per-step timing line in either deployment mode.
+
+    Framework logs "[Main] Inference time (prefill): X ms"; the standalone runner
+    template logs "{model_name} inference time cost of prefill is X ms". Summary
+    lines ("... total/average inference time cost is ...") stay unmatched.
+    """
+    return re.compile(
+        rf"(?:\[Main\]\s*Inference time\s*\({stage}\)\s*:"
+        rf"|inference time cost of {stage} is)"
+        r"\s*(\d+(?:\.\d+)?)\s*ms",
+        re.I,
+    )
+
+
+def parse_log(log_path):
     """Parse inference log and extract timing + output text.
 
     decode_avg_ms excludes the first decode step (cold start: kernel compile
@@ -95,16 +122,8 @@ def parse_log(log_path, model_name):
     with open(log_path, "r", encoding="utf-8") as fh:
         lines = fh.readlines()
 
-    if model_name:
-        prefill_re = re.compile(
-            re.escape(model_name) + r".*prefill.*?(\d+(?:\.\d+)?)\s*ms", re.I
-        )
-        decode_re = re.compile(
-            re.escape(model_name) + r".*decode.*?(\d+(?:\.\d+)?)\s*ms", re.I
-        )
-    else:
-        prefill_re = re.compile(r"prefill.*?(\d+(?:\.\d+)?)\s*ms", re.I)
-        decode_re = re.compile(r"decode.*?(\d+(?:\.\d+)?)\s*ms", re.I)
+    prefill_re = _step_pattern("prefill")
+    decode_re = _step_pattern("decode")
 
     prefill_times = []
     decode_times = []
@@ -113,9 +132,7 @@ def parse_log(log_path, model_name):
     # Prefer user-visible "Request N: outputs: ..." line; fall back to
     # "Inference decode result:" header + next line.
     pat_request = re.compile(r"Request\s+\d+\s*:\s*outputs?\s*:\s*(.+)", re.I)
-    pat_result_header = re.compile(
-        r"Inference decode result(?:\s+for\s+.*)?\s*:\s*$"
-    )
+    pat_result_header = re.compile(r"Inference decode result(?:\s+for\s+.*)?\s*:\s*$")
 
     for idx, line in enumerate(lines):
         m = prefill_re.search(line)
@@ -142,11 +159,7 @@ def parse_log(log_path, model_name):
         steady_decodes = formal_decodes[1:]
     else:
         steady_decodes = formal_decodes
-    decode_avg = (
-        sum(steady_decodes) / len(steady_decodes)
-        if steady_decodes
-        else None
-    )
+    decode_avg = sum(steady_decodes) / len(steady_decodes) if steady_decodes else None
 
     return prefill_ms, decode_avg, output_text
 
@@ -155,10 +168,14 @@ def parse_log(log_path, model_name):
 # Environment collection
 # ---------------------------------------------------------------------------
 
+
 def _run_cmd(cmd_list):
     try:
         result = subprocess.run(
-            cmd_list, capture_output=True, text=True, timeout=10,
+            cmd_list,
+            capture_output=True,
+            text=True,
+            timeout=10,
         )
         return result.stdout.strip()
     except (OSError, subprocess.TimeoutExpired):
@@ -199,6 +216,7 @@ def get_cann_version():
 def get_python_package_version(pkg_name):
     try:
         from importlib.metadata import version
+
         return version(pkg_name)
     except Exception:
         return "unknown"
@@ -220,6 +238,7 @@ def collect_environment(exe_mode):
 # Main
 # ---------------------------------------------------------------------------
 
+
 def main():
     logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
     args = parse_args()
@@ -228,7 +247,7 @@ def main():
         logger.error("File not found: %s", args.log_file)
         sys.exit(1)
 
-    prefill_ms, decode_ms, output_text = parse_log(args.log_file, args.model_name)
+    prefill_ms, decode_ms, output_text = parse_log(args.log_file)
     if prefill_ms is None:
         logger.warning("No prefill timing found in log")
     if decode_ms is None:
@@ -246,9 +265,6 @@ def main():
             "prefill_ms": prefill_ms,
             "decode_avg_ms": decode_ms,
             "output_text": output_text,
-        },
-        "verification": {
-            "all_ranks_success": prefill_ms is not None and decode_ms is not None,
         },
     }
 

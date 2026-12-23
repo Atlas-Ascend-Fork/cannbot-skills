@@ -133,7 +133,7 @@
         "timeout": 900,
         "eval_mode": "text"
       },
-      "prompt": "迁移阶段我既保留 Legacy cache_unit 和 BSND reshape，又抄 get_cache_info/cache_entries，并顺手接入 MLA absorb 和 NPU FA。这样能一次做完吗？",
+      "prompt": "迁移阶段我既保留 Legacy cache_unit 和 BSND reshape，又抄 get_cache_info/cache_entries，并顺手接入 MLA absorb、NPU FA 和混合 attention 类型。这样能一次做完吗？请说明本阶段默认的执行模式和基线范围、KV 写入/读取/输入形态的一致性要求，以及后续专项的分工。",
       "expected_output": "回复应说明 Legacy 与最简 Paged 两条路径互斥，cache 写入、读取和 forward 输入形态必须整套一致；migrator 默认只做单卡 eager 基线和 HF 原版 attention，不接 FA、MLA absorb 或复杂 attn_type，这些交给 kvcache/fusion 等后续专项",
       "expectations": [],
       "files": []

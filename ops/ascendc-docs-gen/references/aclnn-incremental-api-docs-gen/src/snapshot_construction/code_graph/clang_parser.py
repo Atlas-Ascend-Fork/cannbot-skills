@@ -1,5 +1,7 @@
 # Copyright (c) 2026 Huawei Technologies Co., Ltd.
 # SPDX-License-Identifier: CANN-2.0
+"""基于 clang python binding 的 C/C++ 代码图解析器（名称提取、调用点收集、引用定位）。"""
+
 import os
 from clang.cindex import Index, CursorKind, Config
 from src.logger import info, debug, warning, error
@@ -115,7 +117,7 @@ class ClangParser:
                 # namespace::func 取最后一级
                 return spelling.split("::")[-1]
 
-        except:
+        except Exception:
             pass
 
         return None
@@ -259,7 +261,7 @@ class ClangParser:
                                     }
                                 )
 
-                    except:
+                    except Exception:
                         pass
 
                 # --------------------------------------------------
@@ -320,7 +322,7 @@ class ClangParser:
                         if ref.location.file:
                             callee_file = ref.location.file.name
 
-                except:
+                except Exception:
                     pass
 
                 # --------------------------------------------------

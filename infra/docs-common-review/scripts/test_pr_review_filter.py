@@ -512,14 +512,40 @@ class DedupTest(unittest.TestCase):
         self.assertEqual(len(prf.dedup_comments([c1, c2, c3])), 2)
 
     def test_dedup_against_existing_file_line(self):
-        existing = [{"path": "a.md", "position": {"new_line": 3}, "body": "旧评论"}]
+        """file+line 判重须正文指纹相同或规则标识命中——同锚定行不同意见放行。
+
+        合成锚定行（新增文件首行/文件级首个变更行）可承载多条不同意见，
+        仅按位置判重会误杀（PR #2238 评审意见）。
+        """
+        existing = [
+            {
+                "path": "a.md",
+                "position": {"new_line": 3},
+                "body": "[一般] [通用规则] [punctuation-check] 旧评论",
+            }
+        ]
         entries = [
-            {"file": "a.md", "line": 3, "body": "新评论"},
-            {"file": "a.md", "line": 9, "body": "另一条"},
+            {
+                "file": "a.md",
+                "line": 3,
+                "body": "新评论",
+                "rule_item": "punctuation-check",
+                "rule_name": "缺少空格",
+            },
+            {
+                "file": "a.md",
+                "line": 3,
+                "body": "另一条",
+                "rule_item": "codespell-check",
+                "rule_name": "拼写错误",
+            },
         ]
         kept, skipped = prf.dedup_against_existing(entries, existing)
+        self.assertEqual(len(skipped), 1)
+        self.assertEqual(skipped[0]["rule_name"], "缺少空格")
+        self.assertIn("规则标识相同", skipped[0]["skip_reason"])
         self.assertEqual(len(kept), 1)
-        self.assertEqual(skipped[0]["line"], 3)
+        self.assertEqual(kept[0]["rule_name"], "拼写错误")
 
     def test_dedup_against_existing_body(self):
         existing = [
@@ -599,6 +625,21 @@ class DedupTest(unittest.TestCase):
         self.assertEqual(prf.load_record("/nonexistent/path/record.json"), [])
 
 
+class FirstHeadLineTest(unittest.TestCase):
+    """first_head_line：合成锚定行须取 head 侧非空区间起始行（PR #2238 评审意见）。"""
+
+    def test_skips_pure_deletion_range(self):
+        self.assertEqual(prf.first_head_line([[1, 0], [5, 6]]), 5)
+
+    def test_all_invalid_returns_none(self):
+        self.assertIsNone(prf.first_head_line([[1, 0]]))
+        self.assertIsNone(prf.first_head_line([]))
+        self.assertIsNone(prf.first_head_line(None))
+
+    def test_normal_range(self):
+        self.assertEqual(prf.first_head_line([[10, 15]]), 10)
+
+
 class FilterEndToEndTest(unittest.TestCase):
     def test_end_to_end(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -652,6 +693,8 @@ class FilterEndToEndTest(unittest.TestCase):
                 "kept": 4,
                 "dedup_removed": 1,
                 "dropped_existing": 3,
+                "cross_file_kept": 0,
+                "report_only": 1,
                 "files_in_diff": 3,
             },
         )
@@ -660,10 +703,383 @@ class FilterEndToEndTest(unittest.TestCase):
         self.assertIn(("README.md", ""), kept_keys)
         self.assertIn(("新增文档.md", "3"), kept_keys)
         self.assertNotIn(("README.md", "25"), kept_keys)
-        self.assertEqual(len(comments), 4)
+        # 评论清单仅含行级：hunk 内 12、文件级锚定首个变更行、新增文档 3；
+        # ±3 保留但 hunk 外的 17 仅入报告（report_only），不进评论清单
+        self.assertEqual(len(comments), 3)
+        self.assertTrue(all(c["inline"] for c in comments))
+        self.assertEqual(comments[0]["file"], "docs/README.md")
+        self.assertEqual(comments[0]["line"], 12)
+        self.assertEqual(comments[1]["file"], "docs/README.md")
+        self.assertEqual(comments[1]["line"], 10)
+        self.assertIn("docs/README.md", comments[1]["body"].splitlines()[0])
+        self.assertEqual(comments[2]["file"], "docs/新增文档.md")
+        self.assertEqual(comments[2]["line"], 3)
+
+    def test_file_level_anchor_skips_pure_deletion_first_hunk(self):
+        """文件级锚定：首个 hunk 为纯删除时取下一非空区间；全无效时 report_only。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            diff_path = os.path.join(tmp, "p.diff")
+            result_path = os.path.join(tmp, "r.json")
+            out_path = os.path.join(tmp, "o.json")
+            comments_path = os.path.join(tmp, "c.json")
+            with open(diff_path, "w", encoding="utf-8") as fh:
+                fh.write(
+                    """diff --git a/docs/mix.md b/docs/mix.md
+index 1111111..2222222 100644
+--- a/docs/mix.md
++++ b/docs/mix.md
+@@ -1,3 +0,0 @@
+-gone1
+-gone2
+-gone3
+@@ -8,4 +5,3 @@
++kept8
++kept9
++kept10
+diff --git a/docs/only_del.md b/docs/only_del.md
+index 3333333..4444444 100644
+--- a/docs/only_del.md
++++ b/docs/only_del.md
+@@ -1,2 +0,0 @@
+-old1
+-old2
+"""
+                )
+            issues = [
+                issue("/w/docs/mix.md", "", item="filename-check"),
+                issue("/w/docs/only_del.md", "", item="filename-check"),
+            ]
+            with open(result_path, "w", encoding="utf-8") as fh:
+                json.dump({"issues": issues}, fh, ensure_ascii=False)
+            args = prf.build_parser().parse_args(
+                [
+                    "filter",
+                    "--diff",
+                    diff_path,
+                    "--result",
+                    result_path,
+                    "--output",
+                    out_path,
+                    "--comments",
+                    comments_path,
+                ]
+            )
+            prf.cmd_filter(args)
+            with open(out_path, encoding="utf-8") as fh:
+                out = json.load(fh)
+            with open(comments_path, encoding="utf-8") as fh:
+                comments = json.load(fh)
+        self.assertEqual(out["stats"]["kept"], 2)
+        self.assertEqual(out["stats"]["report_only"], 1)
+        # mix.md：首个 hunk 纯删除 → 锚定下一非空区间起始行 5（不产出非法行号）
+        self.assertEqual(len(comments), 1)
         self.assertTrue(comments[0]["inline"])
-        self.assertFalse(comments[2]["inline"])
+        self.assertEqual(comments[0]["file"], "docs/mix.md")
+        self.assertEqual(comments[0]["line"], 5)
+        self.assertIn("docs/mix.md", comments[0]["body"].splitlines()[0])
+
+    def test_end_to_end_bare_array_result(self):
+        """docs-api-review 契约：--result 为裸 issue 数组，location 为 vscode:// URI。
+
+        验证三点：裸数组可直接消费；vscode://file/ 绝对路径与 diff 内仓库相对
+        路径的后缀匹配有效；评论首行四中括号取 11 字段契约。
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            diff_path = os.path.join(tmp, "p.diff")
+            result_path = os.path.join(tmp, "r.json")
+            out_path = os.path.join(tmp, "o.json")
+            comments_path = os.path.join(tmp, "c.json")
+            with open(diff_path, "w", encoding="utf-8") as fh:
+                fh.write(DIFF)
+            hit = issue("/w/docs/README.md", "12", item="函数原型代码块规范", level="严重")
+            hit["rule_group"] = "通用API模板规则"
+            hit["rule_name"] = "函数原型代码块未设置语言类型"
+            hit["location"] = "vscode://file/D:\\w\\docs\\README.md:12"
+            existing = issue("/w/docs/README.md", "30", item="产品支持情况列表形式")
+            existing["rule_group"] = "通用API模板规则"
+            existing["location"] = "vscode://file/D:\\w\\docs\\README.md:30"
+            with open(result_path, "w", encoding="utf-8") as fh:
+                json.dump([hit, existing], fh, ensure_ascii=False)
+            args = prf.build_parser().parse_args(
+                [
+                    "filter",
+                    "--diff",
+                    diff_path,
+                    "--result",
+                    result_path,
+                    "--output",
+                    out_path,
+                    "--comments",
+                    comments_path,
+                ]
+            )
+            prf.cmd_filter(args)
+            with open(out_path, encoding="utf-8") as fh:
+                out = json.load(fh)
+            with open(comments_path, encoding="utf-8") as fh:
+                comments = json.load(fh)
+        self.assertEqual(
+            out["stats"],
+            {
+                "total": 2,
+                "kept": 1,
+                "dedup_removed": 0,
+                "dropped_existing": 1,
+                "cross_file_kept": 0,
+                "report_only": 0,
+                "files_in_diff": 3,
+            },
+        )
+        self.assertEqual(len(comments), 1)
+        self.assertTrue(comments[0]["inline"])
+        self.assertEqual(comments[0]["file"], "docs/README.md")
+        self.assertEqual(comments[0]["line"], 12)
+        self.assertTrue(
+            comments[0]["body"].startswith(
+                "[严重] [通用API模板规则] [函数原型代码块规范] "
+                "[函数原型代码块未设置语言类型]\n"
+            )
+        )
+
+
+class SubmitOneAnchorTest(unittest.TestCase):
+    """submit_one 锚定形态：LEFT（删除文件）payload 与非数字 id 处理。"""
+
+    _http_error_400 = staticmethod(
+        lambda: urllib.error.HTTPError(
+            "https://example.com", 400, "Bad Request", None, None
+        )
+    )
+
+    ENTRY = {
+        "file": "docs/README.md",
+        "line": 63,
+        "inline": True,
+        "body": "[严重] [通用规则] [AICheck] [重复字/单词检查]\n\n**问题**：x\n\n**建议**：y",
+        "rule_item": "AICheck",
+        "rule_name": "重复字/单词检查",
+    }
+
+    def test_left_side_payload_and_readback(self):
+        """LEFT 锚定（删除文件）：payload 用 old_line+side=LEFT，回读 position.old_line。"""
+        posts = []
+
+        def fake_api(method, url, token=None, payload=None, timeout=30):
+            if method == "POST":
+                posts.append(payload)
+                return {"id": 321}
+            return {"position": {"old_line": 1}}
+
+        entry = dict(self.ENTRY, file="docs/gone.md", line=1, side="LEFT")
+        with mock.patch.object(prf, "api_request", side_effect=fake_api):
+            status, note_id, _ = prf.submit_one(
+                "https://example.com", "o/r", 1, "t", entry
+            )
+        self.assertEqual(status, "ok")
+        self.assertEqual(note_id, 321)
+        self.assertEqual(posts[0]["old_line"], 1)
+        self.assertEqual(posts[0]["side"], "LEFT")
+        self.assertNotIn("position", posts[0])
+
+    def test_hex_id_adopts_created_comment(self):
+        """响应 id 为不可回读的十六进制串：按正文回查命中则采用数字 note_id。"""
+
+        def fake_api(method, url, token=None, payload=None, timeout=30):
+            if method == "POST":
+                return {"id": "b050f974hex"}
+            raise self._http_error_400()
+
+        existing = [{"id": 888, "body": self.ENTRY["body"], "path": "docs/README.md"}]
+        with (
+            mock.patch.object(prf, "api_request", side_effect=fake_api),
+            mock.patch.object(prf, "get_existing_comments", return_value=existing),
+        ):
+            status, note_id, detail = prf.submit_one(
+                "https://example.com", "o/r", 1, "t", dict(self.ENTRY)
+            )
+        self.assertEqual(status, "ok")
+        self.assertEqual(note_id, 888)
+        self.assertIn("回查", detail)
+
+    def test_hex_id_miss_trusts_2xx(self):
+        """非数字 id 且正文回查未命中：按 2xx 响应视为提交成功（不重发防双发）。"""
+
+        def fake_api(method, url, token=None, payload=None, timeout=30):
+            if method == "POST":
+                return {"id": "b050f974hex"}
+            raise self._http_error_400()
+
+        with (
+            mock.patch.object(prf, "api_request", side_effect=fake_api),
+            mock.patch.object(prf, "get_existing_comments", return_value=[]),
+        ):
+            status, note_id, detail = prf.submit_one(
+                "https://example.com", "o/r", 1, "t", dict(self.ENTRY)
+            )
+        self.assertEqual(status, "ok")
+        self.assertEqual(note_id, "b050f974hex")
+        self.assertIn("视为提交成功", detail)
 
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ParseDiffStatusTest(unittest.TestCase):
+    """parse_diff_statuses：新增/删除文件状态识别。"""
+
+    @classmethod
+    def setUpClass(cls):
+        fd, cls.path = tempfile.mkstemp(suffix=".diff")
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(DIFF)
+        cls.statuses = prf.parse_diff_statuses(cls.path)
+
+    @classmethod
+    def tearDownClass(cls):
+        os.remove(cls.path)
+
+    def test_added_file(self):
+        self.assertEqual(self.statuses.get("docs/新增文档.md"), "added")
+
+    def test_deleted_file(self):
+        self.assertEqual(self.statuses.get("docs/gone.md"), "deleted")
+
+    def test_modified_file_not_listed(self):
+        self.assertNotIn("docs/README.md", self.statuses)
+        self.assertNotIn("docs/no-count.md", self.statuses)
+
+
+class CrossFileSyncKeepTest(unittest.TestCase):
+    """索引文件同步检查跨文件锚定：引用 diff 新增/删除文件的问题视为 PR 引入保留。
+
+    该类问题的锚定行在索引文件（应补/应删条目处），通常不在变更 hunk 内，
+    原红线规则会误判为存量剔除——修复后按引用文件归属判定。
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        fd, cls.path = tempfile.mkstemp(suffix=".diff")
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(DIFF)
+        cls.ranges = prf.parse_diff(cls.path)
+        cls.statuses = prf.parse_diff_statuses(cls.path)
+
+    @classmethod
+    def tearDownClass(cls):
+        os.remove(cls.path)
+
+    def sync_issue(self, file, line, desc):
+        it = issue(file, line, item="compliance-check", level="严重")
+        it["rule_name"] = "索引文件同步检查"
+        it["description"] = desc
+        return it
+
+    def test_line_outside_hunk_normally_dropped(self):
+        it = self.sync_issue(
+            "/w/docs/README.md", 2, "新增文件 docs/新增文档.md 未被任何产品索引文件链接"
+        )
+        self.assertFalse(prf.issue_kept(it, self.ranges, 3)[0])
+
+    def test_sync_ref_in_diff_hit(self):
+        it = self.sync_issue(
+            "/w/docs/README.md", 2, "新增文件 docs/新增文档.md 未被任何产品索引文件链接"
+        )
+        self.assertEqual(
+            prf.sync_ref_in_diff(it, self.statuses), ("docs/新增文档.md", "added")
+        )
+
+    def test_sync_ref_deleted_file(self):
+        it = self.sync_issue(
+            "/w/docs/README.md", 2, "删除文件 docs/gone.md 后索引仍链接该文件"
+        )
+        self.assertEqual(
+            prf.sync_ref_in_diff(it, self.statuses), ("docs/gone.md", "deleted")
+        )
+
+    def test_sync_ref_not_in_diff(self):
+        it = self.sync_issue(
+            "/w/docs/README.md", 2, "新增文件 docs/other.md 未被任何产品索引文件链接"
+        )
+        self.assertEqual(prf.sync_ref_in_diff(it, self.statuses), (None, None))
+
+    def test_other_rule_name_not_rescued(self):
+        it = issue("/w/docs/README.md", 2, item="compliance-check")
+        it["rule_name"] = "产品型号命名合规检查"
+        it["description"] = "新增文件 docs/新增文档.md 相关的存量问题"
+        self.assertFalse(prf.issue_kept(it, self.ranges, 3)[0])
+        # 非 索引文件同步检查 规则不进入跨文件保留（cmd_filter 侧按 rule_name 门控）
+
+    def test_cmd_filter_keeps_cross_file_sync_issue(self):
+        """引用新增文件：保留并渲染为行级评论，锚定新增文件首个变更行。"""
+        result = {
+            "issues": [
+                self.sync_issue(
+                    "/w/docs/README.md",
+                    2,
+                    "新增文件 docs/新增文档.md 所在目录下的文档属于产品文档范围，"
+                    "但该文件未被任何产品索引文件链接，索引未同步修改",
+                ),
+                issue("/w/docs/README.md", 2, item="punctuation-check"),
+            ]
+        }
+        with tempfile.TemporaryDirectory() as td:
+            rp = os.path.join(td, "r.json")
+            op = os.path.join(td, "o.json")
+            cp = os.path.join(td, "c.json")
+            with open(rp, "w", encoding="utf-8") as fh:
+                json.dump(result, fh, ensure_ascii=False)
+            args = mock.Mock(
+                diff=self.path, result=rp, output=op, comments=cp, context=3
+            )
+            prf.cmd_filter(args)
+            with open(op, encoding="utf-8") as fh:
+                out = json.load(fh)
+            with open(cp, encoding="utf-8") as fh:
+                comments = json.load(fh)
+        self.assertEqual(out["stats"]["kept"], 1)
+        self.assertEqual(out["stats"]["dropped_existing"], 1)
+        self.assertEqual(out["stats"]["cross_file_kept"], 1)
+        self.assertEqual(out["issues"][0]["rule_name"], "索引文件同步检查")
+        # 行级评论锚定新增文件首个变更行（docs/新增文档.md 的 hunk 从第 1 行起）
+        self.assertTrue(comments[0]["inline"])
+        self.assertEqual(comments[0]["file"], "docs/新增文档.md")
+        self.assertEqual(comments[0]["line"], 1)
+        # 正文首行保留问题的索引锚定位置（修复位置与锚定位置不同）
+        self.assertIn("docs/README.md:2", comments[0]["body"].splitlines()[0])
+
+    def test_cmd_filter_deleted_ref_inline_left(self):
+        """引用删除文件：行级评论锚定删除文件自身（side=LEFT，旧侧行 1）。"""
+        result = {
+            "issues": [
+                self.sync_issue(
+                    "/w/docs/README.md",
+                    2,
+                    "删除文件 docs/gone.md 后产品索引文件仍链接该文件，索引未同步修改",
+                )
+            ]
+        }
+        with tempfile.TemporaryDirectory() as td:
+            rp = os.path.join(td, "r.json")
+            op = os.path.join(td, "o.json")
+            cp = os.path.join(td, "c.json")
+            with open(rp, "w", encoding="utf-8") as fh:
+                json.dump(result, fh, ensure_ascii=False)
+            args = mock.Mock(
+                diff=self.path, result=rp, output=op, comments=cp, context=3
+            )
+            prf.cmd_filter(args)
+            with open(op, encoding="utf-8") as fh:
+                out = json.load(fh)
+            with open(cp, encoding="utf-8") as fh:
+                comments = json.load(fh)
+        self.assertEqual(out["stats"]["kept"], 1)
+        self.assertEqual(out["stats"]["cross_file_kept"], 1)
+        self.assertEqual(out["stats"]["report_only"], 0)
+        self.assertEqual(len(comments), 1)
+        self.assertTrue(comments[0]["inline"])
+        self.assertEqual(comments[0]["side"], "LEFT")
+        self.assertEqual(comments[0]["file"], "docs/gone.md")
+        self.assertEqual(comments[0]["line"], 1)
+        # 正文首行保留问题的索引锚定位置（修复位置与锚定位置不同）
+        self.assertIn("docs/README.md:2", comments[0]["body"].splitlines()[0])

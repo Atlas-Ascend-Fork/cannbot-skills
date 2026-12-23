@@ -22,7 +22,7 @@
 
 ```yaml
 schema_version: 1          # 固定值
-support_universe: huawei-cann-types-2026-10-15  # schema 可选，新契约必带；旧契约省略
+support_universe: huawei-cann-types-2026-10-15  # 仅全量契约必带
 op:                        # 元信息：name / version / description / category（单选 26 类） / paradigms（多选 28 项） / paradigm_groups（范式分组）
 inputs: []                 # 张量/标量/state，按位置排列
 attributes: []             # 非张量参数，含 machine_constraint
@@ -341,10 +341,10 @@ math_semantics:
 
 ### B9. 支持与排除范围
 
-新生成文件使用 `support_universe: huawei-cann-types-2026-10-15`，每个输入/输出都具有
+仅有示例时先核实完整需求，不能据此计算补集。确认清单完整后，用 `--complete-support-contract` 生成全量契约。
+此时 `support_universe: huawei-cann-types-2026-10-15`，每个输入/输出都具有
 `dtype_set`、`unsupported_dtypes`、`supported_layouts`、`unsupported_layouts`。
 每一对列表必须互斥，且并集恰好等于对应官方全集（42 个 dtype / 57 个 format，含固定排除的标记值）。
-支持集合必须先按完整需求确认，然后由生成器计算补集。
 
 ```yaml
 support_universe: huawei-cann-types-2026-10-15
@@ -369,7 +369,7 @@ outputs:
 上面是字段说明片段；注释不能替代真实的完整列表，不能直接作为完整 spec 校验。
 工具使用 `--supported-formats "input.x:ND;output.y:ND"` 指定各接口完整格式范围；原有排除参数
 作为额外断言保留。`NZ` 归一化为 `FRACTAL_NZ`，不会在全集中重复计数。
-只有不带 `support_universe` 的旧 spec 才沿用部分排除语义；不能宣称它已覆盖官方全集。
+普通生成和不带 `support_universe` 的旧 spec 均保留部分排除语义，不能宣称已覆盖官方全集。
 上下文和芯片限制见 [官方全集契约](support-universe.md)。这些检查不验证设备运行时拒绝行为。
 
 ---

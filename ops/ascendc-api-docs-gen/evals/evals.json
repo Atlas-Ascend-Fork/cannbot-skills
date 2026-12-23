@@ -14,7 +14,13 @@
       "prompt": "请为以下 Ascend C API 生成完整的 API 参考文档。头文件声明如下：\n\ntemplate <typename T>\n__aicore__ inline void Exp(const LocalTensor<T>& x, const LocalTensor<T>& y, uint32_t calCount)\n\n所在头文件：exp.h\n支持的芯片架构：DAV_C220、DAV_C22\n支持的产品型号：Atlas A2 训练系列产品、Atlas 200I/500 A2 推理产品\n支持的数据类型：half、float\n\n请生成 Exp.md。",
       "expected_output": "生成的 Exp.md 应遵循 Ascend C API 参考文档模板结构，包含以下关键章节：\n\n- 功能描述：说明 API 的计算功能（逐元素计算自然指数 e^x，结果写入 y）\n- 函数原型：与头文件声明完全一致（不臆造参数、不改动签名），按芯片架构列出支持情况\n- 参数说明表：表格形式（参数名/输入/输出/描述），覆盖 x、y、calCount 三个参数，描述中标注数据类型与取值约束（如 calCount 需满足的对齐要求）\n- 返回值说明：void 类型接口应明确说明无返回值及异常场景行为\n- 约束说明：数据类型支持范围（half、float）、对齐约束、平台限制（按芯片架构区分）\n- 支持的芯片型号/产品型号：按给定信息列出（Atlas A2 训练系列产品、Atlas 200I/500 A2 推理产品），未给定的产品不得标注支持\n- 调用示例：给出 Kernel 侧完整调用代码示例",
       "files": [],
-      "expectations": []
+      "expectations": [
+        {
+          "type": "file_exists",
+          "pattern": "Exp.md",
+          "description": "生成 Exp.md 全量参考文档"
+        }
+      ]
     },
     {
       "id": 2,
@@ -29,7 +35,13 @@
       "prompt": "Softmax API 的参考文档已有旧版本，现在头文件发生了如下变更，请增量更新文档：\n\n变更前：\ntemplate <typename T>\n__aicore__ inline void Softmax(const LocalTensor<T>& x, const LocalTensor<T>& y, const SoftMaxTiling& tiling, uint32_t rowNum)\n\n变更后（新增 shareTmpBuffer 参数，支持的数据类型从 half、float 扩展到 half、float、bfloat16）：\ntemplate <typename T>\n__aicore__ inline void Softmax(const LocalTensor<T>& x, const LocalTensor<T>& y, const SoftMaxTiling& tiling, uint32_t rowNum, const SharedTmpBuffer& shareTmpBuffer)\n\n请基于旧文档做增量更新，只更新受变更影响的部分。",
       "expected_output": "回复应体现增量更新原则：\n\n1. 仅更新受变更影响的章节：函数原型（补充 shareTmpBuffer 参数）、参数说明表（新增 shareTmpBuffer 一行，说明共享临时空间的用途）、约束说明（数据类型支持范围扩展 bfloat16）\n2. 未受影响的章节（功能描述、调用示例中不变的部分、其他产品支持信息等）应保持原样，不做重写或删减\n3. 更新内容必须与头文件变更严格一致，不得臆造头文件中不存在的参数、默认值或行为\n4. 如提供了修订记录章节，应新增一条修订记录（版本号、变更内容、日期）",
       "files": [],
-      "expectations": []
+      "expectations": [
+        {
+          "type": "contains",
+          "pattern": "shareTmpBuffer",
+          "description": "增量更新包含新增参数 shareTmpBuffer"
+        }
+      ]
     },
     {
       "id": 3,

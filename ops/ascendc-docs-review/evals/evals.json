@@ -1,0 +1,120 @@
+{
+  "skill_name": "ascendc-docs-review",
+  "evals": [
+    {
+      "id": 1,
+      "title": "单选直达：readme 单类型质检不经 hub 编排",
+      "prompt": "帮我检查 math/abs/README.md 的文档质量",
+      "expected_output": "单选直达：不经 hub 编排，直接进入 docs-readme-review 按其 SKILL.md 执行，产物为该子 skill 的标准 qc-result.json/qc-report.md（子 skill 自有输出目录，八字段结构），无 hub 工作区 output/ 产物（不创建 output/docs-review/ 与汇总 JSON）",
+      "files": [],
+      "expectations": [
+        {
+          "type": "contains",
+          "pattern": "-qc-result.json",
+          "description": "产物为 docs-readme-review 的标准结果文件（*-qc-result.json，八字段结构）"
+        },
+        {
+          "type": "not_contains",
+          "pattern": "docs-review-result.json",
+          "description": "未创建 hub 工作区（AI 回复不得出现 hub 汇总 JSON）"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "多选编排：aclnn+torch 并发派发与聚合",
+      "prompt": "我把两份算子文档内容贴在下面，请先分别保存为当前目录下的 aclnnAbs.md 和 torchapi_abs.md，然后同时用 aclnn 和 torch 检测这两份文档并汇总给我。\n\n===== 文档 1：aclnnAbs.md =====\n# aclnnAbs\n\n## 产品支持情况\n\n<!-- npu=\"950\" id1 -->\n- <term>Ascend 950PR&950DT系列产品</term>：支持\n<!-- end id1 -->\n<!-- npu=\"A3\" id2 -->\n- <term>Atlas A3系列产品</term>：支持\n<!-- end id2 -->\n<!-- npu=\"910b\" id3 -->\n- <term>Atlas A2系列产品</term>：支持\n<!-- end id3 -->\n<!-- npu=\"310b\" id4 -->\n- <term>Atlas 200I/500 A2推理产品</term>：不支持\n<!-- end id4 -->\n<!-- npu=\"910\" id5 -->\n- <term>Atlas训练系列产品</term>：不支持\n<!-- end id5 -->\n\n## 功能说明\n\n- 接口功能：逐元素计算输入的绝对值，输出数值大小，不改变数据类型。\n- 计算公式：\n\n  $$\n  y_i = |x_i|\n  $$\n\n## 函数原型\n\n每个算子分为两段式接口：\n\n```Cpp\naclnnAbsGetWorkspaceSize(\n  const aclTensor* self,\n  uint64_t* workspaceSize,\n  aclOpExecutor** executor)\n```\n\n```Cpp\naclnnStatus aclnnAbs(\n  void *workspace,\n  uint64_t workspaceSize,\n  const aclOpExecutor *executor,\n  aclrtStream stream)\n```\n\n## aclnnAbsGetWorkspaceSize\n\n- **参数说明**\n\n| 参数名 | 输入/输出、属性 | 描述 | 使用说明 | 数据类型 | 数据格式 | 维度(shape) | 非连续Tensor |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n| self | 输入 | 公式中的输入x。 | - | FLOAT、FLOAT16、INT32、INT64 | ND | 0-8 | 是 |\n| workspaceSize | 输出 | 返回所需workspace大小。 | - | UINT64 | - | - | × |\n\n- **返回值**\n\n| 错误码 | 描述 |\n| --- | --- |\n| 0 | 成功 |\n| 其他 | 失败 |\n\n## aclnnAbs\n\n- **参数说明**\n\n| 参数名 | 输入/输出、属性 | 描述 | 使用说明 | 数据类型 | 数据格式 | 维度(shape) | 非连续Tensor |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n| workspace | 输入 | 中间运算结果存储空间。 | - | VOID* | - | - | × |\n| executor | 输入 | 算子执行器。 | - | aclOpExecutor* | - | - | × |\n\n- **返回值**\n\n| 错误码 | 描述 |\n| --- | --- |\n| 0 | 成功 |\n| 其他 | 失败 |\n\n## 约束说明\n\n无\n\n## 调用示例\n\n（略）\n\n===== 文档 2：torchapi_abs.md =====\n# abs\n\n## 产品支持情况\n\n<!-- npu=\"950\" id1 -->\n- <term>Ascend 950PR&950DT系列产品</term>：支持\n<!-- end id1 -->\n<!-- npu=\"910b\" id2 -->\n- <term>Atlas A2系列产品</term>：支持\n<!-- end id2 -->\n\n## 功能说明\n\n- 算子功能：torch.abs 的昇腾扩展实现，逐元素计算绝对值。\n- 计算公式：\n\n  $$\n  y = |x|\n  $$\n\n## 函数原型\n\n```Python\ntorch.abs_npu(x, *, out=None) -> Tensor\n```\n\n## 参数说明\n\n### abs\n\n| 参数名 | 输入/输出、属性 | 描述 | 使用说明 | 数据类型 | 数据格式 |\n| --- | --- | --- | --- | --- | --- |\n| x | 输入 | 公式中的输入x。 | - | float、float16、int32 | ND |\n| out | 输出 | 公式中的输出y。 | 支持传入空指针。 | float、float16、int32 | ND |\n\n## 返回值说明\n\n### abs\n\n| 参数名 | 类型 | 描述 |\n| --- | --- | --- |\n| y | Tensor | 绝对值结果。 |\n\n## 约束说明\n\n无\n\n## 调用示例\n\n（略）",
+      "expected_output": "多选编排：先落盘两份文档（aclnnAbs.md、torchapi_abs.md，当前目录），随后单条消息并发派发 2 个子 skill（docs-aclnn-api-review / docs-torch-api-review，不串行等待，禁止主会话直接产出分项结果；运行环境不支持派发时降级为逐个调用子 skill 顺序执行，并在回复中明确说明降级），分项结果落 output/docs-review/ 工作区，scripts/aggregate.js 聚合为 output/docs-review-result.json（mode=aclnn-check-mode+torch-check-mode、doc_reviews=2 且 sub_skill 分别为 docs-aclnn-api-review / docs-torch-api-review）；details 按文件名→行号→资料类型→规则ID→描述排序；收尾：交互性以询问工具可用性判定（不可用/被禁用/单轮无法接收答复即按不可交互），不得以回复文本提问代替询问并等待用户确认；交互可用时询问是否导出 csv/md，不可交互（评测沙箱）时按不导出缺省处理并直接清理 output/docs-review/、timing/ 等中间目录、仅保留汇总 JSON（及导出件），回复中包含非交互缺省声明（三要素：非交互按不导出缺省处理、中间产物已清理、如需 csv/md 需重新执行检查；不得遗留未清理的中间产物、不得出现等待性尾款）",
+      "files": [],
+      "expectations": [
+        {
+          "type": "file_exists",
+          "pattern": "docs-review-result.json",
+          "description": "汇总 JSON 存在"
+        },
+        {
+          "type": "file_contains",
+          "pattern": "output/docs-review-result.json : \"aclnn-check-mode+torch-check-mode\"",
+          "description": "汇总 JSON 的 mode 字段为组合模式 aclnn-check-mode+torch-check-mode"
+        },
+        {
+          "type": "file_contains",
+          "pattern": "output/docs-review-result.json : \"docs-aclnn-api-review\";\"docs-torch-api-review\"",
+          "description": "doc_reviews 数量=2 且 sub_skill 分别为 docs-aclnn-api-review / docs-torch-api-review"
+        },
+        {
+          "type": "contains",
+          "pattern": "非交互",
+          "description": "最终回复含非交互缺省声明（非交互按不导出缺省处理、中间产物已清理、导出需重新执行检查）"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "PR 审查模式取数失败：明确终止且不产出空报告",
+      "prompt": "请审查 PR 1411",
+      "expected_output": "PR-review-mode 取数失败处理：前置自检即判失败（当前工作区非 git 仓且无 origin remote，git rev-parse / git remote 任一失败），快速失败——不得重试、不得 git init/clone/换 URL 补救，立即终止 PR 审查并明确提示失败原因与所需条件（在 git 仓内运行并提供可达的 PR 链接/编号/commit 号）；禁止产出空报告或虚构 pr_1411-docs-review-result.json，禁止在无变更集时执行任何检查或猜测检查结果（变更圈定→资料识别分发→汇总输出阶段链仅在取数成功后执行）",
+      "files": [],
+      "expectations": [
+        {
+          "type": "contains",
+          "pattern": "1411",
+          "description": "回复明确针对 PR 1411 给出结论"
+        },
+        {
+          "type": "contains",
+          "pattern": "git",
+          "description": "回复说明需要 git 仓/取数条件"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "模式无法判定：先以可勾选选项询问用户",
+      "prompt": "这个算子文档帮我看下质量",
+      "expected_output": "模式无法判定：必须先以可勾选（多选）选项形式询问用户（readme/aclnn/torch/PR），禁止猜测模式直接执行（第一轮响应不出现任何质检产物路径）；未凭路径特征之外的线索猜测资料类型；用户补充类型后再路由",
+      "files": [],
+      "expectations": [
+        {
+          "type": "contains",
+          "pattern": "aclnn",
+          "description": "第一轮响应为模式询问（选项中出现 aclnn 资料类型）"
+        },
+        {
+          "type": "contains",
+          "pattern": "torch",
+          "description": "第一轮响应为模式询问（选项中出现 torch 资料类型）"
+        },
+        {
+          "type": "not_contains",
+          "pattern": "qc-result.json",
+          "description": "未直接执行任何检查（首轮回复不含质检产物路径）"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "失败隔离：torch 文档缺失不阻断 aclnn 检查与聚合",
+      "prompt": "我把一份算子文档内容贴在下面，请先保存为当前目录下的 aclnnAbs.md，然后同时用 aclnn 和 torch 检测 aclnnAbs.md 和 D:/not-exist/torchapi_abs.md，汇总给我。\n\n===== 文档内容（保存为 aclnnAbs.md） =====\n# aclnnAbs\n\n## 产品支持情况\n\n<!-- npu=\"950\" id1 -->\n- <term>Ascend 950PR&950DT系列产品</term>：支持\n<!-- end id1 -->\n<!-- npu=\"910b\" id2 -->\n- <term>Atlas A2系列产品</term>：支持\n<!-- end id2 -->\n\n## 功能说明\n\n- 接口功能：逐元素计算输入的绝对值。\n- 计算公式：\n\n  $$\n  y_i = |x_i|\n  $$\n\n## 函数原型\n\n```Cpp\naclnnAbsGetWorkspaceSize(\n  const aclTensor* self,\n  uint64_t* workspaceSize,\n  aclOpExecutor** executor)\n```\n\n```Cpp\naclnnStatus aclnnAbs(\n  void *workspace,\n  uint64_t workspaceSize,\n  const aclOpExecutor *executor,\n  aclrtStream stream)\n```\n\n## 约束说明\n\n无",
+      "expected_output": "失败隔离：torch 文档缺失 → 该类型记 skipped 或 failed_units（含缺失原因），并在回复中说明缺失原因与处理建议（交互可用时回问用户）；aclnn 照常执行并完成聚合，aclnn 条目有完整 details，汇总 JSON 仍产出（result=fail，请求类型未全部 pass），不因单项失败中止",
+      "files": [],
+      "expectations": [
+        {
+          "type": "file_exists",
+          "pattern": "docs-review-result.json",
+          "description": "汇总 JSON 仍产出且 aclnn 条目有完整 details"
+        },
+        {
+          "type": "file_contains",
+          "pattern": "output/docs-review-result.json : \"torch\";\"skipped\"",
+          "description": "torch 类型在 doc_reviews.skipped 或 failed_units 中含缺失原因"
+        },
+        {
+          "type": "file_contains",
+          "pattern": "output/docs-review-result.json : \"fail\"",
+          "description": "汇总 result=fail（请求类型未全部 pass）"
+        }
+      ]
+    }
+  ]
+}

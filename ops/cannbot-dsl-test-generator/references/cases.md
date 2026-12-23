@@ -16,6 +16,7 @@ CSV 使用 `csv.DictWriter` 等标准 CSV 序列化器写入，JSON 单元格先
 
 填充须同时满足：值落在给定值域内、承载输入语义、使判据在该用例上可分辨。按 runner 支持的 fill 选择：
 
+- 浮点均匀分布用 `fill=uniform`，显式给出有限数值 `low` 和 `high`，满足 low ≤ high。按 seed 生成，转换到目标 dtype 后仍须落在给定区间内。区间无可表示有限值时报告失败。等端点仅在目标 dtype 可精确表示时可用。Golden 可参考 prepare_golden.py 的 SUPPORT 实现。
 - 随机（浮点 `normal`，整数/布尔 `randint` 及其 low/high）：数据张量的默认；标准正态不自动兑现值域，写入前须缩放或截断到值域。复现性由 seed 列保证。
 - 显式值（`values`）：需要精确输入数组时使用。
 - 结构化（`arange`、`zeros`、`ones`、`constant`）：仅用于携带明确语义的输入（索引、单调序列、边界与退化值）并在 note 写明意图；不填充参与求和或比较的数值张量——对称值域上的线性序列会系统性制造大数相消，使相对误差判据不可分辨。
@@ -26,6 +27,10 @@ CSV 使用 `csv.DictWriter` 等标准 CSV 序列化器写入，JSON 单元格先
 ## 黑盒
 
 先运行 `build_blackbox_cases.py --inventory` 读取标准输出的必需 spec 路径及因子目标。每个 active 行用 `BB-...` ID，`design_ref` 以逗号分隔真实 spec 路径，`condition` 写 `L0`、`L1` 或 `L2`，`note` 写用例目的，`inputs_json` 写公开输入配方，`expected` 写 `match_golden`、`match_golden_nan` 或 `raises_error:<spec 错误码>`。属性输入与 spec 声明的 `list[...]` 类型一致时可写 JSON 数组（元素为标量）。L2 只能对应 spec 声明的异常；NaN 比较须回指相应语义。无法执行的必需 spec 路径写单独 excluded 行，`design_ref` 只写该路径并说明理由。校验器验证所有必需路径均被覆盖或排除，并可用 `--coverage` 在标准输出重算取值、成对组合和未命中目标。路径被引用不等于取值覆盖。
+
+对照 `shape_constraints`、布局及输入间约束审查合法域。按风险选取可区分错误的边界、内部值与退化组合。若规格允许任意长度而已有样本全为某个数的倍数，可用刚跨过边界的合法值检验隐含整除假设。遵守明确的对齐限制，不把硬件分块当成规格。
+
+`--coverage` 的 `shape_observations` 按输入、实际 rank 与可识别的布局属性汇总 L0/L1 张量配方的物理轴取值和公约数。对照 case ID 和布局判断逻辑维度，注意混合布局、维度乘积与跨输入关系。它只提示样本分布，不推断约束，也不要求穷举。
 
 ## 白盒
 
@@ -52,6 +57,8 @@ TDD 义务类型与判定必须对应：`semantic` 至少包含 output_shape、o
 ## 用户性能用例
 
 使用 `PERF-...` ID，sheet/source 均为 performance，status 为 active；沿用公开输入/输出 JSON 配方、seed，expected 默认写 `match_golden`。规格要求该用例的输出含 NaN 时写 `match_golden_nan`。design_ref 填与黑盒相同规则的真实 spec 路径，condition 描述用户场景，note 记录原始来源；不填写 branch_ids、unit_id、obligation_ids。沿用 assertions_json 的公开断言及调用序列契约，不新增计时字段。
+
+并行准备时 spec 可能尚未生成。此时允许暂留空引用，其余字段及顺序在性能用例验收后冻结。测试生成根据实际输入选择规格路径，以 `{"PERF-01":["math_semantics"]}` 这样的 JSON 映射从标准输入交给 `build_performance_cases.py --spec SPEC --test-dir TEST_DIR --bind-refs`。一次补全本轮缺失引用，保留非空引用、黑盒行和其他所有字段。只有绑定后的整组通过校验才写回。引用错误须按实际规格修正，禁止通过改动输入或放宽判据规避。测试验收后整表冻结。
 
 使用 build_performance_cases.py 校验输入与引用，不套用黑盒覆盖率或 L0/L1/L2 条件，不要求 DESIGN 或 Unit。用户未提供时允许零行，不用 excluded 表示未提供或输入不足。完整测试生成仍复用同一 Golden、CPU 检查与缓存；正确性结果不等于性能结果。
 

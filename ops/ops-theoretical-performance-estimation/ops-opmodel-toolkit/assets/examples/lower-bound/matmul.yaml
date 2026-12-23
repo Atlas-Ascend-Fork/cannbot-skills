@@ -1,0 +1,7 @@
+hardware: ascend_950PR
+inputs:
+  A: {shape: [32, 64], dtype: bf16, location: HBM}
+  B: {shape: [64, 32], dtype: bf16, location: HBM}
+outputs:
+  C: {shape: [32, 32], dtype: fp32, location: HBM}
+formula: C = A @ B

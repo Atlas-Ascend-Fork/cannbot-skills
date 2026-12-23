@@ -63,7 +63,7 @@ Python 模型的 `partition/placement/accumulator_residency` 结构变换暂不�
 
 ## 迁移有限任务与向量声明
 
-`Stage.build(context)` 生成与 YAML 相同的 DAG，不操作运行时 token 或资源。
+`Stage.build(context)` 生成与 YAML 相同的 DAG，不操作运行时调度器或资源。
 合法空 stage 不需要虚构占位 VEC；输出信号仍须对应实际产生的标签。
 `ProgramBuilder.move` 使用端点、size/dtype 与当前搬运声明，不能套用旧 Stage 的 `bytes=`。
 多 task、多 group、条件空输出和全部消费者按[并发指南](concurrency.md)核对。

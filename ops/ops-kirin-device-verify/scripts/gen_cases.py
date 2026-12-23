@@ -20,10 +20,11 @@
 - golden 与设备输出同构：bool 结果以 uint8(0/1) 存盘，其余按实际 dtype 存盘
 
 用法:
-  python3 gen_cases.py --golden-op less --shape 128,512 --dtype float16 \
+  python3 gen_cases.py --golden-op add --shape 128,512 --dtype float16 \
       --seed 97 --special nan,inf,equal,ulp,spread,zpair --out-dir ./case_data
 
 产物: <out-dir>/x1.bin x2.bin golden.bin（二元算子）；一元算子产 x1.bin/golden.bin
+说明: 非逐元素或自定义语义算子可直接复用工程 golden.py，或复制本脚本后替换 golden 计算。
 """
 
 import argparse
@@ -169,8 +170,8 @@ def main():
         "--golden-op",
         required=True,
         choices=sorted(set(BINARY_OP_MAP) | set(UNARY_OP_MAP)),
-        help="内置 numpy 逐元素函数名（golden 计算方式），如 less/add/is_finite；"
-        "其他算子请复制脚本后按语义修改",
+        help="内置 numpy 逐元素函数名（golden 计算方式），如 add/mul/is_finite；"
+        "其他算子请复用工程 golden.py 或复制脚本后按语义修改",
     )
     ap.add_argument(
         "--shape", required=True, help="逗号分隔，如 128,512；必须与 spec 一致"

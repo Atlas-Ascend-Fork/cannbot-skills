@@ -14,6 +14,19 @@ wheel 可通过华为云 PyPI 镜像或离线 wheelhouse 安装；设备实现�
 验证记录只覆盖当次安装的包、输入和执行环境。升级 OpModel 后，核对实际接口、
 模型配置及[使用限制](capabilities.md)，重新验证项目使用的工作流。
 
+## 检查所需接口
+
+独立运行仅需要完整 Skill 和已安装的匹配 wheel。将 `OPMODEL_SKILL_DIR` 指向本目录，在用户项目中执行。以下命令不会构建或修改发行包。
+
+```bash
+python -IB "$OPMODEL_SKILL_DIR/scripts/check_interfaces.py" --list
+python -IB "$OPMODEL_SKILL_DIR/scripts/check_interfaces.py"
+```
+
+- `--list` 仅依赖 Python 标准库，列出随附脚本、测试、示例及文档直接引用的模块和符号，并指向使用位置。用于在打包前核对导出范围。
+- 默认读取实际发行版本和 `accel_model` 加载位置，报告已检查数量、缺失项与 `graph_search --help` 中缺失的实验选项。找不到发行元数据、所需导入或命令选项时退出非零。根据 `missing` 中的调用位置判断当前功能的影响，保留版本与错误。导入成功后还要用对应示例检查签名、资源和行为。
+- 个别功能使用版本相关的实现接口，例如分核候选、DAG 表达式和 VF 运行库。不能仅凭版本号认定可用，也不要从其他代码树补齐。Z3 只影响选用该求解器的实验。VF 编译、设备测量和 CANN 配置读取有各自的前提。
+
 ## 验证步骤
 
 1. 读取并记录实际包版本，核对平台、Python 范围和运行依赖。
@@ -38,13 +51,37 @@ wheel 可通过华为云 PyPI 镜像或离线 wheelhouse 安装；设备实现�
 激活安装 OpModel 的环境并设置 `OPMODEL_SKILL_DIR` 后，可在用户项目复跑：
 
 ```bash
-python "$OPMODEL_SKILL_DIR/tests/smoke.py" --work "$PWD/opmodel-smoke-run"
+python -IB "$OPMODEL_SKILL_DIR/tests/smoke.py" --work "$PWD/opmodel-smoke-run"
 ```
 
 `opmodel-smoke-run` 须为新目录且不在系统 `/tmp` 下，测试报告与命令日志均写入该目录。
-冒烟检查记录实际包版本，不因版本不同而拒绝运行；通过只说明随附示例和检查项通过。
+冒烟检查记录实际包版本，核对包是否来自当前环境。来源无效时终止；其余检查若有失败，继续收集各项诊断后整体返回非零。通过只说明随附示例和检查项通过。
 `tests/interfaces.py` 由冒烟入口在新项目内调用，检查 Python Stage 的参数变化与
 物理入口、普通聚合结果范围、量化声明和错误数值拒绝。测试只使用已安装 wheel 的
 公开接口与合成输入，不证明任意模型、全部 Python 平台或设备性能已验证。
 `evals/` 中的行为评测用例需通过 cannbot-skills 的评测框架执行；脚本冒烟验证与
 代理行为评测分别记录结果。
+
+## 独立回归
+
+在独立环境安装目标 wheel 和测试依赖 `pytest`，运行上述接口检查及冒烟检查。一次完整的软件回归再运行以下命令。`OPMODEL_WORKSPACE` 为 Skill 及系统临时目录之外的用户目录。命令从外部目录执行，关闭缓存与字节码写入。
+
+```bash
+mkdir -p "$OPMODEL_WORKSPACE"
+TMPDIR="$OPMODEL_WORKSPACE" TEMP="$OPMODEL_WORKSPACE" TMP="$OPMODEL_WORKSPACE" \
+  python -IB -m pytest -p no:cacheprovider -q "$OPMODEL_SKILL_DIR/tests"
+```
+
+检查六阶段设计和修订失效、定义对照、理论与条件估时、跨形状和细流水回放、分核证据、Bank 布局、离线硬件与诊断、单模板和多模板交付。未安装对应可选工具时分别标出缺口。正式验收保留 wheel 文件的 SHA-256、环境与加载路径、`report.json` 和测试输出。开发目录中的导入与单测只能作为开发验证。
+
+## 指定发行文件做离线验收
+
+如需从零核对交付包，使用[离线验收脚本](../tests/verify_wheel.py)。准备受信任的 `OPMODEL_WHEEL`、包含其运行依赖和 `pytest` 及依赖的 `WHEELHOUSE`，选择与 wheel ABI 和平台匹配且带 `venv/ensurepip` 的 Linux Python。目标目录必须尚不存在。
+
+```bash
+python -IB "$OPMODEL_SKILL_DIR/tests/verify_wheel.py" \
+  --wheel "$OPMODEL_WHEEL" --wheelhouse "$WHEELHOUSE" \
+  --work "$OPMODEL_WORKSPACE/wheel-acceptance"
+```
+
+脚本复制只读 Skill，创建独立虚拟环境，从本地 wheel 安装，清除外部 Python 路径后运行 `pip check`、冒烟和 pytest。原环境、输入包和 Skill 保持不变。`acceptance.json` 记录包名、SHA-256、平台与各阶段退出码。`smoke/report.json` 提供实际包版本、加载路径与示例结果，缺项查 `smoke/logs/check-interfaces.log`，功能测试查 `pytest.log`。任一步失败都不能视为整体验收通过。

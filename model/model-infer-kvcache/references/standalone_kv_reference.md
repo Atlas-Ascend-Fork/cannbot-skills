@@ -1,6 +1,6 @@
 # 独立部署模式：KVCache 自管完整参考
 
-Runner 自管 KV 数据结构、`block_table` / `slot_mapping`、`forward_metadata` 构造，不接入 `cann-recipes-infer/executor/core/kv_cache/`。modeling 内 `scatter_update_` 写入 + FA 算子调用与框架部署完全一致。
+Runner 自管 KV 数据结构、`block_table` / `slot_mapping`、`forward_metadata` 构造，不接入 `executor/core/kv_cache/`。modeling 内 `scatter_update_` 写入 + FA 算子调用与框架部署完全一致。
 
 本文档按 KV 模式分三类骨架：连续缓存（Legacy）、手动 Paged 模式、MLA 压缩缓存（可叠加在前两者之上）。
 
@@ -224,7 +224,7 @@ attn_output, _ = torch_npu.npu_fused_infer_attention_score_v2(
 - MLA query D 仅支持 512 或 128
 - MLA D=512 时仅支持 `sparse_mode` 为 0、3、4
 
-参考实现：`cann-recipes-infer/models/deepseek_r1/models/modeling_deepseek.py::forward_absorb()`。
+参考实现：`models/deepseek_r1/models/modeling_deepseek.py::forward_absorb()`。
 
 ---
 
@@ -245,7 +245,7 @@ def _build_forward_metadata(self, kv_len, is_prefill, max_seq_len):
         attention_mask = self.share_mask_tril
     else:
         slot_mapping = self._build_slot_mapping_decode(kv_len)
-        actual_seq_lengths_kv = (kv_len + 1).to(torch.int32)
+        actual_seq_lengths_kv = (kv_len + 1).to(torch.int32)  # 包含本步刚写入的 token
         actual_seq_lengths_q = torch.arange(1, kv_len.shape[0] + 1).to(torch.int32)
         attention_mask = None    # full-attention Decode 不需要 mask
 

@@ -5,7 +5,7 @@
 # ----------------------------------------------------------------------------------------------------------
 """freeze_baseline.py — Phase 1 baseline anchor generator.
 
-Computes sha256 of {work_dir}/{op_name}.py and writes the digest to
+Binds {work_dir}/{op_name}.py and its optional adjacent case JSON in
 {work_dir}/output/.baseline_anchor.json. Downstream verify.py / benchmark.py
 read this anchor and refuse to run if the file's hash changes.
 
@@ -22,26 +22,21 @@ from __future__ import annotations
 
 import argparse
 import datetime
-import hashlib
 import json
 import logging
 import os
 import sys
 from pathlib import Path
 
+from _baseline_integrity import _sha256_of as sha256_of
+from _baseline_integrity import input_digest
+from _launch_contract import DIGEST, check_pin, host_digest
+
 
 logger = logging.getLogger(__name__)
 
 ANCHOR_FILENAME = ".baseline_anchor.json"
 VALID_MODES = ("auto", "user")
-
-
-def sha256_of(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(1 << 16), b""):
-            h.update(chunk)
-    return h.hexdigest()
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -62,6 +57,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "Required when mode=user: freeze will refuse if work-dir copy sha256 != source sha256 "
         "(Agent rewrote the baseline). Optional for mode=auto (Agent-generated benchmark).",
     )
+    parser.add_argument("--launch-contract-sha256", help="Digest from Phase 0 --phase lock")
     return parser
 
 
@@ -135,7 +131,7 @@ def main() -> int:
         # to "bless" a modified file. Phase 1 must freeze exactly once.
         logger.error(
             "[freeze] ERROR: anchor already exists at %s. Refusing to overwrite. "
-            "To re-freeze, delete the anchor manually (and audit why).",
+            "Use a new task directory after an explicit change of requirements.",
             anchor_path,
         )
         return 1
@@ -160,6 +156,23 @@ def main() -> int:
 
     output_dir.mkdir(parents=True, exist_ok=True)
     record = _build_record(args, digest, target, source_digest, source_path_resolved)
+    try:
+        record["input_sha256"] = input_digest(digest, target.with_suffix(".json"))
+        if source_path_resolved:
+            source_cases = Path(source_path_resolved).with_suffix(".json")
+            if input_digest(digest, source_cases) != record["input_sha256"]:
+                logger.error("[freeze] user and working case JSON must match, including file presence")
+                return 5
+    except OSError as exc:
+        logger.error("[freeze] cannot read case JSON: %s", exc)
+        return 3
+    try:
+        launch_digest = check_pin(work_dir, digest=host_digest(args.launch_contract_sha256))
+    except (OSError, ValueError) as exc:
+        logger.error("[freeze] launch contract error: %s", exc)
+        return 3
+    if launch_digest is not None:
+        record[DIGEST] = launch_digest
     err = _write_anchor(anchor_path, record)
     if err:
         return err

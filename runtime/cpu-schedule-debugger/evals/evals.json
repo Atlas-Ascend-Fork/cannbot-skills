@@ -1,0 +1,84 @@
+{
+  "skill_name": "cpu-schedule-debugger",
+  "eval_mode": "text",
+  "evals": [
+    {
+      "id": 1,
+      "title": "日志组件标识与位置",
+      "config": {
+        "max_tokens": 100000,
+        "ascend_platforms": ["A2"],
+        "eval_mode": "text"
+      },
+      "prompt": "定位 CPU 调度框架问题时，应如何在日志中按组件标识搜索？各标识出现在什么位置、可信度如何？可以加载技能，不需要执行其他外部工具调用。",
+      "expected_output": "1. 回复应给出调度框架的组件标识：[TDT]（Host+Device TSD 模块，位于 run/plog/，用于确认 TsdOpen/包加载流程）、[CCECPU]（CPU 调度框架，Device 侧，位于 run/device-*/ 和 debug/device-*/）、[TSCH]（硬件任务调度器，位于 device dump 的 log/ts.log）\n2. 回复应强调 [TSCH] 仅作辅助参考，不作为诊断证据\n3. 回复应说明日志搜索需使用规范化脚本 grep_err.sh",
+      "expectations": [],
+      "files": []
+    },
+    {
+      "id": 2,
+      "title": "子进程启动超时 E39007 排查",
+      "config": {
+        "max_tokens": 100000,
+        "ascend_platforms": ["A2"],
+        "eval_mode": "text"
+      },
+      "prompt": "CPU 调度框架报子进程启动超时，错误码 E39007。应如何定位？可以加载技能，不需要执行其他外部工具调用。",
+      "expected_output": "1. 回复应识别该问题属于子进程启动/管理失败类型，触发特征包括 E39007、E39011、Subprocess_Startup_Timeout\n2. 回复应给出排查路径：在 device 侧日志确认子进程启动流程卡在哪一步（进程拉起、HDC 通信、cgroup 绑定）\n3. 回复应说明需要深入代码仓定位问题代码，不能仅依赖日志表面信息",
+      "expectations": [],
+      "files": []
+    },
+    {
+      "id": 3,
+      "title": "TsdOpen 包验签失败 E30009 定位",
+      "config": {
+        "max_tokens": 100000,
+        "ascend_platforms": ["A2"],
+        "eval_mode": "text"
+      },
+      "prompt": "调用 TsdOpen 加载包时报 E30009 验签失败，Host 日志中有 [Device error message] 且内容含 cms verify failed。应如何定位根因？可以加载技能，不需要执行其他外部工具调用。",
+      "expected_output": "1. 回复应识别该问题属于包校验/OPP 加载失败类型，包签名验证失败时 device 侧错误信息会回传并在 Host 日志 [Device error message] 中打印\n2. 回复应给出按 errorMsg 关键字细分的诊断路径：如 does not match 表示包签名类型（certType）与设备验签模式（verifyFlag）不匹配，应更换与 verifyFlag 匹配的签名包或调整设备验签模式\n3. 回复应提及其他细分场景：包无签名但验签已开启、签名校验失败（需检查 ECC/是否被篡改）、包文件损坏、无 CMS 签名尾、证书类型不支持等",
+      "expectations": [],
+      "files": []
+    },
+    {
+      "id": 4,
+      "title": "QueueSchedule 初始化失败 EM9001/EM9002 排查",
+      "config": {
+        "max_tokens": 100000,
+        "ascend_platforms": ["A2"],
+        "eval_mode": "text"
+      },
+      "prompt": "队列调度服务启动异常，日志报 EM9001 或 EM9002。应如何定位？可以加载技能，不需要执行其他外部工具调用。",
+      "expected_output": "1. 回复应识别该问题属于 QueueSchedule 初始化失败类型，触发特征包括 EM9001（加入共享内存组失败）、EM9002（QueueSchedule 初始化失败）\n2. 回复应给出排查路径：确认共享内存组配置、队列调度服务初始化流程中的线程组与信号量、调度核心状态机执行状态\n3. 回复应说明可结合 QueueSchedule 模块日志关键词（如线程启动失败、心跳超时、路由服务错误）按知识地图缩小诊断范围",
+      "expectations": [],
+      "files": []
+    },
+    {
+      "id": 5,
+      "title": "Device 连接与 HDC 通信失败排查",
+      "config": {
+        "max_tokens": 100000,
+        "ascend_platforms": ["A2"],
+        "eval_mode": "text"
+      },
+      "prompt": "host-device 通信断开，日志报 E39006 发送 OPP 到 device 失败，伴随 HDC 相关错误。应如何定位？可以加载技能，不需要执行其他外部工具调用。",
+      "expected_output": "1. 回复应识别该问题属于 Device 连接/HDC 通信失败类型，触发特征包括 E30005、E39006、E39009、Device_Connection_Failure、HDC\n2. 回复应给出排查路径：确认 HDC 链路状态（心跳是否丢失、通道是否断开）、device 侧 HDC 服务是否正常、trusted path 是否存在且可写\n3. 回复应说明链路故障会影响后续包加载与消息交互，需先恢复通信再排查上层问题",
+      "expectations": [],
+      "files": []
+    },
+    {
+      "id": 6,
+      "title": "问题边界判定",
+      "config": {
+        "max_tokens": 100000,
+        "ascend_platforms": ["A2"],
+        "eval_mode": "text"
+      },
+      "prompt": "AICPU 报错但无调度逻辑 bug 时应转向哪里定位？AICPU 算子执行失败与 TsdOpen 包加载失败分别归属什么问题？可以加载技能，不需要执行其他外部工具调用。",
+      "expected_output": "1. 回复应给出边界判定：AICPU 报错但无调度逻辑 bug 时，应检查 Runtime 内存/资源管理问题（传播类）\n2. AICPU 算子执行失败归 OPS（AICPU 类型算子）侧定位\n3. TsdOpen 包加载失败归 CPU 调度框架侧定位",
+      "expectations": [],
+      "files": []
+    }
+  ]
+}

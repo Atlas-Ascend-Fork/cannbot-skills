@@ -83,12 +83,30 @@ AMBIGUOUS_WARNING_CODES = {
 # Match is exact-name after stripping a trailing version suffix (V2/V3/D),
 # so fused kernels like TransposeBatchMatMul or DequantSwigluQuant — which
 # start with one of these names but do real compute — are NOT misclassified.
-AUX_KERNEL_NAMES = frozenset({
-    "Cast", "Reshape", "Transpose", "DynamicQuant", "Dequant",
-    "Squeeze", "Unsqueeze", "Slice", "Split", "View", "Contiguous",
-    "Identity", "BroadcastTo", "ExpandDims", "Fill", "ZerosLike",
-    "Concat", "ScatterNdUpdate", "RotaryMul", "AivKernel",
-})
+AUX_KERNEL_NAMES = frozenset(
+    {
+        "Cast",
+        "Reshape",
+        "Transpose",
+        "DynamicQuant",
+        "Dequant",
+        "Squeeze",
+        "Unsqueeze",
+        "Slice",
+        "Split",
+        "View",
+        "Contiguous",
+        "Identity",
+        "BroadcastTo",
+        "ExpandDims",
+        "Fill",
+        "ZerosLike",
+        "Concat",
+        "ScatterNdUpdate",
+        "RotaryMul",
+        "AivKernel",
+    }
+)
 _VERSION_SUFFIX_RE = re.compile(r"(V\d+|D)$")
 
 
@@ -113,24 +131,24 @@ def load_structure_spec(path: str) -> dict:
 
 
 def validate_inputs_json(path: str) -> dict:
-    """Step 0 物料校验：prof_dir + model_script_paths 必须存在且非空。"""
+    """Validate the Step 0 inputs file, exiting when it cannot drive the run.
+
+    Requires a non-empty model_script_paths whose entries all exist on disk, plus
+    an explicit phase and rank.
+    """
     try:
         with open(path, "r", encoding="utf-8") as f:
             data = json.load(f)
     except FileNotFoundError as e:
         raise ValueError(
-            f"[Phase 0 物料缺失] 找不到 {path}。\n"
-            f"回 SKILL.md 的「前置物料 checklist」段：必须先和用户敲齐 prof 路径 + "
-            f"模型脚本路径，写到 <run_dir>/inputs.json。"
+            f"[Phase 0 物料缺失] 找不到 {path}。\n按 SKILL.md 的输入约定填写 <run_dir>/inputs.json。"
         ) from e
     except json.JSONDecodeError as e:
         raise ValueError(f"[Phase 0 物料损坏] {path} 不是合法 JSON: {e}") from e
     paths = data.get("model_script_paths") or []
     if not isinstance(paths, list) or not paths:
         raise ValueError(
-            f"[Phase 0 物料缺失] {path} 的 model_script_paths 为空。\n"
-            f"模型脚本路径是硬约束，不允许「没有/不方便」——agent 必须先要到，"
-            f"否则 Phase 0b 的 stream sample ack 无法做。"
+            f"[Phase 0 物料缺失] {path} 的 model_script_paths 为空。\n请填写用于结构与样本语义核对的模型脚本路径。"
         )
     missing = [p for p in paths if not os.path.exists(p)]
     if missing:
@@ -139,12 +157,11 @@ def validate_inputs_json(path: str) -> dict:
         )
     if data.get("phase") in (None, ""):
         raise ValueError(
-            f"[Phase 0 物料缺失] {path} 的 phase 字段未填。多卡/多 phase 场景下必须先和"
-            f"用户敲定 (phase, rank) 组合（prefill / decode 各一），不允许 agent 自作主张默认。"
+            f"[Phase 0 物料缺失] {path} 的 phase 字段未填。请填写本次分析的采集阶段。"
         )
     if data.get("rank") is None:
         raise ValueError(
-            f"[Phase 0 物料缺失] {path} 的 rank 字段未填。必须和用户敲定具体 rank。"
+            f"[Phase 0 物料缺失] {path} 的 rank 字段未填。请填写本次分析的 rank。"
         )
     return data
 
@@ -155,12 +172,12 @@ def _load_sample_ack(path: str) -> dict:
             return json.load(f)
     except FileNotFoundError as e:
         raise ValueError(
-            f"[Phase 0b 未 ack] 找不到 {path}。\n"
-            f"回 SKILL.md 的「Phase 0b」段：必须先和用户敲定每个 component 的 "
-            f"stream sample 范围，写到 <run_dir>/sample_ack.json 后再跑 detect。"
+            f"[Phase 0b 样本缺失] 找不到 {path}。\n"
+            "按 SKILL.md 的 Phase 0b 核对每个 component 的 stream sample 范围，"
+            "写到 <run_dir>/sample_ack.json 后再跑 detect。"
         ) from e
     except json.JSONDecodeError as e:
-        raise ValueError(f"[Phase 0b ack 文件损坏] {path}: {e}") from e
+        raise ValueError(f"[Phase 0b 样本文件损坏] {path}: {e}") from e
 
 
 def _check_sample_ack_component(name: str, entry: dict) -> list[str]:
@@ -181,23 +198,26 @@ def _check_sample_ack_component(name: str, entry: dict) -> list[str]:
 
 
 def validate_sample_ack(path: str, expected_components: list) -> dict:
-    """Phase 0b ack 校验：每个 expected_component 都必须有 stream sample。"""
+    """Validate stream samples for every expected component.
+
+    Every expected component needs a stream_samples entry holding exactly one
+    primary sample, and each sample needs both stream_id and op_indices.
+    """
     ack = _load_sample_ack(path)
     comps = ack.get("components") or {}
     if not isinstance(comps, dict):
-        raise ValueError(f"[Phase 0b ack 格式错] {path} 的 components 应为 dict")
+        raise ValueError(f"[Phase 0b 样本格式错] {path} 的 components 应为 dict")
     if ack.get("schema_version") != "stream_sample_ack.v1":
         raise ValueError(
-            f"[Phase 0b ack 格式错] {path} 必须使用 "
-            f"schema_version='stream_sample_ack.v1'"
+            f"[Phase 0b 样本格式错] {path} 必须使用 schema_version='stream_sample_ack.v1'"
         )
     problems = []
     for name in expected_components:
         problems.extend(_check_sample_ack_component(name, comps.get(name)))
     if problems:
         raise ValueError(
-            "[Phase 0b 未 ack] sample_ack.json 不全，必须每个 expected_component 都有 "
-            "用户 ack 过的 stream sample：\n" + "\n".join(problems)
+            "[Phase 0b 样本缺失] sample_ack.json 不全，必须每个 expected_component 都有 核对后的 stream sample：\n"
+            + "\n".join(problems)
         )
     return ack
 
@@ -244,7 +264,8 @@ def segment_blocks(positions, n_anchors_per_block, range_end):
     """Segment anchor positions into N-tuples; last block extends to range_end."""
     blocks = []
     for li in range(0, len(positions), n_anchors_per_block):
-        anchors = positions[li: li + n_anchors_per_block]
+        block_end = li + n_anchors_per_block
+        anchors = positions[li:block_end]
         if len(anchors) < n_anchors_per_block:
             break
         start = anchors[0]
@@ -253,12 +274,14 @@ def segment_blocks(positions, n_anchors_per_block, range_end):
             end = positions[next_idx] - 1
         else:
             end = range_end
-        blocks.append({
-            "block_idx": len(blocks),
-            "anchors": anchors,
-            "start": start,
-            "end": end,
-        })
+        blocks.append(
+            {
+                "block_idx": len(blocks),
+                "anchors": anchors,
+                "start": start,
+                "end": end,
+            }
+        )
     return blocks
 
 
@@ -302,15 +325,17 @@ def per_period_stats(ops, positions, max_p, range_total=None, range_end=None):
         cov = sum(sizes) / range_total
         median = statistics.median(sizes)
         cv_size = statistics.pstdev(sizes) / median if median else float("inf")
-        rows.append({
-            "p": p,
-            "num_blocks": len(blocks),
-            "clusters": len(sigs),
-            "compression": len(sigs) / len(blocks),
-            "coverage": cov,
-            "size_cv": cv_size,
-            "gap_cv": gap_cv(positions, p),
-        })
+        rows.append(
+            {
+                "p": p,
+                "num_blocks": len(blocks),
+                "clusters": len(sigs),
+                "compression": len(sigs) / len(blocks),
+                "coverage": cov,
+                "size_cv": cv_size,
+                "gap_cv": gap_cv(positions, p),
+            }
+        )
     return rows
 
 
@@ -359,17 +384,20 @@ def build_candidates(ops, op_range, min_count=4, top_k=40):
         if not per_p:
             continue
         nxt = next_kernel_distribution(ops, positions)
-        candidates.append({
-            "name": name,
-            "count": len(positions),
-            "auxiliary": aux,
-            "first_pos": positions[0],
-            "last_pos": positions[-1],
-            "next_kernels_distinct": len(nxt),
-            "next_kernels": [{"name": n, "count": c}
-                             for n, c in nxt.most_common(5)],
-            "per_period": per_p,
-        })
+        candidates.append(
+            {
+                "name": name,
+                "count": len(positions),
+                "auxiliary": aux,
+                "first_pos": positions[0],
+                "last_pos": positions[-1],
+                "next_kernels_distinct": len(nxt),
+                "next_kernels": [
+                    {"name": n, "count": c} for n, c in nxt.most_common(5)
+                ],
+                "per_period": per_p,
+            }
+        )
 
     # Structural-anchor quality: low next-kernel diversity first (anchors that
     # lead into a fixed template are structural), then count desc.
@@ -416,13 +444,15 @@ def _slot_stats(slot_offsets):
     for s, offs in enumerate(slot_offsets):
         mean = sum(offs) / len(offs)
         sd = statistics.pstdev(offs) if len(offs) > 1 else 0.0
-        slot_stats.append({
-            "slot": s,
-            "mean_offset": round(mean, 2),
-            "stdev_offset": round(sd, 3),
-            "min_offset": min(offs),
-            "max_offset": max(offs),
-        })
+        slot_stats.append(
+            {
+                "slot": s,
+                "mean_offset": round(mean, 2),
+                "stdev_offset": round(sd, 3),
+                "min_offset": min(offs),
+                "max_offset": max(offs),
+            }
+        )
     return slot_stats
 
 
@@ -457,10 +487,10 @@ def build_landmark_candidates(ops, op_range, landmark_name, top_k=40):
     to the trailing landmark is highly stable across all intervals.
     """
     start, end = op_range
-    landmark_positions = [
-        i for i in range(start, end + 1)
-        if ops[i]["normalized_name"] == landmark_name
-    ]
+    landmark_positions = []
+    for index in range(start, end + 1):
+        if ops[index]["normalized_name"] == landmark_name:
+            landmark_positions.append(index)
     if len(landmark_positions) < 2:
         return [], landmark_positions
 
@@ -503,8 +533,19 @@ def print_candidates_table(candidates, total_ops):
     logger.info("Total ops: %d", total_ops)
     logger.info(
         "%-36s %3s %6s %7s %5s %7s %7s %5s %-22s %9s %9s %9s %9s",
-        "name", "aux", "count", "nxt-div", "bestP", "gap_cv", "sizeCv",
-        "cov", "next-top", "p=1 B/C", "p=2 B/C", "p=3 B/C", "p=4 B/C",
+        "name",
+        "aux",
+        "count",
+        "nxt-div",
+        "bestP",
+        "gap_cv",
+        "sizeCv",
+        "cov",
+        "next-top",
+        "p=1 B/C",
+        "p=2 B/C",
+        "p=3 B/C",
+        "p=4 B/C",
     )
     for c in candidates:
         per_p = {r["p"]: r for r in c["per_period"]}
@@ -519,9 +560,19 @@ def print_candidates_table(candidates, total_ops):
             top_next = top_next[:21] + "…"
         logger.info(
             "%-36s %3s %6s %7s %5s %7s %7s %5s %-22s %9s %9s %9s %9s",
-            c["name"], aux, c["count"], c["next_kernels_distinct"], bp, gcv,
-            scv, cvs, top_next, _bc_cell(per_p, 1), _bc_cell(per_p, 2),
-            _bc_cell(per_p, 3), _bc_cell(per_p, 4),
+            c["name"],
+            aux,
+            c["count"],
+            c["next_kernels_distinct"],
+            bp,
+            gcv,
+            scv,
+            cvs,
+            top_next,
+            _bc_cell(per_p, 1),
+            _bc_cell(per_p, 2),
+            _bc_cell(per_p, 3),
+            _bc_cell(per_p, 4),
         )
 
 
@@ -529,55 +580,110 @@ def print_landmark_table(candidates, landmark_name, n_landmarks):
     logger.info("landmark: %s (×%d)", landmark_name, n_landmarks)
     logger.info(
         "%-38s %3s %6s %3s %10s %8s %-30s",
-        "name", "aux", "count", "k", "early_off", "max_sd", "slot_offsets",
+        "name",
+        "aux",
+        "count",
+        "k",
+        "early_off",
+        "max_sd",
+        "slot_offsets",
     )
     for c in candidates:
         slot_str = ", ".join(f"{s['mean_offset']:.0f}" for s in c["slots"])
         aux = "Y" if c.get("auxiliary") else "N"
         logger.info(
             "%-38s %3s %6s %3s %10.2f %8.3f %-30s",
-            c["name"], aux, c["count"], c["repeats_per_interval"],
-            c["earliest_offset_from_landmark"], c["max_slot_stdev"], slot_str,
+            c["name"],
+            aux,
+            c["count"],
+            c["repeats_per_interval"],
+            c["earliest_offset_from_landmark"],
+            c["max_slot_stdev"],
+            slot_str,
         )
 
 
 def build_arg_parser():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("-r", "--raw_ops", required=True, help="raw_ops.json path")
-    p.add_argument("-o", "--output", required=True,
-                   help="stream sample mode → structure_draft.json; explore mode → "
-                        "candidates + landmark_candidates report")
-    p.add_argument("--structure-spec", default=None,
-                   help="(sample mode) 0a 解析结果 JSON 路径")
-    p.add_argument("--inputs", default=None,
-                   help="(sample mode 必传) <run_dir>/inputs.json，Step 0 物料 "
-                        "(prof_dir + model_script_paths)；缺则 exit 1")
-    p.add_argument("--sample-ack", default=None,
-                   help="(sample mode 必传) <run_dir>/sample_ack.json，Phase 0b "
-                        "用户 ack 过的每个 component 的 stream samples；"
-                        "缺则 exit 1")
-    p.add_argument("--accept-warnings", action="store_true",
-                   help="(sample mode) 默认 hard/ambiguous warnings 会 exit 1 "
-                        "强迫复读给用户；用户明确接受后加此 flag 放行")
-    p.add_argument("--explore", action="store_true",
-                   help="生成 candidates + landmark_candidates；用户拿不出 sample 时探索用")
-    p.add_argument("--min-count", type=int, default=4,
-                   help="(explore mode) 候选最小出现次数 (default 4)")
-    p.add_argument("--top-k", type=int, default=40,
-                   help="(explore mode) 最多产 N 个候选 (default 40)")
-    p.add_argument("--print-table", action="store_true",
-                   help="(explore mode) 在 stdout 打印 summary 表")
-    p.add_argument("--op-start", type=int, default=None,
-                   help="(explore mode) 限定分析范围起点")
-    p.add_argument("--op-end", type=int, default=None,
-                   help="(explore mode) 限定分析范围终点（含）")
+    p.add_argument(
+        "-o",
+        "--output",
+        required=True,
+        help="stream sample mode → structure_draft.json; explore mode → "
+        "candidates + landmark_candidates report",
+    )
+    p.add_argument(
+        "--structure-spec",
+        default=None,
+        help="(sample mode) path to the Phase 0a parse result JSON",
+    )
+    p.add_argument(
+        "--inputs",
+        default=None,
+        help=(
+            "(sample mode, required) <run_dir>/inputs.json holding the Step 0 "
+            "inputs (prof_dir + model_script_paths); exits 1 when absent"
+        ),
+    )
+    p.add_argument(
+        "--sample-ack",
+        default=None,
+        help=(
+            "(sample mode, required) <run_dir>/sample_ack.json carrying the Phase"
+            " 0b reviewed stream samples for every component; exits 1 when absent"
+        ),
+    )
+    p.add_argument(
+        "--accept-warnings",
+        action="store_true",
+        help=(
+            "(sample mode) hard and ambiguous warnings exit 1 by default so they "
+            "can be reviewed; pass this flag after recording evidence for "
+            "acceptance"
+        ),
+    )
+    p.add_argument(
+        "--explore",
+        action="store_true",
+        help="emit candidates and landmark_candidates, for exploring when no sample is available",
+    )
+    p.add_argument(
+        "--min-count",
+        type=int,
+        default=4,
+        help="(explore mode) minimum occurrence count for a candidate (default 4)",
+    )
+    p.add_argument(
+        "--top-k",
+        type=int,
+        default=40,
+        help="(explore mode) emit at most N candidates (default 40)",
+    )
+    p.add_argument(
+        "--print-table",
+        action="store_true",
+        help="(explore mode) print the summary table to stdout",
+    )
+    p.add_argument(
+        "--op-start",
+        type=int,
+        default=None,
+        help="(explore mode) first op index of the analysed range",
+    )
+    p.add_argument(
+        "--op-end",
+        type=int,
+        default=None,
+        help="(explore mode) last op index of the analysed range, inclusive",
+    )
     return p
 
 
 def _report_blocked_warnings(blocked: list[dict]) -> None:
     """Log hard/ambiguous warnings to stderr (output contract preserved)."""
     logger.warning(
-        "\n[Phase 1.5 未 ack] %d 条 hard/ambiguous 警告，必须复读给用户：",
+        "\n[结构检测待复查] %d 条 hard/ambiguous 警告：",
         len(blocked),
     )
     for w in blocked[:10]:
@@ -585,7 +691,7 @@ def _report_blocked_warnings(blocked: list[dict]) -> None:
     if len(blocked) > 10:
         logger.warning("  ... 还有 %d 条", len(blocked) - 10)
     logger.warning(
-        "用户 ack 完每条后重跑并加 --accept-warnings；不要直接传 flag 跳过。",
+        "修正相关输入后重跑；有证据接受的情况记录依据后加 --accept-warnings。",
     )
 
 
@@ -600,8 +706,7 @@ def run_sample_mode(args) -> None:
         )
     if not args.sample_ack:
         raise ValueError(
-            "[Phase 0b 未 ack] sample mode 必传 --sample-ack <run_dir>/sample_ack.json "
-            "(用户 ack 过的每个 component stream sample)。"
+            "[Phase 0b 样本缺失] sample mode 必传 --sample-ack <run_dir>/sample_ack.json (每个 component 核对后的 stream sample)。"
         )
     ops_raw = load_ops(args.raw_ops)
     operators = ops_raw[0] if isinstance(ops_raw, tuple) else ops_raw
@@ -612,7 +717,7 @@ def run_sample_mode(args) -> None:
     spec_components = set(spec["expected_components"])
     if spec_components - ack_components:
         raise ValueError(
-            f"[Phase 0b 未 ack] structure_spec 的 expected_components 包含 "
+            "[Phase 0b 样本缺失] structure_spec 的 expected_components 包含 "
             f"{spec_components - ack_components}，但 sample_ack.json 里没对应条目"
         )
 
@@ -635,21 +740,31 @@ def run_explore_mode(args) -> None:
     ops, step_id = load_ops(args.raw_ops)
     range_start, range_end, range_desc = resolve_op_range(args, ops)
     op_range = (range_start, range_end)
-    candidates = build_candidates(ops, op_range,
-                                  min_count=args.min_count, top_k=args.top_k)
+    candidates = build_candidates(
+        ops, op_range, min_count=args.min_count, top_k=args.top_k
+    )
     landmarks = {}
-    for lm in ("FlashAttentionScore", "FusedInferAttentionScore",
-               "RmsNorm", "LayerNorm", "MoeGatingTopKHash"):
+    for lm in (
+        "FlashAttentionScore",
+        "FusedInferAttentionScore",
+        "RmsNorm",
+        "LayerNorm",
+        "MoeGatingTopKHash",
+    ):
         lm_cands, _lm_positions = build_landmark_candidates(
-            ops, op_range, lm, top_k=args.top_k)
+            ops, op_range, lm, top_k=args.top_k
+        )
         if lm_cands:
             landmarks[lm] = lm_cands
     payload = {
         "total_ops": len(ops),
         "step_id": step_id,
-        "op_range": {"start": range_start, "end": range_end,
-                     "ops_count": range_end - range_start + 1,
-                     "source": range_desc},
+        "op_range": {
+            "start": range_start,
+            "end": range_end,
+            "ops_count": range_end - range_start + 1,
+            "source": range_desc,
+        },
         "candidates_count": len(candidates),
         "candidates": candidates,
         "landmark_candidates": landmarks,
@@ -663,13 +778,13 @@ def run_explore_mode(args) -> None:
         print_candidates_table(candidates, range_end - range_start + 1)
         for lm, cands in landmarks.items():
             logger.info("")
-            print_landmark_table(cands, lm, sum(1 for op in ops
-                                                if op.get("normalized_name") == lm))
+            print_landmark_table(
+                cands, lm, sum(1 for op in ops if op.get("normalized_name") == lm)
+            )
 
 
 def main():
-    logging.basicConfig(level=logging.INFO, format="%(message)s",
-                        stream=sys.stderr)
+    logging.basicConfig(level=logging.INFO, format="%(message)s", stream=sys.stderr)
     args = build_arg_parser().parse_args()
 
     sample_mode = bool(args.structure_spec)

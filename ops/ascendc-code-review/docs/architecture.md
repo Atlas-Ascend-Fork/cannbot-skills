@@ -26,7 +26,8 @@ ascendc-code-review/
 │   ├── common.{step}.md            跨场景公共（env-check、plan-design、line-verify、
 │   │                                report-write、report-filter）
 │   ├── file-review.{step}.md       文件检视（clause-review）
-│   ├── pr-review.{step}.md         PR检视（code-fetch、clause-review、line-verify）
+│   ├── pr-review.{step}.md         PR检视（reviewed-check、code-fetch、clause-review、
+│   │                                line-verify、inline-pr-comment）
 │   └── ...
 │
 ├── references/                      规则文档，按领域命名：{domain}.md
@@ -35,7 +36,8 @@ ascendc-code-review/
 │   ├── ascendc-kernel-rules.md      Kernel侧编码规范
 │   ├── ascendc-sunset-api.md         日落API检查
 │   ├── ascendc-topk.md              TOPK高频问题
-│   ├── ...                          另有 cpp-style、ascendc-simt、mc2-specific 等
+│   ├── ascendc-precision-rules.md   输出正确性、数值精度与跨层运行时契约
+│   └── ...                          另有 cpp-style、ascendc-simt、mc2-specific 等
 │
 ├── docs/                            维护者文档
 │   └── architecture.md              本文件：目录结构、文件格式规范、扩展方式
@@ -431,6 +433,8 @@ Step 2: 逐文件匹配：语言 → 侧别 → 默认启用 → 领域触发
 | `ascendc` | AscendC算子 | ops-transformer, ops-math, ops-nn, ops-cv | ascendc-kernel-rules.md, ascendc-sunset-api.md, ascendc-topk.md |
 | `mc2` | MC²通算融合 | ops-transformer | mc2-specific.md |
 | `simt` | SIMT编程 | ops-transformer | ascendc-simt.md |
+| `shmem` | SHMEM 通信库 | shmem | shmem_code-review.md |
+| `bsa` | BSA/GBSA 块稀疏注意力 | ops-transformer | bsa_specific.md |
 | `gmm` | GMM operator integration | ops-tensor, ops-transformer | gmm_integration.md |
 | `blaze` | Blaze矩阵乘框架 | ops-tensor | blaze-specific.md |
 | `ops-math` | 数学算子仓专用 | ops-math | *预留* |
@@ -463,10 +467,14 @@ Step 2: 逐文件匹配：语言 → 侧别 → 默认启用 → 领域触发
 | `RED` | ascendc-red-line.md | 红线问题（必须触发） |
 | `SIMT` | ascendc-simt.md | SIMT API转换 |
 | `MC2` | mc2-specific.md | MC²领域 |
+| `SHMEM` | shmem_code-review.md | SHMEM 库级通信正确性 |
+| `BSA` | bsa_specific.md | BSA/GBSA 块稀疏注意力领域 |
 | `GMM` | gmm_integration.md | GMM operator integration |
 | `BLAZE` | blaze-specific.md | Blaze矩阵乘框架（ops-tensor） |
 | `HCCL` | hccl_code-review.md | HCCL与Ascend C协同 |
 | `HCA` | hca_architecture-rules.md | HCCL/HCOMM代码分层依赖 |
+| `PREC` | ascendc-precision-rules.md | 输出正确性、数值精度与跨层运行时契约 |
+| `MATMUL` | matmul_specific.md | Matmul 算子编码规范 |
 | `LOG` | ascendc-log.md | AscendC日志上报与错误码，唯一基准为相邻 cann-error-code-standard；不复制正式码表 |
 | `HOST` | ascendc-host-rules.md | AscendC Host工程布局 |
 | `STYLE` | cpp-style.md | 代码风格（专项托管） |

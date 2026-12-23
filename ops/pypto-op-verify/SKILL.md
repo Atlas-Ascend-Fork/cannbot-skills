@@ -26,16 +26,14 @@ The golden skeleton (for both `<op>_golden.py` and per-module `<op>_module<k>_go
 
 ## Verification path selection (L0 vs L1)
 
-Before running any validation step, **read `module_count` from `custom/<op>/MEMORY.md`** (set by DESIGN.md 「分解与模块边界」, consumed by the design document):
+Before running any validation step, **read `module_count` from `custom/<op>/MEMORY.md`** (set by DESIGN.md 「分解与模块边界」, consumed by the design document). Only an explicit count of 1 selects L0. A missing count defaults to the full L1 path for safety and requires a one-line warning in MEMORY.md → Development & debug log.
 
 | `module_count` | Verification path | What runs |
 |---|---|---|
 | **1 (L0)** | **L0 path** | Single end-to-end `detailed_tensor_compare(golden_final_output, pypto_final_output, ...)` per leaf tensor. **No staged file chain. No per-module verification log entries.** Verifier produces only `test_<op>.py` (one E2E test). |
-| **≥2 (L1)** | **L1 path** | Full staged file chain + per-module goldens + adversarial suite + prefix evaluation + per-Phase verification log (current default flow described below). |
+| **≥2** or **missing** (legacy MEMORY.md) | **L1 path** (log the warning above if the count is missing) | Full staged file chain + per-module goldens + adversarial suite + prefix evaluation + per-Phase verification log (current default flow described below). |
 
 The same `detailed_tensor_compare` helper is used in both paths — only the **granularity** differs. The L0 path skips per-module artifacts entirely; if MEMORY.md says L1, run the full flow.
-
-> If `module_count` field is missing from MEMORY.md (legacy MEMORY.md without the new schema), default to **L1 path** for safety. Log a one-line warning to MEMORY.md → Development & debug log.
 
 ---
 
@@ -61,7 +59,7 @@ The same `detailed_tensor_compare` helper is used in both paths — only the **g
 
 1. Build inputs, run golden (reference), run PyPTO (`host_wrapper` / kernel).
 2. For **every** output tensor — including all elements of a tuple/list, all keys of a dict, and nested structures after flattening to leaf tensors — call `detailed_tensor_compare(golden_tensor, pypto_tensor, tensor_name, ...)` and require `all_close` for each. **Forbidden:** comparing only one output when there are multiple.
-3. Exit non-zero or raise after any mismatch; at minimum print a clear PASS/FAIL summary listing each compared tensor name.
+3. In the generated runner, collect each leaf's name and `all_close` result. After comparing all leaves, print one summary showing every tensor name and its PASS or FAIL status, even when all pass. If any failed, raise or exit non-zero **after** printing the summary. When using `templates/test_template.py.tmpl`, replace its first-mismatch assertion in the generated test with the summary logic in [`scripts/gen_module_test.py`](scripts/gen_module_test.py).
 4. `if __name__ == "__main__":` entrypoint — not a `pytest` test function as the only runnable path.
 
 ### Module boundaries (per-Phase verification) — L1 path only

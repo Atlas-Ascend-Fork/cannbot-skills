@@ -16,9 +16,7 @@ membership into a complete set of folders — every op appears in exactly one
 folder, no duplicates, no gaps:
 
   - one folder per component instance, named L<layer:03d>_<phase>_<type>
-  - one folder per unmatched region between components, named after the
-    surrounding components: gap_L<idx>_<phase>_<type>_to_L<idx>_<phase>_<type>,
-    gap_before_L<...> / gap_after_L<...>, pre, post, suspected_...
+  - one folder per unmatched region, named unmatched_<lo>_<hi>
 
 Each folder contains:
 
@@ -30,8 +28,9 @@ Each folder contains:
                    --trace it is synthesized exactly from this folder's
                    op_indices (one 'X' event per kernel with ts/dur/name/stream).
 
-Top-level `manifest.json` maps folder → {kind, op_range, op_indices?,
-ops_count, files} for quick navigation. `op_range` is only the display
+Top-level `manifest.json` is {source, n_ops, targets}, where targets is a
+list of {folder, kind, op_range, op_indices?, ops_count, files} entries for
+quick navigation. `op_range` is only the display
 envelope; `op_indices` is present when the target membership is non-contiguous.
 `files.trace_scope` distinguishes exact synthesized traces from source-trace
 time-envelope context. No per-folder summary.json is written.
@@ -88,8 +87,10 @@ def time_range(ops_idx, op_indices):
     sub = [ops_idx[i] for i in op_indices]
     if not sub:
         return None, None
-    return (min(o["start_time_us"] for o in sub),
-            max(o["end_time_us"] for o in sub))
+    return (
+        min(op["start_time_us"] for op in sub),
+        max(op["end_time_us"] for op in sub),
+    )
 
 
 def _op_indices_from_component(c):
@@ -97,8 +98,10 @@ def _op_indices_from_component(c):
 
 
 def validate_draft_schema(draft):
-    if (draft.get("mode") != "stream_sample_driven"
-            or draft.get("schema_version") != "structure_draft.stream.v1"):
+    if (
+        draft.get("mode") != "stream_sample_driven"
+        or draft.get("schema_version") != "structure_draft.stream.v1"
+    ):
         raise ValueError(
             f"draft mode={draft.get('mode')!r}, "
             f"schema_version={draft.get('schema_version')!r} not supported. "
@@ -127,6 +130,7 @@ def _contiguous_runs(indices):
 
 class Entry(typing.NamedTuple):
     """A position-sorted component/region entry over the op space."""
+
     min_idx: int
     max_idx: int
     kind: str
@@ -138,7 +142,7 @@ def _build_entries(draft):
     """Build a unified, position-sorted list of component/region entries."""
     components = sorted(
         draft.get("components", []),
-        key=lambda c: min(_op_indices_from_component(c) or [10 ** 18]),
+        key=lambda c: min(_op_indices_from_component(c) or [10**18]),
     )
     entries = []
     for c in components:
@@ -154,7 +158,8 @@ def _build_entries(draft):
                 "classification": "unmatched",
             }
             entries.append(
-                Entry(min(indices), max(indices), "unmatched", region, indices))
+                Entry(min(indices), max(indices), "unmatched", region, indices)
+            )
     entries.sort(key=lambda e: e.min_idx)
     return entries
 
@@ -166,7 +171,8 @@ def _assert_membership(entry, owner, n_ops):
         if idx < 0 or idx >= n_ops:
             raise ValueError(
                 f"draft references invalid op {idx} in {kind} "
-                f"[{entry.min_idx}, {entry.max_idx}]")
+                f"[{entry.min_idx}, {entry.max_idx}]"
+            )
         if idx in owner:
             raise ValueError(
                 f"draft overlap: op {idx} appears in both {owner[idx]} and {kind}."
@@ -185,8 +191,7 @@ def _neighbor_component(entries, start, step):
 
 
 def _component_label(c):
-    return (f"L{int(c['layer_idx']):03d}_"
-            f"{slugify(c['phase'])}_{slugify(c['type'])}")
+    return f"L{int(c['layer_idx']):03d}_{slugify(c['phase'])}_{slugify(c['type'])}"
 
 
 def _region_folder_name(entries, i, kind, lo, hi):
@@ -195,7 +200,9 @@ def _region_folder_name(entries, i, kind, lo, hi):
     next_comp = _neighbor_component(entries, i + 1, 1)
     prefix = "suspected" if kind == "suspected_undeclared_component" else "gap"
     if prev_comp is not None and next_comp is not None:
-        return f"{prefix}_{_component_label(prev_comp)}_to_{_component_label(next_comp)}"
+        return (
+            f"{prefix}_{_component_label(prev_comp)}_to_{_component_label(next_comp)}"
+        )
     if prev_comp is not None:
         return f"{prefix}_after_{_component_label(prev_comp)}"
     if next_comp is not None:
@@ -277,8 +284,11 @@ AI_CPU_CORES = {"AI_CPU", "AICPU"}
 
 
 def _is_ai_cpu_row(row, accel_idx):
-    return (accel_idx is not None and accel_idx < len(row)
-            and row[accel_idx].strip().upper() in AI_CPU_CORES)
+    return (
+        accel_idx is not None
+        and accel_idx < len(row)
+        and row[accel_idx].strip().upper() in AI_CPU_CORES
+    )
 
 
 def slice_csv(csv_path, org_to_step_index, out_path):
@@ -322,20 +332,24 @@ def synthesize_trace_events(ops_idx_full, op_indices, ops_data):
             tid_int = int(tid)
         except (TypeError, ValueError):
             tid_int = 0
-        events.append({
-            "ph": "X",
-            "name": op.get("normalized_name") or op.get("name") or op.get("original_name", "op"),
-            "pid": 0,
-            "tid": tid_int,
-            "ts": op["start_time_us"],
-            "dur": op.get("duration_us", 0.0),
-            "cat": op.get("task_type", "kernel"),
-            "args": {
-                "op_index": op.get("index"),
-                "org_index": op.get("org_index"),
-                "stream_id": op.get("stream_id"),
-            },
-        })
+        events.append(
+            {
+                "ph": "X",
+                "name": op.get("normalized_name")
+                or op.get("name")
+                or op.get("original_name", "op"),
+                "pid": 0,
+                "tid": tid_int,
+                "ts": op["start_time_us"],
+                "dur": op.get("duration_us", 0.0),
+                "cat": op.get("task_type", "kernel"),
+                "args": {
+                    "op_index": op.get("index"),
+                    "org_index": op.get("org_index"),
+                    "stream_id": op.get("stream_id"),
+                },
+            }
+        )
     return events
 
 
@@ -403,29 +417,47 @@ def write_trace_fragment(events, kind, container, out_path):
 
 
 def parse_args(argv=None):
-    p = argparse.ArgumentParser(description=__doc__,
-                                formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("-d", "--draft", required=True,
-                   help="structure_draft.json from Step 2 sample mode")
-    p.add_argument("-r", "--raw_ops", required=True,
-                   help="raw_ops.json from Step 1")
-    p.add_argument("-f", "--csv", default=None,
-                   help="source kernel_details.csv (omit to skip CSV slicing)")
-    p.add_argument("-t", "--trace", default=None,
-                   help="source trace_view.json. If omitted, each folder's "
-                        "trace_view.json is synthesized from raw_ops.")
-    p.add_argument("-o", "--output", required=True,
-                   help="output directory (will be created)")
-    p.add_argument("--dry-run", action="store_true",
-                   help="list targets without writing csv/trace files")
+    p = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    p.add_argument(
+        "-d",
+        "--draft",
+        required=True,
+        help="structure_draft.json from Step 2 sample mode",
+    )
+    p.add_argument("-r", "--raw_ops", required=True, help="raw_ops.json from Step 1")
+    p.add_argument(
+        "-f",
+        "--csv",
+        default=None,
+        help="source kernel_details.csv (omit to skip CSV slicing)",
+    )
+    p.add_argument(
+        "-t",
+        "--trace",
+        default=None,
+        help="source trace_view.json. If omitted, each folder's "
+        "trace_view.json is synthesized from raw_ops.",
+    )
+    p.add_argument(
+        "-o", "--output", required=True, help="output directory (will be created)"
+    )
+    p.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="list targets without writing csv/trace files",
+    )
     return p.parse_args(argv)
 
 
 def _check_draft_op_bounds(draft, n_ops):
     """Raise if the draft references an op beyond the available op count."""
     max_end = max(
-        (max(_op_indices_from_component(c) or [-1])
-         for c in draft.get("components", [])),
+        (
+            max(_op_indices_from_component(c) or [-1])
+            for c in draft.get("components", [])
+        ),
         default=-1,
     )
     if max_end >= n_ops:
@@ -448,6 +480,7 @@ def _build_manifest_source(args):
 @dataclasses.dataclass
 class SliceContext:
     """Per-run context shared by every target's csv/trace write."""
+
     args: argparse.Namespace
     ops_idx: list
     ops_data: dict
@@ -513,15 +546,17 @@ def _process_targets(ctx, targets):
         _write_csv_slice(ctx, folder_path, op_indices, files_written)
         _write_trace_slice(ctx, folder_path, op_indices, files_written)
         manifest_targets.append(
-            _manifest_entry(folder, kind, op_indices, files_written))
+            _manifest_entry(folder, kind, op_indices, files_written)
+        )
     return manifest_targets
 
 
 def _log_summary(args, targets, manifest, n_ops, manifest_path):
     total_covered = sum(t["ops_count"] for t in manifest["targets"])
     logger.info("split_artifacts → %s", args.output)
-    logger.info("  targets: %d  ·  ops covered: %d/%d",
-                len(targets), total_covered, n_ops)
+    logger.info(
+        "  targets: %d  ·  ops covered: %d/%d", len(targets), total_covered, n_ops
+    )
     logger.info("  manifest: %s", manifest_path)
     for t in manifest["targets"][:8]:
         op_lo, op_hi = t["op_range"]
@@ -531,8 +566,15 @@ def _log_summary(args, targets, manifest, n_ops, manifest_path):
             extra += f"  csv={t['files']['csv_rows']}"
         if "trace_events" in t["files"]:
             extra += f"  trace={t['files']['trace_events']}"
-        logger.info("  - %-48s %-22s ops %s-%s%s%s",
-                    t["folder"], t["kind"], op_lo, op_hi, noncontig, extra)
+        logger.info(
+            "  - %-48s %-22s ops %s-%s%s%s",
+            t["folder"],
+            t["kind"],
+            op_lo,
+            op_hi,
+            noncontig,
+            extra,
+        )
     if len(targets) > 8:
         logger.info("  ... +%d more", len(targets) - 8)
 
@@ -553,8 +595,9 @@ def run(args):
     if args.trace and not args.dry_run:
         trace_ctx = load_trace(args.trace)
 
-    ctx = SliceContext(args=args, ops_idx=ops_idx, ops_data=ops_data,
-                       trace_ctx=trace_ctx)
+    ctx = SliceContext(
+        args=args, ops_idx=ops_idx, ops_data=ops_data, trace_ctx=trace_ctx
+    )
     manifest = {
         "source": _build_manifest_source(args),
         "n_ops": n_ops,

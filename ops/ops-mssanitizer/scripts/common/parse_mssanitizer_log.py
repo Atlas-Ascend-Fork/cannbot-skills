@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-# --------------------------------------------------------------------------------------------------
+# -----------------------------------------------------------------------------------------------------------
 # Copyright (c) 2026 Huawei Technologies Co., Ltd.
-# This program is free software, you can redistribute it and/or modify it under the terms and
-# conditions of CANN Open Software License Agreement Version 2.0 (the "License").
-# Please refer to the License for details. You may not use this file except in compliance with it.
-# THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR
-# IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A
-# PARTICULAR PURPOSE. See LICENSE in the repository root for the full text of the License.
-# --------------------------------------------------------------------------------------------------
+# This program is free software, you can redistribute it and/or modify it under the terms and conditions of
+# CANN Open Software License Agreement Version 2.0 (the "License").
+# Please refer to the License for details. You may not use this file except in compliance with the License.
+# THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED,
+# INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY OR FITNESS FOR A PARTICULAR PURPOSE.
+# See LICENSE in the root of the software repository for the full text of the License.
+# -----------------------------------------------------------------------------------------------------------
 """Turn an mssanitizer text log into a compact Markdown diagnosis."""
 
 from __future__ import annotations
@@ -25,6 +25,7 @@ from typing import Iterable, Optional
 @dataclass(frozen=True)
 class FindingRule:
     """Pattern and presentation metadata for one finding category."""
+
     category: str
     expression: str
     severity: str
@@ -34,6 +35,7 @@ class FindingRule:
 @dataclass
 class Finding:
     """One structured finding extracted from the text log."""
+
     category: str
     raw_line: str
     size: Optional[int] = None
@@ -80,6 +82,9 @@ RULES = (
         "🔴 严重",
         "UB 地址越界",
     ),
+    FindingRule(
+        "unclassified", r"^(?:=+\s+)?(?:\[E\].*)?ERROR:", "待分析", "未分类告警"
+    ),
 )
 ADDRESS = re.compile(r"\bat\s+(0x[0-9a-f]+)\b", re.IGNORECASE)
 HEAP_ADD = re.compile(r"addr:\s*(0x[0-9a-f]+),\s*size:\s*(\d+)", re.IGNORECASE)
@@ -88,6 +93,7 @@ MEMORY_RECORD = re.compile(r"\btype:([A-Za-z_]+)")
 
 
 REMEDIATION = {
+    "unclassified": ("结合完整原始告警和执行上下文核实类型及根因。",),
     "illegal_read": (
         "核对读取偏移和输入 Tensor 的有效元素数；重点检查尾块。",
         "为向量化读取增加边界 mask；block pointer 场景显式声明 boundary_check。",
@@ -240,10 +246,12 @@ class MarkdownReport:
                     f"| **{rule.category}** | **{counts[rule.category]}** | {rule.severity} |"
                 )
         if not counts:
-            lines.append("| 无错误 | 0 | 🟢 无 |")
+            lines.append("| 未解析到错误条目 | 0 | 需核对检测范围 |")
         total = sum(counts.values())
         if total == 0:
-            rating = "🟢 **良好 (GOOD)** — 未检测到内存错误。"
+            rating = (
+                "仅统计日志条目，检测结果见目标 kernel 命中、检测器覆盖和收尾证据。"
+            )
         elif total < 5:
             rating = f"🟡 **中等 (MODERATE)** — 检测到 {total} 个内存问题。"
         else:
@@ -255,12 +263,19 @@ class MarkdownReport:
         """Render memory-operation counters."""
         lines = ["## 内存操作统计", "", "| 操作类型 | 数量 |", "|---|---:|"]
         for operation in ("malloc", "free", "load", "store"):
-            lines.append(f"| {operation.upper()} | {self.scanner.operations[operation]} |")
+            lines.append(
+                f"| {operation.upper()} | {self.scanner.operations[operation]} |"
+            )
         malloc_count = self.scanner.operations["malloc"]
         free_count = self.scanner.operations["free"]
         if malloc_count and free_count:
             ratio = 100 * free_count / malloc_count
-            lines.extend(("", f"**内存分配/释放比例**: {free_count}/{malloc_count} ({ratio:.1f}%)"))
+            lines.extend(
+                (
+                    "",
+                    f"**内存分配/释放比例**: {free_count}/{malloc_count} ({ratio:.1f}%)",
+                )
+            )
             if malloc_count != free_count:
                 lines.append("⚠️ MALLOC 与 FREE 数量不一致，需要核对资源生命周期。")
         lines.append("")
@@ -276,7 +291,9 @@ class MarkdownReport:
                 continue
             lines.extend((f"### {rule.category}", ""))
             for index, finding in enumerate(findings[:10], start=1):
-                lines.extend((f"**错误 {index}**", "", "```text", finding.raw_line, "```"))
+                lines.extend(
+                    (f"**错误 {index}**", "", "```text", finding.raw_line, "```")
+                )
                 if finding.address:
                     lines.append(f"- 地址: `{finding.address}`")
                 if finding.size is not None:
@@ -336,7 +353,9 @@ class MssanitizerLogParser:
     def parse(self) -> None:
         """Parse the configured file and refresh compatibility fields."""
         self._scanner = LogScanner()
-        with Path(self.log_file).open("r", encoding="utf-8", errors="replace") as stream:
+        with Path(self.log_file).open(
+            "r", encoding="utf-8", errors="replace"
+        ) as stream:
             for line in stream:
                 self._scanner.consume(line)
         self.errors = defaultdict(list)
@@ -364,7 +383,9 @@ class MssanitizerLogParser:
 
 def build_parser() -> argparse.ArgumentParser:
     """Create the log-parser command-line interface."""
-    parser = argparse.ArgumentParser(description="解析 mssanitizer 日志并生成 Markdown 报告")
+    parser = argparse.ArgumentParser(
+        description="解析 mssanitizer 日志并生成 Markdown 报告"
+    )
     parser.add_argument("log_file", help="mssanitizer 日志文件")
     parser.add_argument("-o", "--output", help="报告输出路径；缺省时写入标准输出")
     parser.add_argument(
@@ -373,7 +394,9 @@ def build_parser() -> argparse.ArgumentParser:
         default=0,
         help="嵌入其他文档时增加标题层级",
     )
-    parser.add_argument("--no-title", action="store_true", help="省略报告标题和生成元数据")
+    parser.add_argument(
+        "--no-title", action="store_true", help="省略报告标题和生成元数据"
+    )
     return parser
 
 

@@ -1,0 +1,52 @@
+{
+  "source": "https://gitcode.com/cann/docs/blob/master/specification/document_writing_specs.md",
+  "sections": [
+    "产品型号命名规范",
+    "产品标签使用规范"
+  ],
+  "sync_note": "本文件是 npu 产品标签取值的唯一数据源：product_model_naming_checker.js、product_tag_wrapping_checker.js 与 tag_checker.js（npu 取值合法性由 npu_mapping 的取值集合派生）均以本文件为准。cann/docs 文档写作规范为权威来源：规范中产品型号清单或 npu 取值更新时，须同步更新本文件的 canonical 与 npu_mapping 字段（只更新这一个文件即可）。拆分形式（如 Ascend 960PR系列产品/Ascend 960DT系列产品）为允许的规范写法，映射到母系列标签值；接口/命令参数中的传值信息（如 soc=Ascend950、-s Ascend950、（如：Ascend950））不参与命名检查，仅描述类说明检查。",
+  "canonical": [
+    "Ascend 950DT系列产品",
+    "Ascend 950PR系列产品",
+    "Ascend 960DT系列产品",
+    "Ascend 960PR系列产品",
+    "Ascend 960PR&960DT系列产品",
+    "Ascend 950PR&950DT系列产品",
+    "Atlas A3系列产品",
+    "Atlas A2系列产品",
+    "Atlas 200I/500 A2推理产品",
+    "Atlas推理系列产品",
+    "Atlas训练系列产品",
+    "IPV350",
+    "Hisilicon5162A",
+    "KirinX90处理器系列产品",
+    "Kirin9020处理器系列产品",
+    "Kirin9030处理器系列产品",
+    "Kirin9050处理器系列产品",
+    "KirinDev0001处理器系列产品",
+    "KirinDev0002处理器系列产品",
+    "KirinDev0003处理器系列产品"
+  ],
+  "npu_mapping": {
+    "Ascend 960PR&960DT系列产品": "960",
+    "Ascend 950PR&950DT系列产品": "950",
+    "Atlas A3系列产品": "A3",
+    "Atlas A2系列产品": "910b",
+    "Atlas 200I/500 A2推理产品": "310b",
+    "Atlas推理系列产品": "310p",
+    "Atlas训练系列产品": "910",
+    "IPV350": "IPV350",
+    "Hisilicon5162A": "5162A",
+    "KirinX90处理器系列产品": "x90",
+    "Kirin9020处理器系列产品": "9020",
+    "Kirin9030处理器系列产品": "9030",
+    "Kirin9050处理器系列产品": "9050",
+    "KirinDev0001处理器系列产品": "kirin1",
+    "KirinDev0002处理器系列产品": "kirin2",
+    "KirinDev0003处理器系列产品": "kirin3",
+    "Ascend 960PR系列产品": "960",
+    "Ascend 960DT系列产品": "960",
+    "Ascend 950PR系列产品": "950",
+    "Ascend 950DT系列产品": "950"
+  }
+}

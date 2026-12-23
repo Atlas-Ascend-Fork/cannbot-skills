@@ -27,14 +27,16 @@ import argparse
 import json
 import logging
 import os
+import posixpath
 import re
 import sys
 from pathlib import Path
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Collection, Dict, List, Optional, Set, Tuple
 
 logging.basicConfig(level=logging.INFO, format="%(message)s", stream=sys.stderr)
 
 CODE_EXTS = {".cpp", ".h", ".hpp", ".cc", ".c", ".cu", ".cuh", ".py"}
+MATMUL_REFERENCE = "matmul_specific.md"
 
 APPLICABILITY_RE = re.compile(r"<适用>\s*\n(.*?)\n</适用>", re.DOTALL)
 ANY_TAG_RE = re.compile(r"<(\S+)>\s*\n(.*?)\n</\1>", re.DOTALL)
@@ -76,14 +78,14 @@ INDEX_TABLE_RE_4COL = re.compile(
     r"\|\s*(RB-[\d.]+|SEC-[\d.]+|API-[\d.]+|PERF-[\d.]+|TOPK-[\d.]+|SIMT-[\d.]+"
     r"|MC2-[\d.]+|GEN-[\d.]+|CMP-[\d.]+|PY-[\d.]+|TIL-[\d.]+|PREC-[\d.]+|HOST-[\d.]+"
     r"|RED-[\d.]+|KERNEL-[\d.]+|LOG-[\d.]+|STYLE-[\d.]+"
-    r"|HCCL-[\d.]+|HCA-[\d.]+|GMM-[\d.]+)"
+    r"|HCCL-[\d.]+|HCA-[\d.]+|GMM-[\d.]+|SHMEM-[\d.]+|BSA-[\d.]+|MATMUL-[\d.]+)"
     r"\s*\|\s*(.+?)\s*\|\s*(.+?)\s*\|\s*(.+?)\s*\|"
 )
 INDEX_TABLE_RE_3COL = re.compile(
     r"\|\s*(RB-[\d.]+|SEC-[\d.]+|API-[\d.]+|PERF-[\d.]+|TOPK-[\d.]+|SIMT-[\d.]+"
     r"|MC2-[\d.]+|GEN-[\d.]+|CMP-[\d.]+|PY-[\d.]+|TIL-[\d.]+|PREC-[\d.]+|HOST-[\d.]+"
     r"|RED-[\d.]+|KERNEL-[\d.]+|LOG-[\d.]+|STYLE-[\d.]+"
-    r"|HCCL-[\d.]+|HCA-[\d.]+|GMM-[\d.]+)"
+    r"|HCCL-[\d.]+|HCA-[\d.]+|GMM-[\d.]+|SHMEM-[\d.]+|BSA-[\d.]+|MATMUL-[\d.]+)"
     r"\s*\|\s*(.+?)\s*\|\s*(.+?)\s*\|"
 )
 SIDE_TAG_RE = re.compile(r"\[适用:\s*(All|Kernel|Tiling|Host)\]")
@@ -350,7 +352,12 @@ def load_references(ref_dir: Path) -> List[dict]:
 
 
 def match_references(
-    refs: List[dict], language: str, side: str, keywords_hit: Set[str]
+    refs: List[dict],
+    language: str,
+    side: str,
+    keywords_hit: Set[str],
+    *,
+    associated_refs: Collection[str] = (),
 ) -> List[dict]:
     matched = []
     for ref in refs:
@@ -376,7 +383,9 @@ def match_references(
                 pass  # 无条件激活，不做关键词命中检查
             elif ref["triggers"]:
                 hit = any(t in keywords_hit for t in ref["triggers"])
-                if not hit:
+                if not hit and not (
+                    ref["file"] in associated_refs and ref["applicability"].get("关联适用")
+                ):
                     continue
         matched.append(ref)
     return matched
@@ -512,6 +521,15 @@ def analyze_code_context(code_contents: Dict[str, str], side: str) -> dict:
     }
 
 
+def find_matmul_paths(code_files: List[str]) -> List[str]:
+    matches = []
+    for file_path in code_files:
+        parts = posixpath.normpath(file_path.replace("\\", "/")).casefold().split("/")
+        if {"matmul", "mat_mul"}.intersection(parts[:-1]):
+            matches.append(file_path)
+    return matches
+
+
 def route_single_pr(code_files: List[str], code_contents: Dict[str, str], refs: List[dict]) -> dict:
     all_keywords = set()
     for ref in refs:
@@ -532,7 +550,8 @@ def route_single_pr(code_files: List[str], code_contents: Dict[str, str], refs: 
     else:
         side = "Unknown"
 
-    matched = match_references(refs, language, side, keywords_hit)
+    associated_refs = (MATMUL_REFERENCE,) if find_matmul_paths(code_files) else ()
+    matched = match_references(refs, language, side, keywords_hit, associated_refs=associated_refs)
     groups = group_clauses(matched, side)
     total_clauses = sum(len(g["clauses"]) for g in groups)
 
@@ -596,6 +615,10 @@ def build_routing_prompt_snippet(plan: dict) -> str:
     snippet = "\n\n【确定性路由结果（已由脚本预计算，跳过 clause-routing 步骤）】"
     snippet += f"\n代码语言: {plan['language']} | 侧别: {plan['side']}"
     snippet += f"\n命中关键词: {', '.join(plan['keywords_hit']) if plan['keywords_hit'] else '无'}"
+    matmul_paths = find_matmul_paths(plan.get("code_files", []))
+    if matmul_paths and any(MATMUL_REFERENCE in wave["source_files"] for wave in plan["waves"]):
+        snippet += "\nMATMUL 目录关联依据: " + json.dumps(matmul_paths, ensure_ascii=False)
+        snippet += "\n仅将目录依据用于所列文件，其他文件按各自调用、注册或构建关系确认归属。"
     snippet += f"\n总条例数: {plan['total_clauses']} | 分组数: {plan['groups']} | 波次数: {plan.get('waves_count', 1)}"
 
     ctx = plan.get("code_context")

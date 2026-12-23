@@ -46,6 +46,7 @@ def check_links():
                     re.sub(r"[^\w\- ]", "", h.lower()).replace(" ", "-")
                     for h in headings
                 ]
+                anchors.extend(re.findall(r'<a id="([^"]+)">', destination.read_text()))
                 if unquote(anchor) not in anchors:
                     raise AssertionError(
                         (str(path.relative_to(ROOT)), target, "missing anchor")
@@ -121,6 +122,9 @@ def main():
         PATH=str(Path(sys.executable).parent) + ":/usr/bin:/bin",
         OPMODEL_SKILL_DIR=str(ROOT),
         OPMODEL_WORKSPACE=str(project / "work"),
+        TMPDIR=str(project / "work"),
+        TMP=str(project / "work"),
+        TEMP=str(project / "work"),
         PYTHONDONTWRITEBYTECODE="1",
         PYTHONNOUSERSITE="1",
     )
@@ -181,9 +185,58 @@ def main():
             physical_checks=physical,
         )
 
+    def check_pipeline():
+        document(
+            "references/new-operator/implementation-search.md",
+            lambda block: "assets/examples/pipeline-search" in block,
+        )
+        result = json.loads(
+            (project / "work/row-pipeline/row_sum/search.json").read_text()
+        )
+        if not 0 < result["replay_cycles"] <= result["best_whole_cycles"]:
+            raise AssertionError("Invalid replay result")
+        return dict(replay_cycles=result["replay_cycles"], coverage=result["coverage"])
+
+    def check_dispatch():
+        document(
+            "references/framework/multi-case-search.md",
+            lambda block: "assets/examples/algorithm-search" in block,
+        )
+        policy = json.loads((project / "work/families/report.json").read_text())
+        rebuild = json.loads((project / "work/rebuilt/replay.json").read_text())
+        checks = policy["dispatch_checks"]
+        (holdout,) = [item for item in checks if item["role"] == "holdout"]
+        if not policy["passed"] or holdout["cycles"] != rebuild["cycles"]:
+            raise AssertionError("Frozen policy did not reproduce the holdout")
+        if not rebuild["resources_released"] or not rebuild["event_times_equal"]:
+            raise AssertionError("Rebuilt policy failed runtime checks")
+        return dict(holdout_cycles=rebuild["cycles"])
+
+    def check_layout():
+        document(
+            "references/framework/bank-layout.md",
+            lambda block: "assets/examples/bank-layout.yaml" in block,
+        )
+        bank = json.loads((project / "work/bank-layout.json").read_text())
+        if (
+            not bank["search"]["proven_for_windows"]
+            or bank["search"]["proven_for_case"]
+        ):
+            raise AssertionError("Incorrect scope for static window example")
+        return dict(scope="windows", states=bank["search"]["states"])
+
     checks = [
         ("links", check_links),
         ("installed-wheel", check_identity),
+        (
+            "interfaces-in-use",
+            lambda: json.loads(
+                command(
+                    "check-interfaces",
+                    [sys.executable, "-IB", str(ROOT / "scripts/check_interfaces.py")],
+                ).stdout
+            ),
+        ),
         ("quickstart", lambda: document("references/quickstart.md")),
         (
             "dag-and-reevaluation",
@@ -200,6 +253,7 @@ def main():
                 document(relative, language="python")
                 for relative in (
                     "references/hardware.md",
+                    "references/python-api.md",
                     "references/framework/numeric-execution-validation.md",
                     "references/framework/graph-search.md",
                 )
@@ -216,6 +270,20 @@ def main():
             "joint-search-and-session",
             lambda: document("references/joint-optimization/wheel-commands.md"),
         ),
+        (
+            "model-validation",
+            lambda: document(
+                "references/new-operator/validation.md",
+                lambda block: "my_matmul" in block,
+            ),
+        ),
+        (
+            "bound-and-candidate",
+            lambda: document("references/perf-eval/lower-bound.md"),
+        ),
+        ("pipeline-replay", check_pipeline),
+        ("frozen-policy", check_dispatch),
+        ("bank-layout", check_layout),
         ("outcomes", outcomes),
     ]
     for name, function in checks:
@@ -233,9 +301,13 @@ def main():
         (project / "report.json").write_text(
             json.dumps(report, ensure_ascii=False, indent=2) + "\n"
         )
-        if report["status"] == "failed":
+        if row["status"] == "failed":
             print(row["error"], file=sys.stderr)
-            return 1
+            if name == "installed-wheel":
+                return 1
+    if report["status"] == "failed":
+        print("Report:", project / "report.json")
+        return 1
     report["status"] = "passed"
     (project / "report.json").write_text(
         json.dumps(report, ensure_ascii=False, indent=2) + "\n"

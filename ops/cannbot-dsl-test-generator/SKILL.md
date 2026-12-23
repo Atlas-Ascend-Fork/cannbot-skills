@@ -7,6 +7,11 @@ metadata:
 
 # CANNBotDSL 测试生成
 
+## 先按调用方区分模式
+
+- 联合开发的测试准备合并[黑盒用例设计](#黑盒)和主参考生成。按规格维护 blackbox 组，保留已验收的 performance 组（可为空），只允许按[性能用例契约](references/cases.md#用户性能用例)补齐空的 design_ref。使用 [主参考与按需裁决](references/golden.md#主参考与按需裁决)，按规格写 `SPEC_REFS`，执行 `prepare_golden.py --primary --spec SPEC --test-dir TEST_DIR`，不需要 DESIGN、同精度函数、白盒或 TDD。仅在出现 `pending_native` 时，由实现节点在提示路径编写同精度参考，保持主参考、用例和判据不变。
+- 其他任务只执行受托模块。下文涉及设计文件、提前绑定 `NATIVE_REFERENCE_FUNCTION` 和完整四组资产的要求适用于传统 `--design` 流程。
+
 ## 输入
 
 - 算子规格文件，确定公开接口、数学语义、边界和容差。
@@ -26,7 +31,7 @@ metadata:
 
 生成器和示例的初始容差不构成明确契约；`--defaults` 只读输出统一默认提案，不验证或改写当前精度配置。写回待冻结 spec 后须重新普通预检和完整规格校验，不能用提案结果替代。
 
-固定 runner 使用内置 `max_absolute`、`max_relative`、`bitwise_equal`、`mean_relative`、`staged_relative` 和 `cosine_similarity`，按已确认的数值契约比较独立主参考。未指定数值契约时，支持的浮点 dtype 默认 staged_relative 完整两阶段，整数/布尔默认 bitwise_equal；用户明确要求的其他策略优先；资料仅列 MERE/MARE 和阈值不等于要求单阶段，须核对完整判定流程。默认两阶段必须绑定独立同精度参考，缺失或异常明确失败，不自动采用主参考截断。`mean_relative` 保留单阶段平均/最大相对误差，staged_relative 在阶段一失败后执行完整分域兜底，所有正式模式使用同一比较器；`backend` 省略或为 `native`，其他值明确失败，不自动切换策略。主参考可按契约采用同精度或高精度计算，不能由输出 dtype、资料来源或候选结果自动决定。公式、参考职责及非有限值语义见 [Golden 契约](references/golden.md#精度判定契约)。预检只证明工具可消费配置，不证明数值算法正确；来源、参考路径、公式和阈值仍须独立核对。
+固定 runner 使用内置 `max_absolute`、`max_relative`、`bitwise_equal`、`mean_relative`、`staged_relative` 和 `cosine_similarity`，按已确认的数值契约比较独立主参考。未指定数值契约时，支持的浮点 dtype 默认 staged_relative 完整两阶段，整数/布尔默认 bitwise_equal；用户明确要求的其他策略优先；资料仅列 MERE/MARE 和阈值不等于要求单阶段，须核对完整判定流程。默认两阶段在实际进入第二阶段时必须有独立同精度参考，缺失时按模式待裁决或失败，不自动采用主参考截断。`mean_relative` 保留单阶段平均/最大相对误差，staged_relative 在阶段一失败后执行完整分域兜底，所有正式模式使用同一比较器；`backend` 省略或为 `native`，其他值明确失败，不自动切换策略。主参考可按契约采用同精度或高精度计算，不能由输出 dtype、资料来源或候选结果自动决定。公式、参考职责及非有限值语义见 [Golden 契约](references/golden.md#精度判定契约)。预检只证明工具可消费配置，不证明数值算法正确；来源、参考路径、公式和阈值仍须独立核对。
 
 ## 按任务读取与分批写入
 
@@ -51,15 +56,17 @@ metadata:
 
 ## 用户性能用例
 
-只标准化调用方提供的 case，不自主选择新 shape、dtype、布局或扩大场景；缺项或与 spec 冲突时返回具体原因。仅需 spec 与用户资料，不依赖 DESIGN、Unit 或 Golden。将确认输入写入 performance 行，按 [用例契约](references/cases.md) 填字段，运行 `scripts/build_performance_cases.py --spec SPEC --test-dir TEST_DIR` 校验，无需黑盒覆盖率、白盒分支或 Unit 义务。无用户 case 时交付表头且该分组为空，报告明确未提供；不补默认 case、不排除用户 case 掩盖缺项。
+只标准化调用方提供的 case，不自主选择新 shape、dtype、布局或扩大场景；缺项或与 spec 冲突时返回具体原因。并行准备 performance 组时无需等待 spec，design_ref 可暂留空，保留已有引用。规格就绪后由测试生成补齐并校验，不依赖 DESIGN、Unit 或 Golden。将确认输入写入 performance 行，按 [用例契约](references/cases.md) 填字段，运行 `scripts/build_performance_cases.py --spec SPEC --test-dir TEST_DIR` 校验，无需黑盒覆盖率、白盒分支或 Unit 义务。无用户 case 时交付表头且该分组为空，报告明确未提供；不补默认 case、不排除用户 case 掩盖缺项。
 
-所有用例写入使用 `scripts/update_case_group.py --test-dir TEST_DIR --sheet <分组>`：标准输入为该分组完整行的 JSON 数组，单元格均为字符串（JSON 配方先编码），空数组用于无 case；锁内重读保留其他组并原子保存。不直接整表覆盖；同一分组保持单写入者。该接口只检查公共格式，保存后执行对应语义校验。
+除下述引用绑定外，分组写入使用 `scripts/update_case_group.py --test-dir TEST_DIR --sheet <分组>`：标准输入为该分组完整行的 JSON 数组，单元格均为字符串（JSON 配方先编码），空数组用于无 case；锁内重读保留其他组并原子保存。不直接整表覆盖；同一分组保持单写入者。该接口只检查公共格式，保存后执行对应语义校验。
+
+仅补齐空引用时，将 case_id 到规格路径数组的 JSON 映射从标准输入传给 `scripts/build_performance_cases.py --spec SPEC --test-dir TEST_DIR --bind-refs`。脚本校验整组后原子写入，失败不落盘。未指定该选项时只读校验，非空组缺少合法引用不得通过。
 
 后续测试生成复用同一 CPU Golden 和缓存检查 performance 输入；runner 的全量入口 `--all` 自动包含该组，单组检查可用 `--sheet performance`。两者仅检查正确性，不预热、计时或判定性能达标。空性能组不执行，非空时全部 active case 必须验证；计时、采样和 Profiling 由调用方性能流程负责。
 
 ## 独立 Golden 与固定入口
 
-依据 spec 和 DESIGN 直接编写 `TEST_DIR/<op>_golden.py`。其中包含 `DESIGN_REFS`、与 spec 参数一致的 `<op>_golden`、公开接口元数据；CPU 实现不得导入被测算子或设备库。主参考的精度与计算方法遵循 [Golden 契约](references/golden.md#独立主参考与计算精度)。运行 `scripts/prepare_golden.py --spec SPEC --design DESIGN --test-dir TEST_DIR` 校验最终 Golden，并安装固定 `test_<op>.py`、辅助模块与四个结果目录。
+使用 `--design` 时，依据 spec 和 DESIGN 直接编写 `TEST_DIR/<op>_golden.py`。其中包含 `DESIGN_REFS`、与 spec 参数一致的 `<op>_golden`、公开接口元数据；CPU 实现不得导入被测算子或设备库。主参考的精度与计算方法遵循 [Golden 契约](references/golden.md#独立主参考与计算精度)。运行 `scripts/prepare_golden.py --spec SPEC --design DESIGN --test-dir TEST_DIR` 校验最终 Golden，并安装固定 `test_<op>.py`、辅助模块与四个结果目录。
 
 Golden 准备阶段只检查接口、元数据、输出数量/结构及已声明的 shape/dtype。交付时报告生成的文件和结构校验结果。此阶段禁止另写脚本或临时 Python 命令自造输入后检查输出数值，即使只是验证一个普通值或 NaN 传播。后续既定参考缓存准备及目标算子的正式精度比较照常执行，数值与设备验证结果由正式测试报告。
 

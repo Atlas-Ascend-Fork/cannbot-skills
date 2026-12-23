@@ -26,7 +26,7 @@
 
 ## 阶段执行流程
 
-**MUST 按顺序执行。每个阶段开始时先读取本包对应 stage 文件，完成时输出 Gate Token（判据见 `../../SKILL.md` Gate 协议）。**
+**全新完整迁移 MUST 按 Stage 0→5 顺序执行；带证据接续按本包 `references/orchestration-must-read.md` 选择入口。** 每个阶段开始时先读取本包对应 stage 文件；主会话核验实际证据后输出权威 Gate Token（判据见 `../../SKILL.md` Gate 协议）。Stage 5/6 直接入口是 Gate 证据复用，不是跳过门禁。
 
 | 阶段 | 文件（本包内） | Gate Token |
 |------|------|------------|
@@ -37,6 +37,10 @@
 | 4 精度验证 | `stages/stage_4_precision.md` | `[GATE-4] PRECISION=N/N_PASS`（仅当 N_FAIL==0 时允许输出 PASS；否则输出 `PRECISION=N/M_PASS BLOCKED`） |
 | 5 性能验证 | `stages/stage_5_performance.md` | `[GATE-5] PERF=COLLECTED`（证据判据见本包 stage_5，与 3510 路线有变体） |
 | 6 性能优化（可选，owner 指令触发） | `stages/stage_6_optimize.md` | `[GATE-6] OPT=<达标/上限收敛/契约冲突升级> SPEEDUP=<值>` |
+
+## Agent 编排与可重入入口（MUST READ BEFORE STAGE）
+
+**每个 Stage 开始前，主会话 MUST 先读 [references/orchestration-must-read.md](references/orchestration-must-read.md)**——本路线的 must-read 编排文件，内容涵盖：执行权按作品归属划分（源码修改归 worker，一次性证据命令主会话可执行）、subagent 调度与监控（防挂死/防单方向耗死）、MUST cannbot-knowledge 检索、性能采集唯一口径（ops-profiling `--quick`）、入口模式（`FULL_MIGRATION`/`RESUME`/`PERF_ONLY`/`OPTIMIZE_ONLY`）与证据接续契约、权威 Gate 只能由主会话输出。
 
 ## 本路线覆盖的两大迁移能力
 
@@ -94,14 +98,16 @@
 | `references/cube-debug-lessons.md` | 死锁/卡死/结果错误排查方法论（案例来自 3510，方法通用；阶段 4 测试失败/精度异常时 MUST 查阅） | `[LOADED] cube-debug-lessons` |
 | `references/multi-stage-guide.md` | 多阶段 UB 复用模式（方法论通用；**数值为 3510 取值，310P 预算以 m200-port-guide §4 为准**） | `[LOADED] multi-stage-guide` |
 
-### 外部知识库（cannbot-knowledge，按需查阅）
+### 外部知识库（cannbot-knowledge，每个 Stage MUST 检索）
 
-本路线包自包含核心知识；**cannbot-knowledge 仓另有 150 张 `platforms: ["310p"]` 卡**（`knowledge/ops/ascendc/runbooks/{compilation,performance,precision}/`，含 pb_119 cast 只能 CAST_NONE、pb_127 MTE2 DataCopy 字节约束、ec_203/204 raw launch 契约等，与本包 errata 目录同源），按需经 `knowledge-query` skill 检索（配置 `CANNBOT_KNOWLEDGE_ROOT`，用法见 `../../SKILL.md` 知识依赖节）：
+本路线包自包含核心知识；**cannbot-knowledge 仓另有 150 张 `platforms: ["310p"]` 卡**（`knowledge/ops/ascendc/runbooks/{compilation,performance,precision}/`，含 pb_119 cast 只能 CAST_NONE、pb_127 MTE2 DataCopy 字节约束、ec_203/204 raw launch 契约等，与本包 errata 目录同源）。每个 Stage 开始前 MUST 经 `knowledge-query` skill 检索（配置 `CANNBOT_KNOWLEDGE_ROOT`，用法见 `../../SKILL.md` 知识依赖节），输出 `[LOADED] knowledge-query`：
 
+- **阶段 0（Step 0.9，MUST）**：验证 `CANNBOT_KNOWLEDGE_ROOT`、`knowledge-query` 可调用并完成 310p 卡冒烟检索，落盘 `.env_info.md`；未通过则 GATE-0 BLOCKED
+- **各 Stage 开始前（MUST）**：按当前算子/阶段检索并加载相关 runbook 卡，输出具体卡片路径；无命中记录检索词与"无命中"结论
 - **阶段 1（Step 1.2.5，MUST）**：按算子族+平台 310p 强制检索，增量入分析摘要
-- **阶段 3/4 报错时**：按错误码/症状检索（507014/507015/PB-/EC- 系列）
+- **阶段 3/4 报错时**：按错误码/症状追加检索（507014/507015/PB-/EC- 系列）
 - **阶段 6（Step 6.0，MUST）**：按瓶颈模式强制检索 performance/precision 卡，负结果用于排除优化方向
-- **命中卡片与本包 errata 目录冲突时**：以本包为准并在卡上标注（本包内容经本路线演练实证）
+- **冲突裁决（统一口径）**：知识卡与 stage 文件/本包 errata/实测证据冲突时，以演练实证更新更晚的一方为准；无法比较时以本路线实测与 stage 文件为准，冲突记入当阶段报告
 
 **知识卡化（MR !93 起已落地）**：本路线的知识正文已全部沉淀为 cannbot-knowledge 卡（`platforms: ["310p"]`）——`references/m200-port-guide.md` 是扫描程序入口（不含知识正文），E↔卡对照表在 `stages/stage_1_assess.md` Step 1.3.2：
 - 平台事实：`compilation/ascend310p_platform_facts_quick_reference`（+ `common/platforms/concepts/target_ascend310p` 互链）
@@ -111,7 +117,7 @@
 
 ## 路线专属约束（与 SKILL.md 全局约束同等强制）
 
-1. **★ bf16 禁用**——dav-m200 无 bf16 硬件：dtype 覆盖矩阵、def.cpp、测试用例一律移除 bf16；业务必须时按 `references/m200-port-guide.md` §2.1 host widen 处置
+1. **★ bf16 按特性缺失处置**——dav-m200 无 bf16 硬件（vector 与 cube 均不支持）：kernel 内禁止直接使用 bf16 参与任何计算；输入/权重为 bf16 时按 `references/m200-port-guide.md` §2.1 在 host 侧优先 widen 到 fp32（避免动态范围截断），仅当算子契约允许时 cast 到 fp16。dtype 覆盖矩阵与测试用例按业务需要保留 bf16 入口，不再一刀切移除
 2. **★ 命名纪律**——kernel 变体目录用 `arch20/`、平台宏 `__NPU_ARCH__ == 2002`、`AddConfig("ascend310p")`/`config/ascend310p/`（小写）；**禁止用 `arch35/` 目录名装 2002 代码**；SoC 字符串三套拼写（`--soc=ascend310p` / `Ascend310P3` / bisheng `dav-2002`）以 stage 0 实证落盘为准，不得混用
 3. **★ 禁止以编译通过推断正确**——E1（DataCopyPad/`Copy<float,false>` 静默 no-op）与 E10（CAST_RINT 垃圾）编译无感，只能靠阶段 4 精度用例暴露
 4. **★ 产物 MUST 含精度与性能测试数据**——产物即算子工程本体，其中必须落盘：精度报告 `<op>_precision_report.md`+`.json`（与测试脚本同目录）、性能报告 `perf/<op>/perf_report_<op>.md`、profiler/计时原始数据（`perf/<op>/case_*/` 或等效目录）——以 stage 4/5 的 Gate 证据约束为准
@@ -120,6 +126,33 @@
 7. **核数/SubBlockNum 以实证为准**——`GetSubBlockNum()` 在 fuse 核实测恒 1（U6）；来源算子 `GetBlockNum()*GetSubBlockNum()` 分片逻辑需改为仅 `GetBlockNum()`
 8. **★ 绑定层组合语义 fail-loud**——绑定层有"超阈值自动拆段"等组合语义的算子，组合语义 MUST 有内部属性显式声明（如 partial）；tiling 对"超阈值 && 未声明"fail-loud（MBG 线实测事故：裸单节点静默算错，不写 y 只写 workspace）
 9. **★ 绑定层 dtype fail-loud**——wrap/binding 必须 dtype-aware 或 fail-loud（ALN 线整网事故：fp16 residual 被按 fp32 静默重读，误差∝|x|+越界 507015）；验证电池必须含真实张量+离群通道+尾批
+10. **★ 核心语义必须自研**——禁止 Torch-NPU/ATen/aclnn 原生计算图 + 自研胶水 kernel，禁止任何原生 fallback；逐节点归属和门禁见下文「核心语义自研实现硬门」
+11. **★ 产物目录 MUST 按 `op_host/` 与 `op_kernel/` 分类**——host 侧算子定义、shape 推导、tiling 及 `config/ascend310p/` 等放 `op_host/`；device 侧 AscendC kernel 实现放 `op_kernel/`；禁止 host/kernel 源码平铺或混放
+
+## ★ 核心语义自研实现硬门（绝对禁止原生拼接）
+
+本路线交付的是**目标平台上的自研 AscendC 算子实现**，不是用少量自定义 kernel 包装 Torch-NPU/ATen 原生计算图。本门与精度、性能相互独立：**编译成功、精度全绿、逐位确定、性能达标均不能抵消实现形式违规；无性能或资源豁免。**
+
+### 核心计算必须全部归属自研 kernel
+
+1. Stage 1 MUST 将来源 forward 拆成实质数学计算节点，并建立 `${OP_DIR}/implementation_form_audit.md`：逐节点记录来源语义、候选实现文件/符号、自研 kernel 名称、所有 shape/dtype/资源分支及残留原生调用。
+2. Linear/Matmul/Conv/BN/归一化、GELU/ReLU 等激活、Softmax、归约、加权求和等，只要属于来源核心计算图，MUST 由一个或多个**自研 AscendC kernel**实现。可以拆成多个自研 kernel，也可以在自研 kernel 内使用 AscendC 高阶 Matmul 等 API；不得在候选 Python/C++ forward、binding 或 helper 中改由原生算子执行。
+3. **禁止自研 kernel 只承担 branch mean、weighted sum、拷贝、拼接或其他胶水计算，而 Linear/Conv/BN/激活/Softmax 等主要语义均由 `nn.*`、`F.*`、`torch.*`、Torch-NPU、ATen、aclnn 原生实现执行。** 不得通过自定义模块名、helper 函数、动态 dispatch 或二次封装隐藏这种归属。
+4. 禁止任何原生计算 fallback：包括但不限于 shape/dtype 分支（如 `c > 2048`）、资源不足分支、环境开关（如 `ws="native"`）、首次 forward 校准选择、性能优选或异常回退。某分支暂不支持时 MUST fail-loud 并回到 Stage 1/2 实现，禁止纯 ATen/原生拼接交付。
+5. 原生算子只能用于独立 reference/golden、输入生成、测试对照和探针，不得进入候选交付 forward 的核心计算路径。框架注册、shape/view 元数据、内存管理及明确声明的非核心 dtype/layout 适配不视为自研语义替代，但不得借此夹带数学计算。
+
+### 明确违规形态
+
+- **S2Attention 型**：Linear/GELU/Softmax 全由原生算子执行，自研 kernel 仅做 branch mean/weighted sum；大 channel 分支甚至为纯 ATen——直接违规。
+- **SKAttention 型**：Conv/BN/ReLU/FC/Softmax 全由原生算子执行，自研 kernel 仅做最终 weighted-sum；`ws="native"` 时整个 forward 为原生拼接——直接违规。
+- **改造型规避**：把上述调用藏进 helper、runtime engine selector、cached plan、fallback 或另一个包装库——同样违规。
+
+### 门禁与处置
+
+- Stage 1 无完整计算图归属表不得过 GATE-1；Stage 2 实际实现与归属表不符不得过 GATE-2。
+- Stage 4 前 MUST 复核实现形式；原生拼接即使数值 N/N_PASS 也 MUST 标 `IMPLEMENTATION_FORM=FAIL`，不得输出 GATE-4 PASS。
+- Stage 5/6 MUST 结合静态调用链与 profiler 原生 kernel 记录复核所有实际执行分支；命中委托即 BLOCKED，`PERF_ONLY`/`OPTIMIZE_ONLY` 历史产物同样不得接续。
+- 处置只有两种：回 Stage 1/2 用自研 AscendC kernel 覆盖核心计算图，或明确报告当前能力无法交付并停止。禁止用精度、bit-identical、性能提升或“临时 fallback”作为保留理由。
 
 ## ★ 性能形态三约束（MUST，产物形态要求而非优化建议）
 
@@ -166,8 +199,9 @@ stage 5 报告含「性能形态合规」节（逐条给证据/豁免理由）�
 
 | 禁止 | 应该做 |
 |------|--------|
+| **★ 用 Torch-NPU/ATen/aclnn 原生算子执行核心计算图，自研 kernel 只做 mean/weighted-sum 等胶水；或保留任何原生 fallback** | **回 Stage 1/2，将核心数学节点全部实现为一个或多个自研 AscendC kernel；暂不支持的分支 fail-loud，精度/性能结果不得豁免** |
 | **★ 加载 RegBase 资料（3510 路线 l2-guide/api-mapping/regbase sub-skill）** | **dav-m200 无 RegBase/MicroAPI——层级语义见本包决策树，cube 类按 `references/m200-cube-guide.md`** |
-| **★ 在 dtype 矩阵/测试中保留 bf16** | **移除（硬件无）；业务必须时 host widen fp32（`references/m200-port-guide.md` §2.1）** |
+| **★ kernel 内直接使用 bf16 参与任何计算** | **按路线专属约束 1：host 优先 widen 到 fp32，契约允许时才 cast 到 fp16（`references/m200-port-guide.md` §2.1）；bf16 输入入口与测试用例允许保留** |
 | **★ 用 `dav-m200` 拼写直调 bisheng** | **CANN 9.0 只接受 `dav-2002`；标准路线用 `build.sh --soc=ascend310p`（本包 stage_3）** |
 | **★ 用 `arch35/` 目录或 `__NPU_ARCH__==3510` 宏** | **用 `arch20/` + `__NPU_ARCH__ == 2002` + `AddConfig("ascend310p")`** |
 | **★ 编译通过即声称"实现无误"** | **E1/E10 静默缺陷编译无感；精度用例是唯一暴露面（约束 3）** |
@@ -177,13 +211,4 @@ stage 5 报告含「性能形态合规」节（逐条给证据/豁免理由）�
 | **★ tile 数 < 核数就放任部分核空转** | **换维度拆/核内多 tile 合并/降 tile 粒度——block_dim 必须打满（性能形态约束 1）** |
 | **★ 用标量逐元素环兜底正确性（E1/E14 替代路径）** | **向量化替代：layout 重排天然对齐 / UB 内 vector gather·shift / 对齐直通+尾段批量（性能形态约束 2）** |
 | **★ 矩阵乘结构留纯 Vector 实现** | **上 cube（高阶 Matmul API；fp32 契约默认 hi/lo 3-Mmad）——vector 只做 cube 不能做的（性能形态约束 3）** |
-
-## 实证记录
-
-本路线包经 7_ConvStandard2d 端到端演练验证（Ascend310P3 + CANN 9.0.0，2026-10-10 ~ 10-15）：
-
-- **精度**：32/32 PASS + 逐位确定性（eager-parity 门，CPU fp64 锚定三列证据）
-- **性能**：quick 口径（ops-profiling，Task_Duration）0.029 → 0.0536；wall 0.154 → 0.268
-- **探针判决**：硬件 img2col（LoadData3D img2col 形态）在 2002 不可用（全零/507014）；direct-conv vector 直卷在 dense case 死刑（25× 慢）；vendor 形态走 v350 conv 指令（AscendC 不可达）——三者在案，后续移植不必重试
-- **关键纠错**：高阶 Matmul API 在 310P+CANN9.0 可用（matmul_intf.h 的 2201/3510 门只切 kfc 头，#else 分支给 2002 matmul.h）；E18 冷启动 warmup 触发条件 = raw-launch + Matmul 对象（managed/opp 路径不需要）
-- 全部实证已沉淀为 cannbot-knowledge 卡（platforms:["310p"]，见「外部知识库」节）
+| **★ host/kernel 源码平铺或混放** | **按路线专属约束 11 分类：host 侧代码放 `op_host/`，device 侧 kernel 放 `op_kernel/`** |

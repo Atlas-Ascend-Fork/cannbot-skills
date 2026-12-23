@@ -11,6 +11,7 @@
 # ----------------------------------------------------------------------------------------------------------
 
 """Replace one CSV group from a JSON row array on stdin, preserving concurrent groups."""
+
 import argparse
 import csv
 import fcntl
@@ -38,6 +39,16 @@ def update_group(test_dir, sheet, incoming):
             raise ValueError("cannot update another group")
         normalized.append(item)
     validate_rows(normalized)
+
+    def replace(existing):
+        return [row for row in existing if row["sheet"] != sheet] + normalized
+
+    edit_casebook(test_dir, replace)
+
+
+def edit_casebook(test_dir, transform):
+    """Hold the same lock across read, validation and atomic publication."""
+    test_dir = Path(test_dir)
     test_dir.mkdir(parents=True, exist_ok=True)
     path = test_dir / "testcase.csv"
     # A stable sidecar inode is needed: the CSV inode changes on atomic replace.
@@ -50,7 +61,7 @@ def update_group(test_dir, sheet, incoming):
                 if tuple(reader.fieldnames or ()) != COLUMNS:
                     raise ValueError("invalid testcase.csv header")
                 existing = validate_rows(list(reader))
-        rows = [row for row in existing if row["sheet"] != sheet] + normalized
+        rows = transform(existing)
         validate_rows(rows)
         tmp = None
         try:

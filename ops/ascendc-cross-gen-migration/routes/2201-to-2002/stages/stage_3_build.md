@@ -1,5 +1,7 @@
 # 阶段 3：编译与安装
 
+> **MUST READ BEFORE STAGE**：开始本阶段前，主会话与执行 subagent 必须已读 `../references/orchestration-must-read.md`（subagent 调度与监控、MUST cannbot-knowledge、性能唯一口径、入口与证据接续契约）。
+
 **前置条件**：`[GATE-2] FILES_MODIFIED=[...]` 已输出。
 
 ## LOADED 检查点
@@ -7,6 +9,7 @@
 | 序号 | MUST READ 文件 | LOADED Token |
 |------|---------------|-------------|
 | 1 | `references/m200-port-guide.md`（风险扫描程序；310P 构建注意事项见本文件） | `[LOADED] m200-port-guide` |
+| 2 | knowledge-query skill（配置 `CANNBOT_KNOWLEDGE_ROOT`；按构建错误/症状检索 310P runbook 卡并记录命中路径/无命中结论） | `[LOADED] knowledge-query` |
 
 **3510 路线的 l2-guide 编译速查不适用本路线（RegBase 相关错误不会出现）。**
 

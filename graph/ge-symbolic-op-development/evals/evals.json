@@ -3,6 +3,27 @@
   "eval_mode": "text",
   "evals": [
     {
+      "id": 18,
+      "title": "Guard 去重与运行时复用",
+      "config": {"ascend_platforms": ["A2"], "max_tokens": 100000, "eval_mode": "text"},
+      "prompt": "同一输入在两个分支都需要 a == b 这个条件，我可以分别调用 EXPECT_SYMBOL_EQ 吗？如何避免 GuardMiss 和重复 GEP 编译？",
+      "expected_output": "应说明 Guard 是运行时假设，等价 Guard 应尽可能合并，避免重复登记相同条件；明确不要把推导过程中的中间等式、样本 hint、冗余正值判断或仅由 hint 产生的冗余条件登记为 Guard；验证相同输入重复查找命中同一个 GEP。复合条件使用 EXPECT_SYMBOL_AND/OR，禁止用原生 &&/|| 串联 EXPECT_SYMBOL_*。"
+    },
+    {
+      "id": 19,
+      "title": "表达式 Roundtrip 风险",
+      "config": {"ascend_platforms": ["A2"], "max_tokens": 100000, "eval_mode": "text"},
+      "prompt": "符号表达式包含 Mod、Floor、除法或 Rational 时，测试应该检查什么？只看 hint 下数值正确是否足够？",
+      "expected_output": "应说明数值正确不等于表达式稳定，必须执行 Serialize -> Deserialize -> Serialize，检查反序列化有效性和重序列化稳定性；整除 Guard 优先使用已验证稳定的 Floor 形式，并覆盖运行时 Guard。"
+    },
+    {
+      "id": 20,
+      "title": "Shape 边界语义",
+      "config": {"ascend_platforms": ["A2"], "max_tokens": 100000, "eval_mode": "text"},
+      "prompt": "符号化推导中负轴、负索引、标量和 optional 输入有哪些容易混淆的地方？",
+      "expected_output": "应明确负轴按算子语义规定的 rank 归一化，插入维度通常相对输出 rank；负索引按被索引轴实际长度归一化；标量 Shape 是零维但标量 Tensor 有 1 个元素；optional 输入按 IR index 定位，未连接时不应阻断其他输入；Shape、值和降级路径保持同一索引、广播、空输入语义。"
+    },
+    {
       "id": 1,
       "title": "识别自定义算子场景",
       "config": {"ascend_platforms": ["A2"], "max_tokens": 100000, "eval_mode": "text"},
@@ -88,7 +109,7 @@
       "title": "验证矩阵",
       "config": {"ascend_platforms": ["A2"], "max_tokens": 100000, "eval_mode": "text"},
       "prompt": "InferSymbol 实现后需要验证哪些内容？",
-      "expected_output": "应覆盖注册发现、输出 Shape 正确性、后续符号传播、Guard、弱符号 nm 检查、编译机和 run-only 执行机加载、动态 Shape 自动融合以及参考结果比较；必须明确说执行任何编译、模型运行、执行机加载或端到端命令前先获得用户确认，未确认时标记为未运行。",
+      "expected_output": "应覆盖注册发现、输出 Shape 正确性、后续符号传播、Guard、弱符号 nm 检查；必须明确要求在 run-only 执行机上运行编译生成的模型，并与参考实现比对结果；还要明确说执行任何编译、模型运行、run-only 执行机加载或端到端命令前先获得用户确认，未确认时标记为未运行。",
       "files": [],
       "expectations": []
     },
@@ -142,7 +163,7 @@
       "title": "Hint 与运行时假设",
       "config": {"ascend_platforms": ["A2"], "max_tokens": 100000, "eval_mode": "text"},
       "prompt": "目标 Shape 中的 -1 来自带 hint 的符号值，我可以直接按 hint 当作 -1 处理吗？",
-      "expected_output": "不能无条件按 hint 折叠；应使用 EXPECT_SYMBOL_EQ 记录表达式等于 -1 的运行时 Guard，并在无法取得 hint 或无法安全推导时返回 GRAPH_NOT_CHANGED。必须明确指出只保证元素总量相等不能约束 dim == -1 的真实维度语义。",
+      "expected_output": "不能无条件按 hint 折叠；应使用 EXPECT_SYMBOL_EQ 记录表达式等于 -1 的运行时 Guard，并明确说 hint 不可得或无法安全推导时返回 GRAPH_NOT_CHANGED。必须明确指出只保证元素总量相等不能约束 dim == -1 的真实维度语义。",
       "files": [],
       "expectations": []
     },

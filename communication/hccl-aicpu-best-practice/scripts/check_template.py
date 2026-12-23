@@ -883,20 +883,31 @@ def check_one(repo, cc_path, strict_new=False, explicit_only=False):
         )
 
     # ---------- 头文件卫士 ----------
-    guards = re.findall(r"#ifndef\s+(\w+)", hh)
+    guard_match = re.search(r"^\s*#ifndef\s+(\w+)", hh, re.M)
+    guards = [guard_match.group(1)] if guard_match else []
     if not guards:
         rep.add(ERROR, ".h 缺少 include guard", rid="R-NAME-004")
     else:
+        guard = guards[0]
         expect = filebase.upper() + "_H"
-        if guards[0] != expect:
+        if guard != expect:
             rep.add(
                 WARN,
-                "include guard 为 %s，建议 %s" % (guards[0], expect),
+                "include guard 为 %s，建议 %s" % (guard, expect),
                 tag="include guard 与文件名不一致",
                 rid="R-NAME-003",
             )
         else:
-            rep.add(OK, "include guard %s" % guards[0], rid="R-NAME-003")
+            rep.add(OK, "include guard %s" % guard, rid="R-NAME-003")
+        guard_body = hh[guard_match.end():]
+        if not re.search(
+            r"^\s*#define\s+%s(?:\s|$)" % re.escape(guard), guard_body, re.M
+        ):
+            rep.add(
+                ERROR,
+                ".h 的 include guard 缺少同名 #define %s" % guard,
+                rid="R-NAME-004",
+            )
     if "#endif" not in hh:
         rep.add(ERROR, ".h 缺少 #endif", rid="R-NAME-004")
 

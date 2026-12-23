@@ -41,7 +41,7 @@ from dataclasses import dataclass
 # with after Phase 1 freeze. See _baseline_integrity.py for exit codes.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try:
-    from _baseline_integrity import _check_baseline_integrity, BaselineGateError
+    from _baseline_integrity import _check_baseline_integrity, BaselineGateError, check_reference_copy
 except ImportError:
     _check_baseline_integrity = None  # graceful: gate disabled if module missing
 
@@ -76,14 +76,6 @@ ALLCLOSE_TOLS_STR = {
     "bfloat16": (1e-1, 2 ** (-7)),  # 2**(-7)=7.8125e-3
 }
 ALLCLOSE_DEFAULT_TOLS = ALLCLOSE_TOLS_STR["float32"]
-
-
-class AccuracyError(AssertionError):
-    """精度判定失败异常，附带结构化 metrics 便于下游统计。"""
-
-    def __init__(self, message, metrics):
-        super().__init__(message)
-        self.metrics = metrics
 
 
 # 隐藏状态对齐探针（见 hidden_state_probe.py）。缺失时优雅降级，不阻断验证。
@@ -154,6 +146,8 @@ class VerifyOptions:
 # 确保同目录下的 _log_utils 可被导入（脚本可能从其他工作目录调用）
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from _log_utils import setup_logger as _setup_logger_shared  # noqa: E402
+from _common_utils import load_implementation  # noqa: E402
+from _local_sources import trace_sources  # noqa: E402
 from _common_utils import describe_input as _describe_input_shared  # noqa: E402
 from _common_utils import move_to_device as _move_to_device  # noqa: E402
 from _common_utils import collect_environment as _collect_environment  # noqa: E402
@@ -161,6 +155,10 @@ from _common_utils import detect_cache_override as _detect_cache_override  # noq
 from npu_preflight import load_preflight_options, run_preflight, write_preflight_result  # noqa: E402
 from eco_limits import REQUIRED_MATCHED_RATIO as ECO_MATCHED_RATIO  # noqa: E402
 from eco_limits import ULP_FACTOR, eco_supports, elementwise_limit, get_eco_tols  # noqa: E402
+# 阈值判定实现收敛到 accuracy.py（单卡与融合/多卡共用同一份判定逻辑）
+from accuracy import AccuracyError  # noqa: E402,F401 - 供本模块及下游 import verify.AccuracyError
+from accuracy import eco_metrics as _eco_metrics_impl  # noqa: E402
+from accuracy import format_eco_error as _format_eco_error_impl  # noqa: E402
 
 logger = logging.getLogger("triton_op_verifier.verify")
 
@@ -966,71 +964,16 @@ def _format_accuracy_error(golden, actual, data_type, metrics, arrays):
 
 
 def _eco_metrics(golden, actual, data_type):
-    """按生态开源精度标准计算指标：逐元素混合容差通过率 + 逐元素绝对上限越限数。"""
-    import torch
+    """按生态开源精度标准计算指标：逐元素混合容差通过率 + 逐元素绝对上限越限数。
 
-    rtol, atol, lim_const = get_eco_tols(data_type)
-    golden_f = golden.to(torch.float64)
-    actual_f = actual.to(torch.float64)
-    abs_diff = (actual_f - golden_f).abs()
-    abs_golden = golden_f.abs()
-    mixed_bound = atol + rtol * abs_golden
-    matched_mask = abs_diff <= mixed_bound
-    total = matched_mask.numel()
-    matched_ratio = float(matched_mask.sum()) / total if total else 1.0
-    limit = elementwise_limit(abs_golden, data_type)
-    over_mask = abs_diff > limit
-    over_count = int(over_mask.sum())
-    ratio_ok = matched_ratio >= ECO_MATCHED_RATIO
-    metrics = {
-        "standard": "eco-open-source",
-        "out_dtype": str(data_type),
-        "atol": atol,
-        "rtol": rtol,
-        "max_abs_error_limit": lim_const,
-        "ulp_factor": ULP_FACTOR,
-        "matched_ratio": matched_ratio,
-        "required_matched_ratio": ECO_MATCHED_RATIO,
-        "max_abs_error": float(abs_diff.max()) if total else 0.0,
-        "max_abs_golden": float(abs_golden.max()) if total else 0.0,
-        "max_abs_error_violation_count": over_count,
-        "total_finite": total,
-        "checks": {"matched_ratio": ratio_ok, "max_abs_error": over_count == 0},
-    }
-    return (
-        (ratio_ok and over_count == 0),
-        metrics,
-        {"abs_diff": abs_diff, "limit": limit, "matched_mask": matched_mask},
-    )
+    实现已迁到 ``accuracy.eco_metrics``，本函数仅保留原调用点以零改验证主流程。
+    """
+    return _eco_metrics_impl(golden, actual, data_type)
 
 
 def _format_eco_error(golden, actual, metrics, arrays):
-    """构造生态标准的报错信息，含前若干个越限位置。"""
-    import torch
-
-    checks = metrics.get("checks", {})
-    msg = (
-        f"验证失败[生态开源精度标准] dtype={metrics.get('out_dtype')}: "
-        f"matched_ratio={metrics.get('matched_ratio'):.6f} "
-        f"(req>={metrics.get('required_matched_ratio')}, ok={checks.get('matched_ratio')}), "
-        f"max_abs_error={metrics.get('max_abs_error'):.6e} "
-        f"(逐元素上限=max(常数{metrics.get('max_abs_error_limit'):.3e}, 32*ULP, atol+rtol*|golden|), "
-        f"越限={metrics.get('max_abs_error_violation_count')}"
-        f"/{metrics.get('total_finite')}, ok={checks.get('max_abs_error')})\n"
-    )
-    over = torch.where(arrays.get("abs_diff") > arrays.get("limit"))[0]
-    show = min(10, len(over))
-    if show:
-        msg += f"前 {show} 个越限位置:\n"
-    for i in range(show):
-        idx = int(over[i])
-        msg += (
-            f"  位置[{idx}]: framework={float(golden[idx]):.6e}, "
-            f"impl={float(actual[idx]):.6e}, "
-            f"|diff|={float(arrays.get('abs_diff')[idx]):.6e} "
-            f"(允许<={float(arrays.get('limit')[idx]):.6e})\n"
-        )
-    return msg
+    """构造生态标准的报错信息，含前若干个越限位置（实现见 accuracy.format_eco_error）。"""
+    return _format_eco_error_impl(golden, actual, metrics, arrays)
 
 
 def _check_accuracy_eco(golden, actual, data_type):
@@ -1226,12 +1169,12 @@ def run_single_case(
                 raise AssertionError(f"[用例 {case_idx}/{total_cases}] {str(e)}") from e
 
 
-def _load_verify_modules(op_name, verify_dir, triton_impl_name):
+def _load_verify_modules(op_name, verify_dir, impl_path, source):
     """导入 framework / impl 模块并解析关键符号。"""
     sys.path.insert(0, verify_dir)
     _arm_hidden_state_probe(os.path.join(verify_dir, f"{op_name}_torch.py"))
     torch_module = importlib.import_module(f"{op_name}_torch")
-    impl_module = importlib.import_module(f"{op_name}_{triton_impl_name}")
+    impl_module = load_implementation(impl_path, source)
     return {
         "torch_module": torch_module,
         "framework_cls": torch_module.Model,
@@ -1294,7 +1237,7 @@ def _try_run_case(modules, case_ctx: CaseContext, inputs, device, non_compute=Fa
     try:
         try:
             _attempt_case(
-                modules, case_ctx, inputs, device, GOLDEN_DEVICE_CPU, non_compute
+                modules, case_ctx, inputs, device, modules.get("golden_device") or GOLDEN_DEVICE_CPU, non_compute
             )
             return True, None
         except AccuracyError:
@@ -1302,7 +1245,7 @@ def _try_run_case(modules, case_ctx: CaseContext, inputs, device, non_compute=Fa
         except AssertionError:
             raise
         except Exception as cpu_err:
-            if not GOLDEN_DEVICE_AUTO:
+            if modules.get("golden_device") or not GOLDEN_DEVICE_AUTO:
                 raise
             logger.info(
                 "  [用例 %d/%d] golden 落 CPU 时执行失败，回退 golden 到 NPU 重试: %s: %s",
@@ -1435,8 +1378,17 @@ def verify_implementations(op_name, verify_dir, options=None):
 
     # Baseline gate: refuse to verify against a tampered baseline.
     # Exit 3 = anchor missing (Phase 1 freeze skipped); Exit 4 = baseline modified.
+    task = {}
     if _check_baseline_integrity is not None:
-        _check_baseline_integrity(verify_dir, op_name)
+        task = _check_baseline_integrity(verify_dir, op_name)
+        if "golden_device" in task and not GOLDEN_DEVICE_AUTO and task["golden_device"] != GOLDEN_DEVICE_CPU:
+            raise BaselineGateError(
+                f"[golden_device_conflict] CANNBOT_VERIFY_GOLDEN_DEVICE={GOLDEN_DEVICE_CPU} "
+                f"conflicts with frozen golden_device={task['golden_device']}. "
+                "Unset the override or match the frozen device and retry verify.py."
+            )
+
+        check_reference_copy(verify_dir, op_name, task["input_sha256"])
 
     output_path = options.output_path or os.path.join(verify_dir, "verify_result.json")
 
@@ -1445,44 +1397,27 @@ def verify_implementations(op_name, verify_dir, options=None):
         return 0, 0
 
     impl_path = Path(verify_dir) / f"{op_name}_{options.triton_impl_name}.py"
-    impl_sha256 = hashlib.sha256(impl_path.read_bytes()).hexdigest()
-    modules = _load_verify_modules(op_name, verify_dir, options.triton_impl_name)
-    verify_root = Path(verify_dir).resolve()
-    local_sources = {}
-    for module in tuple(sys.modules.values()):
-        filename = getattr(module, "__file__", None)
-        if not isinstance(filename, str) or not filename.endswith(".py"):
-            continue
-        path = Path(filename).resolve()
-        if (
-            path.is_relative_to(verify_root)
-            and path != Path(modules["torch_module"].__file__).resolve()
-        ):
-            local_sources[str(path.relative_to(verify_root))] = hashlib.sha256(
-                path.read_bytes()
-            ).hexdigest()
-    import torch
+    source = impl_path.read_bytes()
+    impl_sha256 = hashlib.sha256(source).hexdigest()
+    reference = Path(verify_dir) / f"{op_name}_torch.py"
+    with trace_sources(impl_path, source, reference) as local_sources:
+        modules = _load_verify_modules(op_name, verify_dir, impl_path, source)
+        modules["golden_device"] = task.get("golden_device")
+        import torch
 
-    # 在获取输入之前设置种子，确保随机生成的输入可复现
-    torch.manual_seed(0)
-    torch.npu.manual_seed(0)
+        # 在获取输入之前设置种子，确保随机生成的输入可复现
+        torch.manual_seed(0)
+        torch.npu.manual_seed(0)
 
-    input_groups, total_cases = resolve_input_provider(modules["torch_module"])
-    device = torch.device("npu")
+        input_groups, total_cases = resolve_input_provider(modules["torch_module"])
+        device = torch.device("npu")
 
-    # 环境指纹在跑 case 之前采集一次，避免任何早退路径下结果文件缺字段。
-    environment = _collect_env_from(options)
+        # 环境指纹在跑 case 之前采集一次，避免任何早退路径下结果文件缺字段。
+        environment = _collect_env_from(options)
 
-    passed_cases, failures = _run_all_cases(
-        modules, input_groups, total_cases, device, non_compute
-    )
-    if hashlib.sha256(impl_path.read_bytes()).hexdigest() != impl_sha256:
-        raise RuntimeError(f"Implementation changed during verification: {impl_path}")
-    for relative, digest in local_sources.items():
-        if hashlib.sha256((verify_root / relative).read_bytes()).hexdigest() != digest:
-            raise RuntimeError(
-                f"Verification source changed during execution: {relative}"
-            )
+        passed_cases, failures = _run_all_cases(
+            modules, input_groups, total_cases, device, non_compute
+        )
 
     # 既有 5 个字段的名称、含义、顺序保持不变，environment 只作为新增的尾部字段，
     # 以保证 benchmark.py 的 L1 verify 闸门等下游读取逻辑完全不受影响。
@@ -1496,8 +1431,11 @@ def verify_implementations(op_name, verify_dir, options=None):
         "environment": environment,
         "implementation_sha256": impl_sha256,
         "local_source_sha256": local_sources,
-        "golden_device_used": GOLDEN_DEVICE_USED,
+        **task,
+        "golden_device_used": task.get("golden_device", GOLDEN_DEVICE_USED),
     }
+    if "input_sha256" in task:
+        check_reference_copy(verify_dir, op_name, task["input_sha256"])
     _write_verify_result(output_path, result)
     _log_verify_summary(passed_cases, total_cases, output_path)
 
@@ -1621,7 +1559,7 @@ def _run_subprocess_mode(args, verify_dir):
     try:
         passed, total = verify_implementations(args.op_name, verify_dir, options)
     except BaselineGateError as e:
-        # 基线闸门未通过：以其约定退出码退出（3=锚缺失，4=被篡改）
+        logger.error("%s", e)
         return e.exit_code
     except Exception as e:
         logger.error("%s", e)

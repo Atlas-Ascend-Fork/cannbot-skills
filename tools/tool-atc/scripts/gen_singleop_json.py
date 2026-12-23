@@ -15,14 +15,14 @@
         --input x1:16,16:float16 \\
         --input x2:16,16:float16 \\
         --output y:16,16:float16 \\
-        [-a strides:list_int:1,1,1,1] \\
+        [--attr strides:list_int:1,1,1,1] \\
         [--format ND] [--name my_add] \\
         -o op_list.json
 
-    --input/--output 条目格式: <name>:<dim,dim,...>:<dtype>，name 可省略（x0/x1.../y0...）
-    --attr 条目格式: <name>:<type>:<value>（value 按逗号拆为 list，单个值保持标量）
+    --input/--output 条目格式: <name>:<dim,dim,...>:<dtype>，name 可省略（默认 x0/x1.../y0...）
+    --attr 条目格式: <name>:<type>:<value>（list_* 类型按逗号拆为数组，其余保持标量）
 
-单算子描述文件官方说明见 references/atc_tools_guide.md（单算子描述文件转换成离线模型）与 references/atc_official_digest.md（Ascend IR JSON 描述文件格式）。
+单算子描述文件规范见 references/singleop-conversion.md。
 """
 
 import argparse
@@ -100,7 +100,7 @@ def main() -> int:
     p.add_argument(
         "--op",
         required=True,
-        help="算子类型，须为运行环境已注册算子（内置或 vendor 自定义）",
+        help="算子类型，须为运行环境已注册算子（内置或自定义）",
     )
     p.add_argument("--input", action="append", default=[], help="<name>:<dims>:<dtype>")
     p.add_argument(
@@ -147,10 +147,10 @@ def main() -> int:
     print("  转换命令:")
     print(f"    atc --singleop={args.out} --soc_version=<soc> --output=<目录> \\")
     print(
-        "        [--precision_mode=must_keep_origin_dtype]  # fp32 输入建议加，避免默认 force_fp16 插 Cast"
+        "        [--precision_mode=must_keep_origin_dtype]  # fp32/bf16 输入建议加，避免默认 force_fp16 插 Cast"
     )
     print("  注意: 单算子产物文件名含 shape/dtype 枚举，修改描述文件后产物名会变化，")
-    print("        设备侧引用的模型文件名需同步更新")
+    print("        下游加载脚本需同步更新模型文件名")
     return 0
 
 

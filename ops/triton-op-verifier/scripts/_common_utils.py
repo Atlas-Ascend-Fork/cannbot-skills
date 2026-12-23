@@ -12,7 +12,11 @@
 """verify.py / benchmark.py 共用的工具函数，避免重复实现。"""
 import datetime
 import hashlib
+import importlib.util
+import linecache
 import os
+import sys
+from pathlib import Path
 from typing import Any, Dict, List
 
 # CANN 安装信息文件的候选文件名。顺序与 triton ascend backend 求哈希时的顺序一致，
@@ -25,6 +29,35 @@ CACHE_OVERRIDE_ENV_VARS = ("TRITON_CACHE_MANAGER", "TRITON_REMOTE_CACHE_BACKEND"
 
 TRITON_CACHE_DIR_ENV = "TRITON_CACHE_DIR"
 DEFAULT_TRITON_CACHE_DIR = "~/.triton/cache"
+
+
+def load_implementation(path: Path, source: bytes):
+    """加载本次计算 SHA-256 的源码，即使同名模块或时间戳字节码已缓存。"""
+    path = path.resolve()
+    name = path.stem
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    # Triton decorators can request the source via inspect during module execution.
+    lines = importlib.util.decode_source(source).splitlines(keepends=True)
+    old_cache = linecache.cache.get(str(path))
+    linecache.cache[str(path)] = (len(source), None, lines, str(path))
+    # verify and benchmark run in separate CLI processes. Keep the module and
+    # source available after import for Triton JIT and inspect.getsource().
+    previous = sys.modules.get(name)
+    sys.modules[name] = module
+    try:
+        exec(compile(source, str(path), "exec", dont_inherit=True), module.__dict__)
+    except BaseException:
+        if old_cache is None:
+            linecache.cache.pop(str(path), None)
+        else:
+            linecache.cache[str(path)] = old_cache
+        if previous is None:
+            sys.modules.pop(name, None)
+        else:
+            sys.modules[name] = previous
+        raise
+    return module
 
 
 def move_to_device(x: Any, device: Any) -> Any:

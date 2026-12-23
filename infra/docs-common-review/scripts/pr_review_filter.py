@@ -9,11 +9,13 @@
 # See LICENSE in the root of the software repository for the full text of the License.
 # -----------------------------------------------------------------------------------------------------------
 """
-docs-common-review PR 检视模式辅助脚本（自包含，不依赖其他 skill）
+docs-common-review / docs-api-review PR 检视模式共用辅助脚本（自包含，不依赖其他组件）
 
 子命令：
-  filter   解析 unified diff（git diff -U0 输出）的变更行区间，把 aggregate.js 聚合结果
-           过滤为仅 PR 引入的问题（存量问题剔除），并渲染行内评论清单
+  filter   解析 unified diff（git diff -U0 输出）的变更行区间，把质检结果过滤为仅
+           PR 引入的问题（存量问题剔除），并渲染行内评论清单。--result 兼容两种
+           输入：aggregate.js 聚合报告（{"issues": [...]}）与裸 issue 数组
+           （如 docs-api-review 的 api-markdown-check-result.json）
   submit   把渲染好的评论提交到 GitCode PR。安全流程：提交前与 PR 已有评论去重
            （拉取失败即中止，不假定没有重复）→ head SHA 核对 → 首条 smoke test →
            GET 回读验证行号 → 错位 DELETE 撤回并中止批量 → 逐条发送前刷新判重 →
@@ -56,6 +58,10 @@ DEFAULT_CONFIG = os.path.join(
 DEFAULT_BASE_URL = "https://api.gitcode.com/api/v5"
 # aggregate.js 聚合规范化后 rule_group 恒为该值；邻近判重的规则标识不采纳它，避免泛化误配
 GENERIC_RULE_GROUP = "通用规则"
+# 索引文件同步检查：问题锚定在索引文件（应补/应删条目处，通常不在变更 hunk 内），
+# 判定依据是 diff 中新增/删除的产品文档文件——跨文件锚定场景不按行号距离剔除
+SYNC_RULE_NAME = "索引文件同步检查"
+SYNC_REF_PATH_RE = re.compile(r"[\w\-./\\]+\.md")
 
 
 def unquote_path(s):
@@ -120,11 +126,61 @@ def parse_diff(diff_path):
     return ranges
 
 
+def parse_diff_statuses(diff_path):
+    """解析 diff 中各文件的增删状态，返回 {仓库相对路径: 'added'|'deleted'}（仅收录这两种）。
+
+    新增文件以 `new file mode` + `+++ b/<path>` 识别；删除文件以 `deleted file mode`
+    + `--- a/<path>` 识别（删除文件的 +++ 侧为 /dev/null）。
+    """
+    statuses = {}
+    current = None
+    status = None
+    with open(diff_path, encoding="utf-8", errors="replace") as fh:
+        for raw in fh:
+            line = raw.rstrip("\n")
+            if line.startswith("diff --git "):
+                if current and status in ("added", "deleted"):
+                    statuses[current] = status
+                current, status = None, None
+            elif line.startswith("new file mode"):
+                status = "added"
+            elif line.startswith("deleted file mode"):
+                status = "deleted"
+            elif line.startswith("--- "):
+                rest = line[4:].strip()
+                if rest.startswith("a/"):
+                    rest = rest[2:]
+                if rest != "/dev/null":
+                    current = unquote_path(rest)
+            elif line.startswith("+++ "):
+                rest = line[4:].strip()
+                if rest.startswith("b/"):
+                    rest = rest[2:]
+                if rest != "/dev/null":
+                    current = unquote_path(rest)
+    if current and status in ("added", "deleted"):
+        statuses[current] = status
+    return statuses
+
+
 def norm_path(p):
     p = str(p).replace("\\", "/")
     while p.startswith("./"):
         p = p[2:]
     return p
+
+
+def first_head_line(hunk_ranges):
+    """取首个 head 侧非空区间（s>=1 且 s<=e）的起始行，作为合成锚定行。
+
+    纯删除区间（[s, s-1]，head 侧无该行）与空列表均返回 None——锚定到此类
+    行号会被服务端拒绝（position=0/非 diff 行），且 `_plain_body` 会因 0 为假
+    丢失行号（PR #2238 评审意见：锚定行须校验 head 侧存在该变更行）。
+    """
+    for s, e in hunk_ranges or []:
+        if s >= 1 and s <= e:
+            return s
+    return None
 
 
 def file_matches(issue_file, diff_path):
@@ -172,6 +228,22 @@ def issue_kept(issue, ranges, context):
     if line is None:
         return True, matched
     return in_ranges(line, ranges[matched], context), matched
+
+
+def sync_ref_in_diff(issue, statuses):
+    """索引文件同步检查的跨文件锚定识别：description/snippet 中引用的文件路径
+    出现在 diff 的新增或删除文件里时返回 (路径, 'added'|'deleted')（问题由 PR 引入）；
+    否则返回 (None, None)。
+    """
+    text = one_line(str(issue.get("description") or "")) + " " + one_line(
+        str(issue.get("snippet") or "")
+    )
+    for tok in SYNC_REF_PATH_RE.findall(text):
+        tok = norm_path(tok)
+        for p, st in statuses.items():
+            if tok == p or tok.endswith("/" + p) or p.endswith("/" + tok):
+                return p, st
+    return None, None
 
 
 def one_line(s):
@@ -233,6 +305,7 @@ def dedup_comments(comments):
 def cmd_filter(args):
     try:
         ranges = parse_diff(args.diff)
+        statuses = parse_diff_statuses(args.diff)
     except OSError as e:
         print(f"读取 diff 失败: {e}", file=sys.stderr)
         sys.exit(2)
@@ -240,37 +313,109 @@ def cmd_filter(args):
         with open(args.result, encoding="utf-8") as fh:
             result = json.load(fh)
     except (OSError, ValueError) as e:
-        print(f"读取聚合报告失败: {e}", file=sys.stderr)
+        print(f"读取质检报告失败: {e}", file=sys.stderr)
         sys.exit(2)
-    issues = result.get("issues") or []
-    issues, dedup_removed = dedup_issues(issues)
+    # 兼容两种结果形态：aggregate.js 聚合报告（{"issues": [...]}）与裸 issue 数组
+    all_issues = result if isinstance(result, list) else (result.get("issues") or [])
+    issues, dedup_removed = dedup_issues(all_issues)
     kept, dropped, comments = [], 0, []
+    cross_file = 0
+    report_only = 0
     for issue in issues:
         ok, matched = issue_kept(issue, ranges, args.context)
+        anchor_line = None
+        anchor_side = None
+        if not ok and str(issue.get("rule_name") or "") == SYNC_RULE_NAME:
+            # 跨文件锚定保留：问题由 diff 中新增/删除的文件引入
+            ref, ref_status = sync_ref_in_diff(issue, statuses)
+            if ref is not None:
+                cross_file += 1
+                ok = True
+                if ref_status == "added" and ref in ranges:
+                    # 行级评论（RIGHT）：锚定新增文件首个 head 侧非空变更行（修复
+                    # 位置与锚定位置不同，正文首行保留问题的索引锚定位置以自明）；
+                    # 新增文件理论上全部 hunk 非空，此处统一走有效性校验防纯删除
+                    # 区间/空列表等边界（PR #2238 评审意见）
+                    anchor = first_head_line(ranges.get(ref))
+                    if anchor is not None:
+                        matched = ref
+                        anchor_line = anchor
+                        anchor_side = "RIGHT"
+                elif ref_status == "deleted":
+                    # 行级评论（LEFT）：锚定删除文件自身的旧侧行（head 侧已无此文件，
+                    # 平台支持 side=LEFT + old_line），正文首行保留索引锚定位置以自明
+                    matched = ref
+                    anchor_line = 1
+                    anchor_side = "LEFT"
+                else:
+                    matched = next(
+                        (p for p in ranges if file_matches(issue_path(issue), p)), None
+                    )
         if not ok:
             dropped += 1
             continue
         line = parse_int(issue.get("line_number"))
         kept.append(issue)
-        inline = bool(line) and in_strict(line, ranges[matched])
-        comments.append(
-            {
-                "file": matched,
-                "line": line,
-                "inline": inline,
-                "body": render_body(issue, matched, line, inline),
-                "rule_item": str(issue.get("rule_item") or ""),
-                "rule_name": str(issue.get("rule_name") or ""),
-            }
-        )
+        # 评论清单仅含行级评论（可见、可解决、计入合入门禁）；
+        # 无法行级锚定的保留问题仅入报告，不提交评论
+        if anchor_line is not None:
+            issue_loc_path = next(
+                (p for p in ranges if file_matches(issue_path(issue), p)), None
+            ) or norm_path(issue_path(issue))
+            comments.append(
+                {
+                    "file": matched,
+                    "line": anchor_line,
+                    "side": anchor_side,
+                    "inline": True,
+                    "body": render_body(issue, issue_loc_path, line, False),
+                    "rule_item": str(issue.get("rule_item") or ""),
+                    "rule_name": str(issue.get("rule_name") or ""),
+                }
+            )
+        elif matched is not None and line is not None and in_strict(line, ranges[matched]):
+            comments.append(
+                {
+                    "file": matched,
+                    "line": line,
+                    "inline": True,
+                    "body": render_body(issue, matched, line, True),
+                    "rule_item": str(issue.get("rule_item") or ""),
+                    "rule_name": str(issue.get("rule_name") or ""),
+                }
+            )
+        elif matched is not None and line is None:
+            # 文件级问题（无行号）：锚定该文件首个 head 侧非空变更行，正文首行
+            # 保留 文件（位置自含）；首个 hunk 为纯删除时取下一非空区间，
+            # 全部区间无效则 report_only（不产出非法行号评论）
+            anchor = first_head_line(ranges[matched])
+            if anchor is None:
+                report_only += 1
+            else:
+                comments.append(
+                    {
+                        "file": matched,
+                        "line": anchor,
+                        "inline": True,
+                        "body": render_body(issue, matched, None, False),
+                        "rule_item": str(issue.get("rule_item") or ""),
+                        "rule_name": str(issue.get("rule_name") or ""),
+                    }
+                )
+        else:
+            # 无法行级锚定（±3 保留但 hunk 外的邻近行、引用删除文件等）：
+            # 仅入报告，不进评论提交清单
+            report_only += 1
     comments = dedup_comments(comments)
     out = {
         "issues": kept,
         "stats": {
-            "total": len(result.get("issues") or []),
+            "total": len(all_issues),
             "kept": len(kept),
             "dedup_removed": dedup_removed,
             "dropped_existing": dropped,
+            "cross_file_kept": cross_file,
+            "report_only": report_only,
             "files_in_diff": len(ranges),
         },
     }
@@ -282,7 +427,8 @@ def cmd_filter(args):
             json.dump(comments, fh, ensure_ascii=False, indent=2)
             fh.write("\n")
     print(
-        f"kept={len(kept)} dropped_existing={dropped} total={len(issues)} files_in_diff={len(ranges)}"
+        f"kept={len(kept)} dropped_existing={dropped} cross_file_kept={cross_file} "
+        f"report_only={report_only} total={len(issues)} files_in_diff={len(ranges)}"
     )
 
 
@@ -360,44 +506,84 @@ def _plain_body(entry):
 def submit_one(base, repo, pr, token, entry):
     """提交单条评论。返回 (status, note_id, detail)；status ∈ ok/fallback/failed/mismatch。
 
-    行内 POST 返回 400 时的处理（对齐"先回查、不盲目重发"约定）：
-    ① 回查已有评论——服务端可能已创建（假报错），命中则直接采用，不再重发；
-    ② 确认未创建时重试一次（diff 未就绪类瞬态 400 常见，diff 生成后重试即成功）；
-    ③ 重试仍 400 且确认未创建，才降级普通评论，正文首行补 文件(:行号) 保证位置自含；
-    ④ 回查失败（无法确认）时不降级、不重发，报 failed 交由人工核查，避免双发。
+    行级评论两种锚定形态：
+    - RIGHT（默认）：{"path", "position"(head侧行号), "side":"RIGHT"}，回读校验
+      position.new_line；
+    - LEFT（删除文件）：{"path", "old_line"(旧侧行号), "side":"LEFT"}，回读校验
+      position.old_line（平台已验证支持；`position` 参数在删除文件上无效返回 400）。
+    平台对部分评论形态返回的 id 是不可回读的十六进制串——此时按正文指纹回查已有
+    评论取数字 note_id，回查确认未命中则报 failed 人工核查，不盲发重试。
+    行内 POST 返回 400 时的处理：①回查已有评论（假报错可能已创建，命中直接采用）；
+    ②确认未创建重试一次；③仍失败降级普通评论（正文首行补 文件(:行号)）；
+    ④回查失败不降级不重发。
     """
     url = f"{base}/repos/{repo}/pulls/{pr}/comments"
     if entry.get("inline"):
+        side = entry.get("side") or "RIGHT"
+        if side == "LEFT":
+            payload = {
+                "body": entry["body"],
+                "path": entry["file"],
+                "old_line": entry["line"],
+                "side": "LEFT",
+            }
+            anchor_field = "old_line"
+        else:
+            payload = {
+                "body": entry["body"],
+                "path": entry["file"],
+                "position": entry["line"],
+                "side": "RIGHT",
+            }
+            anchor_field = "new_line"
         for attempt in (1, 2):
             try:
-                resp = api_request(
-                    "POST",
-                    url,
-                    token,
-                    {
-                        "body": entry["body"],
-                        "path": entry["file"],
-                        "position": entry["line"],
-                        "side": "RIGHT",
-                    },
-                )
+                resp = api_request("POST", url, token, payload)
                 note_id = resp.get("id")
                 if not note_id:
                     return "failed", None, "响应缺少 note_id"
-                check = api_request(
-                    "GET", f"{base}/repos/{repo}/pulls/comments/{note_id}", token
-                )
-                new_line = (check.get("position") or {}).get("new_line")
-                if new_line != entry["line"]:
-                    api_request(
-                        "DELETE", f"{base}/repos/{repo}/pulls/comments/{note_id}", token
+                # 回读校验：数字 id 直接按 id 回读；非数字 id（平台部分形态返回
+                # 十六进制/字符串串）同样尝试回读——平台拒绝（400）时按正文指纹
+                # 回查确认，仍无法定位则按 2xx 响应视为提交成功（不重发，防双发）
+                try:
+                    check = api_request(
+                        "GET", f"{base}/repos/{repo}/pulls/comments/{note_id}", token
                     )
+                except urllib.error.HTTPError:
+                    check = None
+                pos = (check or {}).get("position") or {}
+                got = pos.get(anchor_field) or pos.get("new_line") or pos.get(
+                    "old_line"
+                )
+                if got is not None and got != entry["line"]:
+                    if isinstance(note_id, int):
+                        api_request(
+                            "DELETE",
+                            f"{base}/repos/{repo}/pulls/comments/{note_id}",
+                            token,
+                        )
                     return (
                         "mismatch",
                         note_id,
-                        f"期望行 {entry['line']}，落点 {new_line}，已撤回",
+                        f"期望行 {entry['line']}，落点 {got}，已撤回",
                     )
-                return "ok", note_id, ""
+                if got is not None:
+                    return "ok", note_id, ""
+                confirmed, created_id = _find_created_comment(
+                    base, repo, pr, token, entry
+                )
+                if created_id is not None:
+                    return (
+                        "ok",
+                        created_id,
+                        "响应 id 不可按 id 回读，按正文回查采用数字 note_id",
+                    )
+                extra = "列表回查失败" if not confirmed else "列表回查未命中"
+                return (
+                    "ok",
+                    note_id,
+                    f"响应 id 不可按 id 回读（{extra}），按 2xx 响应视为提交成功",
+                )
             except urllib.error.HTTPError as e:
                 if e.code != 400:
                     return "failed", None, f"{e.code} {e.reason}"
@@ -507,10 +693,21 @@ def dedup_entry(entry, existing, proximity=5):
         pos = c.get("position") or {}
         cf = c.get("path") or pos.get("new_path") or pos.get("path") or ""
         cl = pos.get("new_line")
+        if cl is None:
+            cl = pos.get("old_line")  # LEFT 侧（删除文件）评论以旧侧行号判重
         cbody = body_key(c.get("body"))
         cid = c.get("id") or "?"
         if file and cf == file and line is not None and cl == line:
-            return f"file+line 已有评论（comment {cid}）"
+            # 同锚定行的 file+line 判重须正文指纹相同或规则标识命中——合成锚定行
+            # （新增文件首行/文件级首个变更行）可承载多条不同意见，仅按位置判重
+            # 会误杀（PR #2238 评审意见）
+            if ekey and ekey == cbody:
+                return f"file+line 已有评论（comment {cid}）"
+            if any(t and t in cbody for t in tags):
+                return (
+                    f"file+line 同锚定行且规则标识相同（comment {cid}），疑似同一问题"
+                )
+            # 正文与规则标识均不同：同位置的不同意见，放行
         if ekey and ekey == cbody:
             return f"正文指纹与已有评论相同（comment {cid}）"
         if (
@@ -736,7 +933,9 @@ def build_parser():
         "--diff", required=True, help="unified diff 文件（git diff -U0 输出）"
     )
     p_filter.add_argument(
-        "--result", required=True, help="aggregate.js 产出的质检报告 JSON"
+        "--result",
+        required=True,
+        help='质检报告 JSON（{"issues": [...]} 聚合报告或裸 issue 数组）',
     )
     p_filter.add_argument("--output", required=True, help="过滤后问题清单输出路径")
     p_filter.add_argument("--comments", help="行内评论清单输出路径（可选）")

@@ -1,0 +1,37 @@
+call_cycles: 8
+clock_ghz: 1.65
+dtypes:
+  fp32: 4
+hardware: ascend_950DT_9582
+loop_cycles: 0
+operations:
+  add:fp32:
+    lanes: 64
+    latency: 1
+    occupancy:
+      alu: 1
+  broadcast:fp32:
+    lanes: 64
+    latency: 1
+    occupancy:
+      alu: 1
+  copy:fp32:
+    lanes: 64
+    latency: 1
+    occupancy:
+      alu: 1
+  load:fp32:
+    lanes: 64
+    latency: 1
+    occupancy:
+      mem: 1
+  store:fp32:
+    lanes: 64
+    latency: 1
+    occupancy:
+      mem: 1
+resources:
+  alu: 1
+  mem: 1
+source: 教程合成成本。每次调用 8 周期，每条指令 64 个 FP32 元素，未经设备校准。
+version: vf_analytic_v1

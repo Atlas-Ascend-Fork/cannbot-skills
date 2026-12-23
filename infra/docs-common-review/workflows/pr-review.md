@@ -30,6 +30,9 @@ git checkout pr_<pr_number>
 ## 阶段 2：获取变更清单
 
 ```bash
+# 预创建落盘目录：shell 重定向与脚本 open 均不创建父目录，缺目录时本阶段与阶段 3 的 filter 落盘都会失败
+# （本地模式的预创建在其第 1 步，晚于本阶段，且不含 temp/；PowerShell 等价：New-Item -ItemType Directory -Force -Path "<项目根>/output/temp"）
+mkdir -p "<项目根>/output/temp"
 # 三个点(...) + 基于 upstream/<目标分支>；本地 master 可能落后，禁止用本地分支做基准
 git diff remotes/upstream/<目标分支>...pr_<pr_number> --name-only -- '*.md'
 git diff remotes/upstream/<目标分支>...pr_<pr_number> -U0 -- '*.md' > <项目根>/output/temp/pr_changes.diff
@@ -54,7 +57,7 @@ python3 <skill_base>/scripts/pr_review_filter.py filter \
   --comments "<项目根>/output/temp/pr-comments.json"
 ```
 
-   过滤规则：问题行号落在该文件变更行 ±3 行（`--context` 可调）→ 保留；行号在变更范围之外 → 存量问题剔除；无行号的文件级问题在文件属 PR 变更时保留。保留问题中行号**严格落在变更 hunk 内**的渲染为行内评论（`"inline": true`），其余仅入报告。
+   过滤规则：问题行号落在该文件变更行 ±3 行（`--context` 可调）→ 保留；行号在变更范围之外 → 存量问题剔除；无行号的文件级问题在文件属 PR 变更时保留。**例外（跨文件锚定）**：`索引文件同步检查`的问题以 diff 中新增/删除的文件为判定依据，其锚定行位于索引文件（应补/应删条目处）、通常不在变更 hunk 内——此类问题在 description/snippet 引用了本 PR 新增/删除的文件时视为 PR 引入并保留（stats 记入 `cross_file_kept`），引用文件为**新增文件**时锚定其首个变更行，引用文件为**删除文件**时锚定删除文件自身的旧侧行（`side: "LEFT"` + `old_line`，平台已实测支持）——两种情形正文首行均保留问题的索引锚定位置 `索引文件:行号`（避免修复位置与锚定位置混淆）。**评论提交清单仅含行级评论**（确保提交到 PR 的每条意见都在 diff 视图可见、可解决、并计入"全部讨论已解决才能合入"门禁）：行号严格落在变更 hunk 内的锚定该行；文件级（无行号）问题锚定所属变更文件的首个变更行（正文首行保留 文件）；跨文件锚定的索引同步问题按上述规则锚定（新增文件 RIGHT / 删除文件 LEFT）；**无法行级锚定的保留问题（±3 保留但 hunk 外的邻近存量行等）仅入报告、不进入评论提交清单**（stats 记入 `report_only`）。运行期唯一兜底例外：行内 POST 重试失败时按「阶段 5」降级为普通评论。
    `python3` 不可用或脚本失败 → 明示"未做红线过滤"，报告退化为本地检查全量结果，禁止编造过滤统计。
 
 **只检视 PR 变更引入的问题**：目标分支上已存在的问题不重复报告（过滤已保证）；与全仓既有惯例一致的表述不算问题。
@@ -96,7 +99,7 @@ python3 <skill_base>/scripts/pr_review_filter.py filter \
 - 首行：`[级别] [问题大类] [规则项名称] [规则名称]`——四个中括号分别取 `rule_level` / `rule_group` / `rule_item` / `rule_name`，与问题契约字段名一一对应，行内评论锚定在对应行上，正文**不重复文件与行号**（问题大类或规则名称为空时省略对应中括号；如 `[严重] [通用规则] [punctuation-check] [中英文符号混用]`）。**例外**：降级为普通评论（无行内锚定）或文件级问题时，首行保留 `文件(:行号)`，位置信息自含
 - 正文仅保留 **问题** 与 **建议** 两段：首行已含级别、检查项、文件与行号，正文不重复这些信息。评论须自明——「问题」写清现象与违反的要求，「建议」给出明确、可直接落地的修改
 
-**行内评论字段**：GitCode 接受 GitHub 风格的三个扁平字段——`path`（文件路径，必填）、`position`（**PR head 侧绝对行号**，直接取报告中的 `文件:行号`，无需 diff hunk 偏移反算）、`side`（默认 `"RIGHT"`）。POST 只接受扁平字段，勿写嵌套 `position` 对象（会被 400 拒绝）。
+**行内评论字段**：GitCode 接受 GitHub 风格的三个扁平字段——`path`（文件路径，必填）、`position`（**PR head 侧绝对行号**，直接取报告中的 `文件:行号`，无需 diff hunk 偏移反算）、`side`（默认 `"RIGHT"`）。POST 只接受扁平字段，勿写嵌套 `position` 对象（会被 400 拒绝）。**删除文件上的行级评论**使用 `old_line`（旧侧行号）+ `side: "LEFT"`（`position` 参数在删除文件上无效，返回 400，已实测验证）；部分评论形态的响应返回不可回读的十六进制 id——脚本按正文指纹回查已有评论取数字 note_id，回查未命中报 failed 人工核查。
 
 **提交方法**（未安装 gitcode-toolkit 时；已安装则优先委托其 `references/pr-inline-comment-workflow.md` 与配套脚本，token 遵循其 token-config 约定，且须同样执行本节去重与逐条复查要求）：
 

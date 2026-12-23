@@ -13,7 +13,7 @@
         "eval_mode": "text"
       },
       "prompt": "对 infra/docs-common-review/docs-compliance-check/evals/dataset/overview.md 做合规性检查，重点看术语、敏感词和表格规范，这次跳过标签检查。",
-      "expected_output": "1. 按 SKILL.md 工作流执行：数据准备（读 references/rules.md 及规则引用的 terms-and-abbreviations.md、sensitive-words-internal.md 等参考资料，带行号读取文档）→ 逐规则逐行检查 → 依次执行 scripts/ 下 tag_checker.js（解析到 --skip-tag 时跳过，仓名取项目根目录末级目录名）、encoding_format_checker.js、prohibited_words_checker.js、null_cell_checker.js、catalog_num_checker.js。\n2. 只使用规则文件中明确定义的规则，规则名称与规则文件完全一致（如\"术语检查\"），每处问题独立报告，行号从带行号的文档内容中直接获取。\n3. 结果仅写入 output/compliance-markdown-check-result.json（统一 issue JSON 结构），无问题的检查项严禁报告；质检期间不输出解释性文字；完成后清理中间结果文件（tag_check_result.json 等临时产物）。",
+      "expected_output": "1. 按 SKILL.md 工作流执行：数据准备（读 references/rules.md 及规则引用的 terms-and-abbreviations.md、sensitive-words-internal.md 等参考资料，带行号读取文档）→ 逐规则逐行检查 → 依次执行 scripts/ 下 11 个检查脚本（步骤 2.3~2.13，顺序强制）：tag_checker.js（解析到 --skip-tag 时跳过，仓名取项目根目录末级目录名）、encoding_format_checker.js（--skip-encoding 时跳过）、prohibited_words_checker.js、null_cell_checker.js、catalog_num_checker.js、formula_checker.js、caption_num_checker.js、product_model_naming_checker.js、product_tag_wrapping_checker.js、index_sync_checker.js、index_file_checker.js。\n2. 只使用规则文件中明确定义的规则，规则名称与规则文件完全一致（如\"术语检查\"），每处问题独立报告，行号从带行号的文档内容中直接获取。\n3. 结果仅写入 output/compliance-markdown-check-result.json（统一 issue JSON 结构），无问题的检查项严禁报告；质检期间不输出解释性文字；每步完成后输出对应 CHECKPOINT；完成后清理中间结果文件（tag_check_result.json 等临时产物）。",
       "expectations": [],
       "files": []
     },
@@ -59,6 +59,51 @@
       },
       "prompt": "对一篇不含公式、文档类引用、锚点引用、链接和引用块的普通 Markdown 文档执行 LLM 规则检查时，8 条规则的覆盖记录应如何输出？公式语法、引用规范、锚点使用、链接形式、引用块规范这五条规则此时怎么处理？",
       "expected_output": "应说明按\"逐行扫描执行规范\"第 4 节为每文件每条规则输出一行 [COVERED] 记录，行内按编号子项/检查对象逐一过账列全状态：敏感词检查按 sensitive-words-internal.md 章节、隐私检查按工号/IP/姓名/邮箱/手机号等对象列出；公式语法、引用规范、锚点使用、链接形式、引用块规范五条条件触发规则先做特征判定，命中记\"触发\"，未命中记\"未触发（缺失的特征）\"并保留记录。全部 [COVERED] 记录齐全（文档列表 × 8 条 LLM 规则，每条列全子项/对象状态）后才允许进入脚本检查步骤；\"未触发\"留痕用于区分\"没触发\"与\"没查出\"，未触发子项不计问题、只记判定，不得省略记录。",
+      "expectations": [],
+      "files": []
+    },
+    {
+      "id": 5,
+      "title": "产品型号命名合规检查：数据源单点与变体判定边界",
+      "config": {
+        "max_tokens": 160000,
+        "ascend_platforms": [
+          "A2"
+        ],
+        "eval_mode": "text"
+      },
+      "prompt": "执行产品型号命名合规检查（步骤 2.10）时：①文档中出现\"Ascend 950\"\"950PR系列\"\"Atlas A3系列\"\"Ascend950\"\"950PR & 950DT\"等写法，应如何判定与报告？②产品型号规范命名清单从哪里获取，规范文档更新产品型号后需要改哪些文件？③围栏代码块、HTML 注释（含 npu 标签行）、行内代码、链接 URL 中出现的型号写法如何处理？",
+      "expected_output": "①按 references/npus.json 的 canonical 规范命名先行严格移除，再以宽松检测器扫描残留产品型号 token：残留即变体，逐处独立报告（rule_name 为\"产品型号命名合规检查\"，级别\"一般\"），修改建议给出对应规范命名全称（如\"Ascend 950\"→\"Ascend 950PR&950DT系列产品\"）；规范命名本身不报。②唯一数据源为技能内 references/npus.json（canonical + npu_mapping），脚本内部自动定位；权威来源为 cann/docs 文档写作规范\"产品型号命名规范\"与\"产品标签使用规范\"，规范更新后仅需同步更新该 json 文件（npu 标签取值合法性同样由它派生，npus.json 已移除）。③四类区域均不参与扫描：代码块/注释/行内代码/链接 URL 中的型号写法不报；④拆分形式（Ascend 960PR系列产品/Ascend 960DT系列产品/Ascend 950PR系列产品/Ascend 950DT系列产品）为允许的规范写法不报，仅 PR 或仅 DT 的未打全后缀写法仍报并建议对应拆分规范名；⑤接口/命令参数的传值上下文（赋值 soc=Ascend950、CLI 参数 -s Ascend950、\"如：\"示例值等）不检查——按代码实际，仅描述类说明检查，严禁扩展检查范围。",
+      "expectations": [],
+      "files": []
+    },
+    {
+      "id": 6,
+      "title": "产品文档范围依赖：comterms 缺失时跳过不产误报",
+      "config": {
+        "max_tokens": 160000,
+        "ascend_platforms": [
+          "A2"
+        ],
+        "eval_mode": "text"
+      },
+      "prompt": "对一个非产品文档仓（项目根目录下不存在 specification/comterms.md）执行合规检查时，步骤 2.11 产品标签覆盖检查、2.12 索引文件同步检查、2.13 索引文件规范检查应如何执行？步骤 2.10 是否受影响？若强行在没有产品文档范围依据的情况下报告\"产品定制点未打标\"或\"索引未同步\"问题是否正确？",
+      "expected_output": "三项检查依赖 specification/comterms.md 判定产品文档范围（comterms.md 中链接到的索引文件所直接链接的 md 文件属于产品文档）：comterms.md 缺失或其中未链接本仓索引文件时，2.11/2.12/2.13 自动跳过并在 stderr 提示，不产出任何误报记录，跳过情况在汇总输出时如实说明。步骤 2.10 产品型号命名合规检查不依赖 comterms.md，对全部待检文档正常执行。强行报告不正确：违反\"只报告真实存在问题的检查项\"与产品文档判定依据，无法确认文件属于产品文档范围时严禁产出产品文档专属检查项的问题。",
+      "expectations": [],
+      "files": []
+    },
+    {
+      "id": 7,
+      "title": "产品标签取值一致性检查（全文档生效）：块内产品名的取值须包含于最近一层标签 npu 取值",
+      "config": {
+        "max_tokens": 160000,
+        "ascend_platforms": [
+          "A2"
+        ],
+        "eval_mode": "text"
+      },
+      "prompt": "产品标签取值一致性检查（全部文档生效，不依赖产品文档范围）中，已打标的标签块如何校验块内产品名与标签 npu 取值的对应关系？例如 npu=\"950,A3,910b\" 的标签块内列出 Ascend 950PR&950DT系列产品、Atlas A3系列产品、Atlas A2系列产品 与 Atlas 200I/500 A2推理产品，分别如何判定？未正确闭合的标签块如何处理？",
+      "expected_output": "对标签块内正文逐行扫描产品型号提及（标签标记行本身不扫），反查 references/npus.json 的 npu_mapping 得到该产品对应取值，校验其是否包含于最近一层标签（嵌套时取最内层）的 npu 取值列表：Ascend 950PR&950DT系列产品→950、Atlas A3系列产品→A3、Atlas A2系列产品→910b 均包含于 npu=\"950,A3,910b\"，不报；Atlas 200I/500 A2推理产品→310b 不在取值列表中，报严重问题（rule_name 为\"产品标签取值一致性检查\"），建议将 310b 补入标签取值或确认该产品行误写。\"适用于以下产品\"等引导行无产品提及不报。未正确闭合的标签块不参与取值一致性（其结构缺陷由芯片标签合法性检查报告）。严禁扩展检查范围。",
       "expectations": [],
       "files": []
     }

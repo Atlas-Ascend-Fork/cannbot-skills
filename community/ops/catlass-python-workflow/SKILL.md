@@ -38,11 +38,12 @@ CATLASS Python 知识位于 cannbot-knowledge 仓库的 `knowledge/ops/catlass-d
 4. **查产物**：确认工作区已有文件（`DESIGN.md`、`reference.py`、`definition.json`、
    `workload.jsonl`、`workload_dev.jsonl`、主实现文件、`solution.json`、`ITERATIONS.md`）。
    以文件系统为准，不凭对话记忆续跑。
-5. **定 DSL 版本**：用户提示或任务文件已声明时直接采用；否则读取当前 Python 环境已安装
-   版本（`importlib.metadata.version("ascend-catlass-python")`）。本地未安装时，可交互则先向
-   用户确认一次；无法交互时默认 `2.2.0`。这里只确定版本号，不得把 site-packages 里的
-   实现或源码当作 catlass 样例。目标版本写入阶段卡与 `DESIGN.md`；远端实际版本不一致时
-   先停下确认。
+5. **定 DSL 版本**：统一按 `2.3.0` 执行，包名为 `ascend-catlass`。用户提示或任务文件
+   已声明版本时直接采用；否则读取当前 Python 环境已安装版本
+   （`importlib.metadata.version("ascend-catlass")`），读到的版本必须为 `2.3.0`。
+   未安装或版本不是 `2.3.0` 时，按 `2.3.0` 安装后再继续，不降级、不兼容其他版本。
+   这里只确定版本号，不得把 site-packages 里的实现或源码当作 catlass 样例。目标版本写入
+   阶段卡与 `DESIGN.md`；远端实际版本不一致时先停下确认。
 6. **刷新参考源码（design / develop 的硬前置）**：删除已存在的
    `.catlass-python/references/catlass`，按 §6 重新下载并解压 master 归档包。下载结果必须
    是 ZIP；若得到 HTML 页面、空文件，或解压后没有 `examples/python/tla_dsl`，视为阻塞：

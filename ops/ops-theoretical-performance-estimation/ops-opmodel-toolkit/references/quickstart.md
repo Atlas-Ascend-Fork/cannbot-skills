@@ -12,6 +12,7 @@
 mkdir -p work
 test ! -e work/my_matmul
 cp -R "$OPMODEL_SKILL_DIR/assets/examples/matmul" work/my_matmul
+chmod -R u+w work/my_matmul
 python "$OPMODEL_SKILL_DIR/scripts/run_case.py" work/my_matmul \
   --case work/my_matmul/case.yaml --output work/baseline
 ```

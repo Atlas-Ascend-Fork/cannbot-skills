@@ -1,0 +1,13 @@
+hardware: ascend_950PR
+inputs:  {X: {shape: [512], dtype: fp32, location: HBM}}
+outputs: {Y: {shape: [512], dtype: fp32, location: HBM}}
+formula: Y = X
+finite:
+  events:
+    - {id: load, route: [GM, UB], bytes: 2048, hbm_bytes: 2048}
+    - {id: store, after: [load], route: [UB, GM], bytes: 2048, hbm_bytes: 2048}
+  commits: {Y: [store]}
+  trapezoid:
+    resource: MTE2_AIV/g0:AIV:0
+    head: {fixed_cycles: 1, window_cycles: 35}
+    tail: {fixed_cycles: 2, window_cycles: 20}

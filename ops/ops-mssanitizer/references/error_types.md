@@ -27,7 +27,8 @@
 - 缓冲区大小不足
 
 **修复步骤**：
-1. 根据 serialNo 定位代码位置（编译时添加 `-g`）
+
+1. 用告警的 PC 和 `serialNo` 关联指令，再用对应 kernel 的调试信息定位源码。
 2. 检查地址计算逻辑
 3. 检查数据搬运参数（元素数量 vs 字节数）
 4. 检查缓冲区大小分配
@@ -190,7 +191,7 @@ mssanitizer -t memcheck --check-cann-heap=yes --leak-check=yes -- python3 test.p
 |------|------|------|
 | `at 0x... on GM` | 全局内存地址 | 分析内存布局 |
 | `in block N on device M` | Block 和 Device ID | 定位并行问题 |
-| `serialNo:N` | 指令序列号 | 定位代码位置（需 `-g` 编译） |
+| `serialNo:N` | 本次检测记录的指令序号 | 关联设备记录和告警，结合对应 kernel 的 PC 与调试行号定位源码 |
 | `size N` | 访问字节数 | 判断数据类型 |
 | `Address was not allocated` | 内存分配状态 | illegal_free 定位 |
 | `Block was allocated at` | 分配点信息 | memory_leak 定位 |
@@ -199,32 +200,13 @@ mssanitizer -t memcheck --check-cann-heap=yes --leak-check=yes -- python3 test.p
 
 ## 问题定位技巧
 
-### 1. 使用 serialNo 定位源码
+### 1. 关联告警指令和源码
 
-**编译选项**：
-```bash
-# AscendC 算子编译
-cmake -DCMAKE_CXX_FLAGS="-g -O0" ..
-
-# Triton 算子（JIT 自动处理）
-# 无需手动设置
-```
-
-**定位步骤**：
-1. 记录日志中的 serialNo（如 serialNo:22）
-2. 查看编译生成的汇编或中间代码
-3. 对应到源码位置
+记录同一次 launch 的设备、block、PC 与 `serialNo`，用实际下发的二进制和对应调试信息解析源码。行号缺失时，按当前 SoC 选择插桩方式并重建，见 [定位源码行](mssanitizer-alert-analysis-guide.md#定位源码行)。
 
 ### 2. 地址分析
 
-**GM 地址范围**：
-- AscendC: 通常为 0x12c000000000 ~ 0x12c0ffffffff
-- Triton: 依框架分配而定
-
-**分析步骤**：
-1. 记录错误地址（如 0x12c000000010）
-2. 计算与预期地址的偏差
-3. 判断越界方向和范围
+按同一轮执行的分配、权限和释放记录确定 GM 实际地址区间。对照访问起点、字节数、张量布局和对应块的有效范围。非连续输入还需区分张量逻辑范围、底层 storage 和设备分配边界。 [初步排查](mssanitizer-alert-analysis-guide.md#4-初步排查)
 
 ### 3. 大小分析
 
@@ -255,6 +237,8 @@ bash run_unified_mssanitizer.sh <script.py> <cann_root>
 
 ### 验证标准
 
+先确认原用例命中目标 kernel，且对应检测器实际覆盖该插桩路径并完成检测。
+
 | 检测项 | 验证条件 | 说明 |
 |--------|---------|------|
 | memcheck | 退出码为0且结构化错误条目为0 | 无非法访问和泄漏 |
@@ -262,13 +246,13 @@ bash run_unified_mssanitizer.sh <script.py> <cann_root>
 | initcheck | 退出码为0且无真实错误条目 | boundary_check报告仍需结合代码判断 |
 | synccheck | 退出码为0且结构化错误条目为0 | 无同步问题 |
 
-非零退出码表示检测未完成。即使日志为空，也不能将该检测项标记为通过。
+默认情况下，非零退出码表示检测失败或未完成。开启 `--error-exitcode` 时，结合应用退出状态和结构化报告区分运行失败与检测到 `ERROR` 级异常。 [自定义退出码](../SKILL.md#自定义退出码)
 
 ### 汇总报告评级
 
 | 评级 | 条件 | 建议 |
 |------|------|------|
-| 🟢 **良好 (GOOD)** | 所有检测项无错误 | 算子内存安全性良好 |
+| 🟢 **良好 (GOOD)** | 所有检测项均命中目标、实际覆盖并完成，退出码和错误数均为 0 | 本次检测范围内通过 |
 | 🟡 **中等 (MODERATE)** | 存在少量内存泄漏 | 建议尽快修复泄漏 |
 | 🔴 **严重 (CRITICAL)** | 存在非法访问、越界写入 | 必须立即修复 |
 

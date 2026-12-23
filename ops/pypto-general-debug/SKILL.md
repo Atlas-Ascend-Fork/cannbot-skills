@@ -21,7 +21,7 @@ Tile-shape failures (`L0A/L0B/L0C/L1` exceeded, tile alignment, missing tile sha
 
 ## Failure History
 
-Every iteration must log:
+For handoff, log every iteration in the **Development & debug log** section of `custom/<operator_name>/MEMORY.md`:
 - hypothesis,
 - exact changed location,
 - result,
@@ -34,14 +34,13 @@ This is mandatory.
 
 ## Strategy Switching Rules
 
-These rules are mandatory.
+These rules are mandatory. Record each attempt in [Failure History](#failure-history). If the same failure persists after three evidence-based attempts, revisit module boundaries or architecture.
 
-- repeated compile error → check the post-edit lint hook output (OL01-OL54 covers JIT structure, interface, shapes, dtypes); re-check kernel structure
-- repeated runtime error → run `diagnose_error(error_log=..., kernel_code=...)`; if no match, follow `references/error-codes.md`
-- repeated accuracy mismatch → check the post-edit lint hook output to rule out write-back bugs (OL02/OL51)
-- repeated same failure after three evidence-based attempts → revisit module boundaries or architecture
+- repeated compile error → use the post-edit lint hook output (OL01–OL54) and the [kernel implementation skeleton](../pypto-op-develop/templates/impl_template.py.tmpl) to re-check JIT structure, interfaces, shapes and dtypes. Log the hypothesis, exact changed location, result, next action and whether rollback occurred for each attempt.
+- repeated runtime error → run `diagnose_error(error_log=..., kernel_code=...)`; if no match, use the [situation → leaf map](references/DEBUG_GUIDEBOOK.md#quick-map-situation--leaf-file) (`references/error-codes.md` for an opaque error).
+- graph runs but outputs are wrong → first check the post-edit lint hook output to rule out write-back bugs (OL02/OL51). Find the write site for each declared output, e.g. `pypto.assemble(..., name)` or `name[:] = ...`.
 - integrated graph memory-conflict / copy-pass failure → stop assuming a local line fix; use staged fallback or create a minimal repro
-- opaque PyPTO error after the above → run `extract_pypto_calls.py`, then follow the op-by-op check protocol below
+- opaque PyPTO error → open only the leaf selected by the situation → leaf map. If still stuck, run `extract_pypto_calls.py` and follow the op-by-op check protocol below.
 
 ---
 
@@ -51,7 +50,7 @@ These rules are mandatory.
 
 ### Step 0 — Enumerate every `pypto` call (mandatory checklist)
 
-Run on the failing kernel file:
+Run from the project root containing `custom/`. Replace `<path-to-pypto-op-review>` with the installed skill directory (normally `.agents/skills/pypto-op-review` in a CANNBot workspace).
 
 ```bash
 python3 <path-to-pypto-op-review>/scripts/extract_pypto_calls.py custom/<operator_name>/<kernel_or_impl>.py
@@ -71,7 +70,7 @@ For call sites in the suspected region (or from index 1 upward if the fault is u
 
 ### Step 2 — Wrong numeric result: checkpoint bisection (not random edits)
 
-If the graph runs but outputs are wrong:
+If the graph runs and outputs are still wrong after checking their write-back:
 - Use `pypto-precision-compare` / checkpoint saves so golden and kernel dump tensors at aligned logical points.
 - Binary-search which checkpoint index diverges first; map that index back to the call-site range from Step 0.
 
@@ -84,7 +83,7 @@ Disabling arbitrary `pypto` lines inside one fused `@jit` usually invalidates th
 
 ### Step 4 — Plan file log (handoff-safe)
 
-Append to `custom/<operator_name>/MEMORY.md`:
+Append the following evidence to the [Failure History](#failure-history) entry in `custom/<operator_name>/MEMORY.md`:
 - Path to `extract_pypto_calls.py` output (or paste the table),
 - First doc mismatch or first diverging checkpoint index,
 - Hypothesis and patch; re-run validation.

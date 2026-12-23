@@ -1,6 +1,6 @@
 ---
 name: ops-design-paradigms
-description: 当需要设计或修订 Broadcast、Reduction、ArgReduce、Contraction 等算子范式方案，或查询对应算法、资源规划、语言实现约束和故障经验时使用；提供 AscendC regbase 与 CANNBotDSL 的设计依据、适用条件和验证要点。
+description: 当需要设计或修订 Broadcast、Reduction、ArgReduce、Contraction 等算子范式方案，叠加 NumericalStable 数值稳定化或 DynamicShape 值依赖契约，或查询对应算法、资源规划、语言实现约束和故障经验时使用；提供 AscendC regbase 与 CANNBotDSL 的设计依据、适用条件和验证要点。
 ---
 
 # 算子通用设计知识与范式指导
@@ -36,6 +36,7 @@ description: 当需要设计或修订 Broadcast、Reduction、ArgReduce、Contra
 | 当前问题 | 入口 |
 |---|---|
 | Broadcast、Reduction、Contraction、IndexGather、ScatterUpdate 方案与资源规划 | [范式索引表](references/paradigms/routes.yaml) |
+| NumericalStable 数值稳定化、DynamicShape 值依赖契约 | [范式索引表](references/paradigms/routes.yaml) 中的对应修饰范式入口，再按开发步骤读取根索引 |
 | Ascend C regbase 开发方法 | [开发指导](references/knowledge/regbase_development_guide.md) |
 | Ascend C API、实现模式、精度风险或开发经验 | [知识分类索引](references/knowledge/index.md) |
 | 缺少专用范式或语言适配层 | [Ascend C 通用方法](references/paradigms/general-methodology.md)、[DSL 通用方法](references/paradigms/general-methodology-dsl.md) |

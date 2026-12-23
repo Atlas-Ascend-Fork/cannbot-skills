@@ -19,7 +19,7 @@
 | **ascendc-env-check** | NPU 设备查询、CANN 环境验证 | — |
 | **ascendc-kirin-env-check** | 麒麟平台（Kirin NPU）端侧开发环境检查：开发依赖、CANN 双能力线（atc→omc / camodel sim 直调）、hdc 设备识别 | — |
 | **ops-kirin-device-verify** | 麒麟设备端到端验证：编译安装 vendor 包、生成 ONNX/裸 bin 与 golden、atc 转 OMC、HAP 安装与 hdc 推送、推理启动、输出回传与精度比对 | — |
-| **ascendc-cross-gen-migration** | 已有 AscendC 算子的 DAV_2201→DAV_3510、DAV_2201→DAV_2002、DAV_3510→DAV_2201、DAV_3510→DAV_9201/DAV_9202 跨架构迁移；按路线执行契约分析、改造、精度/性能验证及能力选择 | — |
+| **ascendc-cross-gen-migration** | 已有 AscendC 算子的 DAV_2201→DAV_3510、DAV_2201→DAV_2002、DAV_2201→DAV_3002、DAV_3510→DAV_2201、DAV_3510→DAV_9201/DAV_9202 跨架构迁移；按路线执行契约分析、改造、精度/性能验证及能力选择 | — |
 | **ascendc-tiling-design** | Tiling 和 Kernel 设计方法论，按算子类别分类 | — |
 | **ascendc-precision-debug** | 精度调试，症状-原因速查、常见陷阱 | — |
 | **ascendc-runtime-debug** | 运行时错误调试，错误码解析（161xxx/361xxx/561xxx） | — |
@@ -261,7 +261,6 @@
 | **model-infer-runtime-debug** | NPU 运行时错误诊断 |
 | **model-infer-multi-stream** | 多流并行优化 |
 | **model-infer-prefetch** | 权重预取适配 |
-| **model-infer-superkernel** | SuperKernel 适配 |
 | **model-infer-profiling** | 用 `torch_npu.profiler` 采集 PyTorch 推理性能数据（Level1 + PipeUtilization） |
 | **model-infer-perf-breakdown** | 把 kernel_details / trace 按模型结构切成 component 实例并分桶，输出 wall/bubble 中位数与异常 layer 单页 HTML |
 | **model-infer-harmony** | 麒麟 NPU 端侧（Kirin9030）ASR 模型 4bit 量化、omg 模型转换与 CANNPAK 打包 |
@@ -350,7 +349,7 @@
 | **tool-exception-dump** | AI Core Error 系统化诊断工作流（34 步）：环境与输入检查、场景判定与报错行定位、错误类型解码、单算子复现、证据链汇聚与修复建议，输出六段式证据链诊断报告，与 tool-msaicerr/tool-asys 分工协作 | — |
 | **tool-npu-compute** | 使用 npu-compute 选择和采集 NPU 性能指标、确认采集结果、解包 `.npu-rep`，并分析带宽、流水线、存储访问、缓存和资源冲突等数据；支持由多个采集项组成的指标集合（Set）和可单独选择的采集项（Section） | [查看](skills-usage.md#tool-npu-compute) |
 | **tool-npu-check** | 使用 npu-check 进行算子运行正确性检查：内存访问检查（memcheck）、同步配对检查（synccheck）、未初始化检查（initcheck）和访问竞争检查（racecheck）；支持检查类型选择、运行配置、日志采集与诊断解读，辅助定位算子问题 | — |
-| **npu-objdump-toolkit** | npu-objdump/msobjdump 算子编译产物分析：查看元数据与 ELF、提取 device ELF、反汇编 Ascend AICore 指令，并将异常 PC 定位到 OPP 对象、MIX AIC/AIV 物理符号和窄指令窗口 | — |
+| **tool-npu-objdump** | npu-objdump/msobjdump 算子编译产物分析：查看元数据与 ELF、提取 device ELF、反汇编 Ascend AICore 指令，并将异常 PC 定位到 OPP 对象、MIX AIC/AIV 物理符号和窄指令窗口 | — |
 | **tool-aml** | 为 oam-tools-diag 的 AICore STL 诊断模块（aicore_stl_detect）新增算子：自动生成 .cpp（host 规格+下发+注册）、.asc（kernel 下发包装）与 aic/aiv .cce 文件，并完成 host so 编译与注册校验 | — |
 
 ## 文档通用质检

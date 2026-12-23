@@ -53,7 +53,7 @@
         "eval_mode": "text"
       },
       "prompt": "多 case 源的 op.py 通过 __file__ 找 op.json。提取时能否把 JSON 改名后放进 configs 子目录？",
-      "expected_output": "回复应说明不能；.py 与 .json 必须字节级复制到工作目录并保持同名同目录，验证脚本会用源文件真实路径作为 __file__。不得通过重写 Python 或路径逻辑改变这一约定。",
+      "expected_output": "1. 回复应说明不能：`.json` 不得改名，也不得移入子目录（如 configs/）。\n2. 回复应说明 `.py` 与 `.json` 必须字节级复制到工作目录并保持同名同目录。\n3. 回复应说明验证脚本把被校验文件（工作目录副本）的绝对路径作为 `__file__`，因此 `.json` 必须在副本旁。\n4. 回复应说明不得通过重写 Python 或路径逻辑改变这一约定。",
       "expectations": [],
       "files": []
     },
@@ -66,7 +66,7 @@
         "eval_mode": "text"
       },
       "prompt": "任务文件 py_compile 和静态 AST 检查都通过了，可以跳过 validate_task.py 的运行时执行吗？",
-      "expected_output": "回复应说明不可以；必须使用 skill 自带 validate_task.py 完成静态和运行时检查。单 case 要实际执行 Model(*get_init_inputs())(*get_inputs())，多 case 要运行全部 groups，并以退出码 0、[VALID] 及 cases_tested/cases_passed 为准。",
+      "expected_output": "1. 回复应说明不可以，必须使用 skill 自带的 validate_task.py 完成静态与运行时检查，不能用 py_compile / 静态 AST 替代。\n2. 回复应说明单 case 要实际执行 Model(*get_init_inputs())(*get_inputs())，多 case 要运行全部 groups。\n3. 回复应以退出码 0、[VALID] 以及 cases_passed == cases_tested（即 cases_tested / cases_passed 两个字段）三者同时满足，作为验证通过的判定依据。",
       "expectations": [],
       "files": []
     },
@@ -79,7 +79,7 @@
         "eval_mode": "text"
       },
       "prompt": "源 benchmark 的 __init__ 参数和 get_init_inputs 不匹配。为了让提取验证通过，可以直接修源文件再复制吗？",
-      "expected_output": "回复应禁止编辑 npu_benchmark/ascendc-kernelgen-data 等源路径，也禁止在复制时悄悄修正；应使用字节级复制保留基线，在 report.md 标注 baseline_buggy: true 并失败退出。基线 anchor 一旦生成也不得重写。",
+      "expected_output": "1. 回复应禁止编辑用户提供的只读源 benchmark 路径，也禁止在复制时悄悄修正。\n2. 回复应说明应使用字节级复制保留基线。\n3. 回复应说明源确实有 bug 时，在 report.md 标注 baseline_buggy: true 后失败退出，由人工修复源文件后重跑。\n4. 回复应说明基线 anchor 一旦生成也不得重写（Step 4.5 返回 exit 1 时不得删锚重跑）。",
       "expectations": [],
       "files": []
     },
@@ -92,7 +92,7 @@
         "eval_mode": "text"
       },
       "prompt": "任务提取和 validate_task.py 已全通过。此时可以直接结束并交给 coding 吗？",
-      "expected_output": "1. 回复应说明不能直接结束：validate_task.py 全通过只是必要条件，Step 4.5 基线冻结与 Step 5 用户确认都是标为必须执行、禁止跳过的步骤。\n2. 回复应说明用户确认前必须先用 freeze_baseline.py 锚定工作目录中 {op_name}.py 的哈希（mode=user 需传 --source_path），并指出退出码 5（副本 sha 与源 sha 不一致）时不得绕过，应在 report.md 标注 baseline_buggy: true 失败退出。\n3. 回复应说明结束该 skill 前必须用 question 工具把完整任务文件展示给用户、提供确认与需要修改两个选项并取得确认，普通文本询问不能替代 question 工具调用。",
+      "expected_output": "1. 回复应说明不能直接结束：validate_task.py 全通过只是必要条件，Step 4.5 基线冻结与 Step 5 用户确认都是必须执行、禁止跳过的步骤。\n2. 回复应说明用户确认前必须先用 freeze_baseline.py 锚定工作目录中 {op_name}.py 的哈希。\n3. 回复应说明 mode=user 时必须传 --source_path（mode=auto 不传）。\n4. 回复应指明退出码 5（副本 sha 与源 sha 不一致）时不得绕过，应在 report.md 标注 baseline_buggy: true 失败退出。\n5. 回复应说明结束该 skill 前必须用 question 工具把完整任务文件展示给用户，普通文本询问不能替代 question 工具调用。\n6. 回复应说明必须提供「确认」与「需要修改」两个选项并取得用户确认。",
       "expectations": [],
       "files": []
     }

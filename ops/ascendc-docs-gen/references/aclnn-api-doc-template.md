@@ -4,7 +4,6 @@
 > 文档存放路径：`operators/{operator_name}/docs/aclnn{OperatorName}.md`
 > 格式依据：[ops-transformer Wiki](https://gitcode.com/cann/ops-transformer/wiki) 的 aclnn API 文档模板。下列支持度和参数仅为格式示例，须按目标接口源码核验。
 
-
 ## 产品支持情况
 
 > **写作规范：阐述接口适用的产品型号。**
@@ -220,7 +219,7 @@ aclnnStatus aclnn{Op}(
     <tr>
       <td>executor（aclOpExecutor**）</td>
       <td>输出</td>
-      <td>返回op执行器，包含了算子计算流程。</td>
+      <td>返回算子执行器，包含了算子计算流程。</td>
       <td>-</td>
       <td>-</td>
       <td>-</td>
@@ -298,7 +297,7 @@ aclnnStatus aclnn{Op}(
   <tbody>
     <tr><td>workspace（void*）</td><td>输入</td><td>在Device侧申请的workspace内存地址。</td></tr>
     <tr><td>workspaceSize（uint64_t）</td><td>输入</td><td>在Device侧申请的workspace大小，由第一段接口aclnn{Op}GetWorkspaceSize获取。</td></tr>
-    <tr><td>executor（aclOpExecutor*）</td><td>输入</td><td>op执行器，包含了算子计算流程。</td></tr>
+    <tr><td>executor（aclOpExecutor*）</td><td>输入</td><td>算子执行器，包含了算子计算流程。</td></tr>
     <tr><td>stream（aclrtStream）</td><td>输入</td><td>指定执行任务的Stream。</td></tr>
   </tbody></table>
 
@@ -621,10 +620,8 @@ sparseBlockIdx、sparseBlockCount的shape由layoutSparsePattern决定，当前la
 - [ ] 具备操作指导性，新用户无断点
 - [ ] demo是否满足主流场景
 
-
 ### 章节引用规则（仅供写作，不输出）
 
 引用其他章节时必须提供可点击链接，不能只写“具体关系见约束说明”“详见上文”等纯文本。Markdown正文使用“具体关系见[约束说明](#约束说明)。”；HTML表格单元格使用“具体关系见<a href="#约束说明">约束说明</a>。”。跨文件引用使用实际相对路径及章节锚点；优先链接具体相关小节，并核验目标文件、标题及锚点存在。链接用于补充细节，不能替代参数基本用途、触发条件及关键调用边界。
-
 
 引用可定位的内容、样例代码、源码文件或接口文档时，应提供可点击链接，方便开发者直接查找；调用说明表的“样例代码”列不得仅写“本地torch_extension/flash_attn_grad.py”等纯文本路径。使用有意义的文件名或接口名作为链接文字，仓内文件按最终文档位置计算相对路径，例如[flash_attn_grad.py](torch_extension/flash_attn_grad.py)；HTML表格使用<a href="torch_extension/flash_attn_grad.py">flash_attn_grad.py</a>。文档输出到源码仓外时，使用可访问的仓库文件链接或正确的相对路径，不沿用已失效的仓内相对路径。核验文件及目标章节存在；缺少目标时如实说明，不编造链接。

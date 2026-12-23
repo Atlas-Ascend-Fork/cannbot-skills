@@ -117,7 +117,6 @@ K 分块首块初始化，后续块按数学语义声明累加。最终结果须
 # operator.yaml 的 pipeline 片段
 pipeline:
   phases: [[Produce], [Consume]]
-  tokens: {}
   dataflow:
     - {from: Produce, to: Consume, output: ready, input: ready, offset: 0}
 ```

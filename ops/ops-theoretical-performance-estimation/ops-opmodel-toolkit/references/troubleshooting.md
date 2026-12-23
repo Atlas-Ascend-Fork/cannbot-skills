@@ -59,3 +59,21 @@ DAG 的候选评分范围与完整 case 的分核、共享资源和总体评价�
 | 变换写入超容 | 比较 NZ／stride 物理跨度与每实例容量，见[搬运契约](framework/transfer-contracts.md) |
 | 源读完后目的仍不能消费 | 源复用和目的就绪是不同边界，保留完整依赖及消费者保护 |
 | 编译状态失效或非法 | 重新绑定源码、构建、工件和候选，见[编译反馈](framework/compile-feedback.md) |
+
+## 升级后的声明检查
+
+- 新接口按键拒绝 `pipeline.tokens`，包括空映射。先重建生产者、完成事件和等待者，用 `signals`、`after`、`dataflow` 表达真实依赖。相同 task 的交接使用 `offset: 0`，上一 task 到当前 task 的递推使用 `offset: 1`，单独核实首项。
+- 原生 `operator.yaml` 顶层的 `storage`、`ub_storage`、`subbuffers` 和 `scope: subbuffer` 已退役。按[存储接口](framework/ub-storage.md)迁移到 `buffers`，核对字节、槽数、版本和区域。物理执行的 `physical_execution.storage` 有自己的契约，保留其声明。
+- 用同一硬件和 case 重跑基线，核对依赖、任务覆盖、输出与周期。旧模型仍需保留时，分目录保存原模型、版本与新模型。
+
+## 独立安装时部分功能不可用
+
+先运行[接口检查](distribution.md#检查所需接口)，核对当前解释器、实际加载位置与缺失符号的引用文件。按实际能力继续不受影响的工作，保留失败命令和输入。
+
+| 缺口或症状 | 可用范围与处理 |
+|---|---|
+| `graph_search` 只接受 `kind: comparison`，帮助没有 `--replay-pipeline` 或 `--apply-domain-policy` | 对应的细流水和跨形状实验尚不可用。保留基线和原实验，换匹配包后重跑，不用固定 DAG 改名代替结构搜索。 |
+| `buffer_slots` 不可导入 | 固定正整数槽数可直接核对。槽位表达式及参数覆盖需支持它们的包，不按固定值推断。 |
+| `hybrid_seeds`、`search_native_reductions` 或 `search_joint_vf` 缺失 | 分别影响混合切 K、原生归约结构及 VF 联合搜索。普通方案仍可按其支持域评估。 |
+| `RUNTIME_LIBRARIES` 不可导入 | VF 指令流记录缺少匹配的库身份校验能力。保留原证据，不能赋予已验证资格。 |
+| 用户副本不可写 | 只调整本轮新建副本的权限，勿改只读 Skill、发行包或用户原件。 |

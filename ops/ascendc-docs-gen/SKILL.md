@@ -79,7 +79,7 @@ README的示例位置为`operators/exp/README.md`，即算子根目录；仓库�
 
 详见该 WORKFLOW.md。
 
-增量组件不原地修改原文档：最终 Markdown 位于 `<output_data_path>/<算子名>/<md_stem>/results/`，命名为 `[new]<md_stem>_<时间戳>.md`（`[new]` 前缀标记新文件，是否替换原文档由使用者决定）；完成判据为该 `[new]` 文件存在且校验通过——`results/detailed_results.json` 中相应 doc_part 的 `success` 为 true 且未出现在阻止回填清单，校验失败的 doc_part 不会回填进最终文档；`--output_data_path` 为运行中间产物目录（快照、anchor 证据、style、re_detection、results 等），仅用于问题排查与结果追溯，组件不提供清理手段，建议置于临时目录或确认交付物后择机主动清理。
+增量组件不原地修改原文档：主入口 `src/run_all_cli.py`（即 `run_all_cli.py`）的最终 Markdown 位于 `<output_data_path>/<算子名>/<md_stem>/results/`，命名为 `[new]<md_stem>_<时间戳>.md`（`[new]` 前缀标记新文件，是否替换原文档由使用者决定）；完成判据为主入口 `run_all_cli.py` 产出的该 `[new]` 文件存在且校验通过——`results/detailed_results.json` 中相应 doc_part 的 `success` 为 true 且未出现在阻止回填清单，校验失败的 doc_part 不会回填进最终文档；`--output_data_path` 为运行中间产物目录（快照、anchor 证据、style、re_detection、results 等），仅用于问题排查与结果追溯，组件不提供清理手段，建议置于临时目录或确认交付物后择机主动清理。
 
 ### 1. 发现接口并提取事实
 
@@ -148,6 +148,6 @@ README的示例位置为`operators/exp/README.md`，即算子根目录；仓库�
 
 逐项读取样例的实际调用，追踪导入、注册或绑定到目标算子，核验PyTorch/torch.ops、自定义扩展、aclnn、GE等已存在的调用方式。发现PyTorch样例后必须核验并在README调用说明中单列PyTorch入口，提供可点击样例链接和必要调用条件；不能因为本Skill重点生成aclnn文档而省略其他方式。多个入口共用样例时仍分别列出，不以链接去重合并入口。
 
-交付前将发现清单与README逐项对账：每个已核验调用方式及入口均须有对应行。绑定、依赖或样例缺失时，在核验记录中写明具体缺口及影响，不将未核验方式直接宣称为支持，也不能静默遗漏。仅当用户明确限定调用方式时缩小该清单范围。不存在某方式时不编造入口或占位链接。
+交付前将发现清单与README逐项对账：每个已核验调用方式及入口均须有对应行。绑定、依赖或样例缺失时，在核验记录中写明具体缺口及影响，不将未核验方式直接宣称为支持，也不能静默遗漏。仅当用户明确限定调用方式时缩小该清单范围。不存在某方式时不编造入口或占位链接。仅重生成/更新单个 aclnn 接口文档时，README 调用说明中其他接口的入口行不得删除——以既有全量入口清单为基线做增量修改，禁止因仅重生成单个接口而删除其他入口；咨询答复说明多接口核对规则时须包含该局部再生成约束。
 
 典型漏项检查：目录同时存在test_aclnn_xxx.cpp与test_torch_xxx.py时，必须核验两条调用链；确认属于目标算子后，README分别保留aclnn和PyTorch行。仓外输出按最终位置计算样例链接，禁止写入编辑器临时预览URL。

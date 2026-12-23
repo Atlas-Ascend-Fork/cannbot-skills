@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-# --------------------------------------------------------------------------------------------------
+# -----------------------------------------------------------------------------------------------------------
 # Copyright (c) 2026 Huawei Technologies Co., Ltd.
-# This program is free software, you can redistribute it and/or modify it under the terms and
-# conditions of CANN Open Software License Agreement Version 2.0 (the "License").
-# Please refer to the License for details. You may not use this file except in compliance with it.
-# THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR
-# IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A
-# PARTICULAR PURPOSE. See LICENSE in the repository root for the full text of the License.
-# --------------------------------------------------------------------------------------------------
+# This program is free software, you can redistribute it and/or modify it under the terms and conditions of
+# CANN Open Software License Agreement Version 2.0 (the "License").
+# Please refer to the License for details. You may not use this file except in compliance with the License.
+# THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED,
+# INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY OR FITNESS FOR A PARTICULAR PURPOSE.
+# See LICENSE in the root of the software repository for the full text of the License.
+# -----------------------------------------------------------------------------------------------------------
 """Shared execution engine for the ops-mssanitizer shell entry points."""
 
 from __future__ import annotations
@@ -48,6 +48,16 @@ CHECKS = {
 
 ERROR_RECORD = re.compile(r"^(?:=+\s+)?(?:\[E\].*)?ERROR:")
 LEAK_SUMMARY = re.compile(r"^(?:=+\s+)?SUMMARY:.*leaked", re.IGNORECASE)
+START = re.compile(r"\[mssanitizer\] Start (.+?) sanitizer on kernel (.+)")
+INACTIVE = re.compile(r"\[mssanitizer\] No active sanitizer tool on kernel (.+)\.")
+FINISH = re.compile(
+    r"\[mssanitizer\] Sanitizer finished on kernel (.+)\. (No error detected|See all detected errors above)\."
+)
+INCOMPLETE = re.compile(
+    r"records undetected|records were discarded|detection incomplete|no kernel instruction record"
+    r"|temporarily ignored|failed to open the assigned log file",
+    re.IGNORECASE,
+)
 
 
 class RunnerError(RuntimeError):
@@ -57,6 +67,7 @@ class RunnerError(RuntimeError):
 @dataclass(frozen=True)
 class Target:
     """Resolved workload and its execution metadata."""
+
     mode: str
     path: Path
     project_dir: Path
@@ -65,19 +76,43 @@ class Target:
 
 
 @dataclass(frozen=True)
+class Coverage:
+    """Evidence for the requested detector and exact target kernel."""
+
+    launches: int = 0
+    active: int = 0
+    finished: int = 0
+    reason: str = "缺少覆盖证据"
+
+    @property
+    def complete(self) -> bool:
+        return not self.reason and self.launches == self.active == self.finished > 0
+
+
+@dataclass(frozen=True)
 class CheckResult:
     """Outcome of one mssanitizer tool invocation."""
+
     name: str
     log_path: Path
     exit_code: int
     error_count: int
     json_path: Optional[Path] = None
+    coverage: Coverage = Coverage()
+
+    @property
+    def count_display(self) -> str:
+        if not self.log_path.is_file() or not self.log_path.stat().st_size:
+            return "未知"
+        return str(self.error_count)
 
     @property
     def status(self) -> str:
         """Return the user-facing status derived from evidence."""
-        if self.exit_code != 0:
-            return "⚠️ 未完成"
+        if self.exit_code != 0 or not self.coverage.complete:
+            return (
+                "⚠️ 未完成，已发现告警" if self.error_count else "⚠️ 未完成或覆盖待核实"
+            )
         if self.error_count == 0:
             return "🟢 通过"
         return "🟡 中等" if self.error_count < 3 else "🔴 严重"
@@ -189,7 +224,10 @@ def find_existing_cpp_test(
 def discover_cpp_source(project_dir: Path) -> tuple[Path, str]:
     """Select a GE IR test source before falling back to aclnn."""
     examples = project_dir / "examples"
-    for pattern, display_mode in (("test_geir_*.cpp", "GE IR"), ("test_aclnn_*.cpp", "aclnn")):
+    for pattern, display_mode in (
+        ("test_geir_*.cpp", "GE IR"),
+        ("test_aclnn_*.cpp", "aclnn"),
+    ):
         matches = sorted(examples.rglob(pattern)) if examples.is_dir() else []
         if matches:
             return matches[0].resolve(), display_mode
@@ -199,7 +237,9 @@ def discover_cpp_source(project_dir: Path) -> tuple[Path, str]:
     )
 
 
-def cmake_source(source: Path, project_dir: Path, cann_root: Path, display_mode: str) -> str:
+def cmake_source(
+    source: Path, project_dir: Path, cann_root: Path, display_mode: str
+) -> str:
     """Generate a minimal CMake project for the selected C++ test."""
     target_name = source.stem
     common = [
@@ -213,7 +253,7 @@ def cmake_source(source: Path, project_dir: Path, cann_root: Path, display_mode:
             [
                 "find_package(ASCEND REQUIRED)",
                 (
-                    f'target_include_directories({target_name} PRIVATE '
+                    f"target_include_directories({target_name} PRIVATE "
                     f'"${{ASCEND_INC_DIR}}" "{project_dir / "op_graph"}")'
                 ),
                 f'target_link_directories({target_name} PRIVATE "${{ASCEND_LIB_DIR}}")',
@@ -226,7 +266,7 @@ def cmake_source(source: Path, project_dir: Path, cann_root: Path, display_mode:
             [
                 f'target_include_directories({target_name} PRIVATE "{cann_root / "include"}")',
                 (
-                    f'target_link_directories({target_name} PRIVATE '
+                    f"target_link_directories({target_name} PRIVATE "
                     f'"{cann_root / "lib64"}" "{architecture_lib}")'
                 ),
                 f"target_link_libraries({target_name} PRIVATE ascendcl opapi nnopbase)",
@@ -235,7 +275,9 @@ def cmake_source(source: Path, project_dir: Path, cann_root: Path, display_mode:
     return "\n".join(common) + "\n"
 
 
-def build_cpp_test(project_dir: Path, cann_root: Path, env: dict[str, str]) -> tuple[Path, str]:
+def build_cpp_test(
+    project_dir: Path, cann_root: Path, env: dict[str, str]
+) -> tuple[Path, str]:
     """Configure and build a discovered C++ test source."""
     source, display_mode = discover_cpp_source(project_dir)
     if display_mode == "GE IR" and not (project_dir / "op_graph").is_dir():
@@ -262,7 +304,9 @@ def build_cpp_test(project_dir: Path, cann_root: Path, env: dict[str, str]) -> t
     return executable.resolve(), display_mode
 
 
-def prepare_target(mode: str, raw_target: str, cann_root: Path, env: dict[str, str]) -> Target:
+def prepare_target(
+    mode: str, raw_target: str, cann_root: Path, env: dict[str, str]
+) -> Target:
     """Resolve a Python or C++ workload for the requested mode."""
     if mode in ("ascendc", "triton"):
         script = absolute_existing_path(raw_target, "file")
@@ -276,7 +320,9 @@ def prepare_target(mode: str, raw_target: str, cann_root: Path, env: dict[str, s
     if not os.access(executable, os.X_OK):
         raise RunnerError(f"测试程序不可执行: {executable}")
     suffix = ("float",) if display_mode == "GE IR" else ()
-    return Target(mode, executable, project_dir, (str(executable), *suffix), display_mode)
+    return Target(
+        mode, executable, project_dir, (str(executable), *suffix), display_mode
+    )
 
 
 def check_arguments(
@@ -284,10 +330,79 @@ def check_arguments(
 ) -> list[str]:
     """Translate one check specification to mssanitizer arguments."""
     _name, tool_name, *options = specification
-    arguments = ["-t", tool_name, *options]
+    arguments = ["-t", tool_name, "--log-level=error", *options]
     if kernel_name:
         arguments.extend(("--kernel-name", kernel_name))
     return arguments
+
+
+def run_check(command: list[str], env: dict[str, str], console: Path) -> int:
+    """Keep console diagnostics emitted outside --log-file, including dropped records."""
+    try:
+        with (
+            console.open("xb") as output,
+            subprocess.Popen(
+                command, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
+            ) as process,
+        ):
+            for line in process.stdout:
+                output.write(line)
+                sys.stdout.buffer.write(line)
+                sys.stdout.buffer.flush()
+            return process.wait()
+    except OSError as error:
+        raise RunnerError(f"检测执行或控制台日志保存失败: {error}") from error
+
+
+def read_coverage(
+    log: Path, console: Path, tool: str, target: Optional[str], count: int
+) -> Coverage:
+    """Pair detector starts and finishes in report order. Console output can invalidate coverage."""
+    if not log.is_file():
+        return Coverage(reason="检测报告缺失")
+    launches = active = finished = 0
+    observed = set()
+    reason = ""
+    with log.open(encoding="utf-8", errors="replace") as stream:
+        for raw in stream:
+            line = raw.strip()
+            if INCOMPLETE.search(line):
+                reason = reason or line
+            if not line.startswith("[mssanitizer]"):
+                continue
+            start = START.fullmatch(line)
+            inactive = INACTIVE.fullmatch(line)
+            end = FINISH.fullmatch(line)
+            if start:
+                observed.add(start[2])
+            elif inactive:
+                observed.add(inactive[1])
+            if start and start[2] == target:
+                launches += 1
+                if tool in re.findall(r"\w+", start[1]):
+                    active += 1
+            elif inactive and inactive[1] == target:
+                launches += 1
+            elif end and end[1] == target:
+                finished += 1
+                if finished > launches:
+                    reason = reason or "收尾记录缺少对应的开始记录"
+                if not count and end[2] != "No error detected":
+                    reason = reason or "收尾提示存在错误，但报告缺少对应条目"
+    with console.open(encoding="utf-8", errors="replace") as stream:
+        for line in stream:
+            if INCOMPLETE.search(line):
+                reason = reason or line.strip()
+                break
+    if not launches:
+        missing = "未找到完全匹配的开始记录" if target else "未指定目标 kernel"
+        names = "、".join(sorted(observed)[:5]) or "无"
+        reason = reason or f"{missing}，实际记录的 kernel（最多五个）为 {names}"
+    elif active != launches:
+        reason = reason or f"目标 kernel 有 {launches - active} 次未启用 {tool}"
+    elif finished != launches:
+        reason = reason or "目标 kernel 开始与收尾记录不匹配"
+    return Coverage(launches, active, finished, reason)
 
 
 def execute_checks(
@@ -314,21 +429,29 @@ def execute_checks(
             "--",
             *target_command,
         ]
-        print(f"\n>>> {check_name}")
-        exit_code = run_process(command, context.environment)
+        print(f"\n>>> {check_name}", flush=True)
+        console = log_path.with_suffix(".console.log")
+        exit_code = run_check(command, context.environment, console)
         count = error_record_count(log_path)
-        if exit_code:
-            print(f"{check_name} 未正常完成: exit={exit_code}, log={log_path}")
-        else:
-            print(f"{check_name} 完成: errors={count}, log={log_path}")
-        results.append(CheckResult(check_name, log_path, exit_code, count, json_path))
+        coverage = read_coverage(
+            log_path, console, specification[1], context.kernel_name, count
+        )
+        result = CheckResult(
+            check_name, log_path, exit_code, count, json_path, coverage
+        )
+        print(
+            f"{check_name} {result.status}: exit={exit_code}, errors={result.count_display}, log={log_path}"
+        )
+        results.append(result)
     return results
 
 
 def overall_rating(results: Sequence[CheckResult]) -> str:
     """Summarize completeness and finding count."""
-    if any(item.exit_code for item in results):
-        return "⚠️ **检测未完成** — 至少一个检测项执行失败；不得根据空日志判定通过"
+    if not results or any(
+        item.exit_code or not item.coverage.complete for item in results
+    ):
+        return "⚠️ **检测未完成或覆盖待核实**，请逐项检查退出码、覆盖证据和已记录的告警"
     total = sum(item.error_count for item in results)
     if total == 0:
         return "🟢 **良好 (GOOD)** — 未检测到内存错误"
@@ -339,10 +462,21 @@ def overall_rating(results: Sequence[CheckResult]) -> str:
 
 def parsed_log(log_path: Path, parser_path: Path) -> str:
     """Return an embedded diagnosis for a non-empty log."""
-    if not log_path.is_file() or log_path.stat().st_size == 0 or not parser_path.is_file():
+    if (
+        not log_path.is_file()
+        or log_path.stat().st_size == 0
+        or not parser_path.is_file()
+    ):
         return ""
     process = subprocess.run(
-        [sys.executable, str(parser_path), str(log_path), "--no-title", "--heading-offset", "2"],
+        [
+            sys.executable,
+            str(parser_path),
+            str(log_path),
+            "--no-title",
+            "--heading-offset",
+            "2",
+        ],
         check=False,
         text=True,
         capture_output=True,
@@ -401,7 +535,7 @@ def render_report(
     for result in results:
         lines.append(
             f"| **{result.name}** | {result.exit_code} | "
-            f"{result.error_count} | {result.status} |"
+            f"{result.count_display} | {result.status} |"
         )
     lines.extend(("", f"**整体评级**: {overall_rating(results)}", ""))
 
@@ -413,7 +547,10 @@ def render_report(
                 f"## {result.name}",
                 "",
                 f"- 工具退出码: {result.exit_code}",
-                f"- 检测到错误条目数: {result.error_count}",
+                f"- 检测到错误条目数: {result.count_display}",
+                f"- 目标 kernel 开始记录 {result.coverage.launches} 次，检测器生效 "
+                f"{result.coverage.active} 次，收尾 {result.coverage.finished} 次",
+                f"- 覆盖核对: {result.coverage.reason or '目标检测器已覆盖并收尾'}",
                 "",
             )
         )
@@ -423,14 +560,15 @@ def render_report(
         if result.log_path.is_file() and result.log_path.stat().st_size:
             raw_log = result.log_path.read_text(encoding="utf-8", errors="replace")
             lines.extend(("### 原始日志", "", "```text", raw_log.rstrip(), "```", ""))
-        elif result.exit_code == 0:
-            lines.extend(("工具正常完成且日志为空，未检测到问题。", ""))
         else:
-            lines.extend(("日志为空且工具执行失败，当前结果不能用于通过判定。", ""))
+            lines.extend(("检测日志为空或缺失，实际错误数未知。", ""))
 
     lines.extend(("---", "", "## 检测输出文件清单", "", "| 文件 | 说明 |", "|---|---|"))
     for result in results:
         lines.append(f"| `{result.log_path.name}` | 原始日志 |")
+        lines.append(
+            f"| `{result.log_path.with_suffix('.console.log').name}` | 检测控制台日志 |"
+        )
         if result.json_path and result.json_path.exists():
             lines.append(f"| `{result.json_path.name}` | 测试结果 JSON |")
     return "\n".join(lines) + "\n"
@@ -438,11 +576,17 @@ def render_report(
 
 def build_parser() -> argparse.ArgumentParser:
     """Create the shared runner command-line interface."""
-    parser = argparse.ArgumentParser(description="运行 mssanitizer 并生成 Markdown 汇总报告")
+    parser = argparse.ArgumentParser(
+        description="运行 mssanitizer 并生成 Markdown 汇总报告"
+    )
     parser.add_argument("mode", choices=tuple(CHECKS), help=argparse.SUPPRESS)
     parser.add_argument("target", help="Python 测试脚本或算子工程目录")
-    parser.add_argument("cann_root", nargs="?", help="CANN 安装根路径，默认读取 ASCEND_HOME_PATH")
-    parser.add_argument("--kernel-name", help="Triton 场景下限定目标 kernel")
+    parser.add_argument(
+        "cann_root", nargs="?", help="CANN 安装根路径，默认读取 ASCEND_HOME_PATH"
+    )
+    parser.add_argument(
+        "--kernel-name", help="目标 kernel 名，自动判定通过要求完整名称匹配"
+    )
     return parser
 
 
@@ -454,12 +598,10 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
         env = configure_environment(cann_root, arguments.mode)
         sanitizer = locate_mssanitizer(cann_root)
         target = prepare_target(arguments.mode, arguments.target, cann_root, env)
-        if arguments.kernel_name and arguments.mode != "triton":
-            raise RunnerError("--kernel-name 仅适用于 Triton 检测")
 
         log_dir = target.project_dir / "mssanitizer_logs"
-        log_dir.mkdir(parents=True, exist_ok=True)
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        log_dir.mkdir(mode=0o750, parents=True, exist_ok=True)
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
         print(f"模式: {target.display_mode}")
         print(f"CANN 根路径: {cann_root}")
         print(f"检测目标: {target.path}")
@@ -481,11 +623,18 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
         )
         report_path = log_dir / report_name
         report_path.write_text(
-            render_report(target, cann_root, results, parser_path, arguments.kernel_name),
+            render_report(
+                target, cann_root, results, parser_path, arguments.kernel_name
+            ),
             encoding="utf-8",
         )
         print(f"汇总报告: {report_path}")
-        return 2 if any(item.exit_code for item in results) else 0
+        if any(
+            item.exit_code or (arguments.kernel_name and not item.coverage.complete)
+            for item in results
+        ):
+            return 2
+        return 0
     except RunnerError as error:
         print(f"错误: {error}", file=sys.stderr)
         return 1

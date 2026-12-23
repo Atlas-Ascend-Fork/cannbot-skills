@@ -1,5 +1,7 @@
 # 阶段 1：评估定级（含 m200 风险扫描）
 
+> **MUST READ BEFORE STAGE**：开始本阶段前，主会话与执行 subagent 必须已读 `../references/orchestration-must-read.md`（subagent 调度与监控、MUST cannbot-knowledge、性能唯一口径、入口与证据接续契约）。
+
 **前置条件**：`[GATE-0] ENV_CONFIRMED` 已输出。
 
 ## LOADED 检查点
@@ -8,6 +10,7 @@
 |------|---------------|-------------|
 | 1 | `references/m200-port-guide.md` | `[LOADED] m200-port-guide` |
 | 2 | `references/m200-cube-guide.md`（**cube 类算子** MUST，见 Step 1.2） | `[LOADED] m200-cube-guide` |
+| 3 | knowledge-query skill（配置 `CANNBOT_KNOWLEDGE_ROOT`；检索本算子相关 310P runbook 卡并记录命中路径/无命中结论） | `[LOADED] knowledge-query` |
 
 **★ 本文件 MUST 在算子源码读取前加载。** m200-port-guide 定义了特性缺失/硬件 errata/预算核数三个维度的风险扫描清单。3510 路线的 api-diff-guide / cube-migration-guide / l2-guide / api-mapping / regbase sub-skill 在本路线**禁止加载**（RegBase/MicroAPI 在 2002 不存在）。
 
@@ -46,6 +49,20 @@ m200-port-guide 的 errata 目录是**入口知识**而非全集——cannbot-kn
 ## Step 1.3：★ m200 风险扫描
 
 **基于已加载的 `references/m200-port-guide.md`，对算子源码做三维度风险扫描。** 扫描结果记入算子源码分析摘要。
+
+### 1.3.0 核心计算图与实现归属盘点（P0，先于定级和写码）
+
+按 `../route.md`「核心语义自研实现硬门」逐节点拆解来源 forward，建立 `${OP_DIR}/implementation_form_audit.md`，至少包含：
+
+| 字段 | 要求 |
+|------|------|
+| 来源计算节点 | 按执行序列出 Linear/Matmul/Conv/BN/归一化、激活、Softmax、归约、weighted-sum 等全部实质数学节点 |
+| 自研实现归属 | 计划使用的 AscendC kernel 名称、实现文件/符号；允许多个自研 kernel，但不允许只覆盖胶水节点 |
+| 分支覆盖 | 每个 shape/dtype/资源/异常分支对应的自研路径；不得写 native/ATen fallback |
+| 原生调用残留 | 候选 Python/C++ forward、binding、helper、runtime selector 中的 `nn.*`/`F.*`/`torch.*`/aclnn 原生计算调用；核心路径必须为无 |
+| 非核心框架操作 | 注册、shape/view、内存管理、必要的 dtype/layout 适配逐项声明，确认未夹带核心数学计算 |
+
+**计划中出现“核心节点交给原生算子，自研只做 mean/weighted-sum/拷贝”即直接 BLOCKED，不得过 GATE-1。** Linear/Conv/BN/激活/Softmax 等核心节点全部要有自研实现方案；暂不支持的分支标 fail-loud 和后续实现项，禁止原生回退。
 
 ### 1.3.1 特性缺失扫描（P0）
 
@@ -110,7 +127,7 @@ UB 248KB→240KB、核数→8（`references/m200-port-guide.md` §4）：tile �
 
 ## ## Step 1.4：判定迁移层级（310P 语义）
 
-按本路线 `route.md` 的决策树判定 L1/L2/L3。★ 注意本路线层级语义与 3510 路线**不同**：
+按本路线 `../route.md` 的决策树判定 L1/L2/L3。★ 注意本路线层级语义与 3510 路线**不同**：
 
 | 层级 | 310P 语义 | 触发条件 |
 |------|----------|---------|
@@ -243,6 +260,7 @@ cube 类算子定级后 MUST 按 `references/m200-cube-guide.md` 执行；3510 �
 ## Gate 输出条件
 
 - [ ] 算子源码已全部读取
+- [ ] **★ 核心计算图已完整拆解，`implementation_form_audit.md` 已落盘；所有核心节点和分支均有自研 AscendC kernel 归属，无原生拼接或 native/ATen fallback 方案**
 - [ ] **★ `m200-port-guide` 已加载并输出 LOADED Token**（cube 类加 `m200-cube-guide`）
 - [ ] **★ m200 风险扫描（特性缺失/errata/预算重估/subnormal 待实证标记）已完成**
 - [ ] 迁移层级已判定并标注理由

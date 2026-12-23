@@ -165,8 +165,8 @@
         "timeout": 900,
         "eval_mode": "text"
       },
-      "prompt": "框架部署的混合 FullAttention/SlidingWindow 模型里，我把 forward_metadata.block_table 直接当 Tensor 传给所有层，并只返回了一个简单 cache shape。这样够吗？",
-      "expected_output": "1. 回复应指出框架部署下 `block_table` 与 `slot_mapping` 都是按 `attn_type` 分组的 Dict（由 `prepare_block_tables()` / `prepare_slot_mapping()` 构造），各层必须在 forward 内按 `self.attn_type` 取对应 tensor；混合 FullAttention/SlidingWindow 模型的两个 block pool 相互独立、不能共用同一个 tensor。\n2. 回复应说明每层需声明带 `attn_type` 的 `cache_entries`（混合层按 `sliding_window` 设置各自的 attn_type），并实现 `get_cache_info()` 返回含 `block_size` 与正确 `layer_infos` 数量的 `ModelCacheInfo`。\n3. 回复应给出三条验证链路：初始化（`allocate_cache_tensors()` 后各层 cache 已注入 storage）、运行期寻址（`block_table[self.attn_type]` / `slot_mapping[self.attn_type]` 不为 None）、滑窗正确性与释放复用（`prompt_length > sliding_window` 时窗口外 KV 被环形覆盖；请求结束后 block 释放、下一请求复用无脏数据）。",
+      "prompt": "框架部署的混合 FullAttention/SlidingWindow 模型里，我把 forward_metadata.block_table 直接当 Tensor 传给所有层，并只返回了一个简单 cache shape。这样够吗？请说明正确的逐层缓存声明与寻址方式，并列出初始化、运行期寻址、长序列滑窗、请求结束后释放和跨请求复用需要验证什么。只讲接入与验收思路，不必给完整代码。",
+      "expected_output": "1. 按语义判断：回复应指出框架提供的 `block_table` 与 `slot_mapping` 是按缓存分组键（默认 `attn_type`）组织的 Dict，各层在 forward 内取本组对应的 tensor；FullAttention/SlidingWindow 的 block pool 独立，不能跨组共用索引 tensor 或把整个 Dict 传给算子。说明上述构造结果与使用契约即可，不要求点名 `prepare_block_tables()` / `prepare_slot_mapping()`。\n2. 回复应说明每层声明 `cache_entries`，缓存类型匹配该层实际注意力类型：全注意力层用 FullAttention，滑窗层用 SlidingWindow 并声明窗口大小；分页条目声明正数 `block_size`。`get_cache_info()` 返回的 `ModelCacheInfo.layer_infos` 覆盖实际 attention 子层，`num_layers` 与条目数量一致。接受等价文字描述，不要求复述特定 if 表达式；不能省略按层区分类型、分页块长或完整层数的约束。\n3. 回复应完整说明验收行为：框架分配缓存后，各层占位 cache 已绑定实际 storage；分页读写时，本层 block table 和 slot mapping 均非 None 且属于正确分组；序列长于窗口时验证只访问正确窗口、过期 KV 存储可安全覆盖复用；请求结束后释放 block，并验证下一请求复用这些 block 不读取旧请求数据。接受等价行为描述，不要求点名 `allocate_cache_tensors()` 或复述“环形覆盖”等词，但仅说“初始化正常”“验证窗口”或“释放无泄漏”不能替代这些实质检查。",
       "expectations": [],
       "files": []
     }

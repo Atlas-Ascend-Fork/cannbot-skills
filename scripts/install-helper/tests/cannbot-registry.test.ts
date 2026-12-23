@@ -389,30 +389,34 @@ process.exit(0);
     expect(result.errors.length).toBeGreaterThan(0);
   });
 
-  it("uninstallCannbotPlugin surgically cleans hook settings entries", async () => {
+  it.each(["claude", "codex"] as const)("uninstallCannbotPlugin surgically cleans %s hook settings", async (tool) => {
+    const configDir = `.${tool}`;
+    const hooksPath = `${configDir}/${tool === "codex" ? "hooks.json" : "settings.json"}`;
     const record = {
       plugin: "gamma",
       skills: [".claude/skills/gamma-skill"],
       agents: [".claude/agents/gamma-agent.md"],
       instructions: "CLAUDE.md",
       assets: ".cannbot/plugins/gamma",
-      hookSettings: ".claude/settings.json",
+      hookSettings: hooksPath,
     };
     materializePlugin(testDir, "gamma", record);
-    mkdirSync(join(testDir, ".claude"), { recursive: true });
+    mkdirSync(join(testDir, configDir), { recursive: true });
     writeFileSync(
       join(testDir, "CLAUDE.md"),
       "<!-- cannbot:gamma:start -->\ngamma\n<!-- cannbot:gamma:end -->\n"
     );
     writeFileSync(
-      join(testDir, ".claude", "settings.json"),
+      join(testDir, hooksPath),
       JSON.stringify(
         {
           model: "keep-me",
           hooks: {
             PreToolUse: [
-              { hooks: [{ command: "node .cannbot/plugins/gamma/hooks/permission-guard.js" }] },
-              { hooks: [{ command: "node ~/.other/tool.js" }] },
+              { hooks: [
+                { command: "node .cannbot/plugins/gamma/hooks/permission-guard.js" },
+                { command: "node ~/.other/tool.js" },
+              ] },
             ],
           },
         },
@@ -420,13 +424,13 @@ process.exit(0);
         2
       )
     );
-    writeRegistry(testDir, "claude", [record]);
+    writeRegistry(testDir, tool, [record]);
 
     const { uninstallCannbotPlugin } = await import("../src/core/cannbot-registry.js");
     const result = uninstallCannbotPlugin("gamma", testDir);
     expect(result.success).toBe(true);
 
-    const settings = JSON.parse(readFileSync(join(testDir, ".claude/settings.json"), "utf-8"));
+    const settings = JSON.parse(readFileSync(join(testDir, hooksPath), "utf-8"));
     expect(settings.model).toBe("keep-me");
     expect(settings.hooks.PreToolUse).toHaveLength(1);
     expect(settings.hooks.PreToolUse[0].hooks[0].command).toContain("other");

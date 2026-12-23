@@ -16,7 +16,7 @@ description: NPU 性能采集与分析，支持 msprof application 标准可比�
 | compare 模式下用例文件加载优先级？ | ① `<op>_perf_cases.jsonl`（标准命名）→ ② 任意 `*.jsonl` → ③ 任意 `*.json`（非 `.bak`）→ ④ `model.py` 的 `get_input_groups()`。同时存在时**选①**（详见下文「用例加载优先级」） |
 | 怎么做标准可比较计时？ | `collect_perf_application.py`：一次 `msprof application` 覆盖完整 case 集，每例固定 10 组 `warmup → target`，取 target 中位数；大 case 集按会话上限自动拆分（详见「使用方式 1」与 [application_runner_contract.md](references/application_runner_contract.md)） |
 | 怎么生成交互式 HTML 性能报告？ | 使用 [msopprof-visualization](msopprof-visualization/SKILL.md)：已有含 `collection_manifest.json` 的采集目录用 `run_pipeline.py --mode visualize` 重渲染；有算子工程用其 `run_pipeline.py` 采集并生成报告。`msprof_profile_run.sh` 的 `PROF_GROUP_*` 归档不能直接用于此渲染链路。 |
-| 怎么做加速比对比？ | `msprof_profile_run.sh --compare`（全量）/ `--quick`（1 轮快速），输出 `performance.json` + `performance.log` + markdown 报告三件套即完成，**不**走可视化子技能 |
+| 怎么做加速比对比，什么时候需要标准深度采集？ | 用 `msprof_profile_run.sh --compare`（全量）/ `--quick`（1 轮 msprof 采集），**不**走可视化子技能。只想快速获得加速比时选 `--quick`，无需先采 7 组 aic-metrics，输出 `performance.json`、`performance.log` 和 `perf_report.md`。只有性能不达标，或需要定位主 Bound、流水和搬运瓶颈时，才走标准模式采集 7 组 aic-metrics + sample-based，并使用 `msprof_perf_summary.py` 做深度分析。 |
 | quick / compare 如何保留原始 PROF？ | 推荐 `--keep-prof` 选项（quick 与 compare 模式均支持透传），作用是保留 msprof 原始 PROF 目录（默认在采集后清理），供后续深度分析或可视化工具导入；**不需要手工备份 PROF 目录，也不需要切换标准模式重新采集**。保留已有数据与补采缺失指标是不同需求，不能把重采作为保留目录的前提，也不能承诺标准模式可提供未经确认的逐指令流水数据。 |
 | MC² / 多 rank（fork）算子用什么采集？ | **必须 `msprof`**，禁止 `msprof op`（详见 msprof-guide.md「MC² 多 rank 算子采集」） |
 | 采集结果如何判定瓶颈？ | 用 `msprof_perf_summary.py` 解析 `PROF_GROUP_*`，输出瓶颈类型与各 pipe 占比，判定规则见 `references/msprof-guide.md`；需要 MBU/MFU/理论上限量化时用 `compute_efficiency.py`（[cost-model-contract.md](references/cost-model-contract.md)） |
@@ -113,7 +113,7 @@ python3 scripts/msprof_perf_summary.py ./msprof_output/PROF_GROUP_* <ops_dir>
 
 ### 3. 对比测试模式（kernel-level 加速比）
 
-对算子目录下的 `model.py` vs `model_new_ascendc.py` 做对比测试：
+对算子目录下的 `model.py` vs `model_new_ascendc.py` 做对比测试。compare 与 quick 的进程内迭代口径相同：默认先执行 3 次 warmup，再执行 10 次 active 迭代，解析时丢弃 warmup 并对 active 求平均；可用 `--repeats` 修改 active 次数。区别在于 compare 会采集 7 组 aic-metrics + sample-based，用于深度分析，而 quick 只进行 1 轮 kernel 时间采集。
 
 ```bash
 bash scripts/msprof_profile_run.sh --compare --output-dir=./output/GELU --warm-up=3 --device=0
@@ -121,15 +121,17 @@ bash scripts/msprof_profile_run.sh --compare --output-dir=./output/GELU --warm-u
 
 输出：`performance.json` + `performance.log` + `perf_report.md`
 
-### 4. 快速模式（1 轮采集，只获取 kernel 时间）
+### 4. 快速模式（1 轮 msprof 采集，只获取 kernel 时间）
 
-对算子目录做快速对比测试，只跑 1 轮 msprof，不采集 7 个 aic-metrics：
+对算子目录做快速对比测试，只进行 1 轮 msprof 采集，不采集 7 个 aic-metrics。这里的“1 轮”指一次 profiler 采集，**不是只执行一次 kernel**：被采集进程内默认先执行 3 次 warmup，再执行 10 次 active 迭代（可用 `--repeats` 修改）。解析时丢弃 warmup，并对 10 次 active 求平均。
 
 ```bash
 bash scripts/msprof_profile_run.sh --quick --output-dir=./output/GELU --warm-up=3 --device=0
 ```
 
 输出：`performance.json` + `performance.log` + `perf_report.md`
+
+**回答“quick 与标准模式如何选择”时，必须完整说明上述三项输出，不能只写 `performance.json + perf_report.md`。只有性能不达标，或需要定位主 Bound、流水和搬运瓶颈时，才按第 2 节走标准模式采集 7 组 aic-metrics + sample-based，并使用 `msprof_perf_summary.py` 做深度分析；不得只用章节引用代替该工具名。**
 
 ### 5. 批量并行模式（多 NPU）
 
@@ -199,10 +201,14 @@ Markdown 报告包含：
 
 ### 可视化报告（上板数据 → HTML）
 
-当用户要求把上板采集数据可视化为交互式 HTML 报告（Details、Roofline、Timeline、Cache 热力图、Source 等页面）时，加载子技能 [`msopprof-visualization/SKILL.md`](msopprof-visualization/SKILL.md)：
+当用户要求把上板采集数据可视化为交互式 HTML 报告（Details、Roofline、Timeline、Cache 热力图、Source 等页面）时，加载子技能 [`msopprof-visualization/SKILL.md`](msopprof-visualization/SKILL.md)。
 
-- 有算子工程可上板 replay → 用其 `run_pipeline.py` 做最小非重复采集并生成报告；
-- 已有含 `collection_manifest.json` 的采集目录 → 只用 visualize 模式重渲染，不得重复采集。
+**回答时必须同时列出以下两个分支，不能只回答 visualize；即使用户明确说“已经采集过数据”，也不得省略算子工程分支：**
+
+- 已有含 `collection_manifest.json` 的采集目录 → 只用 visualize 模式重渲染，不得重复采集；
+- 有算子工程可上板 replay → 用其子技能的 `run_pipeline.py` 做最小非重复采集并生成报告。
+
+此类“如何生成可视化报告”的回答不要展开 compare / quick 对比链路；只有用户另行询问加速比对比时，才按上方对比测试模式处理。
 
 以下场景**不加载**可视化子技能：
 
@@ -243,7 +249,7 @@ Markdown 报告包含：
 | 算子开发完成后的性能验收 | `msprof_profile_run.sh --compare` | 快速对比自定义算子 vs 标杆 |
 | 性能问题定位 | `msprof_profile_run.sh` + `msprof_perf_summary.py` | 深度瓶颈分析 |
 | 优化效果验证 | `msprof_profile_run.sh` + `msprof_perf_summary.py` | 对比优化前后的归档数据 |
-| 算子生成阶段快速测试 | `msprof_profile_run.sh --quick` | 快速对比测试（1 轮采集，只获取时间） |
+| 算子生成阶段快速测试 | `msprof_profile_run.sh --quick` | 快速对比测试（1 轮 msprof 采集，进程内多次迭代） |
 | Agent team 测试阶段 | `--quick` / `--compare` + 标准采集 | 先快速对比，不达标再深度分析 |
 | 端到端自动开发 Phase 5 | `msprof_profile_run.sh --quick` | 集成到 tilelang2ascendc-ops-generator 流程（只获取加速比） |
 | 进化优化前基线测试 | `msprof_profile_run.sh --quick` | 快速获取基线加速比 |

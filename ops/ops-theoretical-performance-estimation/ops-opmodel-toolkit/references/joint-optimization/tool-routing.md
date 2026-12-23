@@ -62,7 +62,7 @@ my_operator/
 
 新模型先核对固定 case、尾块、适用的相邻任务与多组、输出归属和全部消费者的释放。
 动态字段按当前模型 schema 使用表达式映射，不能把任意字符串或 Python 代码当作表达式。
-跨 task 的 L0 驻留需显式的 allocation/version；L1/UB 驻留需模型支持的 storage 声明。
+跨 task 的 L0 驻留需显式的 allocation/version；L1/UB 驻留需模型支持的 buffers 和版本声明。
 逻辑 pool 名不增加物理空间。固定执行支持不表示搜索变换也支持这些契约。
 
 ## 搜索接入

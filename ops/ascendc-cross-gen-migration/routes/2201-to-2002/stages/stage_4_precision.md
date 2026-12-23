@@ -1,5 +1,7 @@
 # 阶段 4：精度验证（含 Subnormal 测试）
 
+> **MUST READ BEFORE STAGE**：开始本阶段前，主会话与执行 subagent 必须已读 `../references/orchestration-must-read.md`（subagent 调度与监控、MUST cannbot-knowledge、性能唯一口径、入口与证据接续契约）。
+
 **前置条件**：`[GATE-3] BUILD=PASS INSTALL=PASS` 已输出。
 
 ## LOADED 检查点（MUST 全部完成后才能写测试代码）
@@ -10,8 +12,9 @@
 | 2 | `../../references/precision-testing/torch_aclnn_helper.h.template` | `[LOADED] torch_aclnn_helper.h.template` |
 | 3 | `../../references/precision-testing/OPS_PRECISION_STANDARDS.md` | `[LOADED] OPS_PRECISION_STANDARDS` |
 | 4 | `references/m200-port-guide.md` | `[LOADED] m200-port-guide` |
+| 5 | knowledge-query skill（配置 `CANNBOT_KNOWLEDGE_ROOT`；检索本算子精度/数值行为相关 310P runbook 卡并记录命中路径/无命中结论） | `[LOADED] knowledge-query` |
 
-**全部 4 个 LOADED Token 输出后，方可继续。任何一个缺失 → STOP。**
+**全部 5 个 LOADED Token 输出后，方可继续。任何一个缺失 → STOP。**
 
 ## 比对原则：算子与标杆双向互检
 
@@ -100,7 +103,7 @@ torch.ops.load_library("path/libcustom_ops.so")
 
 **310P 路线用例差异**：
 
-1. **dtype 覆盖矩阵去 bf16/fp64/fp8**（硬件无，见 `references/m200-port-guide.md` §2）——这些 dtype 不进 SUPPORTED_DTYPES，也不计入用例数
+1. **dtype 覆盖矩阵按特性缺失处置**（见 `references/m200-port-guide.md` §2）：fp64/fp8 硬件无，不进 SUPPORTED_DTYPES，也不计入用例数；**bf16 无硬件支持（vector 与 cube 均无）但允许保留入口**——ref/用例含 bf16 时按 §2.1 在 host 侧优先 widen 到 fp32（契约允许时才 cast 到 fp16）后纳入测试，kernel 内不得直接使用 bf16 参与任何计算
 2. **fp32 matmul 类（owner 裁决 2026-10-12：eager-parity 优先级最高）**：默认路线 = fp16-internal 直送，精度门用 **eager-parity 公式**：`ours vs fp64 误差 ≤ 2× eager vs fp64 误差`（eager = torch_npu 内置同算子同形状同设备实测——它内部就降 fp16，fp16-internal 与基线语义相同）；报告 MUST 同时落 ours/fp64、eager/fp64、ours/eager 三列。仅当调用方显式要求 fp32-exact 时才选 hi/lo 拆分 3-Mmad，按 CPU 标杆正常判定
 3. **errata 触发路径两侧覆盖**（细化通用第 4 条）：对阶段 1 扫描命中的 E1/E4/E5 等条件触发型 errata，用例须覆盖**触发与不触发两侧**
 
@@ -328,9 +331,20 @@ MUST 生成并在对话中展示（报告格式用 `../../references/precision-t
 6. 关键发现（3 条以上结论）
 7. **★ Subnormal 实测行为与 eps 规避效果对比**（如适用）
 
+## Step 4.8：实现形式硬门（先于数值 PASS 采纳）
+
+精度测试前及 GATE-4 输出前，主会话 MUST 按 `../route.md`「核心语义自研实现硬门」复核 `implementation_form_audit.md` 与当前候选实际调用链：
+
+- 核心计算节点全部归属于自研 AscendC kernel；候选 forward/binding/helper 中无 Linear/Conv/BN/激活/Softmax 等核心语义的原生实现。
+- 所有测试覆盖及未默认执行的分支均无 native/ATen fallback、原生 engine selector 或纯原生 forward；未支持分支必须 fail-loud。
+- `torch.ops.npu.<op>` 只是调用形式，不足以证明合规；必须追溯其 binding 和实际 kernel。原生 `nn.*`/`F.*`/`torch.*` 计算即使输出与自研路径 bit-identical 也仍违规。
+
+命中委托时 MUST 在精度报告醒目标记 `IMPLEMENTATION_FORM=FAIL`，返回 Stage 1/2，**即使 N_PASS==N_TESTS 也不得输出 GATE-4 PASS**。独立 reference/golden、输入生成和测试对照中的原生调用不受此禁，但不得进入候选交付路径。
+
 ## Gate 输出条件
 
 - [ ] PyTorch 绑定已构建并通过验证
+- [ ] **★ `IMPLEMENTATION_FORM=PASS`：核心计算全部由自研 AscendC kernel 执行，无原生拼接或任何 native/ATen fallback；形式违规时 N/N_PASS 也禁止放行**
 - [ ] 用例数 >= 30
 - [ ] 全部 dtype 已测试
 - [ ] **★ Subnormal 场景用例已测试**（当算子使用 Exp/Ln/Sqrt/Div/Reciprocal/Rsqrt 时）
@@ -344,13 +358,13 @@ MUST 生成并在对话中展示（报告格式用 `../../references/precision-t
 
 310P 路线追加检查项：
 
-- [ ] dtype 覆盖矩阵已按 310P 硬件能力裁剪（无 bf16/fp64/fp8），裁剪项在报告中声明
+- [ ] dtype 覆盖矩阵已按 310P 硬件能力处置（fp64/fp8 裁剪并在报告中声明；bf16 入口如保留，host 优先 widen 到 fp32（契约允许时才 cast 到 fp16）的处置路径已在报告中声明，且 kernel 内无 bf16 计算）
 - [ ] fp32 matmul 类算子的路线决策与精度档声明已写入报告（含厂商 parity 锚点证据，如适用）
 - [ ] errata 触发路径两侧已覆盖（阶段 1 命中项）
 - [ ] subnormal 实测行为已记录并回写 `references/m200-port-guide.md` §6（使用 Exp/Ln/Sqrt/Div/Reciprocal/Rsqrt 的算子）
 - [ ] 精度报告 `<op>_precision_report.md` + `.json` 已落盘（与测试脚本同目录）——本路线产物 MUST 含精度测试数据（route.md 约束 4）
 
-**全部通过（N_FAIL == 0）→ 输出 `[GATE-4] PRECISION=N/N_PASS` → 精度验证完成，进入 Stage 5 性能验证**
+**全部通过（N_FAIL == 0）→ 主会话输出 `[GATE-4] PRECISION=N/N_PASS` → 精度验证完成，按所选入口进入 Stage 5 性能验证，或按用户范围结束**
 
 **存在失败（N_FAIL > 0）→ 输出 `[GATE-4] PRECISION=N/M_PASS BLOCKED`（M < N）→ 进入根因分析流程 → 修复后重新测试 → 重新评估 GATE-4**
 

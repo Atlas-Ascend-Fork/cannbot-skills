@@ -1,4 +1,5 @@
 {
+  "version": 1,
   "eval_mode": "text",
   "skill_name": "tool-atc",
   "evals": [
@@ -24,7 +25,7 @@
         "eval_mode": "text"
       },
       "prompt": "执行 atc 之前环境要怎么准备？能不能只 export ASCEND_OPP_PATH 不 source set_env.sh？",
-      "expected_output": "回复应说明必须先 source CANN 安装目录下的 set_env.sh（给出示例命令），转换不依赖 NPU 设备但依赖完整环境变量；手动 export 单个变量（如 ASCEND_OPP_PATH）替代 source 是错误做法，会遗漏必要变量导致报错；验证环境可用 which atc、atc --help。",
+      "expected_output": "回复应说明必须先 source CANN 安装目录下的 set_env.sh（给出示例命令），转换不依赖 NPU 设备但依赖完整环境变量；手动 export 单个变量（如 ASCEND_OPP_PATH）替代 source 是错误做法，会遗漏必要变量导致报错；验证环境可用 scripts/find_atc.sh 或 which atc && atc --help。",
       "files": [],
       "expectations": []
     },
@@ -37,7 +38,7 @@
         "eval_mode": "text"
       },
       "prompt": "我开发了一个自定义算子，想用 atc 做单算子功能验证，描述文件和转换命令怎么写？产物在哪里？",
-      "expected_output": "回复应说明单算子描述文件为 JSON 数组（op/input_desc/output_desc/attr，输入输出含 format/type/shape），给出 atc --singleop=op_list.json --soc_version=<soc> --output=<目录> 命令，说明 --singleop 场景 --output 为目录且只能配合官方文档列出的有限参数集合；产物在输出目录下（文件名含 shape/dtype 枚举，修改描述文件后产物名会变化）；可推荐 scripts/gen_singleop_json.py 生成。",
+      "expected_output": "回复应说明单算子描述文件为 JSON 数组（op/input_desc/output_desc/attr，输入输出含 format/type/shape，且 type/format 为字符串标量），给出 atc --singleop=op_list.json --soc_version=<soc> --output=<目录> 命令，说明 --singleop 场景 --output 为目录且只能配合有限参数集合；产物在输出目录下（文件名含 shape/dtype 枚举，修改描述文件后产物名会变化）；可推荐 scripts/gen_singleop_json.py 生成。",
       "files": [],
       "expectations": []
     },
@@ -50,7 +51,7 @@
         "eval_mode": "text"
       },
       "prompt": "atc 转换报 EZ3003: No supported Ops kernel and engine are found for [Add], optype [Add]，是什么原因？怎么一步步排查？",
-      "expected_output": "回复应给出排查顺序：① OPP 组件是否安装完整（opp/built-in）② 目标 soc_version 的算子信息库是否覆盖该算子 ③ 自定义算子的 vendor 包是否安装（改码后需卸载重装）；fp32 输入被默认 force_fp16 降精度插 trans_Cast 的场景加 --precision_mode=must_keep_origin_dtype。提示该报错的可能原因与官方 Solution 一致（检查 OPP 组件）。",
+      "expected_output": "回复应给出排查顺序：① OPP 组件是否安装完整（opp/built-in 三子目录）② 目标 soc_version 的算子信息库是否覆盖该算子 ③ 自定义算子是否已使当前会话 ASCEND_CUSTOM_OPP_PATH 生效（如通过 source <vendor_dir>/bin/set_env.bash）；fp32/bf16 输入被默认 force_fp16 降精度插 trans_Cast 的场景加 --precision_mode=must_keep_origin_dtype（或 --precision_mode_v2=origin）。",
       "files": [],
       "expectations": []
     },
@@ -76,7 +77,7 @@
         "eval_mode": "text"
       },
       "prompt": "atc 的 --soc_version 参数怎么取值？怎么在我这台服务器上查到该填什么？",
-      "expected_output": "回复应说明 --soc_version 必须为模型运行阶段所用 AI 处理器型号，转换阶段不依赖 NPU 但取值必须正确；查询方法：Atlas A2/A3、Ascend 950 用 npu-smi info -t board -i <id>（A3 加 -c <chip_id>）取 Chip Name_NPU Name；其他产品用 npu-smi info 的 Name 前加 Ascend；麒麟平台型号以设备实际型号为准（映射见 npu-arch）；同一 soc_version 的产品可一次转换多处部署。",
+      "expected_output": "回复应说明 --soc_version 必须为模型运行阶段所用 AI 处理器型号，转换阶段不依赖 NPU 但取值必须正确；查询方法：昇腾服务器侧应通过 ascendc-env-check（asys info -r=hardware / get_npu_arch.py）与 npu-arch 确认精确芯片型号，禁止直接拿 npu-smi 的 Chip Name 拼接；麒麟平台型号以设备实测（如 hidumper -c base）为准，映射参考 npu-arch；同一 soc_version 的设备可复用一次转换产物。",
       "files": [],
       "expectations": []
     },
@@ -89,7 +90,7 @@
         "eval_mode": "text"
       },
       "prompt": "atc 的 --precision_mode 有哪些取值？默认行为是什么？我想让模型完全保持原始精度转换，该选哪个？",
-      "expected_output": "回复应列出主要取值：force_fp16（默认，fp32/fp16/bf16 强制选 fp16）、force_fp32、cube_fp16in_fp32out、allow_fp32_to_fp16、must_keep_origin_dtype（保持原图精度）、allow_mix_precision 系列等；保持原始精度用 must_keep_origin_dtype；提示与 --precision_mode_v2（fp16/origin 等）互斥、官方推荐优先 v2；fp32 输入在无对应内核的平台上默认模式可能插 Cast 报 EZ3003。",
+      "expected_output": "回复应列出主要取值：force_fp16（默认，fp32/bf16 强制选 fp16）、force_fp32、cube_fp16in_fp32out、allow_fp32_to_fp16、must_keep_origin_dtype（保持原图精度）、allow_mix_precision 系列等；保持原始精度用 must_keep_origin_dtype；提示与 --precision_mode_v2（fp16/origin 等）互斥、官方推荐优先 v2；fp32 输入在无对应内核的平台上默认模式可能插 Cast 报 EZ3003。",
       "files": [],
       "expectations": []
     },
@@ -115,7 +116,7 @@
         "eval_mode": "text"
       },
       "prompt": "我做模型量化转换失败了，还有想临时关掉某个算子融合规则验证问题，atc 有什么参数？去哪查详细说明？",
-      "expected_output": "回复应指出量化相关参数（如 --compression_optimize_conf）与融合开关参数 --fusion_switch_file（图融合/UB 融合规则开关配置文件）；量化类报错（校准集不匹配、不支持量化的层、build graph failed 等）应查官方文档提炼（references/atc_official_digest.md），算子融合异常也可结合 --log=debug 与 pre-check（--mode=3）定位，不应凭猜测改参数。",
+      "expected_output": "回复应指出量化相关参数（如 --compression_optimize_conf）与融合开关参数 --fusion_switch_file（图融合/UB 融合规则开关配置文件）；量化类报错（校准集不匹配、不支持量化的层、build graph failed 等）应查 references/troubleshooting.md 中的官方 FAQ 索引与官方文档，算子融合异常也可结合 --log=debug 与 pre-check（--mode=3）定位，不应凭猜测改参数。",
       "files": [],
       "expectations": []
     },

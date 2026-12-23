@@ -2,7 +2,7 @@
 
 ## 概述
 
-**本指南规定的是构建 PyTorch 到 ACLNN 绑定的唯一标准方式**：使用 `torch_aclnn_helper.h` 头文件中的 `EXEC_NPU_CMD` 宏。**禁止**使用手动调用 aclnn C API（`aclnnXxxGetWorkspaceSize` + `aclnnXxx`）、`import ascend_kernel`、Pybind 直接封装等方式。
+**本指南规定的是构建 PyTorch 到 ACLNN 绑定的唯一标准方式**：使用 `torch_aclnn_helper.h` 头文件中的 `EXEC_NPU_CMD` 宏。**禁止**使用手动调用 aclnn C API（`aclnnXxxGetWorkspaceSize` + `aclnnXxx`）、`import ascend_kernel`、Pybind 直接封装等方式。无 aclnn 接口的 torch-extension raw-launch 形态不适用上述强制要求，见文末「raw-launch 形态绑定」节。
 
 ## 适用场景
 
@@ -425,7 +425,7 @@ export ASCEND_RT_VISIBLE_DEVICES=N  # 指定空闲 NPU 设备编号
 ## 禁止事项
 
 - ❌ **禁止**使用 PyTorch 原生同名接口（如 `torch.gather`、`torch.acosh` 等）替代 EXEC_NPU_CMD 绑定，**所有迁移算子都必须构建绑定**（确保走 950 迁移后路径）
-- ❌ **禁止**使用手动 aclnn C API 调用（`aclnnXxxGetWorkspaceSize` + `aclnnXxx`），**必须**使用 `EXEC_NPU_CMD`
+- ❌ **禁止**使用手动 aclnn C API 调用（`aclnnXxxGetWorkspaceSize` + `aclnnXxx`），**必须**使用 `EXEC_NPU_CMD`（aclnn 接口形态；无 aclnn 接口的 raw-launch 形态按文末专节执行）
 - ❌ **禁止**手动实现 `make_acl_tensor` / `dtype_to_acl` / `destroy_acl_tensor`，**必须**使用 `torch_aclnn_helper.h` 的 `ConvertType` 体系
 - ❌ **禁止**使用 `.asc` 文件扩展名，**必须**使用 `.cpp`
 - ❌ **禁止**使用 ASC 编译器编译绑定文件，**必须**使用纯 C++ 编译
@@ -433,3 +433,12 @@ export ASCEND_RT_VISIBLE_DEVICES=N  # 指定空闲 NPU 设备编号
 - ❌ **禁止**编译时链接 `libcust_opapi.so`，`EXEC_NPU_CMD` 运行时动态加载
 - ❌ **禁止**使用 `import ascend_kernel` 方式加载算子，**必须**使用 `torch.ops.load_library()` + `torch.ops.npu.<op_name>()`
 - ❌ **禁止**在精度测试脚本中不设置 `ASCEND_RT_VISIBLE_DEVICES`
+
+## raw-launch 形态绑定（torch-extension 工程，无 aclnn 接口）
+
+**适用**：torch-extension raw-launch 工程（自带 setup.py/CMakeLists + tikcpp `ascendc_library` + ACLRT_LAUNCH_KERNEL 自动生成头，如 npubench/TileLang2AscendC 产出形态）。该形态**无 aclnn 接口**，`EXEC_NPU_CMD` 宏不适用——本节是该形态满足"经 `torch.ops.npu` 调用被测实现"要求的标准方式，也是上文概述与禁止事项中 `EXEC_NPU_CMD` 强制要求的唯一例外形态。
+
+1. **注册方式**：`TORCH_LIBRARY_FRAGMENT(npu, m)` + `TORCH_LIBRARY_IMPL(npu, PrivateUse1, m)`，随后以 `torch.ops.npu.<op_name>()` 直调（加载用 `torch.ops.load_library()`，与上节一致）
+2. **★ 无 Tensor 参数的算子**：仅 PrivateUse1 注册会抛 `NotImplementedError`（dispatcher 找不到 autograd 通道）——MUST 追加 `TORCH_LIBRARY_IMPL(<同一 ns>, CompositeExplicitAutograd, m)` 注册该算子
+3. 绑定 `.so` 的编译与加载验证在编译机/设备机上的分置，按所属路线 stage_3/stage_4 的双机步骤执行
+4. raw-launch 形态的判定与构建入口见各路线 stage_3 的「工程形态分支」；精度调用要求（≥30 用例、禁 PyTorch 同名接口替代）不变

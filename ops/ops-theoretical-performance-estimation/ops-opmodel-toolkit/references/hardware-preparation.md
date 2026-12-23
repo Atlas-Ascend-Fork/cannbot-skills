@@ -13,8 +13,27 @@
 4. 无设备或无 CANN 时使用用户提供的资料及已有配置，分别标出已核对和未核对项。
    已知目标的模型仿真不要求为了探测而安装设备工具链。
 
-本目录不提供源码仓的硬件探测脚本，也不假定外部用户安装了其他内部 skill。
-只读核对之后仍缺少适用配置时，明确参数缺口和来源要求；不以演示 profile 冒充真实硬件。
+## 离线核对与生成
+
+只查配置时优先用 [只读探测](hardware/read-only-probe.md) 的 `--offline`。下例假定用户已选择可信的 `CANN_ROOT` 和完整目标 `Ascend950DT_9581`。`PROFILE` 可替换为用户指定的 YAML。脚本仅把 JSON 发到标准输出。核对 `status`、`device_query`、实际 SKU 和参数差异。`needs_review` 要逐项复核，不能当作一致。
+
+```bash
+PROFILE=$(python -IB -c 'from accel_model.kernel.config_core import hardware_yaml_path; print(hardware_yaml_path("ascend_950DT_9581_detailed"))')
+python -IB "$OPMODEL_SKILL_DIR/scripts/hardware/probe_hardware.py" \
+  --offline --cann-root "$CANN_ROOT" --soc Ascend950DT_9581 --hardware-profile "$PROFILE"
+```
+
+仅当任务需要生成独立配置时执行下一步。`PLATFORM_CONFIG` 指向本次核对的 INI 目录，例如 `$CANN_ROOT/x86_64-linux/data/platform_config`。生成器按目录内支持的 950 SKU 各写一份普通与详细 YAML。输出到新的用户目录，不写回安装包。下例明确启用“每核组一份 L2 端口”的估算假设。
+
+```bash
+python -IB "$OPMODEL_SKILL_DIR/scripts/hardware/generate_950_profiles.py" \
+  "$PLATFORM_CONFIG" "$OPMODEL_WORKSPACE/profiles"
+python -IB "$OPMODEL_SKILL_DIR/scripts/hardware/probe_hardware.py" \
+  --offline --cann-root "$CANN_ROOT" --soc Ascend950DT_9581 --l2-per-group-estimate \
+  --hardware-profile "$OPMODEL_WORKSPACE/profiles/ascend_950DT_9581_detailed.yaml"
+```
+
+缺少适用配置时列出参数缺口和来源。要核对固定路由与细化参数，读 [CANN 提取与比对](hardware/cann.md)。有实测偏差且影响选择时，按[搬运复校](hardware/transfer-calibration.md)做独立验证。
 
 ## 记录来源与差异
 

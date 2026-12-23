@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import sys
 import argparse
 import ast
@@ -453,6 +454,60 @@ def parse_blackbox_rows(rows):
     return raw_cases, exclusions
 
 
+def shape_observations(spec, cases):
+    """Describe positive tensor recipes without inferring logical axes or constraints."""
+    # Keep physical axes from different layout choices separate. Never execute spec expressions.
+    contract = spec.get("layout_contract") or {}
+    variants = contract.get("variants") if isinstance(contract, dict) else None
+    selectors = set()
+    for variant in variants if isinstance(variants, list) else ():
+        if isinstance(variant, dict):
+            selectors.update(
+                re.findall(r"\battr\.([A-Za-z_]\w*)", str(variant.get("when", "")))
+            )
+    selectors.update(
+        a["name"] for a in spec.get("attributes") or [] if "layout" in a["name"].lower()
+    )
+    groups = {}
+    for case in cases:
+        if case["level"] not in ("L0", "L1"):
+            continue
+        layout = {k: case["inputs"][k] for k in selectors if k in case["inputs"]}
+        group = json.dumps(layout, sort_keys=True)
+        for item in spec.get("inputs") or []:
+            name = item["name"]
+            recipe = case["inputs"].get(name)
+            if not isinstance(recipe, dict):
+                continue
+            for tensor in recipe.get("tensors", [recipe]):
+                shape = tensor.get("shape")
+                if isinstance(shape, list):
+                    by_case = groups.setdefault((name, len(shape), group), {})
+                    by_case.setdefault(case["id"], []).append(shape)
+
+    observations = []
+    for (name, rank, group), by_case in sorted(groups.items()):
+        shapes = [
+            shape
+            for rows in by_case.values()
+            for shape in rows
+        ]
+        axes = []
+        for axis, dimensions in enumerate(zip(*shapes)):
+            values = sorted(set(dimensions))
+            axes.append({"axis": axis, "values": values, "gcd": math.gcd(*values)})
+        observations.append(
+            {
+                "input": name,
+                "rank": rank,
+                "layout_attributes": json.loads(group),
+                "axes": axes,
+                "by_case": by_case,
+            }
+        )
+    return observations
+
+
 def coverage_report(op, spec, refs, cases, exclusions):
     covered = {ref: [] for ref in refs}
     for case in cases:
@@ -484,6 +539,7 @@ def coverage_report(op, spec, refs, cases, exclusions):
         "exclusions": excluded,
         "case_count": len(cases),
         "factor_coverage": factor_coverage(spec, cases),
+        "shape_observations": shape_observations(spec, cases),
     }
     return report
 

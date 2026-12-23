@@ -11,6 +11,7 @@
 # ----------------------------------------------------------------------------------------------------------
 
 """Validate user-supplied performance recipes; never generate cases or time kernels."""
+
 import argparse
 import json
 import re
@@ -52,12 +53,54 @@ def validate_performance(rows, spec):
     return len(seen)
 
 
+def bind_refs(test_dir, spec, bindings):
+    """Complete only empty performance references. Never reconstruct user rows."""
+    from update_case_group import edit_casebook
+
+    if not isinstance(bindings, dict) or not bindings:
+        raise ValueError("expected a nonempty case_id to spec paths mapping")
+
+    def bind(rows):
+        pending = dict(bindings)
+        for row in rows:
+            key = row["case_id"]
+            if row["sheet"] != "performance" or key not in pending:
+                continue
+            paths = pending.pop(key)
+            if row["design_ref"]:
+                raise ValueError(f"{key}: cannot overwrite a frozen reference")
+            if (
+                not isinstance(paths, list)
+                or not paths
+                or any(
+                    not isinstance(x, str) or not x.strip() or "," in x for x in paths
+                )
+            ):
+                raise ValueError(f"{key}: expected a list of spec paths")
+            row["design_ref"] = ",".join(x.strip() for x in paths)
+        if pending:
+            raise ValueError(f"unknown performance IDs: {sorted(pending)}")
+        validate_performance(rows, spec)
+        return rows
+
+    edit_casebook(test_dir, bind)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     add_io_arguments(parser)
+    parser.add_argument(
+        "--bind-refs",
+        action="store_true",
+        help="bind empty performance references from stdin JSON",
+    )
     args = parser.parse_args()
     paths = artifact_paths(args)
     spec = load_yaml_mapping(paths.spec)
+    if args.bind_refs:
+        from generator_support import test_dir
+
+        bind_refs(test_dir(paths, spec["op"]["name"]), spec, json.load(sys.stdin))
     count = validate_performance(read_casebook(paths, spec["op"]["name"]), spec)
     print(f"validated {count} user performance cases" + (" (not provided)" if not count else ""))
 

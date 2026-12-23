@@ -1,0 +1,16 @@
+# 从原始语义填写。设备和容差只有明确给出时才引用原文，其他未知项写明缺口。
+title: null
+hardware: null
+tolerance: null
+interface:
+  - {name: null, role: input, shape: null, dtype: null, layout: null}
+  - {name: null, role: output, shape: null, dtype: null, layout: null}
+# 状态拆成读前输入与写后输出。reads 只列数据名，输出与 result 同名。
+steps:
+  - {result: null, reads: [], formula: null, precision: null, rounding: null}
+rules: []  # 按需列出 topic、rule、probe，如掩码或空域
+# at 为需要观察的 result。数值、公式和预期请用字符串。
+checks:
+  - {kind: small, input: null, expected: null, at: null}
+  - {kind: boundary, input: null, expected: null, at: null}
+  - {kind: counterexample, input: null, expected: null, at: null}

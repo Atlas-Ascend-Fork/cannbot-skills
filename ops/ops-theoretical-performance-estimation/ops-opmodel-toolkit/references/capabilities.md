@@ -5,6 +5,12 @@
 
 | 能力 | 安装后的入口 | 功能说明 |
 | --- | --- | --- |
+| 六阶段设计、声明对照与交付检查 | Skill 内 `scripts/new_operator`、`scripts/shared` | [设计草稿](new-operator/design-workflow.md)、[交付文档与绑定](shared/design-handoff.md)；结构通过不能证明数值、设备精度 |
+| 理论下界和候选估时 | `lower_bound/estimate.py`、`candidate_timing/estimate.py` | [计算口径](perf-eval/lower-bound.md)不同，详细模式需匹配的 VF 代价与运行环境 |
+| 自动分核与评价复用 | `model_opt/auto_partition.py`、`check_evidence.py` | 按[分核入口](model-opt/load-balance.md)核对独立或共享资源，记录缓存失效依据 |
+| 多实现族、分派与流水 | `graph_search --experiment` | [跨形状重建](framework/multi-case-search.md)、[获选计划回放](framework/fine-pipeline-search.md)，受图和后端支持范围约束 |
+| VF 联合搜索、跨核归约与布局 | `search_joint_vf`、`search_native_reductions`、`buffer_layout` | [VF 复评](framework/vf-joint-search.md)需匹配编译环境；[归约](framework/cross-core-reduction.md)、[静态布局](framework/bank-layout.md)分别保存支持范围 |
+| 诊断与硬件 | Skill 内 `scripts/diagnostics`、`scripts/hardware` | [利用率](diagnostics/utilization.md)、[空泡](dag-bubble-opt.md)、[离线 INI](hardware/cann.md)可分别使用，设备查询、库读取和复校按需选择 |
 | 用户自定义 YAML 模型 | `opmodel <模型目录>`、`run_native_case` | Cube/Vector 模型、CLI 和 Python 入口、硬件及成本注入 |
 | 按名运行内置模型 | `list_models`、`describe_model`、`simulate_case` | 查询输入与硬件约束，返回完整 case 的周期、时间和范围 |
 | 原生模型 / Python hooks | Skill 随附示例或用户模型目录 | 分核与 DAG 搜索使用可编辑模型及 hooks |

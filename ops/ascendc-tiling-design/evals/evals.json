@@ -66,6 +66,28 @@
           "description": "进入 Broadcast 决策树前先激活 npu-arch 完成架构确认"
         }
       ]
+    },
+    {
+      "id": 4,
+      "title": "相同元素数下的 Vector 分核与尾组",
+      "config": {
+        "max_tokens": 100000,
+        "max_tokens_by_model": {
+          "deepseek-v4-flash": 120000,
+          "glm-5": 110000
+        },
+        "ascend_platforms": [
+          "A2"
+        ],
+        "distractor_skills": [
+          "knowledge-query"
+        ],
+        "eval_mode": "text"
+      },
+      "prompt": "两组连续 FP16 输入的元素数相同。RoPE 在 [103,38] 的每个 token 内按相邻两维配对，RMSNorm 在 [1,3914] 的末轴归一化。给定 5 个核，应怎样为两者选择切分轴？RoPE 每 8 个 token 成组。分别计算先成组再分核的全局尾组，以及先分行再成组时每核的有效行数和尾组行数。后者采用固定跨度 S = ceil_div(总行数, 核数)，从 0 编号的第 i 个核负责行区间 [i*S, min((i+1)*S, 总行数))，各核在自己的区间内成组。说明 Host 如何描述每核的任务范围、Kernel 如何处理尾组读写，以及如何构造输入并将输出与参考实现逐项对照。RMSNorm 分片时，何时可以输出？",
+      "expected_output": "RoPE 有 103 个可独立处理的 token。先成组得到 13 组，末组 7 行。先按 21 行的跨度分核，各核分到 21、21、21、21、19 行，核内尾组为 5、5、5、5、3 行。Host 下发行或组的起点和有效数量，Kernel 据此裁剪读写，保持配对完整。可用各行和各维取值可区分的输入逐项对照原参考。RMSNorm 只有一个归一化域，可整行处理。若分片，先汇总各片平方和，按全行 3914 个元素求统一的均方值，再按原公式归一化各片。",
+      "files": [],
+      "expectations": []
     }
   ],
   "skill_name": "ascendc-tiling-design"

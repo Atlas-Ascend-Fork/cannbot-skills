@@ -45,25 +45,29 @@ def cost(params: dict) -> Cost:
 ## 用法
 
 ```bash
-# 注册模型 + shape 参数
+# mla_prolog decode 参考口径：权重 12160×4096 fp16 ≈ 99.6MB（对应下文 99.5MB 参考值）
+IO='{"inputs":[{"type":"tensor","shape":[1,4096],"dtype":"fp16"},{"type":"tensor","shape":[12160,4096],"dtype":"fp16"}],"outputs":[{"type":"tensor","shape":[1,4096],"dtype":"fp16"}]}'
+
+# 显式 I/O + FLOP（脚本无 --op/--params，字节由 I/O 描述算出）
 python3 scripts/compute_efficiency.py --duration-us 57.5 \
-    --op mla_prolog --peak-hbm-bw 1.9 --peak-cube-flops 400
+    --io "$IO" --flops 3.18e9 --peak-hbm-bw 1.9 --peak-cube-flops 400
 
 # 从 collect_perf_application.py 的 performance.csv 取中位耗时
+# （$IO 需按被测算子替换；此处沿用上面的 mla_prolog 参考口径仅作演示）
 python3 scripts/compute_efficiency.py --perf-csv results/xxx/performance.csv \
-    --case-id my_case --op attention --params '{"B":1,"N1":32,"S1":1,"S2":4096,"causal":true}' \
+    --case-id my_case --io "$IO" --flops 3.18e9 \
     --peak-hbm-bw 1.9 --peak-cube-flops 400
 
-# 没有注册模型时,直接传 FLOP/字节降级
+# 直接传 FLOP/字节
 python3 scripts/compute_efficiency.py --duration-us 20 --flops 3.18e9 --bytes 99.5e6 \
     --peak-hbm-bw 1.9 --peak-cube-flops 400
 
 # 给了 op-mode 的 PipeUtilization.csv 时,用实测 pipe 占比复核 bound(并自动推 mte2_util)
-python3 scripts/compute_efficiency.py --duration-us 63.2 --op mla_prolog \
+python3 scripts/compute_efficiency.py --duration-us 63.2 --io "$IO" --flops 3.18e9 \
     --pipe-util OPPROF_xxx/PipeUtilization.csv --peak-hbm-bw 1.9 --peak-cube-flops 400
 
 # 直传 MTE2 载入时间,识别"权重搬运已达带宽底但流水未重叠"的 PIPELINE-TRAP
-python3 scripts/compute_efficiency.py --duration-us 85.72 --op mla_prolog \
+python3 scripts/compute_efficiency.py --duration-us 85.72 --io "$IO" --flops 3.18e9 \
     --mte2-us 51.5 --peak-hbm-bw 1.9 --peak-cube-flops 400
 ```
 

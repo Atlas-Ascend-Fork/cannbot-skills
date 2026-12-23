@@ -87,3 +87,12 @@ run_native_case(operator_dir, shape=None, *, output_dir=None,
   `set_compile_target(session, candidate_id, identity)` 更新构建身份。输入规则见同一编译反馈说明。
 
 这些入口不自动编译或采集设备数据；单次预测、模型排序、编译及设备资格分别报告。
+
+## 实验与扩展接口
+
+按[接口检查](distribution.md#检查所需接口)核对本次发行包。下列高级接口按模块路径导入，绑定用户输入和相同硬件，不假设都可在公共模型 ID 上直接调用。
+
+- [VF 和整体切分](framework/vf-joint-search.md)从 `accel_model.optimize.graph.global_search.search_runner` 导入 `search_joint_vf`，输入为同一完整 case 的状态和构造模板。区分解析初筛、编译预测复评和设备实测。
+- [跨核归约](framework/cross-core-reduction.md)按原生声明与后端选择 `search_native_reductions`，检查可重排依据、归并工作区、读写依赖和数值回放。
+- [分核评价](model-opt/load-balance.md)在同一完整输入和预算下使用 `balance_search.py` 和 `result_reuse.py`。用户提供的工作量、成本或目标代码只在受信任的项目中运行。
+- [多 case 搜索](framework/multi-case-search.md)与[流水实验](framework/fine-pipeline-search.md)优先采用文件入口和独立回放。逐次核对实际候选、身份、计费和产物，不直接修改保存的签名。

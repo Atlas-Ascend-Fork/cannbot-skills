@@ -39,6 +39,8 @@
 
 以上 8 条规则缺一不可：隐私检查与术语检查均无脚本可替代，敏感词检查的 LLM 部分与脚本部分互为补充，公式语法检查仅作用于公式定界符内容，引用规范/锚点使用/链接形式/引用块规范四条检查在文档无对应元素（文档类引用、锚点目标、链接、引用块）时无检出，**严禁跳过其中任何一条**。
 
+**条件触发规则过账要求（强制）**：公式语法检查、引用规范检查、锚点使用检查、链接形式检查、引用块规范检查五条为**条件触发规则**——执行时必须先判定文档中是否存在对应元素：特征**命中记"触发"**，并对该类元素逐项执行检查；**未命中记"未触发（<缺失的特征>）"**。两条分支都必须在对应 [COVERED] 行显式写明，禁止只写未命中分支。
+
 ### 术语检查
 
 - 规则编号：1
@@ -61,6 +63,7 @@
 - 规则项名称：compliance-check
 - 规则类型：规范性
 - 规则级别：严重
+- **检出条目字段（强制）**：隐私检查检出的每条问题，`rule_name` 必须为"隐私检查"、`rule_level` 必须为"严重"（与本表一致），禁止缺失字段或自造取值
 - 参考资料路径：[sensitive-words-internal.md](./sensitive-words-internal.md)（仅规则 2 使用其「错别字」章节）
 - 位置：文档中所有文本内容。
 - 规则：
@@ -164,7 +167,7 @@
 
 | 规则项名称 | 规则名称 | 规则类型 | 描述 | 级别 |
 | --- | --- | --- | --- | --- |
-| compliance-check | 芯片标签的合法性检查 | 规范性 | 检查文档中 NPU 芯片标签是否合法（scripts/tag_checker.js） | 严重 |
+| compliance-check | 芯片标签的合法性检查 | 规范性 | 检查文档中产品标签是否合法——产品标签即 cann/docs《文档写作规范》"产品标签使用规范"定义的 HTML 注释产品标签（npu 属性取产品取值，配文件内唯一 id 标记，开始/结束标记成对包裹产品定制内容；格式示例见"产品标签覆盖检查"行）（本规则名沿用历史称谓"芯片标签"，两者同指，全文档统一称产品标签）（scripts/tag_checker.js） | 严重 |
 | compliance-check | 位置标签的合法性检查 | 规范性 | 检查文档中位置标签（@ref）格式是否合法（scripts/tag_checker.js） | 严重 |
 | compliance-check | MD编码格式检查 | 规范性 | 检查文档 MD 编码格式问题（scripts/encoding_format_checker.js） | 严重 |
 | compliance-check | table规范 | 规范性 | 检查 Markdown/HTML 表格单元格是否为空（scripts/null_cell_checker.js） | 一般 |
@@ -173,5 +176,14 @@
 | compliance-check | 标题手工序号 | 规范性 | 检查标题中手工添加的序号，如"## 1. 安装CANN"应改为"## 安装CANN"（scripts/catalog_num_checker.js） | 提示 |
 | compliance-check | 公式格式检查 | 规范性 | 检查行内/块级公式定界符使用：行内公式 $ 包裹、块级 $$ 单独成行且成对（scripts/formula_checker.js） | 一般 |
 | compliance-check | 表图编号连续 | 规范性 | 检查表格/图片描述（表 N/图 N）编号在单 md 内是否连续递增（间隔1）（scripts/caption_num_checker.js） | 提示 |
+| compliance-check | 产品型号命名合规检查 | 规范性 | 检查描述类说明中产品型号是否使用规范命名全称，不允许任何变体（如 Ascend 950、950PR系列、Atlas A3系列、Ascend950 无空格、950PR & 950DT 等）；允许拆分形式（Ascend 960PR系列产品/Ascend 960DT系列产品/Ascend 950PR系列产品/Ascend 950DT系列产品）；接口/命令参数的传值上下文（赋值、CLI 参数、"如："示例值等，按代码实际）不检查；数据源 references/npus.json，权威来源为 [文档写作规范-产品型号命名规范](https://gitcode.com/cann/docs/blob/master/specification/document_writing_specs.md)（scripts/product_model_naming_checker.js） | 一般 |
+| compliance-check | 产品标签覆盖检查 | 规范性 | 检查产品文档（被 specification/comterms.md 链接的索引文件直接链接的文件）中未被产品标签覆盖的正文是否提及产品型号，提及即属产品定制点，须用 `<!-- npu="950" id1 -->...<!-- end id1 -->` 形式的产品标签包裹（npu 值取该产品对应的实际取值）；仅产品标签块内内容不参与，其余全部内容（含代码块及其注释、行内代码、链接 URL、"产品支持情况"章节）均参与扫描，代码块内命中时建议将整个代码块打标（scripts/product_tag_wrapping_checker.js 子检查 A） | 一般 |
+| compliance-check | 产品标签取值一致性检查 | 规范性 | 检查全部文档中已打标块的取值一致性，双向校验：正向——**仅对块内提及具体产品型号的行**，反查 npu_mapping 得到其取值，校验该取值须包含于最近一层（嵌套取最内层）标签的 npu 取值列表，缺失即报（严重）；反向——标签取值列表中的每个取值，块内须有映射到该取值的产品型号提及，块内存在产品型号提及但该取值无对应型号时报一般（用于检出标签取值冗余/标签与型号不匹配）；某行是否需要打标不属于本检查职责，「适用于以下产品」等无具体型号提及的引导行不在检查对象内、不报，块内无任何产品型号提及的标签块不参与反向校验；标签标记行本身不参与扫描；未正确闭合的标签块不参与（结构缺陷由芯片标签合法性检查报告）；严禁扩展检查范围（不得扫描块外内容、不得判定打标需求）（scripts/product_tag_wrapping_checker.js 子检查 B） | 严重/一般 |
+| compliance-check | 索引文件同步检查 | 规范性 | 检查产品文档增删文件时索引文件是否同步修改：删除被索引链接的文件后索引仍链接、新增文件所在目录同类文档属于产品文档范围但未被索引链接均判定为问题；变更范围来自 git diff --name-status <base> HEAD（scripts/index_sync_checker.js） | 严重 |
+| compliance-check | 索引文件规范检查 | 规范性 | 检查索引文件（specification/comterms.md 链接的本仓索引）：①多个目录项链接至同一个md文件（严重）；②目录树深度超过5级：条目层级按目录树深度计算，顶层条目为第 1 级、缩进子项逐级 +1；`<a name="sub_menu"></a>` 标识表示该条目为子目录，须递归展开其链接的目录文件统计层级（层级跨文件延续），超过 5 级（提示），并在挂载条目处同步提示挂载导致的层级超限；sub_menu 链接为跨仓 https 绝对地址时，经 raw 地址拉取远端目录文件继续追溯（层级跨仓延续，GitCode blob 地址自动转换为 raw.gitcode.com raw 地址并本地缓存），拉取失败时跳过该分支并在 stderr 提示，不产出误报（scripts/index_file_checker.js） | 严重/提示 |
+
+> 产品文档范围判定依据：specification/comterms.md 中链接到的 md 文件即产品文档索引文件，被这些索引文件直接链接到的 md 文件属于产品文档范围（解析与判定实现见共享库 scripts/product_scope.js）。comterms.md 不可用或其中未链接本仓索引文件时，产品标签覆盖检查、索引文件同步检查、索引文件规范检查自动跳过并在 stderr 提示，不产出误报；跳过情况须在第 3 步汇总输出中如实说明被跳过的检查项与原因，不得将跳过的检查项表述为"未发现问题"。comterms.md 自动解析（无需显式传参），解析优先级：①本仓 `specification/comterms.md`；②自动远端获取——按当前仓分支名匹配 cann/docs 仓 specification/comterms.md（经 raw.gitcode.com 拉取并本地缓存，保证数据源与被检分支口径一致；分支不存在时降级 master）；远端不可达时按缺失降级。
+>
+> 产品型号命名数据源：references/npus.json 为检查脚本唯一数据源（canonical 规范命名 + npu_mapping 标签值映射）；其权威来源为 cann/docs 文档写作规范"产品型号命名规范"与"产品标签使用规范"章节；现有产品家族的规范命名、npu 取值与变体形式更新仅需同步更新该 json 文件，新增产品家族/前缀须同步扩展 product_scope.js 的 buildVariantDetectors 家族正则。本检查仅覆盖描述类说明，严禁扩展检查范围。
 
 > 敏感词检查的脚本部分（scripts/prohibited_words_checker.js，依据 references/prohibited-words.json 机器词库）沿用第 1 节"敏感词检查"定义：规则类型为规范性、级别为提示，与脚本实际输出一致。

@@ -17,9 +17,22 @@ import hashlib
 import json
 import math
 import re
+import sys
 from pathlib import Path
 
+from _launch_contract import DIGEST, LOCK, check_stage, host_digest, pin
+from dist_contract import DistContractError, find_dist_contract, load_dist_contract
+
 DELIVERY_PATH = "multi-kernel baseline -> fused epilogue -> single launch"
+DELIVERY_PATH_HOST_ORCHESTRATED = "host_orchestrated"
+DELIVERY_PATH_FUSED = "fused_single_kernel"
+DELIVERY_PATH_VALUES = (
+    DELIVERY_PATH,
+    DELIVERY_PATH_HOST_ORCHESTRATED,
+    DELIVERY_PATH_FUSED,
+    # precheck.json 由生成侧写入的简写取值；上游 test_precheck_modes 用的就是它。
+    "multi_kernel_best",
+)
 PERF_TOLERANCE = 0.05  # 性能测量容差：有效下限 = floor × (1 - 容差)
 
 
@@ -79,7 +92,146 @@ def read_artifact(op_dir: Path, name: str, *, process_evidence: bool) -> dict:
     }
 
 
-def validate_contract(op_dir: Path) -> None:
+def _load_json_object(path: Path, name: str) -> dict:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise TypeError(f"{name} must contain an object")
+    return data
+
+
+def _precheck_contract(op_dir: Path) -> dict | None:
+    path = op_dir / "precheck.json"
+    if not path.is_file():
+        return None
+    precheck = _load_json_object(path, "precheck.json")
+    contract = precheck.get("delivery_contract", precheck)
+    if not isinstance(contract, dict):
+        raise TypeError("delivery_contract must contain an object")
+    return contract
+
+
+def _project_config(op_dir: Path) -> dict | None:
+    path = op_dir.parent.parent / "triton_op_generator.config.json"
+    if not path.is_file():
+        return None
+    return _load_json_object(path, "project config")
+
+
+def delivery_path_for_mode(mode: str) -> str:
+    """``_dist.json.delivery.mode`` → 合法的 ``delivery_path`` 取值。"""
+    if mode == "host_orchestrated":
+        return DELIVERY_PATH_HOST_ORCHESTRATED
+    if mode == "fused":
+        return DELIVERY_PATH_FUSED
+    return DELIVERY_PATH
+
+
+def _check_launch_count(value, name: str) -> None:
+    if value is None:
+        return
+    if type(value) is not int or value < 1:
+        raise ValueError(f"{name} must be null or a positive integer")
+
+
+def resolve_delivery_contract(op_dir: Path, cli_single_launch=None) -> dict:
+    """按 ``_dist.json.delivery`` → 显式 CLI → config → precheck → 默认 的顺序取值。
+
+    ``cli_single_launch`` 为 ``"true"`` / ``"false"`` / ``None``；``None`` 表示
+    本次调用未显式指定，允许任务契约与项目 config 生效。
+    """
+    dist_path = find_dist_contract(str(op_dir))
+    if dist_path:
+        contract = load_dist_contract(dist_path)
+        # 任务没声明 delivery 时不能直接套默认值：那会把未声明当成
+        # host_orchestrated，并让后续的 CLI / config / precheck 全部失效。
+        declared = contract.raw if isinstance(contract.raw, dict) else {}
+        if "delivery" in declared or "max_kernel_launches" in declared:
+            task_path = delivery_path_for_mode(contract.delivery.mode)
+            if task_path not in DELIVERY_PATH_VALUES:
+                raise ValueError(
+                    f"invalid delivery_path: {task_path!r}; "
+                    f"allowed: {', '.join(DELIVERY_PATH_VALUES)}"
+                )
+            task_single = contract.delivery.single_launch_required
+            task_limit = contract.delivery.max_kernel_launches
+            if cli_single_launch is not None:
+                # 显式 CLI 是用户意图，永远优先；与任务声明不一致时以 CLI 为准，
+                # 并通过 task_conflict 让调用方提示（不静默让两者都成立）。
+                single_cli = cli_single_launch == "true"
+                if single_cli != task_single:
+                    return {
+                        "single_launch_required": single_cli,
+                        "max_kernel_launches": 1 if single_cli else None,
+                        "delivery_path": task_path,
+                        "mode": contract.delivery.mode,
+                        "source": "cli",
+                        "source_path": dist_path,
+                        "task_conflict": True,
+                        "task_declared": task_single,
+                    }
+            return {
+                "single_launch_required": task_single,
+                "max_kernel_launches": task_limit,
+                "delivery_path": task_path,
+                "mode": contract.delivery.mode,
+                "source": "task",
+                "source_path": dist_path,
+                "task_conflict": False,
+                "task_declared": task_single,
+            }
+
+    config = _project_config(op_dir) or {}
+    precheck = _precheck_contract(op_dir) or {}
+
+    if cli_single_launch is not None:
+        single = cli_single_launch == "true"
+        source = "cli"
+    elif "single_launch_required" in config:
+        single = config["single_launch_required"]
+        source = "config"
+    elif "single_launch_required" in precheck:
+        single = precheck["single_launch_required"]
+        source = "precheck"
+    else:
+        single = True
+        source = "default"
+    if not isinstance(single, bool):
+        raise TypeError("single_launch_required must be a boolean")
+
+    max_launch = None
+    for candidate in (config, precheck):
+        if "max_kernel_launches" in candidate:
+            max_launch = candidate["max_kernel_launches"]
+            _check_launch_count(max_launch, "max_kernel_launches")
+            break
+    else:
+        max_launch = 1 if single else None
+
+    delivery_path = DELIVERY_PATH
+    for candidate in (config, precheck):
+        if "delivery_path" in candidate:
+            delivery_path = candidate["delivery_path"]
+            break
+    # 只有在 precheck / config 都取不到值时，才由本函数兜底成默认值；
+    # 来自 precheck / config 的原样取值交给 validate_contract 判定，避免把
+    # 上游既有取值（multi_kernel_best 等）误判成非法。
+    # 兜底到默认值时必然合法；来自 precheck / config 的原样取值交给
+    # validate_contract 判定（它认识 multi_kernel_best 等上游既有取值），
+    # 这里重复校验会把合法配置误判成非法。
+    return {
+        "single_launch_required": single,
+        "max_kernel_launches": max_launch,
+        "delivery_path": delivery_path,
+        "mode": None,
+        "source": source,
+        "source_path": None,
+        "task_conflict": False,
+        "task_declared": None,
+    }
+
+
+def validate_contract(op_dir: Path, expected_single: bool | None = True,
+                      delivery_path: str | None = None) -> tuple[bool, str]:
     precheck = json.loads((op_dir / "precheck.json").read_text(encoding="utf-8"))
     if not isinstance(precheck, dict):
         raise TypeError("precheck.json must contain an object")
@@ -87,27 +239,39 @@ def validate_contract(op_dir: Path) -> None:
     if not isinstance(contract, dict):
         raise TypeError("delivery_contract must contain an object")
 
-    required_values = {
-        "single_launch_required": True,
-        "max_kernel_launches": 1,
-        "delivery_path": DELIVERY_PATH,
-    }
-    for key, expected in required_values.items():
-        value = contract.get(key)
-        if type(value) is not type(expected) or value != expected:
-            raise ValueError(f"invalid delivery contract field: {key}")
+    single = contract.get("single_launch_required")
+    if type(single) is not bool or (expected_single is not None and single != expected_single):
+        raise ValueError("invalid delivery contract field: single_launch_required")
+    limit = contract.get("max_kernel_launches")
+    expected_limit = 1 if single else None
+    if ("max_kernel_launches" not in contract or type(limit) is not type(expected_limit)
+            or limit != expected_limit):
+        raise ValueError("invalid delivery contract field: max_kernel_launches")
+    declared_path = contract.get("delivery_path")
+    if single and delivery_path is None and declared_path != DELIVERY_PATH:
+        raise ValueError("invalid delivery contract field: delivery_path")
+    if delivery_path is not None and declared_path != delivery_path:
+        # 任务 _dist.json 声明的 delivery_path 必须与 precheck 一致（方案 C：
+        # 只在未 lock 时生效，lock 之后由冻结记录与 check_pin 决定）。
+        raise ValueError(
+            f"invalid delivery contract field: delivery_path "
+            f"(expected {delivery_path!r}, got {declared_path!r})"
+        )
 
-    for key in ("golden_device", "golden_source"):
+    for key in ("delivery_path", "golden_device", "golden_source"):
         value = contract.get(key)
         if not isinstance(value, str) or not value.strip():
             raise ValueError(f"missing delivery contract field: {key}")
 
+    fields = ("single_launch_required", "max_kernel_launches", "delivery_path",
+              "golden_device", "golden_source")
     config_path = op_dir.parent.parent / "triton_op_generator.config.json"
-    if config_path.is_file():
+    # A subsequent task may legitimately change the project defaults.
+    if not (op_dir / LOCK).exists() and config_path.is_file():
         config = json.loads(config_path.read_text(encoding="utf-8"))
         if not isinstance(config, dict):
             raise ValueError("project config must contain an object")
-        for key in (*required_values, "golden_device", "golden_source"):
+        for key in fields:
             if key not in config:
                 continue
             if (
@@ -127,12 +291,15 @@ def validate_contract(op_dir: Path) -> None:
         if source_mode in ("user", "auto") and source_mode != contract["golden_source"]:
             raise ValueError("golden_source disagrees with frozen baseline")
 
-    for key in (*required_values, "golden_device", "golden_source"):
+    for key in fields:
         if key in precheck and (
             type(precheck[key]) is not type(contract[key])
             or precheck[key] != contract[key]
         ):
             raise ValueError(f"conflicting delivery contract field: {key}")
+    if contract["golden_device"] not in ("cpu", "npu"):
+        raise ValueError("invalid golden_device")
+    return single, contract["golden_device"]
 
 
 def _iter_sort_key(path: Path):
@@ -181,13 +348,24 @@ def check_iteration_evidence(op_dir, baselines):
     return result
 
 
-def check_baseline_verify(op_dir, report_name, baselines):
+def check_baseline_verify(op_dir, report_name, baselines, task_digest=None):
     if not report_name:
         raise ValueError("missing --baseline-verify result")
     path = (op_dir / report_name).resolve()
     if not path.is_relative_to(op_dir):
         raise ValueError("baseline verification must belong to this operator run")
     report = json.loads(path.read_text(encoding="utf-8"))
+    if report.get(DIGEST) != task_digest:
+        raise ValueError("baseline verification does not match this task")
+    anchor = op_dir / "output/.baseline_anchor.json"
+    if anchor.is_file():
+        frozen = json.loads(anchor.read_text(encoding="utf-8"))
+        inputs = report.get("input_sha256")
+        if "input_sha256" in frozen or inputs is not None:
+            if not inputs or inputs != frozen.get("input_sha256", frozen.get("torch_sha256")):
+                raise ValueError("baseline verification does not match frozen inputs")
+        if "input_sha256" not in frozen and (op_dir / f"{frozen.get('op_name')}.json").is_file():
+            raise ValueError("legacy case JSON was not frozen; verify original inputs in a new task")
     total = report.get("total_cases")
     passed = report.get("passed_cases")
     if (
@@ -214,7 +392,10 @@ def check_baseline_verify(op_dir, report_name, baselines):
         "path": str(path.relative_to(op_dir)),
         "passed_cases": passed,
         "total_cases": total,
+        DIGEST: task_digest,
+        "input_sha256": report.get("input_sha256"),
         "executed_baseline_sha256": executed,
+        "local_source_sha256": sources,
     }
 
 
@@ -589,31 +770,76 @@ def check_phase2_artifacts(op_dir: Path, required_path: bool) -> dict:
     }
 
 
-def _latest_iter_perf(op_dir: Path):
-    """取最新一轮带 perf 结果的迭代目录（iter_9 < iter_10，且跳过无 perf 的目录）。"""
-    for directory in sorted(
-        (op_dir / "output").glob("iter_*"), key=_iter_sort_key, reverse=True
-    ):
-        perf = directory / "perf_result.json"
-        if perf.is_file():
-            return directory, perf
-    return None, None
+def _baseline_perf(op_dir, verify_path):
+    """Use the performance report from the verified iteration."""
+    output = op_dir / "output"
+    for parent in (op_dir / verify_path).parents:
+        if parent.parent == output and re.fullmatch(r"iter_\d+", parent.name):
+            perf = parent / "perf_result.json"
+            if not perf.is_file():
+                raise ValueError(f"missing baseline performance report: {perf}")
+            return perf
+    # Older callers may keep the verification report outside the iteration.
+    reports = list(output.glob("iter_*/perf_result.json"))
+    if len(reports) != 1:
+        raise ValueError("cannot identify baseline iteration; pass its verification report")
+    return reports[0]
 
 
-def check_multikernel_perf_floor(op_dir: Path, phase: str, floor: float) -> dict:
-    """Phase 4 入口：最新一轮多 kernel 基线必须先过 per-case 下限，才允许进入融合。"""
-    iter_dir, perf = _latest_iter_perf(op_dir)
-    if perf is None:
-        raise ValueError(
-            "fusion/final requires output/iter_*/perf_result.json (multi-kernel performance gate)"
-        )
+def check_multikernel_perf_floor(
+    op_dir: Path, phase: str, floor: float, *, verification: dict
+) -> dict:
+    """Apply the performance floor to the verified baseline and required case set."""
+    perf = _baseline_perf(op_dir, verification["path"])
+    iter_dir = perf.parent
     d = json.loads(perf.read_text(encoding="utf-8"))
-    rows = d.get("per_shape_results") or []
-    if not rows:
-        raise ValueError(f"{iter_dir.name}/perf_result.json has no per-case results")
+    if not isinstance(d, dict):
+        raise ValueError("expected a performance report object")
+    if d.get(DIGEST) != verification.get(DIGEST):
+        raise ValueError("performance and verification belong to different tasks")
+    if d.get("input_sha256") != verification.get("input_sha256"):
+        raise ValueError("performance and verification used different inputs")
+    if not d.get("implementation_sha256"):
+        raise ValueError(
+            "performance report has no implementation SHA-256; rerun benchmark.py for the verified baseline"
+        )
+    if d["implementation_sha256"] != verification["executed_baseline_sha256"]:
+        raise ValueError("performance and verification used different baseline implementations")
+    sources = verification.get("local_source_sha256", {})
+    measured = d.get("local_source_sha256", {})
+    if not isinstance(measured, dict):
+        raise ValueError("invalid performance source hashes")
+    entry = verification["executed_baseline_sha256"]
+    # A legacy single-file report can be paired by its entry hash alone.
+    legacy_entry_only = not measured and len(sources) == 1 and entry in sources.values()
+    if sources != measured and not legacy_entry_only:
+        raise ValueError("performance and verification used different local sources; rerun benchmark.py")
+    verified_total = verification["total_cases"]
+    expected_ids = range(1, verified_total + 1)
+    rows = d.get("per_shape_results")
+    total = d.get("total_cases")
+    if not isinstance(rows, list):
+        raise ValueError("expected a list of per-case performance rows")
+    if type(total) is not int or total != len(expected_ids) or len(rows) != total:
+        raise ValueError(
+            f"{iter_dir.name}: expected {len(expected_ids)} verified cases, "
+            f"performance reports total_cases={total} with {len(rows)} rows"
+        )
+    for key, expected in (("passed_cases", total), ("failed_cases", 0)):
+        if key in d and (type(d[key]) is not int or d[key] != expected):
+            raise ValueError(f"{iter_dir.name}: expected {key}={expected}, got {d[key]!r}")
+    seen = set()
     vals = []
     unusable = []
     for row in rows:
+        if not isinstance(row, dict):
+            raise ValueError("expected an object for each performance row")
+        case_idx = row.get("case_idx")
+        if type(case_idx) is not int or case_idx not in expected_ids or case_idx in seen:
+            raise ValueError(
+                f"expected each required case_idx once, got {case_idx!r}"
+            )
+        seen.add(case_idx)
         value = row.get("speedup_vs_torch")
         status = row.get("status")
         if (
@@ -671,13 +897,16 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--op-dir", required=True, type=Path)
     parser.add_argument(
-        "--single-launch-required", choices=("true", "false"), default="true"
+        "--single-launch-required", choices=("true", "false"),
+        help="Use the recorded delivery contract. Explicit flags must match it.",
     )
     parser.add_argument(
         "--phase",
-        choices=("precheck", "iteration", "fusion", "final"),
+        choices=("lock", "precheck", "iteration", "fusion", "final"),
         default="iteration",
     )
+    parser.add_argument("--golden-device", choices=("npu", "cpu"), help="Phase 0 reference device (default npu)")
+    parser.add_argument("--launch-contract-sha256", help="Original digest retained by the task owner")
     parser.add_argument("--baseline", action="append", default=[])
     parser.add_argument("--baseline-verify")
     parser.add_argument("--fused-epilogue")
@@ -703,20 +932,81 @@ def main() -> int:
         return 1
 
     op_dir = args.op_dir.resolve()
-    required = args.single_launch_required == "true"
+    requested = None if args.single_launch_required is None else args.single_launch_required == "true"
+    locked_before = (op_dir / LOCK).exists()
+    # 方案 C：合同首次落定前，_dist.json 只提供【初始值】；lock 之后一律以冻结记录为准。
+    try:
+        initial = resolve_delivery_contract(op_dir, args.single_launch_required)
+    except (OSError, TypeError, ValueError, DistContractError) as exc:
+        print(f"check-launch-path: invalid delivery declaration: {exc}")
+        return 1
+    if locked_before and initial["source"] == "task":
+        # lock 之后 _dist.json 只能描述事实，不能改写冻结记录。
+        initial["source"] = "frozen"
+    if initial.get("task_conflict"):
+        print(
+            "check-launch-path: explicit --single-launch-required "
+            f"{args.single_launch_required!r} conflicts with the task declaration in "
+            "_dist.json; the explicit flag wins for this lock, the frozen record is "
+            "authoritative afterwards",
+            file=sys.stderr,
+        )
+    if args.phase == "lock":
+        try:
+            if args.launch_contract_sha256 is not None or (op_dir / "output/.baseline_anchor.json").exists():
+                raise ValueError("lock must precede baseline freeze")
+            digest = pin(op_dir, initial["single_launch_required"],
+                        golden_device=args.golden_device or "npu")
+        except (OSError, ValueError) as exc:
+            print(f"check-launch-path: cannot lock task: {exc}")
+            return 1
+        print(digest)
+        return 0
+
     record = {
-        "single_launch_required": required,
+        "single_launch_required": requested,
         "stage": args.phase,
         "op_dir": str(op_dir),
+        "delivery_contract": {
+            "single_launch_required": initial["single_launch_required"],
+            "max_kernel_launches": initial["max_kernel_launches"],
+            "delivery_path": initial["delivery_path"],
+        },
+        "delivery_mode": initial["mode"],
+        "delivery_source": initial["source"],
     }
     code = 0
     perf_error = None
     try:
-        if not required:
-            record["verdict"] = "not_required"
-        else:
-            validate_contract(op_dir)
+        # Carry the last accepted digest across failed rechecks too. Never
+        # re-initialize a previously pinned run from a changed precheck.
+        previous = op_dir / "output" / "launch_path.json"
+        if previous.is_file():
+            prior = json.loads(previous.read_text(encoding="utf-8"))
+            if not isinstance(prior, dict):
+                raise ValueError("invalid prior launch record")
+            if DIGEST in prior:
+                record[DIGEST] = prior[DIGEST]
+        # 契约的 delivery_path 校验规则在 lock 前后必须一致：任务在 _dist.json
+        # 声明了 delivery（如 fused / host_orchestrated），无论是否已 lock，
+        # 都按任务契约映射出的路径校验；lock 之后只是不再用 _dist.json 改写冻结记录。
+        expected_path = None
+        if initial["mode"] is not None:
+            expected_path = initial["delivery_path"]
+        required, device = validate_contract(op_dir, requested, expected_path)
+        if args.golden_device is not None and args.golden_device != device:
+            raise ValueError("golden_device disagrees with precheck")
+        record["single_launch_required"] = required
+        digest = check_stage(op_dir, required, device, args.phase, host_digest(args.launch_contract_sha256),
+                             previous_digest=record.get(DIGEST))
+        if digest is not None:
+            if args.phase != "precheck" and record.get(DIGEST) != digest:
+                raise ValueError("missing Phase 2 precheck")
+            record[DIGEST] = digest
+        if args.phase == "precheck":
             record["verdict"] = "pass_precheck"
+        elif not required:
+            record["verdict"] = "not_required"
 
         if required and args.phase != "precheck":
             baselines = [
@@ -754,9 +1044,15 @@ def main() -> int:
                         "fused epilogue must be a distinct kernel artifact"
                     )
                 record["fused_epilogue"] = fused
+            record["baseline_verify"] = check_baseline_verify(
+                op_dir, args.baseline_verify, baselines, digest
+            )
             try:
                 record["multikernel_perf_gate"] = check_multikernel_perf_floor(
-                    op_dir, args.phase, args.perf_floor
+                    op_dir,
+                    args.phase,
+                    args.perf_floor,
+                    verification=record["baseline_verify"],
                 )
             except ValueError as exc:
                 perf_error = str(exc)
@@ -765,9 +1061,6 @@ def main() -> int:
                 if args.phase == "fusion":
                     raise ValueError(perf_error)
             else:
-                record["baseline_verify"] = check_baseline_verify(
-                    op_dir, args.baseline_verify, baselines
-                )
                 record["verdict"] = "pass_baseline_verify"
 
         if required and args.phase == "final":

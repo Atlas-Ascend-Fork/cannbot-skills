@@ -4,6 +4,7 @@ description: >
   算子代码验证 Skill — 按照标准验证流程验证生成的内核代码。
   创建验证项目文件，调用 scripts/verify.py 运行验证，验证通过后
   调用 scripts/benchmark.py 进行性能测试并收集结果。
+  任务带 `_dist.json` 时改用 scripts/fused_verify.py / scripts/fused_bench.py。
   触发：当用户需要验证 Triton 算子代码功能正确性或采集其性能数据时使用。
 argument-hint: >
   输入：generated-code-path、task-file-path、op-name、warmup、repeats。
@@ -47,12 +48,11 @@ verify.py 同时挂着两套精度标准：**生态算子开源精度标准**为
 - `[评测模式] 生态标准阈值表未覆盖 dtype=...，回退 NPU Benchmark 三项判定`
 - `[评测模式] 模式=float_compute（浮点计算类）...` / `模式=non_compute（非计算类）...`
 
-### 0.2 golden 的落点：CPU 优先，跑不起来回退 NPU
+### 0.2 参考实现的执行设备
 
-golden（参考实现 `Model`）**优先跑在 CPU 上**，待评测实现 `ModelNew` 始终跑在 NPU 上。
-CPU 上执行失败时（参考实现调用 `npu::` 专有算子、CPU 后端不支持该 dtype 等），
-自动把 golden 回退到 NPU 重试，日志打印
-`[用例 i/n] golden 落 CPU 时执行失败，回退 golden 到 NPU 重试: ...`。
+待评测实现 `ModelNew` 在 NPU 上运行。Generator 任务的参考实现 `Model` 使用 Phase 0 锁定的设备，默认 npu，明确要求 CPU 时选 cpu。显式设置的 `CANNBOT_VERIFY_GOLDEN_DEVICE` 须与该任务一致，禁止自动切换。
+
+独立调用的 auto 模式优先使用可导入的 torch_npu，否则尝试 CPU。仅在该模式下，CPU 执行失败时才允许回退到 NPU。
 
 只有**执行期异常**才触发回退。`AccuracyError` 与 `AssertionError`（精度判定、形状不一致、
 NaN/Inf 位置不一致）是判定结论，直接上报不重试，避免把真实失败重跑一遍掩盖掉。
@@ -255,10 +255,12 @@ NaN/Inf 位置不一致）是判定结论，直接上报不重试，避免把真
 [1. 创建验证项目] → 两个文件
     ↓
 [2. 执行验证脚本] → scripts/verify.py --op_name ...
+    （任务带 _dist.json 时：torchrun scripts/fused_verify.py）
     ↓
 [3. 收集验证结果]
     ↓
 [验证通过] → [4. 执行性能测试] → scripts/benchmark.py --op_name ...
+    （任务带 _dist.json 时：torchrun scripts/fused_bench.py）
     ↓
 [5. 收集性能结果]
     ↓
@@ -340,12 +342,18 @@ python3 scripts/check_launch_path.py --op-dir {工作目录} \
   --phase iteration --baseline dev/multi_kernel_baseline.py
 ```
 
+Generator 主控在 Phase 0 按用户原始要求执行一次 `check_launch_path.py --op-dir {工作目录} --phase lock --single-launch-required {true或false} --golden-device {npu或cpu}`。启动约束与参考设备只写入本任务，默认参考设备为 npu。主控独立保存摘要，向冻结、预检和终检子进程注入 `CANNBOT_LAUNCH_SHA256`，或传 `--launch-contract-sha256`。恢复时从主控原始记录取回，禁止从现场文件重新计算。普通任务终检仅跳过单次启动形态检查。
+
+旧版独立调用首次通过预检时记录当时的模式，无法追溯之前的指令。续跑不能自行放宽约束。用户明确更改要求时另建任务，原记录不变。
+
 按 sketch 的 `stage_files` 传入基线文件，拆为多个文件时重复 `--baseline`。
 
 | `verdict` | 含义 | 处理 |
 |---|---|---|
 | `pass_iteration` | 契约有效、声明的 `dev/` 基线至少含两个真实 JIT 定义 | 继续 Step 1 |
 | `delivery_path_violation` | 契约、基线或静态产物检查失败 | 中止本轮并返回编排器；不得调用 `verify.py` / `benchmark.py` |
+
+正式精度和性能测试均覆盖冻结任务的全部用例，按原始编号逐项验收。两份报告自动记录同一任务的 `launch_contract_sha256`。托管任务的旧报告缺少任务摘要时须重新生成，禁止补填。融合和终检按指定基线轮次配对报告，并校验入口实现及验证目录内常规导入的 Python 依赖。锁频和设备预检前排除过期报告，执行时与结束后复核文件，源码变化后重新验精度。
 
 Phase 4 首次融合前执行 `--phase fusion --baseline-verify <基线正式验证报告>`（融合文件已产出时再追加 `--fused-epilogue <融合文件>`，供脚本校验其与基线不同；未产出可省略），核对全部用例通过且报告覆盖所声明阶段源码。Phase 5 保留该报告参数并使用 `--phase final --fused-epilogue <阶段文件> --final-code <实际交付文件>`，同时保留 `--baseline`。脚本将 `pass_final_shape` 和最终文件的 SHA256 写入 `output/launch_path.json`；编排器以绑定该哈希的逐 case launch 和全部必测用例精度确认交付，并用同一文件的性能证据填写 `target_reached`。候选精度全过且 launch 合规时可交付，性能未达标记 `target_reached=false`。Phase 4 取证后仍无该类候选时，多 kernel 回退可传 `--fallback`，返回 `contract_conflict`（exit 3）。
 
@@ -357,7 +365,7 @@ Phase 4 首次融合前执行 `--phase fusion --baseline-verify <基线正式验
 
 ### 文件 1: `{op_name}_torch.py`
 
-直接复制任务文件的完整内容。此文件包含 `Model`、`get_inputs()`、`get_init_inputs()`。
+按字节复制冻结任务的 `{op_name}.py`。若同时有 `{op_name}.json`，将它按原名复制到同一验证目录。若参考代码按自身文件名查找 JSON，同时复制为 `{op_name}_torch.json`。该副本存在时必须与冻结用例逐字节一致，原任务无 JSON 时不得混入此副本。精度和性能脚本在执行前后核对输入，并将 `input_sha256` 写入报告。额外诊断在独立任务执行。
 
 ### 文件 2: `{op_name}_triton_ascend_impl.py`
 
@@ -527,6 +535,9 @@ verify.py 会在 `verify_dir` 下生成 `verify_result.json`（或 `--output` �
 - `passed_cases == total_cases` 且 `total_cases > 0` → exit 0，`verifier_result = true`
 - 否则（`passed_cases < total_cases`，或 `total_cases == 0`）→ exit 1，`verifier_result = false`，`verifier_error` 应读取 `verify_result.json.failures` 的**全部条目**（不是第一个），汇总后提交给 Conductor。
 
+- exit 3/4 优先按基线异常处理。exit 4 且 stderr 含 `[golden_device_conflict]` 时，按冻结设备修正或取消 `CANNBOT_VERIFY_GOLDEN_DEVICE` 后原轮重试。
+- verify 或 benchmark 报 `[reference_copy]` 时，从已核验的工作目录恢复本轮参考 Python 和用例文件，核对已有的 `{op_name}_torch.json`，重新验证后再计时。其他冻结记录异常停止并审计，禁止修改锚点。
+
 **超时**：脚本输出 `"验证超时"` 且退出码为 1 → `verifier_error = "验证超时（{timeout}秒）"`。
 
 ### 精度失败的归因禁令（缓存 A/B）
@@ -612,7 +623,7 @@ python3 /path/to/triton-op-verifier/scripts/benchmark.py \
 
 ### L1 verify 闸门
 
-benchmark.py 启动时按 `--triton_impl_name` 推导对应的 verify_result 文件名：
+benchmark.py 按 `--triton_impl_name` 查找下表报告。Phase 4 必须在运行 verify.py 时显式传入 `--output <verify_dir>/verify_result_optimized.json`，并在运行 benchmark.py 时传入 `--output <本轮目录>/optimized_perf_result.json`。
 
 | triton_impl_name | 对应 verify json |
 |-----------------|----------------|
@@ -629,9 +640,9 @@ benchmark.py 启动时按 `--triton_impl_name` 推导对应的 verify_result 文
 | 文件读取失败 | exit 2 | JSON 损坏 |
 | `total_cases == 0` | exit 2 | verify 未实际跑任何 shape |
 | `passed_cases < total_cases` | exit 2 | 精度未全过，benchmark 无意义且会传染下游 |
-| `passed_cases == total_cases > 0` | 继续执行 benchmark | — |
+| `passed_cases == total_cases > 0` | 任务和实现均匹配才继续 | 不匹配时 exit 2 |
 
-**exit 2 时 stderr 会打印**：verify_json 路径 / passed/total / 前 5 条 failures，便于上游 agent 把错误等价映射到 verify 失败处理路径。
+**exit 2 按 stderr 分流**。仅 `[verify_failed]` 且本轮实现确有失败用例时进入验证失败分析。`[verify_required]` 表示报告缺失、损坏、任务不符或实现已变化，先核对路径，必要时在原轮重新验证再计时。参数错误只修正命令。恢复期间保留代码，不增加迭代次数。
 
 ---
 
@@ -710,13 +721,48 @@ benchmark.py 启动时按 `--triton_impl_name` 推导对应的 verify_result 文
 **退出码**：
 - exit 0：benchmark 正常完成（按 shape 内部 try/except，pass/fail 写在 per_shape_results）
 - exit 1：脚本本身崩溃
-- exit 2：L1 verify 闸门拒绝（precondition 未满足，benchmark 未实际运行）
+- exit 2 表示计时结果不可用，按上方规则恢复。
 
-调用方通过读 JSON 判断 `passed_cases == total_cases`；exit 2 时无 JSON 产出，应等价于"对应 verify 失败"处理。
+仅在命令成功后读取本次生成的 JSON。计时失败时禁止复用同路径的残留报告。
 
 **返回**：
 - `perf_result`：dict（完整性能数据）
 - `perf_report_path`：str（性能报告文件路径）
+
+---
+
+## 多卡 / 融合算子测试（任务带 `_dist.json`）
+
+验证目录存在 `{op_name}_dist.json` 时，Step 2 与 Step 4 改用本 skill 的 fused 脚本；`verify.py` / `benchmark.py` 只用于无 `_dist.json` 的单卡任务。脚本按 `_dist.json` 的 `world_size` / `test.accuracy` / `test.perf` / `test.invariants` 运行，精度阈值仍由 `accuracy.py` 统一提供（任务不可覆盖）。
+
+**精度（Step 2 替代）**：
+
+```bash
+ASCEND_RT_VISIBLE_DEVICES=$(seq -s, 0 $((W-1))) \
+torchrun --nproc_per_node=$W \
+  <本skill目录>/scripts/fused_verify.py \
+  --op_name <op_name> --verify_dir <verify_dir> \
+  --impl-name triton_ascend_impl --cases all --output verify_result.json
+```
+
+链路自检（金标与实现同源，仅验证多卡通信）：加 `--self-check --cases 0`。`W=1` 可直接用 `python3` 启动，脚本跳过 `init_process_group`。本机 torchrun 不要加 `--standalone`（IPv6 c10d 会卡死）；卡隔离只用 `ASCEND_RT_VISIBLE_DEVICES`。
+
+**性能（Step 4 替代）**：
+
+```bash
+torchrun --nproc_per_node=$W \
+  <本skill目录>/scripts/fused_bench.py \
+  --op_name <op_name> --verify_dir <verify_dir> \
+  --impl-name triton_ascend_impl --output <perf_result.json>
+```
+
+- 计时协议：`warmup=5`、`iterations=50`，逐次 `all_reduce` 取该轮最慢 rank；前向默认 `npu_event`，反向默认 `host_wall`，可用 `--clock` 覆盖。
+- 加速比：单 case `baseline median / candidate median`，总体取几何平均；达标线默认 `target_speedup=1.0`，结果记录 `threshold_source`。
+- `--stage multi_kernel` 时任一 case 或几何平均低于 `1.0×(1−0.05)` → exit 2（不得进入融合）；`target_reached` 只写报告，不决定退出码。
+- `--check-launch-count` 另起一次 profiler 计数 kernel 启动（按运行/case/rank 隔离采集目录），实现模块须声明 `DIST_KERNEL_NAMES`；各 rank 计数有效性统一汇总，启动数取各 rank 最大值判定，超限或未命中均写 `contract_conflict=true`。
+- 实现模块按 `ModelNew` 约定加载（兼容旧 `Model`）；`get_init_inputs` 优先取金标模块，缺省回落实现模块。`case_idx` 从 1 开始编号，与 `check_launch_path.py` 的 1..N 契约一致。
+
+**结果字段**：两个脚本都保留 `total_cases` / `passed_cases` / `failed_cases` / `speedup_vs_torch`，与 `verify.py` / `benchmark.py` 同名同义，Phase 3/4 读取逻辑无需特判；`fused_verify` 另带 `harness` / `accuracy_standard` / `implementation_sha256` / `golden_device_used`。任务已锁定时两个报告都会带 `launch_contract_sha256` / `input_sha256`（正式门禁绑定字段），可直接回放 `check_launch_path.py --phase fusion`。
 
 ---
 
@@ -727,11 +773,17 @@ benchmark.py 启动时按 `--triton_impl_name` 推导对应的 verify_result 文
 | 脚本 | 用途 |
 |------|------|
 | `scripts/validate_triton_impl.py` | 退化预检查（AST 静态分析） |
-| `scripts/verify.py` | 验证正确性 |
-| `scripts/benchmark.py` | 测试性能 |
-| `scripts/eco_limits.py` | 生态开源精度标准阈值表（`verify.py` §一 唯一权威来源） |
+| `scripts/verify.py` | 验证正确性（单卡） |
+| `scripts/benchmark.py` | 测试性能（单卡） |
+| `scripts/fused_verify.py` | 多卡 / 融合算子精度（任务带 `_dist.json`） |
+| `scripts/fused_bench.py` | 多卡 / 融合算子性能（任务带 `_dist.json`） |
+| `scripts/accuracy.py` | 精度判定唯一实现（单卡与多卡共用） |
+| `scripts/dist_contract.py` | `_dist.json` 契约解析与校验 |
+| `scripts/eco_limits.py` | 生态开源精度标准阈值表（`accuracy.py` 唯一权威来源） |
 
 **CLI 参数**：
 - `validate_triton_impl.py`: `<file_path>`, `[--json]`
 - `verify.py`: `--op_name`, `--verify_dir`, `--triton_impl_name`, `--timeout`, `--output`, `--non-compute`, `--fresh-cache`, `--keep-cache`
 - `benchmark.py`: `--op_name`, `--verify_dir`, `--triton_impl_name`, `--warmup`, `--repeats`, `--output`, `--skip_framework`, `--framework_latency_ms`, `--verify_not_required`, `--lock-frequency`, `--lock-frequency-fail-action`, `--freq-check-interval`
+- `fused_verify.py`: `--op_name`, `--verify_dir`, `--impl-name`（别名 `--triton_impl_name`）, `--cases`, `--self-check`, `--output`
+- `fused_bench.py`: `--op_name`, `--verify_dir`, `--impl-name`（别名 `--triton_impl_name`）, `--cases`, `--clock`, `--warmup`, `--iterations`, `--stage`, `--check-launch-count`, `--output`

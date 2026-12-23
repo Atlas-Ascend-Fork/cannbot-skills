@@ -106,7 +106,7 @@ matmul 骨架拉跨，后面叠多少 vector 优化都补不回来。纯 vector�
 CV 融合算子拆成独立 Cube / Vector kernel 的理由；最终交付结构仍按 DESIGN 的融合方案。
 骨架对应自然划分版本，`merge` 阶段融合为单 kernel 后不重跑骨架。
 首版单 GEMM 骨架阶段只允许修改 `BM/BN/BK/SK`、dtype 与块映射（波次量化 / L2 swizzle）；
-`SK` 是 L0 的 K 子块步长。改完 tile 与 dtype 后先按 `knowledge/ops/catlass-dsl/guides/implementation_patterns/capacity_driven_tiling`
+`SK` 是 L0 的 K 子块步长。改完 tile 与 dtype 后先按 `knowledge/ops/catlass-dsl/guides/implementation_patterns/capacity_driven_tiling.md`
 校核 L1/L0A/L0B/L0C 容量（超限编译期不报错，上板才 OOB）；
 固定参数写在 kernel 函数内，不得读取模块级配置；不得改动缓冲数量、同步顺序与 MMAD
 结构。主 GEMM 含 batch 维时，骨架只验证单 batch，batch 循环在 implement 阶段加在外层，
@@ -199,7 +199,7 @@ dtype 字节数，`Mp/Np/Kp` 为 M/N/K 向上取整到 tile 的尺寸。
 - `2·BM·SK·b ≤ L0A`、`2·SK·BN·b ≤ L0B`；
 - `2(BM·BK + BK·BN)·b ≤ 0.9 × L1`（顶满 L1 会让同步配对失败挂起）；
 - `BM % 16 == 0`、`BN % 16 == 0`、`BK > SK`、`BK % SK == 0`；
-- 流水强度 `2·BM·BN/(BM+BN) ≥ 峰值/BW_mte2`，不满足时双缓冲也遮不住 MTE2。
+- 流水强度 `2·BM·BN/(b·(BM+BN)) ≥ 峰值/BW_mte2`，不满足时双缓冲也遮不住 MTE2。
 
 **块映射按整除关系算，不占实跑名额**
 
@@ -411,13 +411,13 @@ SIMD/SIMT 交界的 `pipe_barrier` 与 SIMT 内的 `sync_threads()` 不受骨架
 一开始就拿到服务器信息时同样先完成代码生成，再操作远端环境；本来就在服务器上开发时
 也先生成文件，再编译和上板。
 
-目标 `ascend-catlass-python` 版本在启动阶段冻结；远端实际版本与目标不一致时先停下确认。
+目标 `ascend-catlass` 版本在启动阶段冻结；远端实际版本与目标不一致时先停下确认。
 
 **编译与运行必须拆成两条独立命令**，禁止把「改代码 + 编译 + 上板」串进同一条命令：
 
 ```bash
 # 编译：不绑定设备，只做 lowering/构建
-unset ASCEND_RT_VISIBLE_DEVICES; timeout 300 <compile>
+unset ASCEND_RT_VISIBLE_DEVICES; timeout 600 <compile>
 
 # 运行：占卡执行，必须自带硬超时
 export ASCEND_RT_VISIBLE_DEVICES=<id>; timeout -k 5 60s <run>
@@ -470,18 +470,18 @@ export ASCEND_RT_VISIBLE_DEVICES=<id>; timeout -k 5 60s <run>
 
 vector 段与 SIMT 段共用同一块 tile 的结构（读改写型 epilogue、CV 局部融合）里，tile 面积由
 UB 剩余空间反推，不能先定 tile 再找空间：每多一份整 tile 的中间缓冲就压低一档。定 tile 前先
-按 `knowledge/ops/catlass-dsl/optimizations/tiling_and_capacity` 的 UB 预算算一遍，并优先评估 tile 内原地复用
+按 `knowledge/ops/catlass-dsl/optimizations/tiling_and_capacity.md` 的 UB 预算算一遍，并优先评估 tile 内原地复用
 能释放多少空间。SIMT region 要求静态 shape，省空间只能缩 buffer，不能靠动态 shape。
 
 ## 高风险接口选型
 
 `tla.gather` 接口使用限制多，默认不用它。需要实现 gather 操作时，必须参考并使用
 `**/vec/gather/gather.py` 样例的 SIMT 标量读写法；样例写法不适用时，可参考知识库
-`knowledge/ops/catlass-dsl/guides/implementation_patterns/precomputed_index_structure` 中的方案进行扩展，理由写入 `DESIGN.md`。
+`knowledge/ops/catlass-dsl/guides/implementation_patterns/precomputed_index_structure.md` 中的方案进行扩展，理由写入 `DESIGN.md`。
 
 scatter 已有纯 Vector 官方样例 `**/vec/scatter_row_add/scatter_row_add.py`（SIMT 一行一线程、
 UB 内按索引累加、重复下标按槽位顺序），优先按它实现；索引结构再按知识库
-`knowledge/ops/catlass-dsl/guides/implementation_patterns/precomputed_index_structure` 的 run 表（CSR）实现：host
+`knowledge/ops/catlass-dsl/guides/implementation_patterns/precomputed_index_structure.md` 的 run 表（CSR）实现：host
 侧按输出 tile 建表、按 `(row, col)` 合并重复 id，kernel 内每线程对整段 run 求和后只做一次
 目标格读改写。放置位置不做默认规定：独立 Vector kernel 与 Cube 融合 epilogue 都可行，
 按 `DESIGN.md` 的收益与风险权衡选择。融合时至少保持单写者，SIMD/SIMT 交界按样例放
@@ -698,7 +698,7 @@ stride、有效区必须一一对应；代数等价不等于数值等价。然�
 每轮顺序（缺一步视为该轮未完成）：
 
 1. **瓶颈取证**：先做零成本算术 `makespan = ceil(总块数 / 核数)`，排除任务铺放空转
-   （见 `knowledge/ops/catlass-dsl/optimizations/makespan_scheduling_gap`）；再从本轮 fresh profiling 指出
+   （见 `knowledge/ops/catlass-dsl/optimizations/makespan_scheduling_gap.md`）；再从本轮 fresh profiling 指出
    主导 pipe、搬运/计算受限归属与理论下限。计数器不可用时改用单变量消融计时。
 2. **单元假设**：一个改动轴、预期收益、判伪条件。
 3. **针对性修改**：只改与假设相关的实现，保持正确性可重跑。

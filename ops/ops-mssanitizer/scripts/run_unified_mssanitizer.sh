@@ -1,13 +1,13 @@
 #!/bin/bash
-# --------------------------------------------------------------------------------------------------
+# -----------------------------------------------------------------------------------------------------------
 # Copyright (c) 2026 Huawei Technologies Co., Ltd.
-# This program is free software, you can redistribute it and/or modify it under the terms and
-# conditions of CANN Open Software License Agreement Version 2.0 (the "License").
-# Please refer to the License for details. You may not use this file except in compliance with it.
-# THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR
-# IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A
-# PARTICULAR PURPOSE. See LICENSE in the repository root for the full text of the License.
-# --------------------------------------------------------------------------------------------------
+# This program is free software, you can redistribute it and/or modify it under the terms and conditions of
+# CANN Open Software License Agreement Version 2.0 (the "License").
+# Please refer to the License for details. You may not use this file except in compliance with the License.
+# THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED,
+# INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY OR FITNESS FOR A PARTICULAR PURPOSE.
+# See LICENSE in the root of the software repository for the full text of the License.
+# -----------------------------------------------------------------------------------------------------------
 # 统一 mssanitizer 检测入口脚本
 # 自动识别算子类型并调用对应检测脚本
 
@@ -19,10 +19,17 @@ SKILL_DIR="$(dirname "$SCRIPT_DIR")"
 
 # 参数解析
 PROJECT_OR_SCRIPT="${1:-}"
-CANN_ROOT="${2:-${ASCEND_HOME_PATH:-}}"
+if [ "$#" -gt 0 ]; then
+    shift
+fi
+CANN_ROOT="${ASCEND_HOME_PATH:-}"
+if [ "$#" -gt 0 ] && [[ "$1" != --* ]]; then
+    CANN_ROOT="${1:-$CANN_ROOT}"
+    shift
+fi
 
 if [ -z "$PROJECT_OR_SCRIPT" ]; then
-    echo "Usage: $0 <project_or_script> [cann_root]"
+    echo "Usage: $0 <project_or_script> [cann_root] [--kernel-name <name>]"
     echo ""
     echo "参数说明:"
     echo "  project_or_script: 算子工程目录或测试脚本路径"
@@ -92,7 +99,7 @@ fi
 case "$OPERATOR_TYPE" in
     "ascendc_ops")
         echo "调用 AscendC C++ 模式检测脚本..."
-        bash "${SKILL_DIR}/scripts/ascendc/run_mssanitizer_geir.sh" "$PROJECT_DIR" "$CANN_ROOT"
+        bash "${SKILL_DIR}/scripts/ascendc/run_mssanitizer_geir.sh" "$PROJECT_DIR" "$CANN_ROOT" "$@"
         ;;
 
     "ascendc_custom")
@@ -112,13 +119,13 @@ case "$OPERATOR_TYPE" in
         else
             # 脚本模式：直接检测
             echo "调用 AscendC Python 模式检测脚本..."
-            bash "${SKILL_DIR}/scripts/ascendc/run_mssanitizer.sh" "$TEST_SCRIPT" "$CANN_ROOT"
+            bash "${SKILL_DIR}/scripts/ascendc/run_mssanitizer.sh" "$TEST_SCRIPT" "$CANN_ROOT" "$@"
         fi
         ;;
 
     "triton")
         echo "调用 Triton 检测脚本..."
-        bash "${SKILL_DIR}/scripts/triton/run_mssanitizer_triton.sh" "$TEST_SCRIPT" "$CANN_ROOT"
+        bash "${SKILL_DIR}/scripts/triton/run_mssanitizer_triton.sh" "$TEST_SCRIPT" "$CANN_ROOT" "$@"
         ;;
 
     *)

@@ -84,6 +84,8 @@
 - `formula`：可执行公式声明（numpy_expr / python_block / textual_only），供下游执行。
 - `reference_oracle`：oracle 声明（framework/api/`kwargs`），供下游 Golden 对拍。
 
+写公式时保留可观察的数值语义，如掩码范围、量化取整和特殊值处理。独立参考所需的计算顺序、累加类型和舍入点应标明适用于参考计算。只有用户或权威规格明确约束生产实现时，才将相应细节写成实现要求并注明依据。允许满足相同语义和精度契约的等价算法，不得为适配候选实现改写独立参考或放宽阈值。
+
 ### numerical_stability ✱
 
 稳定性声明（算法级说明），按 schema 结构。

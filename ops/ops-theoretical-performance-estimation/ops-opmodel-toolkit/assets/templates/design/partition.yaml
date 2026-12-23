@@ -1,0 +1,16 @@
+# Match operator.hardware, run.split_strategy.rule, split.task_space.axes and operator.params.
+hardware: null
+strategy: null
+axes: []
+params: {}
+mapping: null
+tail: null
+# Use small complete inputs. Each output count covers the full final write domain.
+# Cover it with half-open intervals, excluding local partial sums.
+cases:
+  - id: null
+    shape: {}
+    workers: null
+    outputs: {}
+    writes:
+      - {target: null, owner: null, begin: null, end: null}

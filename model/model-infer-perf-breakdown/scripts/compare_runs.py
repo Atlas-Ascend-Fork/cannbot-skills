@@ -12,7 +12,8 @@
 """Aggregate multiple render.py metrics.json files into a comparison HTML.
 
 Each row is one sub-item under a component_type (one cluster, the synthetic
-`bubble`, or the TOTAL layer-wall). Rows are keyed by kind as well as name so
+`bubble`, or TOTAL = the component instance span max_end - min_start, including
+bubble). Rows are keyed by kind as well as name so
 a user-defined cluster can share a display name with a synthetic row. Each
 column is one run. Cells show
 `median_ms (Δ%)` where Δ is relative to the baseline (first column unless
@@ -108,7 +109,10 @@ def collect_rows(runs, metric):
                 component_type=ct,
                 sub_item="TOTAL",
                 kind="total",
-                description=tot.get("description", "layer wall (union of every op)"),
+                description=tot.get(
+                    "description",
+                    "component instance span (max_end - min_start, includes bubble)",
+                ),
             )
             row["per_run"][label] = {
                 "value": pick_metric(tot.get("metric", {}), metric),
@@ -249,7 +253,9 @@ def _render_outlier_tags(base_outs, outs):
 def _render_compare_cell(value, outs, base):
     """Render a non-baseline cell with Δ% and outlier-change tags vs base."""
     _, d_str = delta_pct(value, base["value"])
-    dcls = "pos" if d_str.startswith("+") else "neg" if d_str.startswith("-") else "zero"
+    dcls = (
+        "pos" if d_str.startswith("+") else "neg" if d_str.startswith("-") else "zero"
+    )
     outs_html = _render_outlier_tags(base.get("outliers", []), outs)
     return (
         f"<td class='num'><span class='cell'>"
@@ -329,9 +335,15 @@ def build_arg_parser_args():
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     src = p.add_mutually_exclusive_group(required=True)
-    src.add_argument("-r", "--runs-dir", help="directory holding N */metrics.json files")
-    src.add_argument("--runs", nargs="+", help="explicit list of metrics.json paths in order")
-    p.add_argument("--baseline", help="label of baseline run (default: first run by order)")
+    src.add_argument(
+        "-r", "--runs-dir", help="directory holding N */metrics.json files"
+    )
+    src.add_argument(
+        "--runs", nargs="+", help="explicit list of metrics.json paths in order"
+    )
+    p.add_argument(
+        "--baseline", help="label of baseline run (default: first run by order)"
+    )
     p.add_argument(
         "--metric",
         default="median_ms",

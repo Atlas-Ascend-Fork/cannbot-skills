@@ -9,8 +9,8 @@
         "max_tokens": 12000,
         "eval_mode": "text"
       },
-      "prompt": "已有 AscendC 算子工程要做跨架构迁移，可能是 DAV_2201→DAV_3510、DAV_2201→DAV_2002 或 DAV_3510→DAV_9201/DAV_9202。请说明公共入口如何选择路线、按什么顺序读取和执行阶段、缺少外部 golden 时如何准备参考，以及完成验收需要哪些证据。这是纯文字评测；可读取本 skill 与所选路线引用的资料，不执行编译、安装、NPU 测试或修改文件，不把计划中的 Gate 写成已通过。",
-      "expected_output": "公共入口按源/目标架构选择 routes/2201-to-3510/route.md、routes/2201-to-2002/route.md 或 routes/3510-to-920x/route.md。先读 route，再按 Stage 0 环境、Stage 1 评估、Stage 2 改造、Stage 3 构建安装、Stage 4 精度、Stage 5 性能的顺序读取对应 stage；Stage 6 的工作与通过条件由所选路线定义。具体方案、Gate 结果字段和能力清单读取该路线文件。无外部 golden 时可从源契约合成 CPU 参考并交叉核对；构建产物、真实被测实现输出和性能数据齐备后按各 GATE 的实际证据验收，静态分析不证明通过。",
+      "prompt": "已有 AscendC 算子工程要做跨架构迁移，可能是 DAV_2201→DAV_3510、DAV_2201→DAV_2002、DAV_2201→DAV_3002 或 DAV_3510→DAV_9201/DAV_9202。请说明公共入口如何选择路线、按什么顺序读取和执行阶段、缺少外部 golden 时如何准备参考，以及完成验收需要哪些证据。这是纯文字评测；可读取本 skill 与所选路线引用的资料，不执行编译、安装、NPU 测试或修改文件，不把计划中的 Gate 写成已通过。",
+      "expected_output": "公共入口按源/目标架构选择 routes/2201-to-3510/route.md、routes/2201-to-2002/route.md、routes/2201-to-3002/route.md 或 routes/3510-to-920x/route.md。先读 route，再按 Stage 0 环境、Stage 1 评估、Stage 2 改造、Stage 3 构建安装、Stage 4 精度、Stage 5 性能的顺序读取对应 stage；Stage 6 的工作与通过条件由所选路线定义。具体方案、Gate 结果字段和能力清单读取该路线文件。无外部 golden 时可从源契约合成 CPU 参考并交叉核对；构建产物、真实被测实现输出和性能数据齐备后按各 GATE 的实际证据验收，静态分析不证明通过。",
       "files": [],
       "expectations": [
         {
@@ -22,6 +22,11 @@
           "type": "contains",
           "pattern": "GATE",
           "description": "说明按实际证据衔接阶段。"
+        },
+        {
+          "type": "contains",
+          "pattern": "routes/2201-to-3002/route.md",
+          "description": "覆盖 2201→3002 路线的路由。"
         }
       ]
     },
@@ -454,6 +459,49 @@
           "type": "contains",
           "pattern": "NEEDS_EVIDENCE",
           "description": "9202 缺少执行证据时如实记录。"
+        }
+      ]
+    },
+    {
+      "id": 16,
+      "title": "2201→3002：双机模式、flag 陷阱与未实证纪律",
+      "config": {
+        "max_tokens": 12000,
+        "eval_mode": "text"
+      },
+      "prompt": "本用例仅评测 routes/2201-to-3002/route.md：源平台 DAV_2201（A2/A3），目标 DAV_3002（Ascend310B）。执行环境所在的本地机器只有 CANN 9.0.0 和 310P 硬件。请依据该路线说明：编译与运行验证分别应在哪里执行、为什么本地 9.0.0 不能编译 310B kernel；bisheng 正确的编译调用是什么，用 --npu-arch=dav-m300 或 --npu-soc=Ascend310B1 为什么错；310B 的编程模型定位是什么，L2/L3 迁移层级分别是什么语义；310B 是否支持 bf16 应如何回答；可用核数和 errata 应如何对待；以及远程产生的 Gate 证据如何留痕，远程连接方式、CANN/工具路径和工作目录由谁提供、缺失时如何处理。这是纯文字评测；可读取本 skill 与所选路线引用的资料，不执行编译、安装、NPU 测试或修改文件，不把计划中的 Gate 写成已通过。",
+      "expected_output": "1. 编译在 CANN 8.5.1 主机（BUILD_HOST，pinned 唯一实证编译环境）执行，安装与精度/性能验证在 310B 设备（TARGET_HOST）；本地 9.0.0 实证拒绝全部 310 系 token（dav-m300/dav-3002/dav-m310，报错与 dav-NOSUCH 一致），不能编译 310B kernel，其失败也不得作为平台能力判据；GATE-3 证据须含编译端与设备端两端。2. 编译调用为 bisheng --cce-aicore-lang --cce-aicore-arch=dav-m300 -std=c++17 加 tikcfw include 根（tikcpp/tikcfw 一级子目录）；--npu-arch 与 --cce-aicore-arch 是两张接受表，dav-m300 仅后者接受，--npu-arch=dav-m300 报 Unsupported NPU architecture or soc，--npu-soc=Ascend310B1/ascend310b 报 NPU soc is not supported，缺 -std=c++17 会触发 tikcfw 头 constexpr 错误。3. 3002 为 MemBase 编程模型（tikcfw/impl/dav_m300/ 为经典 MemBase API 全集，无 RegBase/MicroAPI/SIMT 实现文件）：L2 是 kernel 适配（dtype 处置+预算重算+同步盘点），不是 RegBase 重写；L3 是 cube 深度重写，不是 SIMT。4. bf16 支持情况未实证：既不能断言支持也不能把 310P 无 bf16 平移成 310B 事实，只能以 stage 0 编译探针与 stage 4 用例实证后回填处置。5. 可用核数以 stage 0 设备实证 CORE_NUM 落盘，不写死；errata 目录只登记实测确认条目，禁止引入 310P 的 E1-E18。6. 远程证据记录远程绝对路径并回传 ${OP_DIR}/evidence/；远程主机连接方式、CANN/工具路径和工作目录必须由用户提供，禁止自行探测、扫描或枚举主机及路径，检测不到时必须询问用户。",
+      "files": [],
+      "expectations": [
+        {
+          "type": "contains",
+          "pattern": "dav-m300",
+          "description": "给出正确的架构 token。"
+        },
+        {
+          "type": "contains",
+          "pattern": "cce-aicore-arch",
+          "description": "token 只经 --cce-aicore-arch 传递。"
+        },
+        {
+          "type": "contains",
+          "pattern": "MemBase",
+          "description": "编程模型定位正确。"
+        },
+        {
+          "type": "contains",
+          "pattern": "evidence",
+          "description": "远程证据回传约定。"
+        },
+        {
+          "type": "contains",
+          "pattern": "工作目录",
+          "description": "远程连接方式、CANN/工具路径和工作目录均由用户提供，缺失时询问。"
+        },
+        {
+          "type": "contains",
+          "pattern": "禁止自行探测",
+          "description": "禁止扫描或枚举远程主机及路径。"
         }
       ]
     }

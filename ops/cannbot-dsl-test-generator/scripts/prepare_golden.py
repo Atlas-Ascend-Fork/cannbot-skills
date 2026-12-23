@@ -26,7 +26,6 @@ from check_tolerance import check_spec_tolerance
 from generator_support import (
     add_io_arguments,
     artifact_paths,
-    design_path as input_design_path,
     spec_path as input_spec_path,
     golden_path,
     test_dir,
@@ -99,6 +98,22 @@ def make_inputs(spec_map, seed=42):
                 return [number for value in values for number in (flatten(value) if isinstance(value, list) else [value])]
             values = torch.tensor(flatten(item["values"]), dtype=dtype)
             result[name] = values.reshape(shape)
+        elif fill == "uniform":
+            low, high = item.get("low"), item.get("high")
+            if (not dtype.is_floating_point or any(
+                    type(x) not in (int, float) or not -math.inf < x < math.inf for x in (low, high))
+                    or low > high):
+                raise ValueError(f"invalid uniform interval for {name}")
+            # Round limits inward so the cast cannot violate the specified range.
+            lo, hi = (torch.tensor(x, dtype=torch.float64).to(dtype) for x in (low, high))
+            if lo.item() < low:
+                lo = torch.nextafter(lo, torch.full_like(lo, math.inf))
+            if hi.item() > high:
+                hi = torch.nextafter(hi, torch.full_like(hi, -math.inf))
+            if not (math.isfinite(lo.item()) and math.isfinite(hi.item()) and lo.item() <= hi.item()):
+                raise ValueError(f"no representable uniform values for {name}")
+            u = torch.rand(shape, dtype=torch.float64, generator=generator)
+            result[name] = ((1 - u) * low + u * high).to(dtype).clamp_(lo, hi)
         elif fill == "arange":
             axis = item.get("axis")
             count = math.prod(shape) if axis is None else shape[axis]
@@ -164,7 +179,9 @@ class ReferenceContract:
     optional_inputs: list[str]
 
 
-def checked_reference(source: str, contract: ReferenceContract, design: str) -> None:
+def checked_reference(
+    source: str, contract: ReferenceContract, design: str, *, primary=False
+) -> None:
     op, inputs, attrs, optional_inputs = (
         contract.op,
         contract.inputs,
@@ -175,7 +192,8 @@ def checked_reference(source: str, contract: ReferenceContract, design: str) -> 
         tree = ast.parse(source)
     except SyntaxError as exc:
         fail(f"final Golden is invalid Python: {exc}")
-    refs, functions = reference_declarations(tree)
+    ref_name = "SPEC_REFS" if primary else "DESIGN_REFS"
+    refs, functions = reference_declarations(tree, ref_name)
     if (
         not isinstance(refs, (list, tuple))
         or not refs
@@ -183,7 +201,7 @@ def checked_reference(source: str, contract: ReferenceContract, design: str) -> 
             isinstance(ref, str) and ref.strip() and ref in design for ref in refs
         )
     ):
-        fail("DESIGN_REFS must point to text in the supplied design document")
+        fail(f"{ref_name} must point to text in the supplied input document")
     name = f"{op}_golden"
     matched = [node for node in functions if node.name == name]
     if len(matched) != 1 or isinstance(matched[0], ast.AsyncFunctionDef):
@@ -222,10 +240,18 @@ def main():
         return 2
     logging.basicConfig(level=logging.INFO, format="%(message)s", stream=sys.stdout)
     parser = argparse.ArgumentParser(description=__doc__)
-    add_io_arguments(parser, design=True, units=False)
+    add_io_arguments(parser)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--design", type=Path)
+    mode.add_argument(
+        "--primary",
+        action="store_true",
+        help="prepare from spec; request native only on fallback",
+    )
     args = parser.parse_args()
     work = artifact_paths(args)
-    spec_path, design_path = input_spec_path(work), input_design_path(work)
+    spec_path = input_spec_path(work)
+    design_path = spec_path if args.primary else work.design
     for path in (spec_path, design_path):
         if not path.is_file() or not path.read_text(encoding="utf-8").strip():
             fail(f"required nonempty input missing: {path}")
@@ -256,7 +282,10 @@ def main():
     design = design_path.read_text(encoding="utf-8")
     source = reference_path.read_text(encoding="utf-8")
     checked_reference(
-        source, ReferenceContract(op, inputs, attrs, optional_inputs), design
+        source,
+        ReferenceContract(op, inputs, attrs, optional_inputs),
+        design,
+        primary=args.primary,
     )
     tolerance = (spec.get("numerical_tolerance") or {}).get("per_dtype") or {}
     required = {
@@ -268,12 +297,16 @@ def main():
         "REQUIRED_ATTR_NAMES": required_attrs,
         "TOLERANCE": tolerance,
     }
-    validate_reference_metadata(source, op, required)
+    validate_reference_metadata(source, op, required, primary=args.primary)
     compile(source, str(reference_path), "exec")
     tests = test_dir(work, op)
     tests.mkdir(parents=True, exist_ok=True)
     runner = (ROOT / "assets" / "test.py").read_text(encoding="utf-8")
     runner = runner.replace('"__CANNBOTDSL_OP_NAME__"', repr(op))
+    if args.primary:
+        runner = runner.replace("PRIMARY_ONLY = False", "PRIMARY_ONLY = True")
+        reference = (ROOT / "assets" / "deferred_reference.py").read_bytes()
+        (tests / "cannbotdsl_reference.py").write_bytes(reference)
     (tests / f"test_{op}.py").write_text(runner, encoding="utf-8")
     helper = (ROOT / "assets" / "case_contract.py").read_text(encoding="utf-8")
     (tests / "cannbotdsl_case_contract.py").write_text(helper, encoding="utf-8")
@@ -291,14 +324,21 @@ def main():
         "spec = {}  # __CANNBOTDSL_OUTPUT_SPEC__",
         f"spec = {output_spec!r}  # Bound from the existing spec contract.",
     )
+    if args.primary:
+        cache = cache.replace("DEFER_NATIVE = False", "DEFER_NATIVE = True")
     (tests / "cannbotdsl_case_cache.py").write_text(cache, encoding="utf-8")
-    for sheet in ("tdd", "whitebox", "blackbox", "performance"):
+    sheets = (
+        ("blackbox", "performance")
+        if args.primary
+        else ("tdd", "whitebox", "blackbox", "performance")
+    )
+    for sheet in sheets:
         (tests / "testcase_output" / sheet).mkdir(parents=True, exist_ok=True)
     LOGGER.info(f"validated {reference_path}")
     LOGGER.info(f"wrote {tests / f'test_{op}.py'}")
 
 
-def reference_declarations(tree):
+def reference_declarations(tree, ref_name="DESIGN_REFS"):
     refs = None
     functions = []
     for node in tree.body:
@@ -317,17 +357,17 @@ def reference_declarations(tree):
                 fail(f"final Golden imports unsupported module: {modules}")
         if isinstance(node, ast.Assign):
             for target in node.targets:
-                if isinstance(target, ast.Name) and target.id == "DESIGN_REFS":
+                if isinstance(target, ast.Name) and target.id == ref_name:
                     try:
                         refs = ast.literal_eval(node.value)
                     except (ValueError, TypeError):
-                        fail("DESIGN_REFS must be a literal list/tuple")
+                        fail(f"{ref_name} must be a literal list/tuple")
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             functions.append(node)
     return refs, functions
 
 
-def validate_reference_metadata(source, op, required):
+def validate_reference_metadata(source, op, required, *, primary=False):
     tree = ast.parse(source)
     metadata = {}
     golden_binding = None
@@ -367,14 +407,27 @@ def validate_reference_metadata(source, op, required):
             and node.targets[0].id == "NATIVE_REFERENCE_FUNCTION"
             and isinstance(node.value, ast.Name))
     ]
-    requires_native = any(limits.get("metric") == "staged_relative" and
-                          limits.get("fallback", {}).get("reference_mode", "native") == "native"
-                          for limits in required["TOLERANCE"].values())
-    declared_native = any(isinstance(node, ast.Assign) and any(
-        isinstance(target, ast.Name) and target.id == "NATIVE_REFERENCE_FUNCTION"
-        for target in node.targets) for node in tree.body)
-    if requires_native or declared_native:
-        if len(native_bindings) != 1 or native_bindings[0] not in functions or native_bindings[0] == golden_binding:
+    requires_native = any(
+        limits.get("metric") == "staged_relative"
+        and limits.get("fallback", {}).get("reference_mode", "native") == "native"
+        for limits in required["TOLERANCE"].values()
+    )
+    declared_native = any(
+        isinstance(node, ast.Assign)
+        and any(
+            isinstance(target, ast.Name) and target.id == "NATIVE_REFERENCE_FUNCTION"
+            for target in node.targets
+        )
+        for node in tree.body
+    )
+    if primary and declared_native:
+        fail("--primary must not supply a native reference")
+    if (requires_native and not primary) or declared_native:
+        if (
+            len(native_bindings) != 1
+            or native_bindings[0] not in functions
+            or native_bindings[0] == golden_binding
+        ):
             fail("NATIVE_REFERENCE_FUNCTION must bind a separate named CPU reference")
     if not {"make_inputs", "simulate"} <= functions:
         fail("final Golden needs make_inputs and simulate for the fixed runner")

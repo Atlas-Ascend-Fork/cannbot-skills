@@ -106,3 +106,7 @@ python "$OPMODEL_SKILL_DIR/scripts/run_case.py" work/my_matmul \
 超容或非法构造计入失败记录和预算，再继续后续计划；实际覆盖以 `ledger` 和 `complete` 为准。
 更多 slots 或 interleave 不保证更快，保持所有语义与容量约束。
 有真实实现的候选另外保存[编译反馈](framework/compile-feedback.md)。
+
+## 结构与细阶段流水
+
+`phases: search` 比较已有 stage 分组。需要生成细分片、搬运和交接时按[流水实验](new-operator/implementation-search.md)独立构造计划并回放。需要改变算法族或学习跨形状的分派时，从[多形状示例](framework/multi-case-search.md)开始。三种实验分别保存工作量、成本、预算、实际覆盖和未验证项。

@@ -308,10 +308,17 @@ function cleanHookSettings(hookSettingsPath: string, target: string, pluginId: s
   }
   if (!settings || typeof settings !== "object" || !settings.hooks) return;
 
-  const pluginRootFragment = `.cannbot/plugins/${pluginId}`;
+  const pluginRootFragment = `.cannbot/plugins/${pluginId}/`;
   const cleanHooks = (hooks: unknown): unknown => {
     if (Array.isArray(hooks)) {
-      return hooks.filter((entry) => !JSON.stringify(entry).includes(pluginRootFragment));
+      return hooks.flatMap((entry) => {
+        if (entry && Array.isArray(entry.hooks)) {
+          const retained = entry.hooks.filter((handler: unknown) =>
+            !JSON.stringify(handler).includes(pluginRootFragment));
+          return retained.length ? [{ ...entry, hooks: retained }] : [];
+        }
+        return JSON.stringify(entry).includes(pluginRootFragment) ? [] : [entry];
+      });
     }
     if (hooks && typeof hooks === "object") {
       const result: Record<string, unknown> = {};

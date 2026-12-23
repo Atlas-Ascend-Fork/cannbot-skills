@@ -28,6 +28,8 @@
 
 要求：
 - 39 条检查项逐条过，每条标 PASS / FAIL / N/A，禁止笼统"已检查"；
+- F1–F3 按 SKILL.md 的两级编译缓存判据，从调用入口追到实例工厂、特化键、编译
+  分支和发射，核对缓存持有的对象，在报告中给出相应代码证据；
 - 每条 FAIL 按模板的条目字段输出（id/category/severity/safety/location/evidence/
   explanation/suggestion/confidence）；
 - 执行纪律六条 MUST 全部遵守：滑窗通读禁抽样、发现-复核两阶段、疑似重复并排

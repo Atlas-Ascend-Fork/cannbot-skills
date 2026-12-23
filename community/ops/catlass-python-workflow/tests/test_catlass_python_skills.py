@@ -308,7 +308,7 @@ def _kb_root():
     candidates.append(Path.home() / ".cannbot" / "cannbot-knowledge" / "knowledge")
     for candidate in candidates:
         base = candidate if candidate.name == "knowledge" else candidate / "knowledge"
-        if (base / "ops" / "catlass-python" / "index.md").is_file():
+        if (base / "ops" / "catlass-dsl" / "index.md").is_file():
             return base
     return None
 
@@ -416,7 +416,7 @@ def build_design(
         workspace / "workload_dev.jsonl",
         "\n".join(json.dumps(row) for row in dev) + "\n",
     )
-    design = "# Design\n\nDSL 版本：2.2.0\n\n"
+    design = "# Design\n\nDSL 版本：2.3.0\n\n"
     if mode:
         design += "执行模式：{}\n\n".format(mode)
     if perf:

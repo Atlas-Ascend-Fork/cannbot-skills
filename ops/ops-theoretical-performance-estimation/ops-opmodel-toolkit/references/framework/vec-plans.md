@@ -7,14 +7,23 @@
 | 任务 | 输入与调用 | 交付 |
 | --- | --- | --- |
 | 初筛或对照单次调用的指令排程 | `bind_invocation`、`evaluate_program` | 实际分片、搜索账本及回放赢家，见[逐调用示例](vf-costs.md) |
-| 单 VF 解析对照 | `estimate_vf(program, invocation, plan, hardware_cost)` | 单次周期、身份、诊断和假设 |
-| 比较 Vec 的多个计划 | 完整模型、有限计划及 `search_vec_plans` | 实际候选、图评分、搜索覆盖与验证状态 |
+| 单 VF 解析对照 | `estimate_vf(program, invocation, plan, hardware_cost)`，将已核实的成本 profile 作为参数传入 | 一个分区在一次给定调用下的周期、身份、诊断和假设 |
+| 比较 Vec 的多个计划 | 完整模型、绑定的成本 profile、有限计划及 `search_vec_plans` | 实际候选、图评分、搜索覆盖与验证状态 |
 | 交接方案 | 选定候选的声明和实际构造状态 | VF 边界、调用域、存储和流水安排；按[设计工作流](../opmodel-design-gen.md)成文 |
 
 先固定完整输入输出和步骤 ID，说明 dtype、转换、归约轴和依赖。无用户实现源码时，
 可声明 `status: hypothetical` 并省略 `source`，保留假设身份。计划不改变原数学语义。
 仅要求方案或接口时，检查表达、调用及适用的语义／调度正确性；预测误差和设备收益
 属于另有数据与目标的验证任务。
+
+说明接口时把成本绑定与计时范围放在一起。按目标硬件、频率、dtype 和实际操作选择
+解析成本 profile，保留来源及适用域。单次 API 使用已解析的 `hardware_cost` 字典。
+模型搜索则在 `costs.yaml` 的 `analytic_profiles` 中定义同口径参数，
+用 `vf.<块名>.<变体>` 的 `model: analytic` 和 `profile` 名称引用它。
+
+例如拆成两个 VF 时，分别核对各分区的满块与尾块调用。单次 VF 耗时不能当作整图耗时。
+图上还有搬运、依赖等待与可重叠区间，调用周期之和也不能替代图评分。
+分列 `score.vf_predictions` 和 `score.result.cycles`，交代传入图是否覆盖完整算子。
 
 ## 单次预测示例
 

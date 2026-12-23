@@ -16,6 +16,8 @@
 | Broadcast 算法、形状归一化与切分 | [Broadcast 入口](paradigms/broadcast/patterns.md) |
 | Reduction 归约轴、缓存树与资源规划 | [Reduction 入口](paradigms/reduction/patterns.md) |
 | Quantization 量化路由：属性/张量参数判定、fake-quant 与属性驱动 real-quant、MX、粒度 | [Quantization 入口](paradigms/quantization/patterns.md) |
+| 数值稳定化公式、累加精度、Pass 结构与额外 Buffer 预算 | [NumericalStable 入口](paradigms/numerical_stable/patterns.md) |
+| 输入值依赖、host 读值契约、未知维回退与运行期 shape 补齐 | [DynamicShape 入口](paradigms/dynamic_shape/patterns.md) |
 | ArgReduce 选择语义、场景分类（AR/ARA）与模式映射 | [ArgReduce 入口](paradigms/argreduce/patterns.md) |
 | Contraction 指标映射、选块、任务调度与分层缓冲 | [Contraction 入口](paradigms/contraction/patterns.md) |
 | IndexGather 读收集（A/B/C 三型解码、越界、合轴、SIMT 线程排布） | [IndexGather 入口](paradigms/indexgather/patterns.md) |
@@ -24,6 +26,7 @@
 | Sparse 散射累积、稀疏行更新与索引重映射 | [Sparse 入口](paradigms/sparse/patterns.md) |
 | ControlFlow 数值健康状态、断言判定、时序控制与条件求值 | [ControlFlow 入口](paradigms/control_flow/patterns.md) |
 | Interpolation 插值与重采样（坐标映射、对齐模式、加权采样与累加精度） | [Interpolation 入口](paradigms/interpolation/patterns.md) |
+| VariableOutput 输出 shape 依赖计算（三类；kernel 计数与 outshape 回传） | [VariableOutput 入口](paradigms/variable_output/patterns.md) |
 | SlidingWindow 滑动窗口聚合（正向窗口枚举与反向梯度路由三分支） | [SlidingWindow 入口](paradigms/sliding_window/patterns.md) |
 | Sort、Argsort、TopK、Kth 的排序与选择设计 | [SortSelect 入口](paradigms/sortselect/patterns.md) |
 | ConvBackward、ConvTranspose（三维卷积输入梯度 Conv3DBackpropInput / Conv3DDX、权重梯度 Conv3DBackpropFilter / Conv3DDW、转置卷积 Conv3DTranspose）的数学、布局、Tiling、设计步骤与调用适配 | [Conv Backward 入口](paradigms/conv/backward/patterns.md) |

@@ -22,6 +22,7 @@ EventQueue 为空 / 导出中断），旧实现把这些 case 与真实性能失
 
 运行环境仅需 CPU + numpy + pandas（无需 NPU、无需 torch）。
 """
+import json
 import os
 import shutil
 
@@ -30,6 +31,7 @@ import pandas as pd
 import pytest
 
 import benchmark
+
 # 被测的是模块内部聚合函数：以 import 别名引入，避免在类外访问受保护成员
 from benchmark import _aggregate_kernel_rows as aggregate_kernel_rows
 
@@ -189,3 +191,57 @@ def test_failure_path_cleanup_gated_by_keep_res(tmp_path):
     drop.mkdir()
     benchmark.parse_operator_latency(str(drop), active_count=3)
     assert not drop.exists(), "keep_res=False 失败路径应清理"
+
+
+def test_verify_gate_requires_source_hash(tmp_path):
+    report = tmp_path / "verify_result.json"
+    data = {"total_cases": 1, "passed_cases": 1, "failures": []}
+    report.write_text(json.dumps(data))
+    with pytest.raises(benchmark.VerifyGateError, match="SHA-256"):
+        benchmark.check_verify_gate(str(tmp_path), benchmark.TRITON_IMPL_NAME_DEFAULT)
+    data["implementation_sha256"] = "e" * 64
+    report.write_text(json.dumps(data))
+    assert benchmark.check_verify_gate(str(tmp_path), benchmark.TRITON_IMPL_NAME_DEFAULT) == "e" * 64
+
+
+def test_benchmark_distinguishes_report_recovery_from_failed_verification(tmp_path):
+    report = tmp_path / "verify_result.json"
+    for data in (None, [], {"passed_cases": 1, "total_cases": 2, "failures": []}):
+        if data is not None:
+            report.write_text(json.dumps(data))
+        with pytest.raises(benchmark.VerifyGateError, match="verify_required"):
+            benchmark.check_verify_gate(str(tmp_path), benchmark.TRITON_IMPL_NAME_DEFAULT)
+    report.write_text(json.dumps(dict(total_cases=2, passed_cases=1, failures=[{"case_idx": 2}])))
+    with pytest.raises(benchmark.VerifyGateError, match="verify_failed"):
+        benchmark.check_verify_gate(str(tmp_path), benchmark.TRITON_IMPL_NAME_DEFAULT)
+
+
+def test_verified_source_wins_over_cached_module_and_bytecode(tmp_path, monkeypatch):
+    import importlib
+    import os
+    import sys
+    from _common_utils import load_implementation
+
+    entry = tmp_path / "tiny_impl.py"
+    entry.write_bytes(b"value = 1\n")
+    stamp = entry.stat().st_mtime_ns
+    monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.delitem(sys.modules, entry.stem, raising=False)
+    assert importlib.import_module(entry.stem).value == 1
+    entry.write_bytes(b"value = 2\n")
+    os.utime(entry, ns=(stamp, stamp))
+    loaded = load_implementation(entry, entry.read_bytes())
+    assert sys.modules[entry.stem] is loaded
+    assert loaded.value == 2
+
+
+def test_inspect_reads_the_source_used_for_execution(tmp_path):
+    import inspect
+    from _common_utils import load_implementation
+
+    path = tmp_path / "snapshot_impl.py"
+    source = b"def result(): return 1\n"
+    path.write_bytes(b"def result(): return 2\n")
+    module = load_implementation(path, source)
+    assert module.result() == 1
+    assert inspect.getsource(module.result).strip() == "def result(): return 1"

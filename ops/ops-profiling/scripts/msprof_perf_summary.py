@@ -992,7 +992,7 @@ class _WrapperConfig:
     device_id: int
     warmup: int
     jsonl_case: Optional[Dict[str, Any]] = None
-    repeats: int = 1
+    repeats: int = 10
 
 
 _WRAPPER_SCRIPT_TEMPLATE = """\
@@ -1434,7 +1434,7 @@ def _extract_compute_row(r: dict):
     非计算行、非法值或非正耗时返回 None。
     """
     task_type = r.get("Task Type", "")
-    if "AI_CORE" not in task_type and "AIV" not in task_type and "MIX" not in task_type:
+    if task_type in _META_KERNEL_TYPES:
         return None
     try:
         duration = float(r.get("Task Duration(us)", 0) or 0)
@@ -1445,13 +1445,39 @@ def _extract_compute_row(r: dict):
     return duration, r.get("Op Name", "unknown")
 
 
-def _parse_msprof_duration(prof_group_dir: str):
+def _split_compute_runs(compute_rows, n_runs):
+    """Split op_summary rows into repeated runs and validate kernel sequences."""
+    if n_runs < 1 or not compute_rows or len(compute_rows) % n_runs:
+        return None
+    rows_per_run = len(compute_rows) // n_runs
+    if rows_per_run == 0:
+        return None
+
+    op_sequence = [op_name for _, op_name in compute_rows[:rows_per_run]]
+    runs = []
+    for index in range(n_runs):
+        chunk = compute_rows[index * rows_per_run:(index + 1) * rows_per_run]
+        if [op_name for _, op_name in chunk] != op_sequence:
+            return None
+        runs.append([duration for duration, _ in chunk])
+    return runs
+
+
+def _parse_msprof_duration(
+    prof_group_dir: str, warmup: int = 0, repeats: int = 10
+):
+    """Return mean duration of active runs, excluding in-process warmup runs."""
+    if warmup < 0 or repeats < 1:
+        return None, None, f"invalid warmup/repeats: {warmup}/{repeats}"
+
     csv_pattern = os.path.join(
         prof_group_dir, "PROF_*/PROF_*/mindstudio_profiler_output/op_summary_*.csv"
     )
     csv_files = sorted(glob.glob(csv_pattern))
+    pipe_marker = f"{os.sep}PROF_PipeUtilization{os.sep}"
+    csv_files = [path for path in csv_files if pipe_marker in path]
     if not csv_files:
-        return None, None, "no op_summary csv found"
+        return None, None, "no op_summary csv found for PipeUtilization"
 
     try:
         with open(csv_files[0], "r", encoding="utf-8", errors="replace") as f:
@@ -1463,20 +1489,36 @@ def _parse_msprof_duration(prof_group_dir: str):
     if not rows:
         return None, None, "empty csv"
 
-    # 汇总所有实际计算算子的 Task Duration；参考实现可能包含多个 PyTorch native kernel，
-    # AscendC 实现也可能拆分为多个 kernel，因此采用累加而非取最大。
-    compute_rows = []
-    for r in rows:
-        cr = _extract_compute_row(r)
-        if cr is not None:
-            compute_rows.append(cr)
+    compute_rows = [cr for cr in (_extract_compute_row(r) for r in rows) if cr is not None]
+    if not compute_rows:
+        return None, None, "no compute rows found"
 
-    if compute_rows:
-        total_duration = sum(d for d, _ in compute_rows)
-        op_name = compute_rows[0][1] if len(compute_rows) == 1 else "multiple_kernels"
+    runs = _split_compute_runs(compute_rows, warmup + repeats)
+    if runs is not None:
+        active_runs = runs[warmup:]
+        active_totals = [sum(run) for run in active_runs]
+        total_duration = sum(active_totals) / len(active_totals)
+        op_name = compute_rows[-1][1] if len(active_runs[0]) == 1 else "multiple_kernels"
         return total_duration, op_name, None
 
-    return None, None, "no compute rows found"
+    # 与 quick 相同：序列拆分失败时按位置分片或比例估算，避免整个 case 失败。
+    kernels = []
+    for row in rows:
+        compute_row = _extract_compute_row(row)
+        if compute_row is None:
+            continue
+        try:
+            start = float((row.get("Task Start Time(us)", "") or "0").strip())
+        except ValueError:
+            continue
+        kernels.append((start, compute_row[1], compute_row[0]))
+
+    result = _split_kernels_by_position(kernels, warmup, repeats)
+    if result is None:
+        return None, None, "cannot split compute rows into repeated runs"
+    kernel_names = list({kernel[1] for kernel in kernels})
+    kernel_name = kernel_names[0] if len(kernel_names) == 1 else "multiple_kernels"
+    return result, kernel_name, None
 
 
 _META_KERNEL_TYPES = ("PROFILING_ENABLE", "PROFILING_DISABLE", "TASK_TIMEOUT_SET", "")
@@ -1521,7 +1563,7 @@ def _split_task_time_runs(rows: List[Dict[str, str]], n_runs: int):
 
 
 def _parse_msprof_duration_quick(
-    prof_group_dir: str, warmup: int = 0, repeats: int = 1
+    prof_group_dir: str, warmup: int = 0, repeats: int = 10
 ):
     """快速模式解析：从 PROF 目录中查找 task_time.csv 并提取时间。
 
@@ -1921,6 +1963,7 @@ def _measure_one_impl(mi: _MeasureInput):
                 mi.device_id,
                 mi.args.warmup,
                 mi.jsonl_case,
+                repeats=getattr(mi.args, "repeats", 10),
             )
         )
         tmpdir = f"/tmp/msprof_{impl_abbr}_{mi.out_dir.name}_c{mi.case_idx}"
@@ -1928,7 +1971,11 @@ def _measure_one_impl(mi: _MeasureInput):
             wrapper, tmpdir, mi.device_id, mi.args.warmup
         )
         if prof_dir:
-            duration, _op_name, parse_err = _parse_msprof_duration(prof_dir)
+            duration, _op_name, parse_err = _parse_msprof_duration(
+                prof_dir,
+                warmup=mi.args.warmup,
+                repeats=getattr(mi.args, "repeats", 10),
+            )
             if duration is not None:
                 return duration, None, prof_dir
             err = f"{parse_err} (app log: {tmpdir}/app_output.log)"
@@ -1953,7 +2000,7 @@ def _measure_one_impl_quick(mi: _MeasureInput):
     """
     prof_dir = None
     impl_abbr = "ref" if mi.impl == "reference" else "asc"
-    repeats = max(1, getattr(mi.args, "repeats", 1))
+    repeats = max(1, getattr(mi.args, "repeats", 10))
     warmup = max(0, getattr(mi.args, "warmup", 0))
     ext_warmup = max(0, getattr(mi.args, "ext_warmup", 0))
 
@@ -2781,7 +2828,7 @@ def _build_arg_parser():
     parser.add_argument(
         "--repeats",
         type=int,
-        default=1,
+        default=10,
         help="quick 模式：被采集进程内的计时迭代次数（解析时取均值）",
     )
     parser.add_argument(

@@ -24,8 +24,8 @@
         "timeout": 900,
         "eval_mode": "text"
       },
-      "prompt": "推理时报 aicore timeout，怎么缩小范围找到具体是哪一步卡住的？只讲思路。",
-      "expected_output": "回复应说明用 sync + barrier 检查点二分法，在 prefill/decode 各阶段和模块间插入同步逐步缩小，定位到具体出错算子或模块",
+      "prompt": "推理时报 aicore timeout，怎么缩小范围找到具体是哪一步卡住的？如果怀疑多 rank 路径不一致，如何避免额外屏障掩盖失败，并获得未到达 rank 的超时信息？只讲思路。",
+      "expected_output": "先用 torch.npu.synchronize 和日志按阶段、层、模块、算子从粗到细定位本 rank 的失败区间。异步报错位置不等于根因位置；不默认加入 dist.barrier，以免其他 rank 等待已失败 rank。怀疑多 rank 路径不一致时对照各 rank 检查点，必要时使用独立 Gloo 组的 monitored_barrier 获取超时信息。",
       "files": [],
       "expectations": []
     },
@@ -150,7 +150,7 @@
         "eval_mode": "text"
       },
       "prompt": "日志停在 HCCL init 后，HBM 一直约 3GB，但每个进程 CPU 都在 100%。能否直接判断 HCCL 死锁并重建通信组？",
-      "expected_output": "回复应先判为模型构造或权重初始化的 CPU 密集慢路径，而非 CPU 0% 的通信等待；重点检查大 vocab Embedding 随机初始化、VocabParallelEmbedding 瞬态全词表分配和 post_init 遍历，可用 no_init_weights 或直接创建分片参数减少无用初始化",
+      "expected_output": "不能仅凭 CPU 满载、HBM 低和 HCCL 日志位置确定死锁或构造慢。将模型构造/权重初始化列为候选，结合进程栈、持续日志和各 rank 状态确认；有相应证据时检查大词表初始化、瞬态全量分配和 post_init 遍历，按根因优化。不要无证据重建通信组，也不把利用率当成唯一根因证据。",
       "expectations": [],
       "files": []
     },
@@ -166,7 +166,7 @@
         "eval_mode": "text"
       },
       "prompt": "加了很多 sync 后单步不再报错，是否可以保留这些检查点并宣告修复完成？",
-      "expected_output": "1. 回复应说明不能保留调试用 synchronize/barrier 就宣告修复完成：应先做单步验证（在出错位置前后加 sync+barrier 确认不再超时），再移除全部调试检查点，运行完整 warmup + inference。\n2. 回复应要求逐 rank 检查日志确认全部成功（如 grep \"model run success\"），并核对输出一致性（DP 模式下同 DP group 内的各 rank 输出应一致）。\n3. 回复应要求记录修复后的 Prefill/Decode 耗时并与修复前对比；若使用了算子回退，还应记录性能影响与未来可恢复条件。",
+      "expected_output": "带调试 sync 的单步通过不足以宣告完成。先在原失败区间做局部对照，不额外强制加入 barrier；移除临时同步/调试检查点，再执行完整 warmup 和推理。逐 rank 核对成功及按 DP group 语义比较输出，记录目标阶段耗时并与原基线对比；算子回退还需记录精度、性能影响和后续恢复条件。",
       "expectations": [],
       "files": []
     }

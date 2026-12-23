@@ -10,7 +10,7 @@
 
 本项目提供两种安装方式，按需选择：
 
-| 维度 | 完整安装（推荐） | 独立 Skill 安装 |
+| 维度 | 完整安装（由 cannbot 仓提供） | 独立 Skill 安装 |
 |---|---|---|
 | **包含内容** | Skills + Agents + Workflows + 外部依赖 | 仅 Skills |
 | **安装工具** | install-helper / init.sh | install-helper / npx skills |

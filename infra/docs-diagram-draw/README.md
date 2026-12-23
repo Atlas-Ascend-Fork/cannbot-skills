@@ -70,7 +70,7 @@
 
 **你得到的输出**：`原图名_normalized.drawio.svg`——原图不动；确认改动方案后才执行，执行后附改动摘要（改了哪些类、多少元素）；未选择的类别（如示例 2 的颜色）与原图逐项一致。
 
-**规范化会改什么**：填充色按优先级入色板（深色块→高亮色、浅色块→默认色，不同颜色不会归并成同一个）、描边统一、字体统一 HarmonyOS Sans、虚线/箭头类型归一、内容节点加 4px 圆角。**不会改**：文字内容、节点位置和大小、连线走向、黑白灰色块。
+**规范化会改什么**：填充色按优先级入色板（深色块→高亮色、浅色块→默认色，不同颜色不会归并成同一个）、描边统一、字体统一 HarmonyOS Sans SC、虚线/箭头类型归一、内容节点加 4px 圆角。**不会改**：文字内容、节点位置和大小、连线走向、黑白灰色块。
 
 ### 场景三：自定义调整（特殊场景）
 
@@ -96,7 +96,7 @@
 | 依赖 | Windows | Linux |
 | --- | --- | --- |
 | drawio 桌面版 32.4.1（版本固定） | 自行安装（[v32.4.1 安装包](https://github.com/jgraph/drawio-desktop/releases/tag/v32.4.1)） | 可自行安装；未安装时自动下载（无需 root） |
-| HarmonyOS Sans 字体 | 自行安装（[官方发布页](https://developer.huawei.com/consumer/cn/design/harmonyos-symbol/)下载 ttf 后双击安装） | 可自行安装（放入 `~/.fonts` 后执行 `fc-cache -f`）；未安装时自动下载并装入 `~/.fonts` |
+| HarmonyOS Sans SC 字体 | 自行安装 `HarmonyOS_Sans_SC.ttf`（[官方发布页](https://developer.huawei.com/consumer/cn/doc/doccenter-ux-design/font-0000001828772001)下载 ttf 后双击安装） | 可自行安装（放入 `~/.fonts` 后执行 `fc-cache -f`）；未安装时自动下载该 TTF 并装入 `~/.fonts` |
 
 
 详见 `SKILL.md`（完整工作流）、`references/`（改图范围矩阵、样式库）。

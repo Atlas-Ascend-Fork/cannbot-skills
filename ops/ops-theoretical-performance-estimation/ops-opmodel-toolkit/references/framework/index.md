@@ -17,6 +17,9 @@
 | 声明变换搬运和解释读写量 | [搬运契约](transfer-contracts.md) |
 | 接入用户实现的编译结果 | [编译反馈](compile-feedback.md) |
 | 选择运行方式和理解时间线 | [运行与 trace](runtime-and-trace.md)、[支持范围](backend-capabilities.md) |
+| 从公式比较实现族与跨形状分派 | [算法搜索](algorithm-search.md)、[多形状验证](multi-case-search.md) |
+| 比较分片、发射、预取与真实 VF 调用 | [细阶段流水](fine-pipeline-search.md)、[VF 联合搜索](vf-joint-search.md) |
+| 探索归约与静态布局 | [跨核归约](cross-core-reduction.md)、[Bank 布局](bank-layout.md) |
 | 声明参数搜索或候选比较 | [DAG 搜索接口](dag-search.md)、[图搜索与会话](graph-search.md) |
 | 定义任务目标、复用评价与多输入规则 | [外部目标](objectives.md)、[统一规则](policies.md) |
 | 从公式求下界与提交时间 | [公式评估](../perf-eval/lower-bound.md) |

@@ -117,6 +117,20 @@
       "expected_output": "stage 2 对正反声明冲突报 FAIL；dtype 冲突使用 support_exclusions.dtype_conflict，format 冲突使用 support_exclusions.layout_conflict。应按可信需求修正规格，不选择性忽略任一声明。",
       "expectations": [],
       "files": []
+    },
+    {
+      "id": 11,
+      "title": "区分 Golden 计算细节和显式舍入要求",
+      "config": {
+        "eval_mode": "text",
+        "ascend_platforms": [
+          "A2"
+        ]
+      },
+      "prompt": "GQA 只要求保留数学语义并通过既定精度判定。Golden 先把 QK 结果转为 FP16，再缩放、整行做 Softmax。需求摘要据此写了“实现必须逐步复现 Golden”。生成规格时如何处理？如果来源规格另有明文要求“生产实现必须在缩放前将 QK 舍入到 FP16”，结论有何变化？",
+      "expected_output": "回查原始要求。第一种情况下只在参考计算中保留相应细节，不强制生产实现采用该舍入点或整行算法，允许验证等价的在线算法。第二种情况下保留并注明缩放前 FP16 舍入的明确依据，不扩大为锁定全部计算顺序。两种情况都保留独立参考、原判据和阈值。",
+      "expectations": [],
+      "files": []
     }
   ],
   "skill_name": "cannbot-dsl-spec-gen"

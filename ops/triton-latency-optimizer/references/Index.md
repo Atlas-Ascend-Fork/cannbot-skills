@@ -22,7 +22,7 @@
 
 | 序号 | 优化点 | 适用条件 | 命中条件 | 参考文档 |
 |------|--------|----------|----------|----------|
-| 1 | 入参静态化优化 | 存在可声明为 `tl.constexpr` 的固定参数 | 单次 kernel 启动后不变的参数未声明 `tl.constexpr` | `KB:ops/triton/optimizations/operator_optimization/constexpr_parameters.md` |
+| 1 | 入参静态化优化 | 检查标量用途和实际取值，保留分块形状、静态展开等必需的 `tl.constexpr`。单次启动内固定不足以命中 | 静态化能消除具体分支或重复计算时命中。反向检查时，固定其余特化条件，若单个编译常量或一组联动常量有多种可达组合且可改为运行时参数，或已有证据表明运行时参数仍有可避免的默认特化，也命中。可达组合只用于筛选候选，不能推断改动后的变体数或编译次数。缓存键减少也不代表性能提升 | `KB:ops/triton/optimizations/operator_optimization/constexpr_parameters.md` |
 | 2 | Tiling 优化 | 多维张量规约/归一化算子，规约轴非最连续轴 | 分块策略导致跨步访存 | `KB:ops/triton/optimizations/operator_optimization/tiling_optimization.md` |
 | 3 | 分核优化 | Grid 设置不合理或未充分利用 NPU 资源 | Grid 与物理核数严重偏离，或每个 program 处理数据量过小 | `KB:ops/triton/optimizations/operator_optimization/vector_core_partition.md` |
 | 4 | 离散访存优化 | 通过随机/不可预测索引访问全局内存 | 索引来源于 `tl.load` 加载值或 kernel 入参；**当随机读结果要喂 `tl.dot` 时**，三条路径（`gather_out_to_ub` / 内核内 gather 连续化暂存 / device-side gather）的选型判据与 gather→dot lowering 缺陷记录见文档内「随机读的三条路径与选型」 | `KB:ops/triton/optimizations/operator_optimization/discrete_memory_access.md` |
@@ -89,7 +89,7 @@
 
 | 分类 | 文档路径 | 说明 |
 |------|----------|------|
-| 入参静态化优化 | `KB:ops/triton/optimizations/operator_optimization/constexpr_parameters.md` | 将固定参数声明为 `tl.constexpr` |
+| 入参静态化优化 | `KB:ops/triton/optimizations/operator_optimization/constexpr_parameters.md` | JIT 键数反映观察到的变体，命中磁盘缓存时可跳过编译。实际编译次数看编译记录，稳态收益看实测。运行时参数仍有多余特化时可尝试 `do_not_specialize` |
 | Tiling 优化 | `KB:ops/triton/optimizations/operator_optimization/tiling_optimization.md` | 连续轴向量化 |
 | 分核优化 | `KB:ops/triton/optimizations/operator_optimization/vector_core_partition.md` | Grid 与核数匹配、多核分区 |
 | 离散访存优化 | `KB:ops/triton/optimizations/operator_optimization/discrete_memory_access.md` | gather/scatter 与随机索引访存 |

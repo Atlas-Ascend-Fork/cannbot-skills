@@ -36,6 +36,11 @@ from cannbotdsl_case_contract import (
 TEST_DIR = Path(__file__).resolve().parent
 OP_NAME = "__CANNBOTDSL_OP_NAME__"  # Bound from spec.op.name by prepare_golden.py.
 CASEBOOK = TEST_DIR / "testcase.csv"
+PRIMARY_ONLY = False
+
+
+class PendingNative(Exception):
+    """Stage one was inconclusive and no matching independent reference exists."""
 
 
 def _result_path(sheet, case_id, grep=None):
@@ -60,7 +65,7 @@ def _golden():
     return golden
 
 
-def _rows(sheet, case_id, grep=None):
+def _rows(sheet, case_id, grep=None, *, primary=False):
     try:
         pattern = re.compile(grep) if grep is not None else None
     except re.error as exc:
@@ -74,6 +79,8 @@ def _rows(sheet, case_id, grep=None):
         all_rows = list(reader)
     if any(row.get("sheet") not in ("blackbox", "whitebox", "tdd", "performance") for row in all_rows):
         raise ValueError("testcase.csv contains an unsupported logical sheet")
+    if primary and any(r["sheet"] not in ("blackbox", "performance") for r in all_rows):
+        raise ValueError("primary workflow accepts only blackbox and performance cases")
     found = []
     for row in all_rows:
         if (sheet is not None and row.get("sheet") != sheet) or row.get("status") != "active":
@@ -180,9 +187,12 @@ def _compare_outputs(actual, expected, cache, inputs, output_map, equal_nan=Fals
     def get_native():
         if native is None:
             raise ValueError("native reference cache is missing")
-        checked = cache.validate_output(native, inputs, output_map)
+        checked = cache.validate_output(
+            native() if callable(native) else native, inputs, output_map
+        )
         _assert_device(checked, "cpu")
         return checked
+
     has_native = native is not None
     for name, reference in expected.items():
         value = actual[name]
@@ -292,20 +302,13 @@ def _invoke(
     )
 
 
-def _load_invocation(golden, device):
-    module_name = os.environ.get("CANNBOTDSL_OP_MODULE")
-    if not module_name:
-        raise RuntimeError("CANNBOTDSL_OP_MODULE is unset")
-    entry_name = os.environ.get("CANNBOTDSL_OP_ENTRY", "run")
-    run = getattr(importlib.import_module(module_name), entry_name)
-    return Invocation(run, golden, device)
-
-
 def _case_result(row, device, invocation=None, load_error=None, cache=None):
     try:
         if invocation is None:
             raise RuntimeError(load_error)
         status, detail = _run_case(row, invocation, cache)
+    except PendingNative as exc:
+        status, detail = "pending_native", str(exc)
     except Exception as exc:
         status, detail = "failed", str(exc)
     return {
@@ -318,13 +321,26 @@ def _case_result(row, device, invocation=None, load_error=None, cache=None):
 
 
 def _run_rows(rows, golden, device):
-    invocation, load_error = None, None
+    invocation, load_error, identity = None, None, None
     cache = CaseCache(TEST_DIR, golden)
     try:
-        invocation = _load_invocation(golden, device)
+        module_name = os.environ.get("CANNBOTDSL_OP_MODULE")
+        if not module_name:
+            raise RuntimeError("CANNBOTDSL_OP_MODULE is unset")
+        module = importlib.import_module(module_name)
+        if PRIMARY_ONLY:
+            import cannbotdsl_reference as reference
+
+            identity = reference.identity(
+                TEST_DIR.parent, OP_NAME, Path(module.__file__)
+            )
+        run = getattr(module, os.environ.get("CANNBOTDSL_OP_ENTRY", "run"))
+        invocation = Invocation(run, golden, device)
     except Exception as exc:
         load_error = str(exc)
-    return [_case_result(row, device, invocation, load_error, cache) for row in rows]
+    return [
+        _case_result(row, device, invocation, load_error, cache) for row in rows
+    ], identity
 
 
 def _write_results(result_path, results):
@@ -356,7 +372,11 @@ def _write_results(result_path, results):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    sheets = ("blackbox", "whitebox", "tdd", "performance")
+    sheets = (
+        ("blackbox", "performance")
+        if PRIMARY_ONLY
+        else ("blackbox", "whitebox", "tdd", "performance")
+    )
     scope = parser.add_mutually_exclusive_group(required=True)
     scope.add_argument("--sheet", choices=sheets)
     scope.add_argument("--all", action="store_true", help="run all active cases across sheets")
@@ -367,9 +387,39 @@ def main():
     )
     parser.add_argument("--device", required=True)
     parser.add_argument("--require-accelerator", action="store_true")
+    if PRIMARY_ONLY:
+        parser.add_argument(
+            "--prepare-only",
+            action="store_true",
+            help="materialize inputs and primary only",
+        )
     args = parser.parse_args()
+    if PRIMARY_ONLY and args.prepare_only:
+        if not args.all or args.case_id or args.grep or args.require_accelerator:
+            parser.error(
+                "--prepare-only requires unfiltered --all without --require-accelerator"
+            )
+        import cannbotdsl_reference as reference
+
+        prepared = TEST_DIR / "testcase_output/prepared.json"
+        prepared.unlink(missing_ok=True)
+        before = reference.primary(TEST_DIR.parent, OP_NAME)
+        print(
+            CaseCache(TEST_DIR, _golden()).prepare(
+                _rows(None, None, primary=True), case_calls
+            )
+        )
+        if reference.primary(TEST_DIR.parent, OP_NAME) != before:
+            raise RuntimeError("inputs changed during primary preparation")
+        reference.save(prepared, before)
+        return 0
     if args.all and (args.case_id is not None or args.grep is not None):
         parser.error("--all cannot be combined with --case-id or --grep")
+    if PRIMARY_ONLY:
+        (TEST_DIR / "testcase_output/pending.json").unlink(missing_ok=True)
+        proof = TEST_DIR / "testcase_output/verification.json"
+        if args.all:
+            proof.unlink(missing_ok=True)
     selected_sheets = sheets if args.all else (args.sheet,)
     result_paths = {sheet: _result_path(sheet, args.case_id, args.grep) for sheet in selected_sheets}
     for result_path in result_paths.values():
@@ -380,18 +430,57 @@ def main():
         )
         return 2
     try:
-        rows = _rows(args.sheet, args.case_id, args.grep)
+        rows = _rows(args.sheet, args.case_id, args.grep, primary=PRIMARY_ONLY)
         golden = _golden()
     except (RuntimeError, ValueError) as exc:
         print(str(exc), file=sys.stderr)
         return 2
-    results = _run_rows(rows, golden, args.device)
+    results, before = _run_rows(rows, golden, args.device)
+    if PRIMARY_ONLY:
+        import cannbotdsl_reference as reference
+
+        run = {
+            "identity": before,
+            "device": args.device,
+            "module": os.environ.get("CANNBOTDSL_OP_MODULE"),
+            "entry": os.environ.get("CANNBOTDSL_OP_ENTRY", "run"),
+        }
+        if proof.is_file() and any(r["status"] != "passed" for r in results):
+            previous = json.loads(proof.read_bytes())
+            if all(previous.get(k) == v for k, v in run.items()):
+                proof.unlink()
+        if before and before != reference.identity(
+            TEST_DIR.parent, OP_NAME, TEST_DIR.parent / before["source_file"]
+        ):
+            raise RuntimeError(
+                "implementation, precision path or test inputs changed during verification"
+            )
     for sheet, result_path in result_paths.items():
         sheet_results = [row for row in results if row["sheet"] == sheet]
         if sheet_results:
             _write_results(result_path, sheet_results)
         else:
             print(f"skipped {sheet}: no active cases")
+    if PRIMARY_ONLY:
+        pending = [r for r in results if r["status"] == "pending_native"]
+        if pending:
+            reference.save(TEST_DIR / "testcase_output/pending.json", before)
+            print(
+                "pending_native:",
+                [r["case_id"] for r in pending],
+                pending[0]["detail"],
+                file=sys.stderr,
+            )
+            return 3
+        if args.all and all(r["status"] == "passed" for r in results):
+            reference.save(
+                proof,
+                {
+                    **run,
+                    "accelerator": args.require_accelerator,
+                    "cases": [[r["sheet"], r["case_id"]] for r in results],
+                },
+            )
     return 1 if any(row["status"] != "passed" for row in results) else 0
 
 
@@ -684,14 +773,23 @@ def _compare_staged_relative(actual, expected, limits, path, equal_nan, native=N
     if mere < limits["rtol"] and mare < limits["max_relative_rtol"]:
         return [detail]
     if native_callback is not None:
-        reference = native_callback()
-        if (
+        try:
+            reference = native_callback()
+            if reference is None:
+                raise ValueError(f"{path}: native reference missing")
+        except PendingNative:
+            if reference_mode != "native_or_truncated":
+                raise
+            # Only the explicitly requested compatibility policy permits this.
+            reference = None
+        if reference is not None and (
             not isinstance(reference, torch.Tensor)
             or reference.shape != expected.shape
             or reference.dtype != expected.dtype
         ):
             raise ValueError(f"{path}: native reference shape/dtype mismatch")
-        native_checked = reference.to(comparison_dtype).reshape(-1)
+        if reference is not None:
+            native_checked = reference.to(comparison_dtype).reshape(-1)
     detail["reference"] = "native" if native_checked is not None else "truncated"
     counts = {name: [0, 0, 0] for name in ("small_value", "cancel", "normal")}
     for begin in range(0, g_all.numel(), chunk_elems):
@@ -755,9 +853,21 @@ def _check_call_output(actual, data, cache, row, output_map, device, bitwise):
         _synchronize(device)
     records = []
     if numeric:
+        native = data.get("native")
+        if PRIMARY_ONLY:
+            from cannbotdsl_reference import resolve
+
+            def native():
+                return resolve(TEST_DIR.parent, cache, data, output_map, PendingNative)
+
         records = _compare_outputs(
-            _to_device(named_actual, "cpu"), expected, cache, data["inputs"], output_map,
-            equal_nan=row["expected"] == "match_golden_nan", native=data.get("native"),
+            _to_device(named_actual, "cpu"),
+            expected,
+            cache,
+            data["inputs"],
+            output_map,
+            equal_nan=row["expected"] == "match_golden_nan",
+            native=native,
         )
     return named_actual, records
 

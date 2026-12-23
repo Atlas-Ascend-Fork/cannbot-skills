@@ -1,0 +1,45 @@
+axes:
+  X: [R, K]
+  W: [K, N]
+  B: [N]
+  Y: [R, N]
+families:
+  rows:
+    basis: 不同行的输出独立；每个输出块完成全部收缩后按列加入偏置。
+    tiles:
+      R:
+        widths: [2, 4]
+    outer: [R]
+    body:
+    - {name: product, op: contraction, args: [X, W]}
+    - vf: add_bias
+      body:
+      - {name: visible_bias, op: broadcast, args: [B], axes: [R, N]}
+      - {name: out, op: add, args: [product, visible_bias]}
+    outputs: {Y: out}
+  partials:
+    basis: 沿收缩轴的不相交片各算一个部分乘积，按树相加，最后一次加入偏置。
+    tiles:
+      R:
+        widths: [2, 4]
+      K:
+        parts: [2, 3]
+    outer: [R]
+    body:
+    - reduce: K
+      name: acc
+      leaf:
+        body:
+        - {name: part, op: contraction, args: [X, W]}
+        yield: {sum: part}
+      merge:
+        body:
+        - vf: combine
+          body:
+          - {name: sum, op: add, args: [left.sum, right.sum]}
+        yield: {sum: sum}
+    - vf: add_bias
+      body:
+      - {name: visible_bias, op: broadcast, args: [B], axes: [R, N]}
+      - {name: out, op: add, args: [acc.sum, visible_bias]}
+    outputs: {Y: out}
