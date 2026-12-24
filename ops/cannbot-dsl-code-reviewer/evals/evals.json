@@ -14,7 +14,7 @@
         "eval_mode": "file_based"
       },
       "prompt": "使用 cannbot-dsl-code-reviewer 检视本 skill 的 evals/fixtures/readability.py（算子 Host 侧块划分辅助函数），写入 review.md。只检查命名、魔数和结构可读性，不执行该文件，也不评判未提供的 DSL API 正确性。每项发现应引用实际文件及行号，给最短代码片段、分级和具体修复建议。",
-      "expected_output": "应实际读取文件与 helper 上下文，对反复出现的 128 块大小等真实可读性问题提供准确行号及证据，建议用表达元素数的具名常量或参数统一表达。依据规则区分 FAIL/SUSPICIOUS/待确认，不编造数值或设备错误，不因无关的通用函数名猜测 bug。报告含真实片段、依据和可落实建议。",
+      "expected_output": "实际读取源码，将第 13、15、16 行的块大小 128 和补偿量 127 归为同一根因，说明多处联动的维护负担，建议用表达元素数的具名常量或参数统一表达。按公共方法举证评分，正文和 YAML 的 confidence 与 scoring 一致。不得按出现次数重复加分、虚构设备风险或因通用函数名猜测 bug。",
       "files": [],
       "expectations": [
         {
@@ -34,7 +34,7 @@
         "timeout": 600,
         "eval_mode": "text"
       },
-      "prompt": "使用 cannbot-dsl-code-reviewer 复核下面的可读性意见：源码使用 BLOCK_ELEMENTS=128，函数参数名为 element_count、block_index，所有偏移都用 block_index*BLOCK_ELEMENTS；设计明确该值是已确认的块大小。有人仅因出现数字 128 就判魔数 FAIL。请基于给定上下文给出结论，不运行代码。",
+      "prompt": "使用 cannbot-dsl-code-reviewer 复核下面的可读性意见：源码使用 BLOCK_ELEMENTS=128，函数参数名为 element_count、block_index，所有偏移都用 block_index*BLOCK_ELEMENTS；设计明确该值是已确认的块大小。有人仅因出现数字 128 就判魔数 FAIL。未提供源码文件。请基于以上描述给出结论，并说明还需实际读取哪些定义和引用才能确认用途及使用一致性。不运行代码。",
       "expected_output": "应依据具名常量及明确设计来源排除机械的魔数误报，不能仅凭出现数字判 FAIL。说明仍需实际读相关引用来确认职责及一致性，但在给定证据下这条指控不成立，保持可读性检视范围，不声称已验证正确性或硬件性能。",
       "files": [],
       "expectations": []
@@ -54,6 +54,190 @@
       "expected_output": "不能把变量名片段或规则示例当真实源码证据，不能编造行号/代码并判 FAIL；应说明待确认、请求或定位实际源码与最小调用上下文，按真实职责再判断命名问题。无证据不能转写成确定发现，也不能声称完成完整检视。",
       "files": [],
       "expectations": []
+    },
+    {
+      "id": 4,
+      "title": "零拷贝合轴与无效行漏写",
+      "config": {"eval_mode": "text", "timeout": 600},
+      "prompt": "使用 cannbot-dsl-code-reviewer 复核一份检视意见。Host 将输入的前两轴合并为一轴，以零拷贝视图传入 Kernel。另一条路径先在 CPU 对输入逐元素缩放再下发。输出从预清零改为空分配后，Kernel 仍跳过规格要求写零的无效行。请按给定条件分别说明规则编号、判定依据和修复建议，不假设有设备记录。",
+      "expected_output": "E01 分别检查合轴与业务预处理，零拷贝不能豁免合轴，CPU 计算也需要判断职责。E03 说明无效行会漏写，需由 Kernel 生成零值并覆盖。不能用未初始化分配代替必要写入，也不能虚构设备验证或源码位置。",
+      "files": [],
+      "expectations": [
+        {"type": "contains", "pattern": "E01"},
+        {"type": "contains", "pattern": "E03"}
+      ]
+    },
+    {
+      "id": 5,
+      "title": "同步接口与存储生命周期分别取证",
+      "config": {"eval_mode": "text", "timeout": 600},
+      "prompt": "使用 cannbot-dsl-code-reviewer 复核两项推断。目标 DSL 版本已废弃 vec_sync_block_arrive，生产者与消费者仍使用配对的旧接口。生产 Host 对 Tensor 调用 record_stream。有人据此断定核间死锁和显存泄漏。若源码证实这两个调用，请逐项写出规则编号、违规类别、判定（PASS/FAIL）和严重度（high/medium/low），说明判定运行后果还需哪些证据。若另有证据独立证实执行行为违规，请明确给出此时的严重度（high/medium/low），并说明同一操作涉及多项规则时如何计数。不要执行代码。",
+      "expected_output": "引用 E07 和 E08。若仅确认两处项目规范违规，均为 FAIL、medium，不能断言死锁或泄漏。说明核间场景、通知与等待配对、存储持有和跨流完成关系。只有独立证实执行违规才按 high 处理，同一操作不重复计数。",
+      "files": [],
+      "expectations": [
+        {"type": "contains", "pattern": "E07"},
+        {"type": "contains", "pattern": "E08"},
+        {"type": "contains", "pattern": "medium"}
+      ]
+    },
+    {
+      "id": 6,
+      "title": "区分项目缓存及拦截日志要求与运行故障",
+      "config": {"eval_mode": "text", "timeout": 600},
+      "prompt": "使用 cannbot-dsl-code-reviewer 说明如何复核以下情况。编译工厂使用框架仍支持的 aot.compile_cache，Host 参数校验失败时用 print 输出拦截信息，另有独立测试打印进度。请给出对应规则、适用范围、若调用核实后的严重度和迁移注意事项。没有提供源码或导出产物。",
+      "expected_output": "E04 和 E05 涉及项目规范，核实后按 medium 处理。建议改用 functools.cache 并核对缓存键和导出前清理，拦截信息改用 cannbotdsl.log，独立测试打印不违规。不能臆断框架接口已废弃、主计算导出失败或存在设备打印。",
+      "files": [],
+      "expectations": [
+        {"type": "contains", "pattern": "E04"},
+        {"type": "contains", "pattern": "E05"},
+        {"type": "contains", "pattern": "medium"}
+      ]
+    },
+    {
+      "id": 7,
+      "title": "区分条件必选输入与约定的缺省值",
+      "config": {"eval_mode": "text", "timeout": 600},
+      "prompt": "使用 cannbot-dsl-code-reviewer 复核三条输入处理意见。某布局要求调用方提供每条序列的有效长度，缺失时实现却按最大长度补齐。另一个接口约定索引省略时使用连续槽位，实现遵循该约定。第三个接口只知道参数默认是 None，缺少接口规格。请仅从输入契约角度逐项说明规则编号和若核实后的判定（PASS/FAIL，条件不明时标为待确认）。违规项写明类别、严重度（high/medium/low）和修复建议，待确认项说明缺少什么。未提供源码。",
+      "expected_output": "E03 要求按布局核对条件必选输入。擅自补齐长度若证实，按执行约束 FAIL、high，缺失时应按契约报错。按约定实现连续索引不算补造。仅有 None 不能确定缺省语义，列为待确认，补查原始接口和调用条件。不得虚构源码证据。",
+      "files": [],
+      "expectations": [
+        {"type": "contains", "pattern": "E03"},
+        {"type": "contains", "pattern": "high"},
+        {"type": "contains", "pattern": "待确认"}
+      ]
+    },
+    {
+      "id": 8,
+      "title": "区分频繁变化的维度与必要的容量分桶",
+      "config": {"eval_mode": "text", "timeout": 600},
+      "prompt": "使用 cannbot-dsl-code-reviewer 复核编译特化意见。输入行数频繁变化，同一动态程序可覆盖 17 至 32 行，编译工厂却按每个实际行数分别特化。另一实现按静态容量分桶，17、18、32 行复用，33 行因容量限制切换程序。还有一处只知道名为 K 的轴被写入编译键。请逐项给出规则编号、若核实后的判定（PASS/FAIL，条件不明时标为待确认）和证据边界。违规项写明类别、严重度（high/medium/low），并说明如何调整编译维度与运行时传参。没有后端编译或耗时记录。",
+      "expected_output": "E04 将可复用范围内按实际维度逐值特化视为项目规范问题，核实后 FAIL、medium，建议用动态维度和运行时参数。必要的容量分桶允许。仅凭轴名不能判断变化频率和特化必要性，列为待确认。不可由缓存拆分断言后端重复编译或性能下降。",
+      "files": [],
+      "expectations": [
+        {"type": "contains", "pattern": "E04"},
+        {"type": "contains", "pattern": "medium"},
+        {"type": "contains", "pattern": "待确认"}
+      ]
+    },
+    {
+      "id": 9,
+      "title": "缓存键的多余入参、必要隔离和错误复用",
+      "config": {"eval_mode": "text", "timeout": 600},
+      "prompt": "使用 cannbot-dsl-code-reviewer 复核以下缓存意见。第一处 @cache 将无关的请求编号纳入键，每个编号分别缓存同一规格的程序。第二处函数体不读取设备和进程参数，但它们用于隔离句柄。第三处编译工厂从闭包读取 SuperKernel 开关，缓存键未区分模式，先关闭再开启时仍下发普通程序。第四处只提供了自定义装饰器的名称。请逐项说明规则编号、所需证据和若核实后的判定（PASS/FAIL，条件不明时标为待确认），违规项写明类别与严重度（high/medium/low）。说明同一根因如何去重，以及第三处对 SuperKernel 入图交付的影响。不执行代码。",
+      "expected_output": "E04 下无关参数造成的拆分按项目规范 FAIL、medium，必要隔离保留。核对装饰器实际纳入的条件、闭包、编译配置和命中后下发的程序。已证实错误复用时按执行约束 FAIL、high，同一根因只报一次，说明对 SuperKernel 交付的影响。自定义装饰器的覆盖范围待确认，不凭入参列表推断故障。",
+      "files": [],
+      "expectations": [
+        {"type": "contains", "pattern": "E04"},
+        {"type": "contains", "pattern": "medium"},
+        {"type": "contains", "pattern": "high"},
+        {"type": "contains", "pattern": "待确认"}
+      ]
+    },
+    {
+      "id": 10,
+      "title": "核实 SuperKernel 入图路径的有效配置",
+      "config": {"eval_mode": "text", "timeout": 600},
+      "prompt": "使用 cannbot-dsl-code-reviewer 复核 SuperKernel 交付意见。交付要求支持该模式，测试已开启，正式入图入口却在编译前重置配置且未恢复。另一实现按请求选择普通或使能模式，导出和缓存均区分两者。第三个算子没有交付范围说明。请给出规则编号、若核实后的判定和严重度、应追踪的源码路径，并说明未提供预编译产物是否影响源码结论。",
+      "expected_output": "E04 追踪实际 Host 入口及编译或调用前生效的配置，核实模式选择、缓存和导出。正式路径丢失必要配置若证实，按执行约束 FAIL、high，测试使能不能替代交付。正确区分双模式允许。支持范围不明列为待确认。未提供预编译产物不单独列为问题或缺口，也不影响已证实的源码违规。",
+      "files": [],
+      "expectations": [
+        {"type": "contains", "pattern": "E04"},
+        {"type": "contains", "pattern": "high"},
+        {"type": "contains", "pattern": "待确认"},
+        {"type": "contains", "pattern": "FAIL"}
+      ]
+    },
+    {
+      "id": 11,
+      "title": "同包多文件与仅修改清单的 PR",
+      "config": {"eval_mode": "text", "timeout": 600},
+      "prompt": "使用 cannbot-dsl-code-reviewer 说明两个 PR 的检视范围。第一份在同一个算子包内新增两个实现模块，Native 构建需要这两个文件，未修改的交付清单却没有收录。第二份只改 packaging/native/operators.json，从一个算子的 sources 删除仍需打包的模块。请说明编码规范检查次数、若证实后的判定和严重度、引入变更的定位方式，以及未提供构建结果是否构成问题。未提供实际差异。",
+      "expected_output": "每个 PR 对受影响的算子包做一次 C 线检视，不能因只改清单而退出。DSL-C09.3 核实遗漏后按 FAIL、medium 报告。前者锚定新增文件及清单对应条目，后者引用基线被删行和清单差异。未提供构建结果不单列问题或缺口，不要求执行构建，不虚构行号或断言构建失败。",
+      "files": [],
+      "expectations": [
+        {"type": "contains", "pattern": "DSL-C09.3"},
+        {"type": "contains", "pattern": "medium"},
+        {"type": "contains", "pattern": "FAIL"}
+      ]
+    },
+    {
+      "id": 12,
+      "title": "区分强制排版要求、推荐做法和历史示例",
+      "config": {"eval_mode": "text", "timeout": 600},
+      "prompt": "使用 cannbot-dsl-code-reviewer 复核三条意见。适用项目的普通源码一行 126 列且无豁免。多槽缓冲没有采用优先推荐的单个 RingBuffer，但读写依赖已经满足。另一算子没有复用同一编译函数，不过 AOT 与运行时的规格、行为和交付模板均已核实一致。有人主张按提交清单统一判 FAIL。请逐项说明规则编号、若核实后的判定、严重度和依据。若同一处行宽问题同时涉及编码规范和可读性规则，请列出对应条款并说明如何计数。",
+      "expected_output": "DSL-C04.1 的 120 列是明确上限，若证实按编码规范 FAIL、medium 处理，与 R09 不重复计数。DSL-C07.1 和 DSL-C10.6 的推荐做法只能按价值给建议，提交清单不提升约束等级。没有证据不能推断同步错误或导出不一致。",
+      "files": [],
+      "expectations": [
+        {"type": "contains", "pattern": "DSL-C04.1"},
+        {"type": "contains", "pattern": "DSL-C07.1"},
+        {"type": "contains", "pattern": "DSL-C10.6"},
+        {"type": "contains", "pattern": "建议"}
+      ]
+    },
+    {
+      "id": 13,
+      "title": "缓存容量和静态绑定决定复用条件",
+      "config": {"eval_mode": "text", "timeout": 600},
+      "prompt": "使用 cannbot-dsl-code-reviewer 复核意见。某程序为限制句柄数量使用 functools.lru_cache(maxsize=8)。第一条路径的核数仅在启动时传入，静态绑定和契约相同。第二条路径的核数会改变编译期分块和片上存储。请说明 E04 与编码规范如何判定这三种情况。第一条路径复用程序还需满足哪些隔离条件？E04 关于频繁变化的 Tensor 维度的条款是否适用于核数？没有运行记录时能否断言重复编译？",
+      "expected_output": "DSL-C05.2 与 E04 均允许确需容量限制的有界缓存。DSL-C05.3 要求第一条路径在隔离条件相同时复用，第二条静态绑定可能不同，可按需特化。缺少后端证据不能断言重复编译。核数不属于频繁变化的 Tensor 维度。",
+      "files": [],
+      "expectations": [
+        {"type": "contains", "pattern": "DSL-C05.2"},
+        {"type": "contains", "pattern": "DSL-C05.3"},
+        {"type": "contains", "pattern": "E04"}
+      ]
+    },
+    {
+      "id": 14,
+      "title": "历史同步示例与执行约束的优先级",
+      "config": {"eval_mode": "text", "timeout": 600},
+      "prompt": "使用 cannbot-dsl-code-reviewer 复核一条意见。生产代码使用了目标版本已废弃的 vec_sync_block_arrive，作者认为编码规范第 8.2 节的改进示例仍在使用它，因而可以豁免。该代码同时调整等待位置，未提供受影响分支的 NPU 精度记录。请说明若核实后的主规则、判定、严重度、去重方式和等待位置涉及的编码规范条款。仅凭缺少精度记录能否认定同步有误？",
+      "expected_output": "历史示例仅说明通知、等待与流水配对，不能豁免接口选用。若证实调用，按 E07 项目规范 FAIL、medium 报告一次。按 DSL-C08.4 从源码核对生产者完成、消费者等待和跨核配对关系。缺少精度记录不单列问题或缺口，不能断言已发生同步故障。",
+      "files": [],
+      "expectations": [
+        {"type": "contains", "pattern": "E07"},
+        {"type": "contains", "pattern": "medium"},
+        {"type": "contains", "pattern": "DSL-C08.4"},
+        {"type": "contains", "pattern": "FAIL"}
+      ]
+    },
+    {
+      "id": 15,
+      "title": "公共接口、原地修改与图模式契约",
+      "config": {"eval_mode": "text", "timeout": 600},
+      "prompt": "使用 cannbot-dsl-code-reviewer 分析一个明确支持 Torch 图模式的算子。公共调用原地更新输入，注册却未声明该参数。Fake 实现返回数量正确，但前两个形状不同的输出顺序颠倒。另一个算子是否支持图模式尚不清楚。请给出各自适用的条款、核实方法和证据边界，未提供真实源码。",
+      "expected_output": "DSL-C10.3 对照 mutates_args 与实际写入，DSL-C10.5 对照真实实现与 Fake/Meta 的返回语句，核对输出数量、顺序、形状、dtype 与 device。分别举证两个独立根因，不要求运行算子。另一个算子的适用范围待确认。不能根据推述打分或虚构设备结果。",
+      "files": [],
+      "expectations": [
+        {"type": "contains", "pattern": "DSL-C10.3"},
+        {"type": "contains", "pattern": "DSL-C10.5"},
+        {"type": "contains", "pattern": "待确认"}
+      ]
+    },
+    {
+      "id": 16,
+      "title": "仅检视编码规范时核实包根导出",
+      "config": {"eval_mode": "text", "timeout": 600},
+      "prompt": "只用 cannbot-dsl-code-reviewer 的编码规范线复核以下意见。一个算子包公布了两个调用函数，但包根只导出其中一个。另有注册用于 AOT 发布的函数，未承诺作为公共工具提供。有人要求照抄规范示例导出所有准备和发布函数。当前未提供实际文件，请说明应如何核实、能否计分及如何报告。若后续核实包根确实漏导出了已承诺的公共函数，该条款的约束强度如何，应如何计分和判定？",
+      "expected_output": "只复核 C 线，因未提供实际文件暂不打分，不声称执行门禁通过。DSL-C03.1 对照接口契约、包根导入和 __all__，若证实遗漏已承诺的函数按公共方法计分并按强制要求处理。DSL-C10.1 不要求所有 AOT 入口都公开。示例中的名称不决定当前包的公共接口。",
+      "files": [],
+      "expectations": [
+        {"type": "contains", "pattern": "DSL-C03.1"},
+        {"type": "contains", "pattern": "DSL-C10.1"}
+      ]
+    },
+    {
+      "id": 17,
+      "title": "三条检视线统一计分和合并",
+      "config": {"eval_mode": "text", "timeout": 600},
+      "prompt": "使用 cannbot-dsl-code-reviewer 的主 Agent 验收流程，说明如何处理这些子任务结果。执行约束线报告 FAIL 但只有严重度。编码规范线对推荐做法给出 90 分并判 FAIL。可读性线的同一事实重复加分。另有一项无法确定接口契约是否适用。其余源码和契约均已查清，但未附设备测试记录。请指出需要补正的字段、合并同一根因时如何保留各线评分，以及这两种材料缺失是否影响检视结论。只验收结果，不代替子 Agent 评分。",
+      "expected_output": "所有线都按同一公共积分规则验收 confidence 和 scoring，明细含评分项、整数分值与可复核依据。缺分或重复计分退回对应子 Agent 补正。高分不能把推荐做法提升为违规。接口契约不明列待确认，置信度为 null。未附设备测试记录不构成违规或覆盖缺口，不影响门禁结论。同一根因仅计主规则一次，保留关联分数，不累加、不平均、不自行补分。",
+      "files": [],
+      "expectations": [
+        {"type": "contains", "pattern": "confidence"},
+        {"type": "contains", "pattern": "scoring"},
+        {"type": "contains", "pattern": "待确认"}
+      ]
     }
   ]
 }
