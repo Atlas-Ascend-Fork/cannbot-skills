@@ -6,41 +6,51 @@
 # INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
 # See LICENSE in the root of the software repository for the full text of the License.
 
-"""add_dsl: y = x1 + x2 for equal-shaped, contiguous float32 ND tensors.
+"""add_dsl: CANNBot-DSL kernel + OpKit ACLNN entry.
 
-The device kernel is written in CANNBot-DSL (SIMT elementwise). This file is the
-only place that contains device logic: the ACLNN host layer in `op_api/` calls
-the AOT-published provider built from this source.
+The device kernel is written in CANNBot-DSL.  The `@opkit.aclnn` entry below is
+the single source of the ACLNN contract: OpKit lowers its asserts, output
+allocation and `Owner().run(...)` call into the generated ACLNN Host sources
+(`op_api/`, `op_host/`) and publishes the device binary that the generated Host
+code launches.  Calling the entry from Python still executes it (JIT path; import torch_npu first).
 
-Verified environment: Ascend 950PR/950DT (dav-3510), CANN 9.3.0, cannbot-dsl 0.8.5.
+Verified environment: Ascend 950PR/950DT (dav-3510), CANN 9.3.0,
+cannbot-dsl 0.8.3+/opkit 0.8.3+.
 """
 
-__all__ = ["add_dsl", "build_program", "AddDslBlocks", "AddDslMaxElements"]
+from __future__ import annotations
 
 import os
 
 import torch
-import torch_npu  # noqa: F401  # registers the Ascend NPU backend for torch
+
+# NOTE: this module deliberately does not import torch_npu.  OpKit collects the
+# sources with symbolic `torch` declarations and never executes the entry body,
+# so a real torch_npu import here would break publication.  Import torch_npu in
+# the caller before using the entry from Python (JIT verification path).
 
 import cannbotdsl as cbd
 from cannbotdsl import aot, dtypes, simt, vf
 from cannbotdsl import (
-    MemLoc,
     Buffer,
-    make_layout,
-    mem_copy,
+    MemLoc,
     get_block_idx,
     get_block_num,
+    get_platform_info,
+    make_layout,
+    mem_copy,
 )
+import opkit
 
-# 64 float32 elements fit one 256-byte vector register.
 TILE = 8192
 THREADS = 256
-# Launch shape is fixed when the program is compiled. 28 is the Ascend 950PR AIV
-# count and is also accepted by the 32-AIV 950DT part; override for a custom part.
-AddDslBlocks = int(os.environ.get("ADD_DSL_BLOCKS", "28"))
-# Declared dynamic element-count range of the compiled program.
-AddDslMaxElements = 16 * 1024 * 1024
+# The build setting is a cap. Platform capacity is resolved per invocation.
+AddDslBlockLimit = int(os.environ.get("ADD_DSL_BLOCKS", "28"))
+if AddDslBlockLimit < 1:
+    raise ValueError("ADD_DSL_BLOCKS must be positive")
+# OpKit runtime limits one axis extent to opkit::limits::kAxis (1Mi); the entry
+# flattens its inputs, so the flattened length must stay within that budget.
+AddDslMaxElements = 1024 * 1024
 
 
 @cbd.kernel
@@ -67,30 +77,37 @@ def _add_dsl_kernel(x1, x2, y):
         mem_copy(y_tile, y_ub[0:valid])
 
 
-@cbd.host
-def _launch(x1, x2, y):
-    _add_dsl_kernel[AddDslBlocks](x1, x2, y)
+class AddDsl:
+    """Stateless owner; OpKit resolves `AddDsl().run(...)` to this @host method."""
+
+    @cbd.host
+    def run(self, x1, x2, y, block_num: int):
+        _add_dsl_kernel[block_num](x1, x2, y)
 
 
-def _spec(element_dtype):
+def build_program():
     length = cbd.Dim("N", min=1, max=AddDslMaxElements)
-    return cbd.TensorSpec((length,), element_dtype)
-
-
-def build_program(element_dtype=dtypes.float32):
-    """Compile the dynamic-N program for one dtype (JIT path / AOT build entry)."""
-    spec = _spec(element_dtype)
-    return cbd.compile(_launch, spec, spec, spec)
-
-
-def add_dsl(x1, x2):
-    """Add two equal-shaped float32 NPU tensors (JIT entry used for verification)."""
-    out = torch.empty_like(x1)
-    _launch(x1.view(-1), x2.view(-1), out.view(-1))
-    return out
+    spec = cbd.TensorSpec((length,), dtypes.float32)
+    return cbd.compile(AddDsl().run, spec, spec, spec, dtypes.int64)
 
 
 @aot.export("AddDsl")
 def _publish_add_dsl():
-    program = build_program(dtypes.float32)
+    program = build_program()
     program.close()
+
+
+@opkit.aclnn("AddDsl")
+def add_dsl(x1: torch.Tensor, x2: torch.Tensor):
+    assert x1.dtype == torch.float32 and x2.dtype == torch.float32
+    assert x1.shape == x2.shape
+    assert x1.is_contiguous() and x2.is_contiguous()
+    assert x1.numel() >= 1 and x1.numel() <= AddDslMaxElements
+    out = torch.empty_like(x1)
+    # A named view makes OpKit compare the caller's output stride and storage
+    # offset as well as shape and dtype. A bare allocation can elide those checks.
+    out = out.view(out.shape)
+    block_num = min(get_platform_info().vector_core_num, AddDslBlockLimit)
+    assert block_num > 0
+    AddDsl().run(x1.flatten(), x2.flatten(), out.flatten(), block_num)
+    return out

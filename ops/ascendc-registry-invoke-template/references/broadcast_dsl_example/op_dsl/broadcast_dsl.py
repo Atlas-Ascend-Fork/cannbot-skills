@@ -6,34 +6,50 @@
 # INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
 # See LICENSE in the root of the software repository for the full text of the License.
 
-"""broadcast_dsl: y[m, n] = x[m, n] + bias[n] for float32 tensors.
+"""broadcast_dsl: CANNBot-DSL kernel + OpKit ACLNN entry.
 
-Broadcast pattern: the row-sized ``bias`` tile is loaded once per column tile and
-reused across all rows owned by the block, so the second operand is read from GM
-once per tile instead of once per row.
+The device kernel is written in CANNBot-DSL.  The `@opkit.aclnn` entry below is
+the single source of the ACLNN contract: OpKit lowers its asserts, output
+allocation and `Owner().run(...)` call into the generated ACLNN Host sources
+(`op_api/`, `op_host/`) and publishes the device binary that the generated Host
+code launches.  Calling the entry from Python still executes it (JIT path; import torch_npu first).
+
+Verified environment: Ascend 950PR/950DT (dav-3510), CANN 9.3.0,
+cannbot-dsl 0.8.3+/opkit 0.8.3+.
 """
 
-__all__ = ["broadcast_dsl", "build_program", "BroadcastDslBlocks"]
+from __future__ import annotations
 
 import os
 
 import torch
-import torch_npu  # noqa: F401
+
+# NOTE: this module deliberately does not import torch_npu.  OpKit collects the
+# sources with symbolic `torch` declarations and never executes the entry body,
+# so a real torch_npu import here would break publication.  Import torch_npu in
+# the caller before using the entry from Python (JIT verification path).
 
 import cannbotdsl as cbd
 from cannbotdsl import aot, dtypes, simt, vf
 from cannbotdsl import (
     Buffer,
     MemLoc,
-    make_layout,
-    mem_copy,
     get_block_idx,
     get_block_num,
+    get_platform_info,
+    make_layout,
+    mem_copy,
 )
+import opkit
 
 TILE = 8192
 THREADS = 256
-BroadcastDslBlocks = int(os.environ.get("BROADCAST_DSL_BLOCKS", "28"))
+# The build setting is a cap. Platform capacity is resolved per invocation.
+BroadcastDslBlockLimit = int(os.environ.get("BROADCAST_DSL_BLOCKS", "28"))
+if BroadcastDslBlockLimit < 1:
+    raise ValueError("BROADCAST_DSL_BLOCKS must be positive")
+BROADCAST_DSL_MAX_ROWS = 1024
+BROADCAST_DSL_MAX_COLS = 16384
 
 
 @cbd.kernel
@@ -62,26 +78,46 @@ def _broadcast_dsl_kernel(x, bias, y):
             mem_copy(cbd.tile_slice(y, (1, TILE), (row, tile)), y_ub[0:1, 0:valid])
 
 
-@cbd.host
-def _launch(x, bias, y):
-    _broadcast_dsl_kernel[BroadcastDslBlocks](x, bias, y)
+class BroadcastDsl:
+    """Stateless owner; OpKit resolves `BroadcastDsl().run(...)` to this @host method."""
+
+    @cbd.host
+    def run(self, x, bias, y, block_num: int):
+        _broadcast_dsl_kernel[block_num](x, bias, y)
 
 
 def build_program():
-    rows = cbd.Dim("M", min=1, max=1024)
-    cols = cbd.Dim("N", min=1, max=16384)
+    rows = cbd.Dim("M", min=1, max=BROADCAST_DSL_MAX_ROWS)
+    cols = cbd.Dim("N", min=1, max=BROADCAST_DSL_MAX_COLS)
     spec = cbd.TensorSpec((rows, cols), dtypes.float32)
-    return cbd.compile(_launch, spec, cbd.TensorSpec((cols,), dtypes.float32), spec)
-
-
-def broadcast_dsl(x, bias):
-    """Add a (N,) bias to every row of a (M, N) float32 NPU tensor (JIT entry)."""
-    y = torch.empty_like(x)
-    _launch(x, bias, y)
-    return y
+    return cbd.compile(
+        BroadcastDsl().run,
+        spec,
+        cbd.TensorSpec((cols,), dtypes.float32),
+        spec,
+        dtypes.int64,
+    )
 
 
 @aot.export("BroadcastDsl")
 def _publish_broadcast_dsl():
     program = build_program()
     program.close()
+
+
+@opkit.aclnn("BroadcastDsl")
+def broadcast_dsl(x: torch.Tensor, bias: torch.Tensor):
+    assert x.dtype == torch.float32 and bias.dtype == torch.float32
+    assert x.ndim == 2 and bias.ndim == 1
+    assert x.is_contiguous() and bias.is_contiguous()
+    assert x.shape[0] >= 1 and x.shape[0] <= BROADCAST_DSL_MAX_ROWS
+    assert x.shape[1] >= 1 and x.shape[1] <= BROADCAST_DSL_MAX_COLS
+    assert bias.shape[0] == x.shape[1]
+    y = torch.empty_like(x)
+    # A named view makes OpKit compare the caller's output stride and storage
+    # offset as well as shape and dtype. A bare allocation can elide those checks.
+    y = y.view(y.shape)
+    block_num = min(get_platform_info().vector_core_num, BroadcastDslBlockLimit)
+    assert block_num > 0
+    BroadcastDsl().run(x, bias, y, block_num)
+    return y

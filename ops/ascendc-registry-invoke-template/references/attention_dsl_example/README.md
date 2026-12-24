@@ -1,4 +1,4 @@
-# AttentionDsl（CANNBot-DSL registry-invoke 样例：attention）
+# AttentionDsl（CANNBot-DSL + OpKit registry-invoke 工程模板）
 
 ## 产品支持情况
 
@@ -6,61 +6,109 @@
 | ---- | :----: |
 | Ascend 950PR 系列产品 | √ |
 | Ascend 950DT 系列产品 | √ |
-| Atlas A2 / A3 系列产品 | ×（CANNBot-DSL 编译目标为 dav-3510） |
+| Atlas A2 / A3 系列产品 | ×（CANNBot-DSL 目标为 `dav-3510`） |
 
 ## 功能说明
 
-固定 64×64 单头 float32 attention（score → softmax → value）。
+- 算子类型：attention（固定尺寸参考实现）
+- 计算公式：
 
 $$
-\mathrm{O} = \mathrm{softmax}\left(\frac{\mathrm{Q}\mathrm{K}^{\mathsf{T}}}{\sqrt{D}}\right)\mathrm{V}
+O = \mathrm{softmax}\!\left(\frac{QK^{T}}{\sqrt{D}}\right)V
 $$
 
-设备侧 Kernel 由 CANNBot-DSL 编写（`op_dsl/attention_dsl.py`），经 `cannbotdsl.aot.build`
-发布为 `provider.so`（设备二进制 + Host ABI v9 启动入口）；Host 侧只保留 ACLNN
-接口层（`op_api/`）。工程形态与 AscendC registry-invoke 工程一致，但**没有**
-`op_host/` 的 tiling、`op_kernel/` 的 C++ Kernel、`op_graph/` 的 GE 图适配。
+设备侧 Kernel 由 CANNBot-DSL 编写（`op_dsl/attention_dsl.py`）。**ACLNN Host 侧不再手写**：
+`op_dsl/attention_dsl.py` 里的 `@opkit.aclnn("AttentionDsl")` 入口是唯一的合同来源，OpKit 会把它的
+`assert`（dtype/秩/shape/连续性/取值范围）、输出分配（`torch.empty_like` 等）与
+`AttentionDsl().run(...)` 设备调用**编译成 ACLNN Host C++ 源码**（`op_api/`、`op_host/`），
+并同时发布设备二进制（`kernel/<soc>/`）。工程侧只需要把生成的包编译成
+`libcust_opapi.so` 并按 OPP 规范装配 vendor 目录。
+
+因此工程里**没有**手写的 `op_api/aclnn_*.cpp`、`op_host/` Tiling、`op_kernel/` C++ Kernel
+与 `op_graph/` GE 图适配。
+
+## 与 AscendC 分支（`references/add_example/`）的差异
+
+| 维度 | AscendC 分支 | CANNBot-DSL + OpKit 分支（本模板） |
+|------|-------------|---------------------------|
+| 设备代码 | `op_kernel/*.cpp` 手写 AscendC | `op_dsl/attention_dsl.py` DSL 源码 |
+| Host 注册 | `op_host/_def.cpp` + Tiling + TilingKey | 无手写注册；OpKit 由 DSL 入口生成 `op_host/*_tiling.cpp` / `*_binding.cpp` |
+| ACLNN 实现 | `op_api/aclnn_*.cpp` 调 L0 API | OpKit 生成 `op_api/attention_dsl.cpp`（L0）与 `op_api/aclnn_attention_dsl.cpp`（L2） |
+| 参数校验 | 手写 | 源码 `assert` → 生成 Host 校验（带 DSL 源位置诊断） |
+| 图模式 | `op_graph/*_proto.h`（GE IR） | 不支持（仅 aclnn 直调） |
+| 多芯片 | arch22/arch35 双实现 | 仅 `ascend950` / `dav-3510` |
+| 数据类型 | 由 `_def.cpp` 声明 | 由 `TensorSpec` 编译规格 + 入口 `assert` 决定（本模板 f32） |
+| 构建 | CANN CMake + `npu_op_package` | `opkit.build` → CMake 编译生成包 → 自解压 `.run` |
+| UT/ST | Host/API UT + ST | ST 端到端（aclnn 示例 + CPU Golden）+ ops-test-kit ACLNN 用例 |
 
 ## 目录结构
 
-```
+仓内样例使用同级的 `../common/`。创建独立工程请在 Skill 根目录执行
+`python3 scripts/init_dsl_op.py --template attention --name MyOp --output ./my_op`。
+生成的工程自带 `common/`，可单独迁移和构建。
+
+```text
 attention_dsl_example/
-├── build.sh                 # 构建入口（publish → 编译 ACLNN 层 → stage → 打包/安装/示例）
-├── CMakeLists.txt           # 只编译 op_api/ 的 ACLNN Host 层
+├── build.sh                    # publish → 编译 libcust_opapi.so → stage → 打包/安装/示例
 ├── op_dsl/
-│   ├── attention_dsl.py          # DSL Kernel + @host 启动 + @aot.export 发布入口
-│   └── publish_provider.py  # aot.build 收集器，产出 provider.so 与符号头
-├── op_api/
-│   ├── aclnn_attention_dsl.h     # L2 API 头
-│   └── aclnn_attention_dsl.cpp   # L2 API 实现（Host ABI 调用帧 + ACL 流序）
+│   └── attention_dsl.py               # DSL Kernel + @host 方法 + @aot.export + @opkit.aclnn 入口
+├── common/                     # 独立工程携带的公共脚本
+│   ├── build.sh / CMakeLists.txt  # 构建库并打包
+│   ├── package/                 # 安装、激活和卸载脚本
+│   ├── examples/aclnn_sample.h # 统一管理示例的 ACL 会话、张量和设备内存
+│   ├── publish_opkit.py        # opkit.build：生成 ACLNN Host 源码 + 发布设备二进制
+│   └── stage_vendor.py         # 装配 vendor 目录并生成 binary_info_config.json
 ├── examples/
-│   ├── test_aclnn_attention_dsl.cpp  # aclnn 两段式调用 + CPU Golden 比对
+│   ├── test_aclnn_attention_dsl.cpp   # aclnn 两段式调用 + CPU Golden 比对
 │   └── run.sh                  # 编译并运行示例
-├── package/                 # .run 安装/激活/卸载/打包脚本
-└── tests/st/run.sh          # ST：构建 → 安装 → 跑示例 → 校验 PASS
+├── tests/
+│   ├── st/run.sh               # ST：构建 → 安装 → 跑示例 → 校验 PASS
+│   └── ttk/                    # ops-test-kit ACLNN 用例（cases.csv + golden.py + run.sh）
+└── README.md
+```
+
+发布产物（`build/`）：
+
+```text
+build/opkit/                    # OpKit 包：package.json / manifest.json / runtime/ / aclnn/attention_dsl/ / kernel/<soc>/
+build/lib/libcust_opapi.so      # 由生成源码编译出的 ACLNN 库
+build/stage/vendors/attention_dsl/   # op_api + op_impl/ai_core/tbe/kernel（含 config/<soc>/binary_info_config.json）
 ```
 
 ## 环境要求
 
 | 组件 | 要求 |
 |------|------|
-| CANN | ≥ 9.2（已在 9.3.0 验证），`source set_env.sh` 后 `ASCEND_HOME_PATH` 可用 |
-| Python | 3.10–3.13；须能 `import cannbotdsl`，可用 `PYTHON=<解释器>` 覆盖 `python3` |
-| CANNBot-DSL | `pip install cannbot-dsl==0.8.5`（导入名 `cannbotdsl`） |
-| 编译器 | g++ ≥ 7.3、cmake ≥ 3.16 |
+| CANN | ≥ 9.3（已在 9.3.0 验证），`source set_env.sh` 后 `ASCEND_HOME_PATH` 可用 |
+| Python | 3.10–3.13；须能 `import cannbotdsl, opkit`，可用 `PYTHON=<解释器>` 覆盖 `python3` |
+| CANNBot-DSL / OpKit | 与 CANN 配套的 `cannbot-dsl` 与 `opkit`（9.3.0 自带 0.8.3） |
+| DirectInvoke opbase | `${ASCEND_HOME_PATH}/x86_64-linux/include/aclnn/opdev/direct_invoke_task.h` 与 `lib64/libnnopbase.so`（OpKit runtime 依赖） |
+| nlohmann/json | 需 `nlohmann/json.hpp`；`build.sh` 自动探测，也可用 `NLOHMANN_JSON_INCLUDE_DIR` 指定 |
+| 编译器 | g++ ≥ 7.3、cmake ≥ 3.19 |
 | 设备 | Ascend 950PR / 950DT |
+
+`build.sh` 会检查上述依赖；`opkit-opt` 若随 wheel 安装但缺少可执行位，会自动复制一份并通过
+`CANNBOT_OPKIT_OPT` 使用。
 
 ## 快速验证
 
 ```bash
+# 1. 加载 CANN 环境
 source /usr/local/Ascend/ascend-toolkit/set_env.sh   # 按实际安装路径
 
-bash build.sh --soc=ascend950 -j8     # publish + 编译 ACLNN 层 + stage
-bash build.sh --example               # 打包 + 安装 + 运行 aclnn 示例（含 CPU Golden 比对）
-bash tests/st/run.sh                  # ST 全流程
+# 2. 只构建（publish + 编译 libcust_opapi.so + stage）
+bash build.sh --soc=ascend950 -j8
+#    若 PATH 上的 python3 不是安装 cannbot-dsl/opkit 的解释器：
+#    PYTHON=/path/to/python3 bash build.sh --soc=ascend950 -j8
 
-# PATH 上的 python3 不是安装 cannbot-dsl 的解释器时：
-PYTHON=/path/to/python3 bash build.sh --example
+# 3. 打包 .run 并安装到 build/install/
+bash build.sh --install
+
+# 4. 打包 + 安装 + 运行 aclnn 示例（含 CPU Golden 比对）
+bash build.sh --example
+
+# 一次跑完
+bash build.sh -a
 ```
 
 安装 `.run` 后，可以用 **ops-test-kit** 的 ACLNN 层级再验一遍（自定义 Golden 在
@@ -74,49 +122,54 @@ OP_PKG=<install-root>/vendors/attention_dsl TTK_REPO=<ops-test-kit> bash tests/t
 OP_PKG=… TTK_REPO=… bash tests/ttk/run.sh -t attention_dsl_1
 ```
 
-示例输出（截取）：
+ST 入口：
 
-```text
-[INFO] [1/4] publish CANNBot-DSL provider
-published AttentionDsl: _launch_xxxxxxxx (ABI 9, params ['q', 'k', 'v', 'o'])
-...
-attention_dsl: N mismatches
-RESULT: PASS
+```bash
+bash tests/st/run.sh
 ```
 
 ## 参数说明
 
 | 参数名 | 输入/输出 | 描述 | 数据类型 | 数据格式 |
 | --- | --- | --- | --- | --- |
-| `q` | 输入 | query 矩阵 Q | FLOAT | ND |
-| `k` | 输入 | key 矩阵 K | FLOAT | ND |
-| `v` | 输入 | value 矩阵 V | FLOAT | ND |
-| `o` | 输出 | attention 输出 | FLOAT | ND |
+| q | 输入 | Query | FLOAT | ND |
+| k | 输入 | Key | FLOAT | ND |
+| v | 输入 | Value | FLOAT | ND |
+| out | 输出 | 公式中的 O | FLOAT | ND |
 
-约束：Q/K/V/O: (64, 64)；固定尺寸，D = 64，scale = 1/√D；当前仅支持 float32、ND、连续内存。
+约束：q、k、v、out 均为 64×64 连续 float32（`S=D=64`）；本样例只展示类型结构与工程接入，生产实现见 cannbot-dsl 仓 `samples/attention`。
 
-## 实现说明
-
-三阶段：① SIMT 逐列计算 score = Q·Kᵀ/√D；② 单线程完成 64 元素行 softmax（max/exp/sum）；③ SIMT 逐列计算 O = P·V。展示 attention 的 score/softmax/value 结构与 ACLNN 接入，不是 FlashAttention 的在线 softmax 形式。
-
-参考来源：cannbot-dsl `samples/attention/flash_attn`（生产 FlashAttention）。
+运行期校验全部来自 `op_dsl/attention_dsl.py` 中 `@opkit.aclnn` 入口的 `assert`；不满足时
+`aclnnAttentionDslGetWorkspaceSize` 直接返回 `ACLNN_ERR_PARAM_INVALID`，并带上 DSL 源位置诊断
+（例如 `output metadata mismatch`、`no matching device call`）。
 
 ## 扩展指引
 
-1. **改算子名**：用本目录替换目标文件，并把 `attention_dsl`/`AttentionDsl`/`ATTENTION_DSL` 全局替换为新算子名。
-2. **换计算逻辑**：只改 `op_dsl/attention_dsl.py` 的 Kernel，Host 层无需变化（签名不变时）。
-3. **换 dtype**：在 `build_program` 里按 dtype 编译，并调整 `op_api` 的 dtype 校验；
-   一个 provider 对应一种 dtype。
-4. **换 shape**：动态维度用 `cbd.Dim`；固定 shape 样例（matmul/attention）需同步修改
-   `op_api` 里的 rank/shape 校验与 Kernel 常量。
-5. **接入自己的工程**：把 `op_dsl/`、`op_api/`、`package/` 拷入现有工程，或直接在
-   `build.sh` 的构建链路里复用。
+1. **换算子名**：用初始化脚本指定新的 PascalCase 名称，脚本同步更新文件名、ACLNN API 和 TTK 插件类名。
+2. **换计算公式**：修改 Kernel、`examples/` 下的 CPU 参考计算和 `tests/ttk/golden.py`，同步更新公式说明。
+3. **换 dtype**：改 `TensorSpec` 的 dtype 与入口 `assert`（生成代码会按新合同匹配设备调用）。
+4. **加形状/取值约束**：在入口里加 `assert`（支持 `ndim`/`shape[i]`/`numel()`/`is_contiguous()`/
+   `dtype`/标量比较与 `and`/`or`），会直接变成 Host 侧校验。
+5. **加属性参数**：入口参数可注解为 `int` / `float` / `bool` / `str` / `list[int]` /
+   `list[torch.Tensor]`（TensorList）/ `Optional[torch.Tensor]`，OpKit 会生成对应 ABI。
+6. **设置启动上限**：`ATTENTION_DSL_BLOCKS=32 bash build.sh -a`（默认上限 28，须为正整数）。每次调用取当前平台可用的向量核数与该上限的较小值。
 
 ## 已知边界
 
-- 固定序列长度 64、单头、无 mask；softmax 为单线程实现，仅用于功能参考。
+调用方提供的输出张量须使用紧凑行优先步长，存储偏移为 0。入口将输出重新绑定为同形
+`view`，让 OpKit 同时校验调用方输出的步长和偏移。直接返回分配的张量时，部分版本只校验
+输出的形状和类型；仅检查输入连续性无法保证输出写入位置正确。
 
-- 仅 aclnn 直调，不提供 GE 图模式（无 op proto / op_graph）。
-- 启动核数在编译期固定（默认 28），可用 `<TYPE>_DSL_BLOCKS` 环境变量覆盖。
-- 设备代码与 CANNBot-DSL/CANN 版本绑定；升级 CANNBot-DSL 后需重新 `build.sh`。
-- `.run` 为“shell stub + tar.gz”自解压包，接受 `--install-path=`，不含 CANN 完整安装器的升级能力。
+新版 vendor 的 `version.info` 记录 `device_abi_version=1`。验收时检查
+`libcust_opapi.so` 的 ACLNN 两段式符号和 `op_impl/ai_core/tbe/kernel/config/<soc>/binary_info_config.json`
+索引指向的设备文件。OpKit 路线不生成 `<op>_provider.so`，也不写 `host_abi_version=9`。
+
+- 仅 aclnn 直调，不提供 GE 图模式（无 op proto / `op_graph`）。
+- 目标仅 `dav-3510`（Ascend 950PR / 950DT），未在 A2/A3 实机验证。
+- OpKit 运行时预算：秩 ≤ 8、单维 extent ≤ 1,048,576（`opkit::limits::kAxis`）、
+  张量元素数 ≤ 2^30、单次 workspace ≤ 1GiB、单次设备调用绑定数 ≤ 64、prepare 循环预算 65536。
+- `@opkit.aclnn` 入口只支持受限 Python 子集：参数必须全部注解、必须显式 `return` 局部
+  Tensor（各分支数量一致、不得复用入参）、不支持嵌套定义 / `try` / `match`。
+- 设备代码与 CANNBot-DSL / CANN 版本绑定；升级后需重新 `build.sh`。
+- `.run` 为“shell stub + tar.gz”自解压包，接受 `--install-path=`，但不含 CANN 完整安装器的
+  升级/回滚能力。

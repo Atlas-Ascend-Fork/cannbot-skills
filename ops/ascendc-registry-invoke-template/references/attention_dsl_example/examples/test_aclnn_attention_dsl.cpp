@@ -20,7 +20,7 @@
 #include <cstdint>
 #include <vector>
 
-#include "acl/acl.h"
+#include "aclnn_sample.h"
 #include "aclnn_attention_dsl.h"
 
 #define CHECK_RET(cond, expr) \
@@ -33,55 +33,6 @@
 
 namespace {
 constexpr float kTolerance = 1e-3F;
-
-int64_t ShapeSize(const std::vector<int64_t>& shape)
-{
-    int64_t size = 1;
-    for (int64_t dim : shape) {
-        size *= dim;
-    }
-    return size;
-}
-
-int Init(int32_t deviceId, aclrtStream* stream)
-{
-    CHECK_RET(aclInit(nullptr) == ACL_SUCCESS, printf("aclInit failed\n"));
-    CHECK_RET(aclrtSetDevice(deviceId) == ACL_SUCCESS, printf("aclrtSetDevice failed\n"));
-    CHECK_RET(aclrtCreateStream(stream) == ACL_SUCCESS, printf("aclrtCreateStream failed\n"));
-    return 0;
-}
-
-aclTensor* MakeTensor(const std::vector<float>& host, const std::vector<int64_t>& shape, void** device)
-{
-    const int64_t bytes = ShapeSize(shape) * static_cast<int64_t>(sizeof(float));
-    if (aclrtMalloc(device, bytes, ACL_MEM_MALLOC_HUGE_FIRST) != ACL_SUCCESS) {
-        printf("aclrtMalloc failed\n");
-        return nullptr;
-    }
-    if (aclrtMemcpy(*device, bytes, host.data(), bytes, ACL_MEMCPY_HOST_TO_DEVICE) != ACL_SUCCESS) {
-        printf("aclrtMemcpy failed\n");
-        return nullptr;
-    }
-    return aclCreateTensor(shape.data(), shape.size(), ACL_FLOAT, nullptr, 0, ACL_FORMAT_ND, shape.data(), shape.size(),
-                           *device);
-}
-
-void ReadBack(const std::vector<int64_t>& shape, void* device, std::vector<float>& host)
-{
-    const int64_t bytes = ShapeSize(shape) * static_cast<int64_t>(sizeof(float));
-    host.resize(static_cast<size_t>(ShapeSize(shape)));
-    (void)aclrtMemcpy(host.data(), bytes, device, bytes, ACL_MEMCPY_DEVICE_TO_HOST);
-}
-
-void DestroyTensor(aclTensor* tensor, void* device)
-{
-    if (tensor != nullptr) {
-        aclDestroyTensor(tensor);
-    }
-    if (device != nullptr) {
-        aclrtFree(device);
-    }
-}
 
 int Result(int failed, const char* name)
 {
@@ -110,16 +61,16 @@ int main()
     }
     std::vector<float> outHost(static_cast<size_t>(s * d), 0.0F);
 
-    aclrtStream stream = nullptr;
-    CHECK_RET(Init(0, &stream) == 0, printf("Init failed\n"));
+    dsl_sample::AclnnSample context;
+    CHECK_RET(context.Init(), printf("Init failed\n"));
     void* qDevice = nullptr;
     void* kDevice = nullptr;
     void* vDevice = nullptr;
     void* outDevice = nullptr;
-    aclTensor* q = MakeTensor(qHost, shape, &qDevice);
-    aclTensor* k = MakeTensor(kHost, shape, &kDevice);
-    aclTensor* v = MakeTensor(vHost, shape, &vDevice);
-    aclTensor* outTensor = MakeTensor(outHost, shape, &outDevice);
+    aclTensor* q = context.MakeTensor(qHost, shape, &qDevice);
+    aclTensor* k = context.MakeTensor(kHost, shape, &kDevice);
+    aclTensor* v = context.MakeTensor(vHost, shape, &vDevice);
+    aclTensor* outTensor = context.MakeTensor(outHost, shape, &outDevice);
     CHECK_RET(q != nullptr && k != nullptr && v != nullptr && outTensor != nullptr, printf("MakeTensor failed\n"));
 
     uint64_t workspaceSize = 0;
@@ -128,14 +79,13 @@ int main()
     CHECK_RET(ret == ACL_SUCCESS, printf("GetWorkspaceSize failed: %d\n", ret));
     void* workspace = nullptr;
     if (workspaceSize > 0) {
-        CHECK_RET(aclrtMalloc(&workspace, workspaceSize, ACL_MEM_MALLOC_HUGE_FIRST) == ACL_SUCCESS,
-                  printf("workspace alloc failed\n"));
+        CHECK_RET(context.Allocate(&workspace, workspaceSize), printf("workspace alloc failed\n"));
     }
-    ret = aclnnAttentionDsl(workspace, workspaceSize, executor, stream);
+    ret = aclnnAttentionDsl(workspace, workspaceSize, executor, context.Stream());
     CHECK_RET(ret == ACL_SUCCESS, printf("aclnnAttentionDsl failed: %d\n", ret));
-    CHECK_RET(aclrtSynchronizeStream(stream) == ACL_SUCCESS, printf("sync failed\n"));
-    std::vector<float> out;
-    ReadBack(shape, outDevice, out);
+    CHECK_RET(aclrtSynchronizeStream(context.Stream()) == ACL_SUCCESS, printf("sync failed\n"));
+    std::vector<float> out(outHost.size());
+    CHECK_RET(dsl_sample::ReadBack(outDevice, out), printf("copy out failed\n"));
 
     // CPU golden: softmax(Q K^T / sqrt(D)) V
     const double scale = 1.0 / std::sqrt(static_cast<double>(d));
@@ -163,7 +113,8 @@ int main()
                 acc +=
                     score[static_cast<size_t>(j)] / total * static_cast<double>(vHost[static_cast<size_t>(j * d + t)]);
             }
-            if (std::fabs(out[static_cast<size_t>(i * d + t)] - static_cast<float>(acc)) > kTolerance) {
+            if (!std::isfinite(out[static_cast<size_t>(i * d + t)]) ||
+                std::fabs(out[static_cast<size_t>(i * d + t)] - static_cast<float>(acc)) > kTolerance) {
                 if (failed < 5) {
                     printf("(%ld,%ld): got %f want %f\n", i, t, out[static_cast<size_t>(i * d + t)],
                            static_cast<float>(acc));
@@ -174,15 +125,5 @@ int main()
     }
     printf("attention_dsl: 64x64, first=%f last=%f\n", out.front(), out.back());
 
-    if (workspaceSize > 0) {
-        aclrtFree(workspace);
-    }
-    DestroyTensor(q, qDevice);
-    DestroyTensor(k, kDevice);
-    DestroyTensor(v, vDevice);
-    DestroyTensor(outTensor, outDevice);
-    aclrtDestroyStream(stream);
-    aclrtResetDevice(0);
-    aclFinalize();
     return Result(failed, "attention_dsl");
 }

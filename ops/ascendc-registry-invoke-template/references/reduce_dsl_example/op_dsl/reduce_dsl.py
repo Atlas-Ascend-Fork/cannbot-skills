@@ -6,38 +6,52 @@
 # INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
 # See LICENSE in the root of the software repository for the full text of the License.
 
-"""reduce_dsl: y[m] = sum_n x[m, n] for a 2D float32 tensor (row-wise reduce).
+"""reduce_dsl: CANNBot-DSL kernel + OpKit ACLNN entry.
 
-Reduction pattern: the block keeps a 64-lane vector accumulator in UB, adds every
-tile zero-padded with ``reg.vselect`` and accumulated with a full-lane ``reg.vadd``, then reduces once per row with
-``reg.vreduce_sum`` (binary-tree sum in a vector register). The row result is
-written back with ``mem_copy`` so no scalar UB readback is on the data path.
+The device kernel is written in CANNBot-DSL.  The `@opkit.aclnn` entry below is
+the single source of the ACLNN contract: OpKit lowers its asserts, output
+allocation and `Owner().run(...)` call into the generated ACLNN Host sources
+(`op_api/`, `op_host/`) and publishes the device binary that the generated Host
+code launches.  Calling the entry from Python still executes it (JIT path; import torch_npu first).
 
-Constraint: N >= 64 (one vector register) so the first tile is always full.
+Verified environment: Ascend 950PR/950DT (dav-3510), CANN 9.3.0,
+cannbot-dsl 0.8.3+/opkit 0.8.3+.
 """
 
-__all__ = ["reduce_dsl", "build_program", "ReduceDslBlocks"]
+from __future__ import annotations
 
 import os
 
 import torch
-import torch_npu  # noqa: F401  # registers the Ascend NPU backend for torch
+
+# NOTE: this module deliberately does not import torch_npu.  OpKit collects the
+# sources with symbolic `torch` declarations and never executes the entry body,
+# so a real torch_npu import here would break publication.  Import torch_npu in
+# the caller before using the entry from Python (JIT verification path).
 
 import cannbotdsl as cbd
-from cannbotdsl import aot, dtypes, reg, vf
+from cannbotdsl import aot, dtypes, simt, vf
 from cannbotdsl import (
     Buffer,
     MemLoc,
-    make_layout,
-    mem_copy,
     get_block_idx,
     get_block_num,
+    get_platform_info,
+    make_layout,
+    mem_copy,
 )
+import opkit
 
-# 64 float32 elements fit one 256-byte vector register.
+from cannbotdsl import reg
+
 TILE = 64
-# Fixed AOT launch shape; 28 is valid on the 28-AIV 950PR and the 32-AIV 950DT part.
-ReduceDslBlocks = int(os.environ.get("REDUCE_DSL_BLOCKS", "28"))
+# The build setting is a cap. Platform capacity is resolved per invocation.
+ReduceDslBlockLimit = int(os.environ.get("REDUCE_DSL_BLOCKS", "28"))
+if ReduceDslBlockLimit < 1:
+    raise ValueError("REDUCE_DSL_BLOCKS must be positive")
+REDUCE_DSL_MAX_ROWS = 1024
+REDUCE_DSL_MIN_COLS = 64
+REDUCE_DSL_MAX_COLS = 8192
 
 
 @cbd.kernel
@@ -51,8 +65,6 @@ def _reduce_dsl_kernel(x, y):
     acc_ub = Buffer(MemLoc.UB, dtypes.float32, make_layout((1, TILE)))
     res_ub = Buffer(MemLoc.UB, dtypes.float32, make_layout((1,)))
     for row in cbd.range(block, rows, blocks):
-        # first tile: zero-pad the lanes beyond `cols` (N < TILE is not expected,
-        # but the tail tile of a row is handled the same way inside the loop)
         mem_copy(x_ub, cbd.tile_slice(x, (1, TILE), (row, 0)))
         with vf(mode="simd"):
             mask, _ = reg.update_mask(min(TILE, cols), elem_bits=32)
@@ -64,8 +76,6 @@ def _reduce_dsl_kernel(x, y):
             x_tile = cbd.tile_slice(x, (1, TILE), (row, tile))
             valid = x_tile.shape[1]
             mem_copy(x_ub[0:1, 0:valid], x_tile)
-            # `vadd` zeroes the lanes its mask excludes, so the tail tile is
-            # zero-padded with `vselect` before a full-lane accumulate.
             with vf(mode="simd"):
                 mask, _ = reg.update_mask(valid, elem_bits=32)
                 part = reg.vselect(
@@ -79,29 +89,43 @@ def _reduce_dsl_kernel(x, y):
         mem_copy(cbd.tile_slice(y, (1,), (row,)), res_ub)
 
 
-@cbd.host
-def _launch(x, y):
-    _reduce_dsl_kernel[ReduceDslBlocks](x, y)
+class ReduceDsl:
+    """Stateless owner; OpKit resolves `ReduceDsl().run(...)` to this @host method."""
+
+    @cbd.host
+    def run(self, x, y, block_num: int):
+        _reduce_dsl_kernel[block_num](x, y)
 
 
 def build_program():
-    rows = cbd.Dim("M", min=1, max=1024)
-    cols = cbd.Dim("N", min=64, max=8192)
+    rows = cbd.Dim("M", min=1, max=REDUCE_DSL_MAX_ROWS)
+    cols = cbd.Dim("N", min=REDUCE_DSL_MIN_COLS, max=REDUCE_DSL_MAX_COLS)
     return cbd.compile(
-        _launch,
+        ReduceDsl().run,
         cbd.TensorSpec((rows, cols), dtypes.float32),
         cbd.TensorSpec((rows,), dtypes.float32),
+        dtypes.int64,
     )
-
-
-def reduce_dsl(x):
-    """Row-wise sum of a 2D float32 NPU tensor (JIT entry used for verification)."""
-    y = torch.empty(x.shape[0], dtype=torch.float32, device=x.device)
-    _launch(x, y)
-    return y
 
 
 @aot.export("ReduceDsl")
 def _publish_reduce_dsl():
     program = build_program()
     program.close()
+
+
+@opkit.aclnn("ReduceDsl")
+def reduce_dsl(x: torch.Tensor):
+    assert x.dtype == torch.float32
+    assert x.ndim == 2
+    assert x.is_contiguous()
+    assert x.shape[0] >= 1 and x.shape[0] <= REDUCE_DSL_MAX_ROWS
+    assert x.shape[1] >= REDUCE_DSL_MIN_COLS and x.shape[1] <= REDUCE_DSL_MAX_COLS
+    y = torch.empty((x.shape[0],), dtype=x.dtype, device=x.device)
+    # A named view makes OpKit compare the caller's output stride and storage
+    # offset as well as shape and dtype. A bare allocation can elide those checks.
+    y = y.view(y.shape)
+    block_num = min(get_platform_info().vector_core_num, ReduceDslBlockLimit)
+    assert block_num > 0
+    ReduceDsl().run(x, y, block_num)
+    return y

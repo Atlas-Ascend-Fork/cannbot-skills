@@ -2,4 +2,5 @@ testcase_name,api_name,tensor_view_shapes,tensor_dtypes,tensor_formats,scalar_dt
 add_dsl_1,aclnnAddDsl,"((1,),(1,),(1,))","('float32',)",,,,,,,,,,,2,N=1 minimum
 add_dsl_1024,aclnnAddDsl,"((1024,),(1024,),(1024,))","('float32',)",,,,,,,,,,,2,one 1024-element tile
 add_dsl_8192,aclnnAddDsl,"((8192,),(8192,),(8192,))","('float32',)",,,,,,,,,,,2,exactly one TILE
-add_dsl_1048577,aclnnAddDsl,"((1048577,),(1048577,),(1048577,))","('float32',)",,,,,,,,,,,2,tail path (not a multiple of TILE)
+add_dsl_1048575,aclnnAddDsl,"((1048575,),(1048575,),(1048575,))","('float32',)",,,,,,,,,,,2,tail path at the 1Mi axis limit
+add_dsl_32x32768,aclnnAddDsl,"((32,32768),(32,32768),(32,32768))","('float32',)",,,,,,,,,,,2,ND input flattened to 1Mi elements

@@ -20,7 +20,7 @@
 #include <cstdint>
 #include <vector>
 
-#include "acl/acl.h"
+#include "aclnn_sample.h"
 #include "aclnn_matmul_dsl.h"
 
 #define CHECK_RET(cond, expr) \
@@ -33,55 +33,6 @@
 
 namespace {
 constexpr float kTolerance = 1e-3F;
-
-int64_t ShapeSize(const std::vector<int64_t>& shape)
-{
-    int64_t size = 1;
-    for (int64_t dim : shape) {
-        size *= dim;
-    }
-    return size;
-}
-
-int Init(int32_t deviceId, aclrtStream* stream)
-{
-    CHECK_RET(aclInit(nullptr) == ACL_SUCCESS, printf("aclInit failed\n"));
-    CHECK_RET(aclrtSetDevice(deviceId) == ACL_SUCCESS, printf("aclrtSetDevice failed\n"));
-    CHECK_RET(aclrtCreateStream(stream) == ACL_SUCCESS, printf("aclrtCreateStream failed\n"));
-    return 0;
-}
-
-aclTensor* MakeTensor(const std::vector<float>& host, const std::vector<int64_t>& shape, void** device)
-{
-    const int64_t bytes = ShapeSize(shape) * static_cast<int64_t>(sizeof(float));
-    if (aclrtMalloc(device, bytes, ACL_MEM_MALLOC_HUGE_FIRST) != ACL_SUCCESS) {
-        printf("aclrtMalloc failed\n");
-        return nullptr;
-    }
-    if (aclrtMemcpy(*device, bytes, host.data(), bytes, ACL_MEMCPY_HOST_TO_DEVICE) != ACL_SUCCESS) {
-        printf("aclrtMemcpy failed\n");
-        return nullptr;
-    }
-    return aclCreateTensor(shape.data(), shape.size(), ACL_FLOAT, nullptr, 0, ACL_FORMAT_ND, shape.data(), shape.size(),
-                           *device);
-}
-
-void ReadBack(const std::vector<int64_t>& shape, void* device, std::vector<float>& host)
-{
-    const int64_t bytes = ShapeSize(shape) * static_cast<int64_t>(sizeof(float));
-    host.resize(static_cast<size_t>(ShapeSize(shape)));
-    (void)aclrtMemcpy(host.data(), bytes, device, bytes, ACL_MEMCPY_DEVICE_TO_HOST);
-}
-
-void DestroyTensor(aclTensor* tensor, void* device)
-{
-    if (tensor != nullptr) {
-        aclDestroyTensor(tensor);
-    }
-    if (device != nullptr) {
-        aclrtFree(device);
-    }
-}
 
 int Result(int failed, const char* name)
 {
@@ -107,14 +58,14 @@ int main()
     }
     std::vector<float> cHost(static_cast<size_t>(n * n), 0.0F);
 
-    aclrtStream stream = nullptr;
-    CHECK_RET(Init(0, &stream) == 0, printf("Init failed\n"));
+    dsl_sample::AclnnSample context;
+    CHECK_RET(context.Init(), printf("Init failed\n"));
     void* aDevice = nullptr;
     void* bDevice = nullptr;
     void* cDevice = nullptr;
-    aclTensor* a = MakeTensor(aHost, shape, &aDevice);
-    aclTensor* b = MakeTensor(bHost, shape, &bDevice);
-    aclTensor* c = MakeTensor(cHost, shape, &cDevice);
+    aclTensor* a = context.MakeTensor(aHost, shape, &aDevice);
+    aclTensor* b = context.MakeTensor(bHost, shape, &bDevice);
+    aclTensor* c = context.MakeTensor(cHost, shape, &cDevice);
     CHECK_RET(a != nullptr && b != nullptr && c != nullptr, printf("MakeTensor failed\n"));
 
     uint64_t workspaceSize = 0;
@@ -123,14 +74,13 @@ int main()
     CHECK_RET(ret == ACL_SUCCESS, printf("GetWorkspaceSize failed: %d\n", ret));
     void* workspace = nullptr;
     if (workspaceSize > 0) {
-        CHECK_RET(aclrtMalloc(&workspace, workspaceSize, ACL_MEM_MALLOC_HUGE_FIRST) == ACL_SUCCESS,
-                  printf("workspace alloc failed\n"));
+        CHECK_RET(context.Allocate(&workspace, workspaceSize), printf("workspace alloc failed\n"));
     }
-    ret = aclnnMatmulDsl(workspace, workspaceSize, executor, stream);
+    ret = aclnnMatmulDsl(workspace, workspaceSize, executor, context.Stream());
     CHECK_RET(ret == ACL_SUCCESS, printf("aclnnMatmulDsl failed: %d\n", ret));
-    CHECK_RET(aclrtSynchronizeStream(stream) == ACL_SUCCESS, printf("sync failed\n"));
-    std::vector<float> out;
-    ReadBack(shape, cDevice, out);
+    CHECK_RET(aclrtSynchronizeStream(context.Stream()) == ACL_SUCCESS, printf("sync failed\n"));
+    std::vector<float> out(cHost.size());
+    CHECK_RET(dsl_sample::ReadBack(cDevice, out), printf("copy out failed\n"));
 
     int failed = 0;
     for (int64_t i = 0; i < n; ++i) {
@@ -140,7 +90,8 @@ int main()
                 ref += static_cast<double>(aHost[static_cast<size_t>(i * n + k)]) *
                        static_cast<double>(bHost[static_cast<size_t>(k * n + j)]);
             }
-            if (std::fabs(out[static_cast<size_t>(i * n + j)] - static_cast<float>(ref)) > kTolerance) {
+            if (!std::isfinite(out[static_cast<size_t>(i * n + j)]) ||
+                std::fabs(out[static_cast<size_t>(i * n + j)] - static_cast<float>(ref)) > kTolerance) {
                 if (failed < 5) {
                     printf("(%ld,%ld): got %f want %f\n", i, j, out[static_cast<size_t>(i * n + j)],
                            static_cast<float>(ref));
@@ -151,14 +102,5 @@ int main()
     }
     printf("matmul_dsl: 64x64x64, first=%f last=%f\n", out.front(), out.back());
 
-    if (workspaceSize > 0) {
-        aclrtFree(workspace);
-    }
-    DestroyTensor(a, aDevice);
-    DestroyTensor(b, bDevice);
-    DestroyTensor(c, cDevice);
-    aclrtDestroyStream(stream);
-    aclrtResetDevice(0);
-    aclFinalize();
     return Result(failed, "matmul_dsl");
 }

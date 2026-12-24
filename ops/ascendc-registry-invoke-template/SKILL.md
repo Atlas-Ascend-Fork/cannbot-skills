@@ -181,58 +181,91 @@ ST 测试开发指南，包含：
 ### CANNBot-DSL 样例（`references/<type>_dsl_example/`）
 
 5 个可独立构建、安装、跑通 aclnn 示例的 CANNBot-DSL 工程模板，分别覆盖典型算子类型。
-工程形态相同：`op_dsl/` 写 DSL Kernel 并经 `cannbotdsl.aot.build` 发布 `provider.so`
-（Host ABI v9），`op_api/` 是 ACLNN Host 层，`build.sh` 完成 publish → 编译 aclnn 层 →
-打包 `.run` → 安装 → 运行示例，`tests/st/run.sh` 做端到端验收。
+工程形态相同：`op_dsl/<op>.py` 写 DSL Kernel，并用 `@opkit.aclnn` 声明 ACLNN 入口；
+`references/common/publish_opkit.py` 调 `opkit.build` **生成 ACLNN Host 源码**（`op_api/`、`op_host/`）
+并发布设备二进制；`references/common/CMakeLists.txt` 把生成的包编成 `libcust_opapi.so`；
+`references/common/stage_vendor.py` 装配 OPP vendor 目录（含 `binary_info_config.json`）；
+`build.sh` 完成 publish → 编译 → stage → 打包 `.run` → 安装 → 运行示例，
+`tests/st/run.sh` 做端到端验收。
+
+样例不再手写 ACLNN Host 胶水：入口里的 `assert` 会变成 Host 侧参数校验，
+`torch.empty_like` 等分配与 `Owner().run(...)` 设备调用由 OpKit 编译成 Host C++。
+构建期依赖 `opkit`、DirectInvoke opbase（`opdev/direct_invoke_task.h` + `libnnopbase.so`）
+与 `nlohmann/json.hpp`（可用 `NLOHMANN_JSON_INCLUDE_DIR` 指定）。
 
 | 样例 | 类型 | 公式 / 说明 | 参考来源 |
 |------|------|-------------|----------|
-| `references/add_dsl_example/` | 逐元素（动态 N） | `y[i] = x1[i] + x2[i]`，N ∈ [1, 16Mi] | cannbot-dsl `samples/vector/add` |
+| `references/add_dsl_example/` | 逐元素（动态 N） | `y[i] = x1[i] + x2[i]`，展平后 N ∈ [1, 1Mi] | cannbot-dsl `samples/vector/add` |
 | `references/reduce_dsl_example/` | 归约 | `y[m] = sum_n x[m, n]`，`vreduce_sum` 行归约 | cannbot-dsl `samples/vector/cross_entropy` |
 | `references/broadcast_dsl_example/` | 广播 | `y[m, n] = x[m, n] + bias[n]` | cannbot-dsl `samples/vector/add` 扩展 |
 | `references/matmul_dsl_example/` | 矩阵乘 | 固定 64×64×64 `C = A·B`（SIMT 参考实现） | cannbot-dsl `samples/matmul/matmul`（Cube 生产实现） |
 | `references/attention_dsl_example/` | attention | 固定 64×64 单头 `softmax(Q·Kᵀ/√D)·V` | cannbot-dsl `samples/attention/flash_attn` |
 
-**初始化一个 DSL 工程**：复制对应样例目录到目标路径，再全局替换算子名
-（`add_dsl`→`<op>`、`AddDsl`→`<Op>`、`ADD_DSL`→`<OP>`；reduce/broadcast/matmul/attention
-同理替换各自前缀），然后按样例 README 执行：
+**初始化独立 DSL 工程**
+
+从 Skill 根目录运行 [初始化脚本](scripts/init_dsl_op.py)。选择与目标输入输出和计算方式最接近的
+`--template`（`add`、`reduce`、`broadcast`、`matmul` 或 `attention`），用 PascalCase
+指定算子名，输出目录必须尚不存在。建议用自定义前缀避开已有 ACLNN 符号。
 
 ```bash
-# 1) 复制样例内容到目标目录（用 /. 避免多一层嵌套）
-mkdir -p <op>_dsl_example
-cp -r references/add_dsl_example/. <op>_dsl_example/
-
-# 2) 只重命名目录内的文件、替换文件内容，项目根目录名保持不变
-find <op>_dsl_example -type f | while IFS= read -r f; do
-  d=$(dirname "$f"); b=$(basename "$f")
-  nb=${b//add_dsl/<op>}; nb=${nb//AddDsl/<Op>}; nb=${nb//ADD_DSL/<OP>}
-  [ "$nb" != "$b" ] && mv -- "$f" "$d/$nb"
-done
-find <op>_dsl_example -type f \
-  -exec sed -i 's/add_dsl/<op>/g; s/AddDsl/<Op>/g; s/ADD_DSL/<OP>/g' {} +
-
-# 3) 构建与验证
-cd <op>_dsl_example
-source <cann>/set_env.sh && pip install cannbot-dsl==0.8.5
-bash build.sh --example          # 发布 provider + 编译 aclnn + 打包安装 + 运行示例（RESULT: PASS）
-bash tests/st/run.sh             # ST 全流程
-# PATH 上的 python3 不是安装 cannbot-dsl 的解释器时：PYTHON=/path/to/python3 bash build.sh --example
+python3 scripts/init_dsl_op.py --template add --name MyMul --output ./my_mul
+cd my_mul
 ```
 
-其中 `<op>`/`<Op>`/`<OP>` 为 snake/Camel/UPPER 三种写法（如 `my_add`/`MyAdd`/`MY_ADD`）；
-reduce/broadcast/matmul/attention 样例把命令里的 `add_dsl`/`AddDsl`/`ADD_DSL` 换成
-对应样例的前缀即可。替换后可用 `grep -rn 'aclnn<Op>GetWorkspaceSize'` 确认新符号存在，并确认没有 `ADD_DSL_` 这类旧宏残留（新算子名本身可能带 `AddDsl` 子串，属正常）。
+脚本会生成独立工程，包含 `common/` 构建和打包脚本、算子源码、ACLNN 示例和测试。
+文件名、环境变量前缀、ACLNN API、CSV 和 TTK 插件类名会一起更新。
+**初始化保留模板的计算逻辑**。例如从 Add 创建 MyMul 后，还需要完成以下修改。
 
-安装 `.run` 后可用 **ops-test-kit** 的 ACLNN 通路复验（每个样例的 `tests/ttk/` 带
-`cases.csv`、自定义 `golden.py` 与 `run.sh`）：
+1. **计算和接口**。在 `op_dsl/my_mul.py` 中把 `x1_ub[index] + x2_ub[index]` 改为乘法。
+   若参数或形状变化，同步修改 Kernel、`@host`、`build_program()` 的 TensorSpec、
+   `@opkit.aclnn` 的参数校验、输出分配和设备调用。`@aot.export` 与 `@opkit.aclnn` 的名称应一致。
+2. **独立参考计算**。在 `examples/test_aclnn_my_mul.cpp` 中将 CPU Golden 改为
+   `x1Host[i] * x2Host[i]`，在 `tests/ttk/golden.py` 中返回 `[x1 * x2]`。若签名变化，
+   同步修改 C++ 两段式调用、非法输入检查、插件参数和 `tests/ttk/cases.csv` 的输入输出定义。
+   样例用 `common/examples/aclnn_sample.h` 管理 ACL 会话、张量和设备内存。变更 dtype 时同步调整数据大小和类型。
+3. **验收**。更新 README 的公式与边界，覆盖正常、边界、尾块和非法输入。
+   运行 ST 和 TTK，核对实际用例数、误差和失败数。记录未验证项。
 
 ```bash
-OP_PKG=<install-root>/vendors/<op> TTK_REPO=<ops-test-kit checkout> bash tests/ttk/run.sh
+source /usr/local/Ascend/ascend-toolkit/set_env.sh  # 按实际安装路径调整
+"${PYTHON:-python3}" -c "import cannbotdsl, opkit"
+bash tests/st/run.sh  # 构建、安装、运行示例并校验
+# 使用 ops-test-kit 源码目录的绝对路径
+OP_PKG="$PWD/build/install/vendors/my_mul" TTK_REPO=/path/to/ops-test-kit bash tests/ttk/run.sh
 ```
 
-限制：DSL 样例仅走 aclnn 直调（无 op_host Tiling、无 op_graph GE 图模式），编译目标
+**多分支原型合并**
+
+本模板为每个算子保留一个 `@opkit.aclnn` 入口。白盒原型沿用同一参数顺序和输出约定，
+合并时在 Kernel 内按 shape 或算法分派，在 `build_program()` 中用 `TensorSpec` 和 `Dim`
+表达形状范围。需要多个编译特化时，为每个特化使用独立的 `@host` 符号。
+OpKit 0.8.3 曾因同名符号拒绝 AOT 构建，见 [ops-transformer #8885](https://gitcode.com/cann/ops-transformer/issues/8885)。
+
+**输出布局**
+
+对紧凑 ND 输出，保留分配后的同形视图赋值（例如 `y = y.view(y.shape)`）并返回该变量。
+OpKit 0.8.5 可能省略直接返回分配结果时的输出步长和偏移校验。对每个输出分别构造
+有行间隙的视图和非零存储偏移视图，验证 `GetWorkspaceSize` 拒绝，不能仅凭计算结果判定。
+
+**运行时调度**
+
+五个向量核样例通过 `get_platform_info().vector_core_num` 取得当前平台可用核数，
+再用 `min` 与构建时的正整数上限取小值。将 `block_num` 作为最后一个内部参数传入
+`Owner().run(..., block_num)`，在 `cbd.compile` 中为它追加 `dtypes.int64`。
+Kernel 使用 `get_block_num()` 分核，ACLNN 公共接口无需暴露核数。查询失败时终止调用。
+
+**发布与安装验收**
+
+`common/publish_opkit.py` 在 CMake 编译前校验 OpKit 文件清单、目标平台、发布模式、
+算子与模块映射，并检查模块的 `plan.json` 和 `CMakeLists.txt`。
+新版 vendor 的 `version.info` 记录 `device_abi_version=1`。验收时检查
+`libcust_opapi.so` 的 ACLNN 两段式符号和 `op_impl/ai_core/tbe/kernel/config/<soc>/binary_info_config.json`
+索引指向的设备文件。OpKit 路线不生成 `<op>_provider.so`，也不写 `host_abi_version=9`。
+
+限制：DSL 样例仅走 aclnn 直调（无手写 op_host Tiling、无 op_graph GE 图模式），编译目标
 `dav-3510`（Ascend 950PR/950DT）；matmul/attention 样例为固定尺寸的参考实现，生产实现见
-cannbot-dsl 仓对应 samples 与 `cannbot-dsl-best-practice` 技能。
+cannbot-dsl 仓对应 samples 与 `cannbot-dsl-best-practice` 技能。OpKit 运行时还限制秩 ≤ 8、
+单维 extent ≤ 1Mi（`opkit::limits::kAxis`），add 样例因此把元素数上限定为 1Mi。
 
 ## 快速参考
 
