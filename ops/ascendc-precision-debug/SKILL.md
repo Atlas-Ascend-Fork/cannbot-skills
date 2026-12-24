@@ -2,7 +2,7 @@
 name: ascendc-precision-debug
 description: |
   Ascend（昇腾）算子精度问题定位与修复：NPU 输出与 golden 比对超差/不一致时，按"口径确认 → 误差形态 → 最小复现 → 二分定界 → 模式匹配 → 源码深潜 → 修复回归 → 报告交付"流程定位根因。
-  适用于：算子精度/正确性调试、精度问题修复、aclnn/单算子比对失败、误差形态分析、精度超差修复。不适用于：算子编译/构建失败、性能调优、未定界到单个算子的整网推理异常。
+  适用于：算子精度/正确性调试、精度问题修复、aclnn/单算子比对失败、误差形态分析、精度超差修复；通算融合算子（通信+计算融合，如 MC2 系列：AllGatherMatmul / AlltoAllMatmul / MatmulReduceScatter / MoeDistribute / mega_moe 等）多卡精度问题（特定 world size 失败、跨 rank 输出不一致、量化 scale 多路径偏移）。不适用于：算子编译/构建失败、性能调优、未定界到单个算子的整网推理异常。
 ---
 
 # Ascend 算子精度调试
@@ -15,6 +15,69 @@ description: |
 4. **修完必回归**：修复有效性只由 Step 0 指定的验证工具判定，手写脚本仅作辅助证据（`references/verification.md`）。
 5. **Reduce 类前置判断**：涉及 ReduceSum/Mean/Prod 类算子误差，必须先导出 NPU 实际输出，与 fp64 Golden/标杆真值逐位置比对差异分布（mismatch 位置 / sum 量级 / ±1 模式），再假设 kernel bug——禁止仅凭不含 NPU 实际输出的仿真下结论。
 
+## 核心理念与前置条件（Step 0 口径确认，未完成不得改代码）
+
+**Step 0 门禁**：以下前置条件全部确认前不得改代码；先完成 Step 0 口径确认并产出「口径结论（容差值 + 来源）」，口径有误（命中假 golden 口径 / 容差缺失）→ 输出结论并终止流程，口径确认后才进入 Step 1 误差形态分析。
+
+**核心理念（理解 + 分析 + 定位 + 修复）**——精度调试不凭直觉试错，先定位误差来源：① **理解**：数据类型精度限制（FP16 约 3-4 位有效数字、FP32 约 6-7 位）与数值稳定性问题（大数吃小数、灾难性抵消）；② **分析**：至少用两种 dtype（如 FP16 与 FP32）在**同一 shape + 同一数据**上交叉验证，导出机读误差（max_abs/max_rel/err_ratio/first_bad_index）；③ **定位**：按「排查数据搬运 → 对比官方实现 → 诊断问题类型」逐层缩小（搬运类：同步/对齐/SetValue；实现类：公式/边界；精度类：升精度/重排公式）；④ **修复**：对症处理（FP32 累加器、重排计算公式、等价变换），并由指定验证工具回归。
+
+**前置条件检查清单（Step 0，未完成不得改代码）**：
+
+1. **问题定界**：问题已定界到单个算子；编译构建失败、性能调优、未定界的整网异常不适用本流程。
+2. **golden 来源与规范确认**：确认并记录 golden 来源（用户提供 / 成熟库或参考实现）；golden 是唯一的对错基准（oracle），精度高于被测输出（fp32 用 fp64 参考）、成熟库实现、**参考算法无缺陷**；不规范时按 `references/golden-standard.md` **重建**。
+3. **容差及其来源必须外部给定**（无默认值，`references/tolerance.md`）：优先级 **用户/需求方显式指定 > 验证工具或 CI 基线配置 > 向用户索要**；拿不到容差只能输出误差事实，不得声称超差或通过。
+4. **指定回归验证工具是修复完成的唯一判定者**：记录名称/版本/调用命令/判定配置/覆盖范围（`references/verification.md`），手写脚本仅作辅助证据。
+5. **输入分布与固定输入**：覆盖常规/边界值（极大极小、0、负数）/特殊值（nan/inf）/形状（对齐、非对齐尾块、极小、大）四组；固定输入（seed/shape/dtype/数值），从基线起固定随机种子（TTK `--seed=42`；自写脚本 `torch.manual_seed(42)`）。
+6. **设计/需求文档**：确认工作区是否存在（常见于 docs/ 下），存在则记录路径供 Step 5 对照。
+7. **形态结论必须来自机读输出，禁止肉眼观察**（机读判定指脚本/验证工具输出的 max_abs/max_rel/err_ratio 等数值结论）；**Step 1 强制机读门禁**：没有机读判定不得进入后续步骤。
+8. **检索门禁**：首次对 `$ASCEND_HOME_PATH` 执行 grep/find 检索 API 前必须先调用 `ascendc-docs-search` skill；读 `dav_*/` 变体实现前先运行 `scripts/lookup_arch_variant.sh` 确认目标芯片生效变体。
+9. **降级路径（咨询类）**：前置数据不全时仍可给出通用方向性修复建议（FP32 累加器、中间计算升精度、调整累加顺序等），但必须注明「未经机读验证」；该路径不用于 pass/fail 判定。
+
+**为什么必须准备可复现的最小用例和黄金数据**：
+
+- **golden 是唯一的对错基准（oracle）**：不规范 golden 会制造假问题（fp16 生成再比 fp16 的同源误差、输入 seed 未固定、reshape/transpose 语义理解差异、比对 dtype 未对齐，命中即属口径问题而非算子 bug）。
+- **容差是把误差事实翻译成 pass/fail 的唯一桥梁**：拿不到容差只能输出误差事实。
+- **最小可复现用例是定位链条的载体**：Step 2 缩到最小 shape（全 1/全 0/单点异常优先）、Step 3 从输出往输入逐 stage dump 二分定界、Step 6 回归（原失败用例 → 最小复现 → 边界集）都依赖它。
+- **固定输入（seed/shape/dtype/数值）才能让误差形态结论可归因**：形态结论必须来自机读输出，禁止肉眼观察。
+
+**检查顺序与门禁**：先完成 Step 0 口径确认并产出「口径结论（容差值 + 来源）」→ 口径有误则输出结论并终止流程 → 口径确认后才进入 Step 1 误差形态分析（强制机读判定，无机读判定不得进入后续步骤）→ 首次 `$ASCEND_HOME_PATH` grep/find 查 API 前先调用 `ascendc-docs-search`，读 `dav_*/` 前先跑 `scripts/lookup_arch_variant.sh`。
+
+## 高频补充要点（同步/对齐/Cast）
+
+### 修改代码后输出完全不变
+
+- 清理 `build/` 与 `$HOME/atc_data/kernel_cache/` 后**重新编译**
+- 用修改后二进制的 **sha256** 是否变化，确认改动是否真正生效（sha256 不变 = 改动未进入编译产物）
+- 若清理后仍完全不变：检查改动是否真正落入编译路径（条件编译未命中、include 未生效、实际加载的是旧 `.so`）
+
+### 输出全为 0 或随机错误（流水线同步缺失）
+
+- 常见根因是**流水线同步缺失**：`DataCopy`/`DataCopyPad` 是**异步 DMA**，搬运完直接在 LocalTensor 上做 Vector 计算会读到未完成搬运的数据（**全 0 或随机值都可能**）。
+
+**排查要点**：
+
+1. 同步：搬运后必须 `EnQue`/`DeQue` 同步；**临时可用 `PipeBarrier<PIPE_ALL>` 验证**是否为同步问题（加上后正确 → 确认同步缺失）。
+2. 对齐：检查 `DataCopy` 是否 **32 字节对齐**，非对齐改用 `DataCopyPad`。
+3. SetValue 误用：检查是否误用 `GlobalTensor.SetValue`（可能不生效），应改用 `LocalTensor.SetValue` + `DataCopyPad` 搬出到 GM。
+
+### Cast 后数据错误
+
+- RoundMode：half→float 用 `CAST_NONE`，float→half 用 `CAST_ROUND`。
+- 除 RoundMode 外重点排查：**流水线同步**（`DataCopy → EnQue → DeQue` 后再 Cast，临时可用 `PipeBarrier<PIPE_ALL>` 验证）、**DataCopy 32 字节对齐**（非对齐改用 `DataCopyPad`）、**Cast buffer 大小**（升精度输出占更多空间，fp16→fp32 为 2×，容量不足会互相踩踏）、**Cast 的 mask / repeat 参数**（多 repeat 时 mask 复用与元素计数是否正确）。
+- 验证：在 Cast 前/后插桩 `DumpTensor`/`PRINTF`，用 **CPU golden 逐段对比**，据此判断异常出现在 **Cast 环节还是上游搬运**。
+
+### FP32 通过但 FP16/BF16 失败
+
+**定性结论**：FP32 通过而 FP16/BF16 失败，说明**核心算法正确、问题在半精度转换环节、属于半精度精度不足**（不是算法 bug）。
+
+**排查要点**：
+
+1. **中间计算升精度**：FP16/BF16 路径中间计算必须 **Cast→FP32 计算后再 Cast 回半精度**（累加器必须 FP32）；检查是否存在未升精度的中间运算。
+2. **Cast RoundMode**：half→float 用 `CAST_NONE`，float→half 用 `CAST_ROUND`。
+3. **Cast 后同步**：检查 Cast 前后是否 `EnQue/DeQue` 同步（临时可用 `PipeBarrier<PIPE_ALL>` 验证）。
+4. **Cast buffer 大小**：`2×innerDim×sizeof(float)`（FP16→FP32 升精度中间缓冲为 2 倍空间），容量不足会互相踩踏。
+5. 同 shape 同数据双 dtype 交叉验证，确认误差是否随 dtype 降低而放大。
+
 ## 形态指纹速查表（Step 1 verdict 或直接观察到的现象 → 优先阅读的模式卡）
 
 **两个入口**：主路径是 Step 1 拿到机读判定（误差形态/verdict）后查表；暂无机读判定时，允许用直接观察到的现象（如"批量跑失败、单跑通过"）直查本表——降级路径，事后仍须补齐机读依据。
@@ -23,7 +86,7 @@ description: |
 | --- | --- | --- |
 | 大输入才错 / 出现 inf | patterns/fp16-overflow.md | patterns/numerical-stability.md |
 | 仅极端输入系统性失败（常规值全对；subnormal 窗口 / ±FLT_MAX 级输入） | patterns/ftz-subnormal-boundary.md | patterns/numerical-stability.md |
-| 出现 nan（golden 无 nan） | patterns/numerical-stability.md | patterns/uninitialized-memory.md |
+| 出现 nan（golden 无 nan）；或需定位 NaN/Inf 出现阶段 | references/ascendc-dumptensor.md（**DumpTensor 7 步法**：desc 编号 100/200/300，与 CPU golden 按同 desc 逐阶段比对） | patterns/numerical-stability.md |
 | 误差集中尾部 / 非对齐 shape 才错 | patterns/tail-block-misaligned.md | patterns/broadcast-misalignment.md |
 | 同一输入多次运行结果偶发不一致 | patterns/pipe-sync-missing.md | patterns/double-buffer-stomp.md |
 | 结果不可复现、输入全 0 输出非 0 | patterns/uninitialized-memory.md | patterns/multi-core-atomic-order.md |
@@ -32,6 +95,8 @@ description: |
 | aclnn 直调对，单算子或整网 om 错 | patterns/atc-compile-chain-diff.md | — |
 | 单独跑 PASS、批量跑 FAIL、结果跨用例漂移 | patterns/executor-cache-scalar-attr.md | patterns/uninitialized-memory.md |
 | 仅特定属性符号/数据模式组合暴露 | patterns/api-mode-semantics-misuse.md | patterns/numerical-stability.md |
+| 量化 scale 变体间差异（identity PASS / varying FAIL）、多卡/多路径结果不一致、特定 world size 失败 | patterns/quant-scale-multipath-divergence.md | patterns/reduce-accumulation-order.md |
+| 大 shape 静默精度失败（无 ERROR、确定性极端无结构偏差、代码假设反复被证伪） | 先做输入规模对账（模式M）：ascendc-runtime-debug/references/interception_and_capacity.md §4，再看 patterns/quant-scale-multipath-divergence.md | patterns/fp16-overflow.md |
 
 根因类别四分：**数值精度 / API 误用 / 框架机制 / 硬件行为（非算子 bug）**。模式匹配时先归类再选卡；判为硬件行为的，只声明不修复。
 
@@ -54,19 +119,16 @@ description: |
 
 ### Step 0 口径确认（未完成不得改代码）
 
-- 确认 golden 来源、容差及来源（外部给定，禁止默认值；`references/tolerance.md`）、输入分布；拿不到容差向用户索要。
-- 确认指定回归验证工具（名称/版本/调用/判定配置/覆盖范围，`references/verification.md`）；未指定向用户索要。
-- golden 生成不规范 → 按 `references/golden-standard.md` 重建。
-- 验证工具产生随机数据时，**从基线起固定随机种子**（TTK 工具加 `--seed=42`；自写脚本 `torch.manual_seed(42)`）——否则跨次失败计数差异不可归因。
-- 确认工作区是否存在设计/需求文档（文件名不定，常见于 docs/ 下）；存在则记录路径，供 Step 5 对照用。
-- 产出物：口径结论（容差值+来源）。**门禁**：口径有误 → 输出结论终止流程。
+按上方「核心理念与前置条件」逐项确认并写入「口径结论」：容差+来源、golden 规范、输入分布+最小 shape、固定随机种子、指定回归验证工具、设计/需求文档。
+
+**门禁（顺序执行）**：产出「**口径结论（容差值 + 来源）**」后才可进入 Step 1；口径有误（命中假 golden 口径 / 容差缺失）→ 输出结论并终止流程。**检索门禁**：首次对 `$ASCEND_HOME_PATH` 执行 grep/find 检索 API 前必须先调用 `ascendc-docs-search`；读 `dav_*/` 变体实现前先运行 `scripts/lookup_arch_variant.sh`。
 
 ### Step 1 误差形态（强制工具化）
 
 - 从测试框架导出 NPU 输出和 golden（如 TTK 的 `--dump out,golden`），逐位置计算误差并分析分布规律（误差位置、周期性、与 shape 轴/dtype 的关联），禁止仅凭 mere/mare 标量值下结论。
 - 用指定验证工具或自写比对脚本产出机读判定：逐位置误差分布（max_abs/max_rel/err_ratio/first_bad_index/特殊值/verdict）；禁止肉眼读数下结论。
 - 比对必须带 Step 0 确认的容差；容差缺失 → 只输出误差事实，不得声称超差/通过，回 Step 0 索要。
-- 产出物：误差形态结论（附机读输出）。**门禁**：无机读判定不得进入 Step 2。
+- 产出物：误差形态结论（附机读输出）。**形态结论必须来自机读输出，禁止肉眼观察**。**门禁**：无机读判定不得进入后续步骤（Step 2 及之后）。
 
 ### Step 2 最小复现 + 稳定性分流
 

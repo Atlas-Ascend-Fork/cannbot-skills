@@ -27,7 +27,7 @@ LocalTensor<float> xf = ..., yf = ..., zf = ...;
 Cast(xf, x, RoundMode::CAST_NONE, len);
 Cast(yf, y, RoundMode::CAST_NONE, len);
 Mul(zf, xf, yf, len);                 // fp32 计算
-Cast(z, zf, RoundMode::CAST_RINT, len); // 降回 fp16，注意舍入模式
+Cast(z, zf, RoundMode::CAST_ROUND, len); // 降回 fp16，注意舍入模式
 ```
 
 注意：升 fp32 会多占 UB，tile 大小要相应减半重算。

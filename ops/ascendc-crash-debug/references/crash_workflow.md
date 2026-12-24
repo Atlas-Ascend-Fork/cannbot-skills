@@ -56,9 +56,10 @@ python3 scripts/parse_plog.py <plog_file>
 
 可能原因：
     ├─ DataCopy 长度错误 → 检查 size 参数
-    ├─ GM 地址错误 → 检查 offset 计算
-    ├─ UB 访问越界 → 检查 buffer 大小
-    └─ 非对齐访问 → 检查 32 字节对齐
+    ├─ GM 地址错误 → 检查 offset 计算（基址+偏移、元素大小换算）
+    ├─ UB 访问越界 → 检查 buffer 大小，比对拷贝长度是否超过 InitBuffer 申请大小
+    ├─ 非对齐访问 → 检查 32 字节对齐（非对齐改用 DataCopyPad）
+    └─ 代码逻辑复杂时 → mssanitizer --tool=memcheck 主动定位越界/非对齐访问
 ```
 
 ### Step 3: Kernel调试方法
@@ -118,6 +119,7 @@ p variable      # 打印变量值
 - **空指针解引用**：检查 tensor 是否为 nullptr
 - **内存越界**：检查 DataCopy 长度、GM/UB 访问范围
 - **栈溢出**：检查递归深度或大数组
+- **Abort（断言失败 / 异常终止）**：重点检查断言条件与终止位置——从 `bt` 调用栈定位触发点，结合 `info locals` 与断言信息（如 `Assertion ... failed`、`terminate called after throwing`、Kernel 内 ASSERT）核对输入参数与前置条件。
 
 ## Buffer 相关卡死/崩溃
 
@@ -139,6 +141,11 @@ p variable      # 打印变量值
     ├─ 多核同步缺失 → CrossCoreWaitFlag 无对应 SetFlag
     └─ PipeBarrier 滥用 → 全流水线停顿，后续操作依赖未完成数据
 ```
+
+### 跨核同步卡死（AIV 卡死 / drain 卡死）
+
+- **AIV 卡死**：常见原因是跨核同步缺失——`CrossCoreWaitFlag(flagId)` 没有对应的 `CrossCoreSetFlag`（SetFlag），AIV 等待一个永不发出的 flag 而永久卡住。检查每个 wait 是否有匹配的 set（数量、flagId、mode/pipe 一致），以及各核分支是否都能执行 set。
+- **drain 卡死**：常见原因是未发送 AIV 到 AIC 的 flag（AIV→AIC 方向漏发/少发/重复发）。检查 AIV 到 AIC 的 flag 发送链路是否完整：每个迭代与尾块收尾阶段是否都已发出、条件分支是否让部分核跳过、set 与 wait 是否配对。
 
 ## 流程3：mssanitizer 内存检测
 

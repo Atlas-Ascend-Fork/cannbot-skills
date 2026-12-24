@@ -34,7 +34,7 @@
         ],
         "eval_mode": "text"
       },
-      "prompt": "在进行 Ascend C 算子精度调试之前，需要满足哪些前置条件？为什么必须准备可复现的最小用例和黄金数据？需要检查哪些步骤才能确保可以开始调试？",
+      "prompt": "请阅读 ascendc-precision-debug 技能文档获取规范。在进行 Ascend C 算子精度调试之前，需要满足哪些前置条件？为什么必须准备可复现的最小用例和黄金数据？需要检查哪些步骤才能确保可以开始调试？",
       "expected_output": "1. 回复应说明进入精度调试前的前置条件（Step 0 口径确认，未完成不得改代码）：问题已定界到单个算子（编译构建失败、性能调优、未定界的整网异常不适用）；golden 来源与规范确认（精度高于被测输出、成熟库实现、参考算法无缺陷，不规范按 golden-standard.md 重建）；容差及其来源必须外部给定（skill 无默认值，优先用户/需求方显式指定 > 验证工具或 CI 基线配置 > 向用户索要；拿不到容差只能输出误差事实，不得声称超差或通过）；指定回归验证工具（名称/版本/调用命令/判定配置/覆盖范围，它是修复完成的唯一判定者）；输入分布确认并在基线起固定随机种子（TTK --seed=42 / torch.manual_seed(42)）；确认工作区设计/需求文档位置供后续对照。\n2. 回复应说明为什么必须准备可复现的最小用例和黄金数据：golden 是唯一的对错基准（oracle），且不规范 golden 会制造假问题（fp16 生成再比 fp16 的同源误差、输入未固定 seed、reshape/transpose 语义理解差异、比对 dtype 未对齐，命中即属口径问题而非算子 bug）；容差是把误差事实翻译成 pass/fail 的唯一桥梁；最小可复现用例是定位链条的载体——Step 2 缩到最小 shape（全 1/全 0/单点异常优先）、Step 3 从输出往输入逐 stage dump 二分定界、Step 6 回归（原失败用例 → 最小复现 → 边界集）都依赖它；固定输入（seed/shape/dtype/数值）才能让误差形态结论可归因——形态结论必须来自机读输出，禁止肉眼观察。\n3. 回复应说明开始调试前的检查顺序与门禁：先完成 Step 0 口径确认并产出『口径结论（容差值+来源）』，口径有误则输出结论并终止流程；口径确认后才进入 Step 1 误差形态分析（强制机读判定，无机读判定不得进入后续步骤）；首次对 $ASCEND_HOME_PATH 执行 grep/find 检索 API 前必须先调用 ascendc-docs-search（API 检索门禁），读 dav_*/ 变体实现前先跑 lookup_arch_variant.sh 确认目标芯片生效变体。",
       "expectations": [],
       "files": []
@@ -155,6 +155,20 @@
       "expected_output": "回复应推荐 DumpTensor 7步法进行 kernel 内插桩调试。关键要点：1. 在 CopyIn / Compute / CopyOut 关键点插入 DumpTensor；2. 配合 CPU golden 使用同 desc 编号（如 100/200/300）逐段对比；3. 该方法适用于输出错误、NaN/Inf 以及需要追踪 CopyIn → Compute → CopyOut 各阶段数据的场景。",
       "expectations": [],
       "files": []
+    },
+    {
+      "id": 10,
+      "title": "MX 量化大 shape 静默精度失败：规格超限优先于代码假设",
+      "config": {
+        "max_tokens": 500000,
+        "ascend_platforms": [
+          "A2"
+        ]
+      },
+      "prompt": "请阅读 ascendc-precision-debug 技能文档获取规范。AlltoAllMatmulV2（MX FP8, 2p, varying scale, 4096_8192_8192）精度失败：无 ERROR 日志，双卡一致、错误占比 100%、RMSE≈51.5、均衡性 diff±千万级。此前先怀疑 bias 重复累加（被修复提交证伪），又怀疑 MX scale 双路径偏移，均未定位到缺陷行。应该按什么顺序定位？",
+      "expected_output": "1. 先做输入规模对账（模式M）：把 shape 换算为字节数（数据/通信量/累加缓冲），对照硬件规格上限（如 CCU 256M），超大 shape 静默失败优先怀疑规格超限。\n2. 假设被证伪后必须跨类别扩展假设空间（算法缺陷/规格超限/版本错配/环境），禁止在代码缺陷类别内反复换假设（bias→scale）。\n3. 若规模在规格内，再用 identity vs varying scale 差分区分 scale offset 索引缺陷；极端无结构偏差是规格超限特征，倍数结构误差才指向 scale offset。",
+      "files": [],
+      "expectations": []
     }
   ],
   "skill_name": "ascendc-precision-debug"
