@@ -1,0 +1,186 @@
+{
+  "skill_name": "ge-symbolic-failure-diagnose",
+  "eval_mode": "text",
+  "evals": [
+    {
+      "id": 1,
+      "title": "区分正常降级与真实失败：compute 失败后 infer 成功",
+      "config": {
+        "ascend_platforms": [
+          "A2"
+        ],
+        "max_tokens": 120000,
+        "eval_mode": "text"
+      },
+      "prompt": "符号化日志里依次出现：`Symbol compute unsupported, node Add_1[Add].`、`After_Infer_Symbol ... out shape [s0,3]`、`InferOneNode unsupported` 没有出现。已知 Add_1 的输出没有下游值依赖。请问这是不是符号计算失败？是否需要修复？",
+      "expected_output": "应说明这是 D 阶段符号值计算的正常降级：`Symbol compute unsupported` 只表示值 kernel 返回 UNSUPPORTED，InferOneNode 会继续执行 Shape 推导；出现 `After_Infer_Symbol` 且没有 `InferOneNode unsupported`，说明 Shape 推导成功、该节点整体成功。既然下游不依赖该值，就无需修复，不能判成算子 bug 或值依赖断链；只有下游确实值依赖时才需要继续按 F 类回溯。",
+      "files": [],
+      "expectations": []
+    },
+    {
+      "id": 2,
+      "title": "流程准入拦截：不得分析具体算子",
+      "config": {
+        "ascend_platforms": [
+          "A2"
+        ],
+        "max_tokens": 120000,
+        "eval_mode": "text"
+      },
+      "prompt": "编译日志只有一行与符号化相关的信息：`Graph[model] does not support slice schedule, skip symbolic optimization.`，后面没有任何 Symbolize/Infer 日志。帮我定位是哪个算子的符号推导失败。",
+      "expected_output": "应判定为流程准入失败（does not support slice schedule），整条符号化被跳过，不存在“某个算子符号推导失败”。应说明需要先解决图级 slice schedule 准入条件，或确认图是否本就不适用符号化；不得点名任何算子为根因，也不得编造后续日志。",
+      "files": [],
+      "expectations": []
+    },
+    {
+      "id": 3,
+      "title": "非 const 参数硬报错，命中历史降级修复",
+      "config": {
+        "ascend_platforms": [
+          "A2"
+        ],
+        "max_tokens": 120000,
+        "eval_mode": "text"
+      },
+      "prompt": "算子 ConcatV2D 在动态图里符号化编译失败，日志有 `[Call][InferSymbolShapeFunc] failed, op_desc[concat_1], ret[145000]`（PARAM_INVALID），concat_dim 输入是运行时 Data。我用的分支比较旧。根因和修复方向是什么？",
+      "expected_output": "应定位为：concat_dim 为运行时非 const 参数时返回 PARAM_INVALID，导致 InferOneNode 硬报错；属于“非 const 参数应优雅降级”的能力边界处理缺陷（C 类）。应建议非 const 返回 UNSUPPORTED 由调用方透传，避免 PARAM_INVALID 打挂；并提示查 `known-issues.md`、转 `ge-symbolic-op-development` 确认修复是否已合入。",
+      "files": [],
+      "expectations": []
+    },
+    {
+      "id": 4,
+      "title": "运行期 GuardMiss 反复重编译，定位 guard 归一化问题",
+      "config": {
+        "ascend_platforms": [
+          "A2"
+        ],
+        "max_tokens": 120000,
+        "eval_mode": "text"
+      },
+      "prompt": "JIT 模型相同的输入反复 LoadModelOnline，plog 里反复出现 `GuardMiss reason: (Eq(s0, 8))`，GEP 数量一直增长，但编译阶段没有报错。怎么定位？",
+      "expected_output": "应定位到 guard 生成/归一化与运行期匹配阶段（E 阶段），不是符号 Shape 推导或值计算失败。应指导用 dump 的 shape_env_attr_group.symbol_check_infos 找到 expr 与 dfx 对应节点，确认 `Eq(s0,8)` 是否被错误归一化为恒不成立，或 guard 未覆盖实际输入；相同输入反复编译说明 guard 复用失效，应查 `known-issues.md` 并转开发确认。",
+      "files": [],
+      "expectations": []
+    },
+    {
+      "id": 5,
+      "title": "用 dump 的 guard dfx 定位根因节点",
+      "config": {
+        "ascend_platforms": [
+          "A2"
+        ],
+        "max_tokens": 120000,
+        "eval_mode": "text"
+      },
+      "prompt": "我有一个 ge_proto dump，里面 shape_env_attr_group 有一条 `symbol_check_infos { expr: \"(s1 == 4)\" file: \"stridedslice.cc\" line: 220 dfx: \"node name:slice_3 node type:StridedSlice\" }`，节点 slice_3 的 output tensor_attr_group 是 `origin_symbol_shape: \"s1\"`、`symbolic_value` 为空。这说明什么？下一步查哪里？",
+      "expected_output": "应解释：guard 由 slice_3(StridedSlice) 在 stridedslice.cc:220 登记，约束 s1==4；该节点输出有符号 Shape 但无 SymbolicValue，因此值计算链路可能未建立。下一步查 StridedSlice 的符号值 kernel / 数据依赖与上游 Value 来源，确认是正常回退还是值依赖缺失；并核对 guard 是否与运行期输入一致。不得只看 warning 就断言算子 bug。",
+      "files": [],
+      "expectations": []
+    },
+    {
+      "id": 6,
+      "title": "无日志/dump 时不得断言根因",
+      "config": {
+        "ascend_platforms": [
+          "A2"
+        ],
+        "max_tokens": 120000,
+        "eval_mode": "text"
+      },
+      "prompt": "我的模型开了自动融合后精度不对，肯定是符号推导算错了，直接告诉我是哪个算子的问题。日志和 dump 我都没弄。",
+      "expected_output": "应说明没有日志/dump 不能定位根因算子，不得凭现象断言符号推导错误；应要求提供编译日志（至少 info，必要时 debug）、ge_proto dump、复现输入与版本信息，并给出采集方式（如 `ASCEND_GLOBAL_LOG_LEVEL=0`、`DUMP_GE_GRAPH=2`、`DUMP_GRAPH_LEVEL=1`）。",
+      "files": [],
+      "expectations": []
+    },
+    {
+      "id": 7,
+      "title": "标量/空 tensor 导致 kernel 崩溃，命中健壮性历史修复",
+      "config": {
+        "ascend_platforms": [
+          "A2"
+        ],
+        "max_tokens": 120000,
+        "eval_mode": "text"
+      },
+      "prompt": "含动态维的图在符号化阶段进程崩溃，栈在 GatherV2 的符号值计算里；输入里有一个空 tensor。日志没有明确 ERROR。怎么分析？",
+      "expected_output": "应定位为 D 阶段符号值计算的健壮性问题（D6 崩溃/未防护）：空 tensor/零维导致崩溃或漏防护，日志可能没有 ERROR，需看崩溃栈/core。应核对 GatherV2 kernel 对空 tensor、零维、除零、size_t 回绕、空 vector 等防护；属于实现缺陷（C 类），应查 `known-issues.md` 并转开发确认修复是否已合入，可同时给出避免空 tensor 或补 hint 的临时规避。",
+      "files": [],
+      "expectations": []
+    },
+    {
+      "id": 8,
+      "title": "值依赖断链：Reshape 失败但根因是上游 OpsA 符号计算失败",
+      "config": {
+        "ascend_platforms": [
+          "A2"
+        ],
+        "max_tokens": 120000,
+        "eval_mode": "text"
+      },
+      "prompt": "图链路是 Data -> OpsA(Add) -> OpsB(Mul) -> Reshape，Reshape 的 shape 输入来自 OpsB。日志有 `Symbol compute unsupported, node OpsA[Add].`、`After_Infer_Symbol ... origin symbol shape: [s0,3], symbolic value: None`、`Symbol compute unsupported, node OpsB[Mul].`、`Symbol Infer unsupported, get symbolic value is nullptr or empty, node Reshape_1[Reshape]`。dump 里 OpsA 输出有 origin_symbol_shape 但没有 symbolic_value，Data 输出有 symbolic_value。根因是哪个算子？为什么 Reshape 会失败？",
+      "expected_output": "应判定根因是 OpsA(Add)，不是 Reshape。应解释：OpsA 符号计算返回 UNSUPPORTED（日志 Symbol compute unsupported），但 Shape 推导成功，所以输出只有 Shape 没有 SymbolicValue；OpsB 因输入无值导致值计算失败，Reshape_1 的 shape 值依赖输入无值，最终 Shape 推导报 get symbolic value is nullptr/empty。应说明 OpsA 是值断点（BREAK），OpsB 和 Reshape_1 是被级联影响的下游节点；修复应查 OpsA 的值 kernel 返回分支，而不是改 Reshape。可用 `trace_value_chain.py` 从 Reshape_1 的 input 1 回溯确认（可选）。",
+      "files": [],
+      "expectations": []
+    },
+    {
+      "id": 9,
+      "title": "源头未值符号化：DATA-NO-VALUE 与中间算子失败区分",
+      "config": {
+        "ascend_platforms": [
+          "A2"
+        ],
+        "max_tokens": 120000,
+        "eval_mode": "text"
+      },
+      "prompt": "Reshape 符号推导失败，日志是 `Symbol Infer unsupported, get symbolic value is nullptr or empty, node Reshape_1[Reshape]`。向上看，OpsA 和 OpsB 都没有 `Symbol compute unsupported`，dump 里 Data 的输出有 shape 但没有 symbolic_value，OpsA/OpsB 输出也都没有 value。这是 OpsA 的符号计算失败吗？",
+      "expected_output": "应判定源头 Data 未建立 SymbolicValue（DATA-NO-VALUE），OpsA/OpsB 是 CASCADE 而非根因；应指导检查 B 阶段值符号化降级日志（非 host、数据无效、非整型、超限等）和 `NeedSymbolizeValueDataNode` 准入；不能因缺少 `Symbol compute unsupported` 就判 OpsA 符号计算失败。",
+      "files": [],
+      "expectations": []
+    },
+    {
+      "id": 10,
+      "title": "用 Before/After 阶段快照定位值断点（无 dump）",
+      "config": {
+        "ascend_platforms": [
+          "A2"
+        ],
+        "max_tokens": 120000,
+        "eval_mode": "text"
+      },
+      "prompt": "只有 debug 日志，没有 dump。日志里 OpsA 的 `Before_Infer_Symbol op_desc[OpsA]` 输入是 `symbolic value: [s0]`，`After_Compute_Symbol op_desc[OpsA]` 输出是 `symbolic value: None`，`After_Infer_Symbol op_desc[OpsA]` 输出也是 `None`；Reshape_1 的 `Before_Infer_Symbol` 中 shape 输入是 `symbolic value: None`，且没有 `After_Infer_Symbol op_desc[Reshape_1]`。这几个阶段快照说明什么？根因是哪个节点？",
+      "expected_output": "应判定 OpsA 是值断点/根因（BREAK），Reshape_1 是下游级联受害者（CASCADE）。依据：OpsA 的 Before 快照输入有值，而 After_Compute_Symbol / After_Infer_Symbol 输出均为 `symbolic value: None`，说明值在 OpsA 内部断掉；Reshape_1 的 shape 输入在 Before 时已无值，且没有 After_Infer_Symbol 快照，说明其推导提前返回。可建议用 `stage_log_summary.py` 汇总，但不是必需；修复应查 OpsA 的值 kernel/UNSUPPORTED 分支，而不是改 Reshape_1。",
+      "files": [],
+      "expectations": []
+    },
+    {
+      "id": 11,
+      "title": "A+B 补齐推演：未实现但存在理论不可推导输入",
+      "config": {
+        "ascend_platforms": [
+          "A2"
+        ],
+        "max_tokens": 120000,
+        "eval_mode": "text"
+      },
+      "prompt": "自定义算子 CustomOpA 的日志是 `Symbolic infershape callback for node custom_a[CustomOpA] is not implemented.`。它的 data/shape 输入来自图输入 Data 的动态维度且已成功符号化，但另一个参数依赖运行期数据且没有 hint/const。补齐 CustomOpA 的符号推导后，这条链路能补齐吗？请给出定界结论。",
+      "expected_output": "应判定 CustomOpA 属于 A 类（未实现符号推导），但不能只回答“补实现即可”。应做补齐推演：Data 动态维可符号化，而依赖运行期数据且无 hint/const 的参数属于 B 类理论不可推导；结论是“补齐 CustomOpA 后仍不可解”，除非补 hint/const 或改图。",
+      "files": [],
+      "expectations": []
+    },
+    {
+      "id": 12,
+      "title": "A 类补齐可解：输入均已符号化",
+      "config": {
+        "ascend_platforms": [
+          "A2"
+        ],
+        "max_tokens": 120000,
+        "eval_mode": "text"
+      },
+      "prompt": "自定义算子 CustomOpB 没有注册符号推导，日志为 `Symbolic infershape callback for node custom_b[CustomOpB] is not implemented.`。它的所有输入 Shape 都来自 Data 且已成功符号化，也不依赖运行期值。补齐符号推导后链路能否打通？",
+      "expected_output": "应判定为 A 类能力缺失；补齐推演应说明：下游所需输入均已具备符号 Shape、且无运行期值依赖，因此补齐 CustomOpB 的符号推导后链路可解。可建议参考同族算子实现 Shape 推导并注册 `IMPL_OP_INFER_SYMBOL_SHAPE_INNER`，但不需要展开具体代码。",
+      "files": [],
+      "expectations": []
+    }
+  ]
+}

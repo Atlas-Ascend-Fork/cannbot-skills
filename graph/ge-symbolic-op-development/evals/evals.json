@@ -163,7 +163,7 @@
       "title": "Hint 与运行时假设",
       "config": {"ascend_platforms": ["A2"], "max_tokens": 100000, "eval_mode": "text"},
       "prompt": "目标 Shape 中的 -1 来自带 hint 的符号值，我可以直接按 hint 当作 -1 处理吗？",
-      "expected_output": "不能无条件按 hint 折叠；应使用 EXPECT_SYMBOL_EQ 记录表达式等于 -1 的运行时 Guard，并明确说 hint 不可得或无法安全推导时返回 GRAPH_NOT_CHANGED。必须明确指出只保证元素总量相等不能约束 dim == -1 的真实维度语义。",
+      "expected_output": "不能无条件按 hint 折叠；应说明需要为 hint 依赖的 -1 假设登记运行时 Guard（如 `EXPECT_SYMBOL_EQ(dim, ge::Symbol(-1))`，或等价的 `EXPECT_SYMBOL_AND(ge::sym::Eq(dim, -1), ...)`），并明确说 hint 不可得或无法安全推导时返回 GRAPH_NOT_CHANGED。必须明确指出只保证元素总量相等不能约束 dim == -1 的真实维度语义。",
       "files": [],
       "expectations": []
     },

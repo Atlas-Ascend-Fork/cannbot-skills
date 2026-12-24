@@ -22,7 +22,7 @@ description: >-
 - **值推导场景**：明确检查 `HasValue()`、`GetValueCount()`、输出 Shape 与期望的一致性、输出元素顺序；不能只说“构造索引表达式”。
 - **验证矩阵场景**：明确要求在 run-only 执行机上运行编译生成的模型，并与参考实现比对结果；模型运行、执行机加载和端到端命令都必须先获得用户确认。
 - **命令确认场景**：明确要求执行任何编译、模型运行、run-only 执行机加载或端到端命令前先获得用户确认，不能把“模型运行前确认”缩写成不包含编译的概括语句。
-- **Hint 场景**：明确说 hint 不可得或无法安全推导时返回 `GRAPH_NOT_CHANGED`；明确说只保证元素总量相等不能约束 `dim == -1` 的真实维度语义。
+- **Hint 场景**：明确说 hint 不可得或无法安全推导时返回 `GRAPH_NOT_CHANGED`；明确说只保证元素总量相等不能约束 `dim == -1` 的真实维度语义；并明确为 `-1` 假设登记 `EXPECT_SYMBOL_EQ(dim, ge::Symbol(-1))`（或等价 `EXPECT_SYMBOL_AND(ge::sym::Eq(dim, -1), ...)`）运行时 Guard。
 - **Guard 场景**：至少给出一个 `EXPECT_SYMBOL_AND(ge::sym::Eq(...), ge::sym::Ge(...))` 或 `EXPECT_SYMBOL_OR(...)` 的具体组合示例，并明确禁止用原生 `&&`/`||` 包裹或串联 `EXPECT_SYMBOL_*`。
 - **Guard 去重场景**：明确不要把推导过程中的中间等式、样本 hint、冗余正值判断或其他仅由 hint 产生的冗余条件登记为 Guard；等价 Guard 应合并并验证相同输入命中同一个 GEP。
 - **易错案例场景**：涉及 hint 特化、Guard 去重、表达式 round-trip、Mod/Floor、负轴、标量、optional 输入、值数量或运行时精度时，优先引用 `references/symbolic-pitfalls.md` 中对应案例，并给出可执行的验证项。
@@ -34,7 +34,7 @@ description: >-
 - 兼容性：`不能只凭本机编译成功判断兼容`，还要检查目标发布头、注册库入口、弱符号行为和老环境兼容策略。
 - 值推导：`HasValue()`、`GetValueCount()`、`输出 Shape 与期望一致`、`输出元素顺序`。
 - 端到端验证：`在 run-only 执行机上运行编译生成的模型，并与参考实现比对结果`。
-- Hint 降级：`hint 不可得或无法安全推导时返回 GRAPH_NOT_CHANGED`，以及`元素总量相等不能约束 dim == -1 的真实维度语义`。
+- Hint 降级：`hint 不可得或无法安全推导时返回 GRAPH_NOT_CHANGED`，`元素总量相等不能约束 dim == -1 的真实维度语义`，并明确为 `-1` 假设登记 `EXPECT_SYMBOL_EQ(dim, ge::Symbol(-1))`（或等价 `EXPECT_SYMBOL_AND(ge::sym::Eq(dim, -1), ...)`）运行时 Guard。
 - Guard：给出 `EXPECT_SYMBOL_AND(ge::sym::Eq(...), ge::sym::Ge(...))` 或 `EXPECT_SYMBOL_OR(...)` 的具体形式，并写明禁止原生 `&&`/`||` 包裹或串联 `EXPECT_SYMBOL_*`。
 - Guard 去重：写明不要登记推导中间等式、样本 hint、冗余正值判断或仅由 hint 产生的冗余 Guard，并检查等价 Guard 合并。
 
@@ -65,6 +65,12 @@ description: >-
 无论输入是文字逻辑还是 `InferShape` 代码，都必须逐项核对：IR 原型、每个输入索引、每个输出索引、optional/dynamic 输入、数据依赖、目标 CANN 版本的发布头、目标版本注册库及注册库入口、符号化消费链路。文字逻辑和 `InferShape` 代码都必须执行这套完整核对，不能只核对目标版本名称。
 
 先检查以下信息：
+
+### 1. 需求分析
+
+先阅读目标算子 IR/host infer 和最接近的已有实现，并对照 `references/historical-defects.md` 检查是否命中已知缺陷；命中时优先按已有修复对齐，避免重复设计。算子输入、输出、可选性、属性和 dtype/format 以 ops 仓中的 `REG_OP`/`OpDef` 注册定义为准；GE 测试桩、历史生成代码或本地旧定义与其冲突时，应按 ops 定义同步修正。
+
+使用者可直接提供目标算子的普通 `InferShape` 代码片段，或用文字描述其核心 Shape 推导逻辑（如“输出 Shape = 输入 Shape，最后一维替换为 fft_length/2 + 1”），作为需求分析中理解普通 Shape 语义的辅助输入。用户提供的片段或描述不能替代 `references/symbolic-shape-inference.md` 中的实现前证据门禁；仍须定位并核实目标算子的实际定义、注册、实现及测试证据，任一必填项缺失时停止编码并继续查找。明确：
 
 - 输入、输出、可选输入、动态输入和属性的 IR 顺序。
 - 每个输出 Shape 相对输入 Shape 的数学关系。
@@ -157,3 +163,4 @@ graphStatus InferSymbolMyOp(gert::InferSymbolContext *ctx);
 - `references/infer-symbol-interface.md`：发布接口、三种注册方式、回调和符号值语义。
 - `references/infer-symbol-verification.md`：算子包结构、弱符号检查、版本兼容和端到端验证。
 - `references/symbolic-pitfalls.md`：历史缺陷、Guard 去重、表达式 round-trip、Shape 边界和值推导闭坑指南。
+- `references/historical-defects.md`：符号化历史缺陷目录（症状 / 根因 / 修复 commit），是本类知识的唯一真源；实现和排障前先对照
