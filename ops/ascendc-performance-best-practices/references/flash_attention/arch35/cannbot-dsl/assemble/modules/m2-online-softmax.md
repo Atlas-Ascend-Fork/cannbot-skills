@@ -24,30 +24,28 @@ class _StableOnlineSoftmaxVector:
         self.dtype_16 = dtype_16
 
         self.sm_max_tb = [
-            Buffer(MemLoc.UB, (tile_vec_m, 1), dtypes.float32)
+            Buffer(MemLoc.UB, dtypes.float32, make_layout((tile_vec_m, 1)))
             for _ in range(preload_num)
         ]
         self.sm_sum_tb = [
-            Buffer(MemLoc.UB, (tile_vec_m, 1), dtypes.float32)
+            Buffer(MemLoc.UB, dtypes.float32, make_layout((tile_vec_m, 1)))
             for _ in range(preload_num)
         ]
         self.sm_exp_tb = [
-            Buffer(MemLoc.UB, (tile_vec_m, 1), dtypes.float32)
+            Buffer(MemLoc.UB, dtypes.float32, make_layout((tile_vec_m, 1)))
             for _ in range(preload_num)
         ]
 
-        self.tmp_new_max = Buffer(MemLoc.UB, (tile_vec_m, 1), dtypes.float32)
-        self.tmp_sum = Buffer(MemLoc.UB, (tile_vec_m, 1), dtypes.float32)
+        self.tmp_new_max = Buffer(MemLoc.UB, dtypes.float32, make_layout((tile_vec_m, 1)))
+        self.tmp_sum = Buffer(MemLoc.UB, dtypes.float32, make_layout((tile_vec_m, 1)))
 
         # Address NZ data with its padded physical stride.
         p_n1_pad = NZ_BLOCK_BYTES // BYTES_PER_16BIT_ELEMENT
-        self.p_ub = Channel(
-            MemLoc.UB,
-            shape=(tile_vec_m, tile_n),
-            dtype=self.dtype_16,
+        self.p_ub = RingBuffer(
+            MemLoc.UB, self.dtype_16, make_layout((tile_vec_m, tile_n)),
             depth=1,
             data_format="nz",
-            n1_pad=p_n1_pad,
+            physical_layout=_nz_layout(tile_vec_m, tile_n, p_n1_pad),
         )
 
 
@@ -57,7 +55,7 @@ class _StableOnlineSoftmaxVector:
         sm_max = self.sm_max_tb[m_axis_triple]
         sm_sum = self.sm_sum_tb[m_axis_triple]
 
-        p_ub = self.p_ub.produce()
+        p_ub = self.p_ub.next_write()
         tile_n = self.tile_n
         m0, s_m1, s_m0, block_stride = _nz_params(p_ub)
         with vf(mode="simd"):
@@ -106,7 +104,7 @@ class _StableOnlineSoftmaxVector:
         sm_sum = self.sm_sum_tb[m_axis_triple]
         sm_exp = self.sm_exp_tb[tile_triple]
 
-        p_ub = self.p_ub.produce()
+        p_ub = self.p_ub.next_write()
         tile_n = self.tile_n
         m0, s_m1, s_m0, block_stride = _nz_params(p_ub)
         with vf(mode="simd"):
@@ -172,7 +170,7 @@ class _StableOnlineSoftmaxVector:
         sm_max = self.sm_max_tb[state_slot]
         sm_sum = self.sm_sum_tb[state_slot]
         sm_exp = self.sm_exp_tb[alpha_slot]
-        p_ub = self.p_ub.produce()
+        p_ub = self.p_ub.next_write()
         m0, s_m1, s_m0, block_stride = _nz_params(p_ub)
         with vf(mode="simd"):
             full, _ = rr.update_mask(64, elem_bits=32)
@@ -219,7 +217,7 @@ class _StableOnlineSoftmaxVector:
         """p_ub -> the explicit per-AIV M tile of the shared L1 slot."""
         mem_copy(
             p_l1_ch.partition(dim=0, part_id=self.subblock_idx),
-            self.p_ub.consume(),
+            self.p_ub.next_read(),
         )
 
     @jit
@@ -345,7 +343,7 @@ class _SFAOnlineSoftmaxVector(_StableOnlineSoftmaxVector):
     def finish_half(self, cur_buf, acc, out_buf, sm_sum_buf, sm_exp_buf, half,
                     output_heads, output_head):
         width = self.tile_d // 2
-        out = reinterpret(out_buf, dtype=self.dtype_16, shape=(self.tile_vec_m, width * 2))
+        out = from_tensor(out_buf, self.dtype_16, make_layout((self.tile_vec_m, width * 2)))
         with vf(mode="simd"):
             full, _ = rr.update_mask(64, elem_bits=32)
             zero = rr.vdups(0.0, dtypes.float32, mask=full)

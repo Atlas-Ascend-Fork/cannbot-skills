@@ -8,7 +8,7 @@
 
 | 谓词 | DSL 真值 | 获取方式 / 实体 | 说明 |
 |------|---------|----------------|------|
-| `vl-fp32` | **64 lane**（256 B / 4 B） | `cannbotdsl.VECTOR_REG_WIDTH // sizeof(float32)`；实现中以 `_VECTOR_LANES` 具名常量承载 | 一个满向量寄存器处理 64 个 fp32；尾段用 `update_mask` 收敛 |
+| `vl-fp32` | **64 lane**（256 B / 4 B） | dav-3510 上按 256 B 和 FP32 的 4 B 元素宽度推导，示例中用 `_VECTOR_LANES` 承载 | 一个满向量寄存器处理 64 个 fp32；尾段用 `update_mask` 收敛 |
 | `cacheline` | **不适用**（DSL 无 cacheline 概念） | — | 不要把 AscendC 的 `cacheLine` 切核模板直接搬入 DSL；DSL 侧以 `ub-block` / 32B DMA 单元作为切核与对齐粒度 |
 | `ub-block` | **32 B** | `_DMA_ALIGNMENT_BYTES = 32`；`mem_copy` 目的侧按 32B 对齐补齐；`Tensor`/`Buffer` 分配按编译布局核对 | 32B 对齐是 DMA 与向量访存的架构粒度；fp32 对应 8 个元素（`_ALIGNMENT_ELEMENTS`） |
 | `ub-capacity` | 查询值，目标卡 **253952 B** | `cannbotdsl.get_mem_size("ub")`（Host、在当前 `torch.npu.device(x.device)` 上下文中查询） | 禁止写死 248KB/253952；`base_len` 必须由查询值推导（见 [tiling.md](tiling.md)） |

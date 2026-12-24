@@ -23,7 +23,7 @@ See LICENSE in the root of the software repository for the full text of the Lice
 | `GRID_DIM` | ✔（`get_block_idx`/`get_block_num` 已实测） | 核数/核索引由 `ops.arch.get_block_idx/get_block_num` 提供（已实测）。subblock（`get_subblock_id/dim`）是 **cube 相关**的核内子块概念，本范式（纯 Vector SIMT 计数）不依赖；核内并行单位是 SIMT thread（见 §4 规则 6 修订） |
 | `LOCAL_HIST_ATOMIC` | ✔（`cb.simt.atomic_add(ptr, v)`，UB 地址） | 片上 Buffer 原子加：`cb.simt.atomic_add(self.local_hist.ptr(off), v)`（0.7.0 前端确认 `MemLoc in (GM, UB)`，已实测 int32/float32）。对应 ascendc 的 `asc_atomic_add(__ubuf__)` |
 | `LOCAL_HIST_CLEAR` | ✔（SIMT 线程跨步清 0） | `cb.vf(mode="simt")` 内 `for i in range(thread, bins, THREAD_COUNT_PER_BLOCK): local_hist[i] = 0`（已实测；随后须 `` `cb.simt.syncthreads()` ``） |
-| `LOCAL_HIST_FLUSH` | ✔（`mem_copy(dst, src, atomic_add=True)`） | UB→GM 原子归并：`mem_copy(hist[start:start+bins,], local_hist[0:bins,], atomic_add=True)`（已实测）。注意 1-D 切片须用单元素元组 `[a:b,]`（shape tree 约束，见 §4 规则 9） |
+| `LOCAL_HIST_FLUSH` | ✔（`mem_copy(dst, src, options=copy_options(atomic="add"))`） | UB→GM 原子归并：`mem_copy(hist[start:start+bins,], local_hist[0:bins,], options=copy_options(atomic="add"))`（已实测）。注意 1-D 切片须用单元素元组 `[a:b,]`（shape tree 约束，见 §4 规则 9） |
 | `GLOBAL_MERGE_ATOMIC` | ✔（`scalar.atomic_add(ptr, v)`，GM 地址） | GM 逐元素原子加：`cannbotdsl.ops.scalar.atomic_add(hist.ptr(idx), v)`（已实测 int32/float32） |
 | `THREAD_BARRIER` | ✔（`cb.simt.syncthreads()`） | SIMT VF 内线程栅栏：`cb.simt.syncthreads()`（清 0 与累加之间逐批复用 Buffer，已实测） |
 | `MEMORY_FENCE` | ✔（`cb.simt.threadfence()` / `cb.simt.threadfence_block()`） | SIMT 内存/线程栅栏已实测编译+运行（Ascend950PR）。片上写对后续搬运/原子操作的可见性由 DSL 编译器自动同步（`` `VECTOR_MTE3_SYNC` ``）或显式 fence 保证 |
@@ -38,9 +38,9 @@ See LICENSE in the root of the software repository for the full text of the Lice
 
 | 通用层术语 | DSL 实体 |
 |------|------|
-| 片上局部直方图（每核一份、分批 bins） | `Buffer(MemLoc.UB, (MAX_BATCH_BINS,), dtype)`（编译期静态 shape，阶段内反复读写） |
+| 片上局部直方图（每核一份、分批 bins） | `Buffer(MemLoc.UB, dtype, make_layout((MAX_BATCH_BINS,)))`（编译期静态 shape，阶段内反复读写） |
 | 片上原子累加（`` `LOCAL_HIST_ATOMIC` ``） | `cb.simt.atomic_add(ptr, v)`（SIMT VF 内，UB 指针） |
-| DMA 原子归并（`` `LOCAL_HIST_FLUSH` ``） | `mem_copy(dst, src, atomic_add=True)`（UB → GM 累加） |
+| DMA 原子归并（`` `LOCAL_HIST_FLUSH` ``） | `mem_copy(dst, src, options=copy_options(atomic="add"))`（UB → GM 累加） |
 | GM 直接原子（`` `GLOBAL_MERGE_ATOMIC` ``） | `scalar.atomic_add(ptr, v)`（GM 逐元素原子加） |
 | 计数段 → 归并段跨引擎同步 | SIMT VF 边界 + DSL 编译器自动同步（`` `cb.simt.syncthreads()` `` 保证核内累加完成，`mem_copy` 由编译器插入跨引擎同步） |
 | 线程栅栏 | `cb.simt.syncthreads()`（SIMT VF 内） |
@@ -60,12 +60,12 @@ See LICENSE in the root of the software repository for the full text of the Lice
 
 1. **设备计算归属**：spec / DESIGN 规定在设备上完成的 bin index 计算、原子累加、分批归并、越界丢弃、最终输出合成，必须落在 CANNBotDSL kernel 内；禁止在公开入口、Host launcher 或其可达辅助函数中用 `torch` / `torch.nn.functional` 小算子补全实现。Host 仅限：读取 shape/dtype/device 元数据、分配输出/workspace、建立零拷贝视图、发起 DSL kernel
 2. **两模板与原子/归并能力绑定**：局部直方图模板依赖 `` `LOCAL_HIST_ATOMIC` `` + `` `LOCAL_HIST_FLUSH` ``，无局部直方图模板依赖 `` `GLOBAL_MERGE_ATOMIC` ``。这些谓词真值待验证时，先按「原子累加可用」假设落地并声明验证义务；验证为 false 则回退（局部直方图模板改「每核独立输出 + 跨核归约」，无局部直方图模板改「排序/分桶归约」），不在设计中当作已验证事实
-3. **RingBuffer/Buffer 选择**：局部直方图需「计数 → 归并」跨阶段多槽位流水交接才用 RingBuffer；仅为当前阶段可反复读写的临时直方图用 Buffer（单槽、无 ring-buffer 语义）。RingBuffer 用 `next_write()`（写游标）/`next_read()`（读游标）独立推进读写游标，不做 FIFO 满/空检查与配对约束，计数/归并间同步由 Tensor 数据访问推导。**已上板实测（Ascend950PR_957c，cannbotdsl 0.8.0）**：`RingBuffer(UB, int32, depth=2)` + `next_write()`计桶/`next_read()`flush(`mem_copy atomic_add=True`) 的局部直方图双缓冲流水正确（depth1/depth2/torch.histc 结果逐元素一致，max|diff|=0），且「本批 flush ↔ 下一批 count」真实重叠（bins=120000、nbatch=3→5 场景，depth2 0.621ms vs depth1 1.016ms，加速 1.636x）
+3. **RingBuffer/Buffer 选择**：局部直方图需「计数 → 归并」跨阶段多槽位流水交接才用 RingBuffer；仅为当前阶段可反复读写的临时直方图用 Buffer（单槽、无 ring-buffer 语义）。RingBuffer 用 `next_write()`（写游标）/`next_read()`（读游标）独立推进读写游标，不做 FIFO 满/空检查与配对约束，计数/归并间同步由 Tensor 数据访问推导。**已上板实测（Ascend950PR_957c，cannbotdsl 0.8.0）**：`RingBuffer(MemLoc.UB, dtypes.int32, make_layout((MAX_BATCH_BINS,)), depth=2)` + `next_write()`计桶/`next_read()`flush(`copy_options(atomic="add")`) 的局部直方图双缓冲流水正确（depth1/depth2/torch.histc 结果逐元素一致，max|diff|=0），且「本批 flush ↔ 下一批 count」真实重叠（bins=120000、nbatch=3→5 场景，depth2 0.621ms vs depth1 1.016ms，加速 1.636x）
 4. **平台参数获取**：核数、片上容量等经架构/平台信息类目 API 获取，严禁写死；分批阈值（`` `ONCHIP_HIST_CAPACITY` ``）按运行时容量计算。**注意区分「总容量」与「可用预算」**：`cb.get_mem_size("ub")` 返回的是总容量，`ONCHIP_HIST_CAPACITY` 必须取扣除 SIMT kernel 上下文固定预留（32768 字节）后的可用预算参与 `MAX_BATCH_BINS` 推导（见 §1 `ONCHIP_HIST_CAPACITY` 行）
 5. **Buffer 静态 shape 约束**：DSL Buffer 仅支持静态（编译期）shape，不能按运行时 `batchTotalBins` 动态变长。局部直方图分批 Buffer 须建成不变量 `` `batchTotalBins = min(totalBins, MAX_BATCH_BINS) ≤ MAX_BATCH_BINS` ``，Buffer 物理 shape 统一为编译期 `` `MAX_BATCH_BINS` ``（Host 侧 clamp），运行时只用前 `` `batchTotalBins` `` 个槽位
 6. **SIMT 并行与原子性**：DSL SIMT VF（`` `cb.vf(mode="simt")` ``）以 SIMT thread 为核内并行单位（`` `cb.simt.thread_idx()` ``），多个线程可能写同一 bin。「片上普通 `` `+=` `` 无需原子」只在单线程顺序执行时成立；存在多线程写同 bin 时**必须用 `` `cb.simt.atomic_add` ``**（本范式局部直方图计数步的标准落法）。subblock（`` `get_subblock_id/dim` ``）是 cube 相关概念，本纯 Vector SIMT 算子不依赖
 7. **UB tensor 点赋值限制**：DSL 的 UB `Buffer` 元素点赋值/自增（`` `hist[i] = ...` `` / `` `hist[i] += ...` ``）**只允许在 `` `cb.vf(mode="simt")` `` 内**，普通 `` `cb.range`/`if` `` 控制流里对 UB 点赋值会报 `NotImplementedError`；GM tensor 点赋值不受此限。片上累加统一用 `` `cb.simt.atomic_add` ``
 8. **SIMT VF 内整数拓宽用 `` `cb.simt.cast` ``**：SIMT VF 内不能走标量 arith 路径，`` `dtypes.int64(x)` `` 需改为 `` `cb.simt.cast(x, dtype=dtypes.int64)` ``（int64 输入用 `` `const_expr` `` 跳过）
 9. **`` `mem_copy` 1-D 切片用单元素元组**：`` `mem_copy` `` 的 shape tree 会拒绝 `` `hist[start:start+bins]` `` 这类裸切片，须写成 `` `hist[start:start+bins,]` ``（单元素元组）、`` `local_hist[0:bins,]` ``，否则翻译报 shape 错误
-10. **1024 字节双缓冲阈值（DSL 与 AscendC 一致）**：depth 判据沿用通用层 [../../generic/bin-model.md](../../generic/bin-model.md) §4 的 `` `useDoubleBuffer` ``（`totalBins×sizeof > 1024`）：`` `depth = (totalBins×sizeof > 1024) ? 2 : 1` ``。DSL 经上板实测（Ascend950PR_957c，cannbotdsl 0.8.0）确认该判据下的 depth2 双缓冲流水正确且有效（`RingBuffer(UB, int32, depth=2)` + `next_write()`计桶/`next_read()`flush 使本批 DMA flush ↔ 下一批 count 重叠，实测 1.636x，见 §4 规则 3）。`` `MAX_BATCH_BINS` `` 的 depth 因子必须与该 depth 一致（见 §1 `` `ONCHIP_HIST_CAPACITY` `` 行），避免两套 depth 判据并存
+10. **1024 字节双缓冲阈值（DSL 与 AscendC 一致）**：depth 判据沿用通用层 [../../generic/bin-model.md](../../generic/bin-model.md) §4 的 `` `useDoubleBuffer` ``（`totalBins×sizeof > 1024`）：`` `depth = (totalBins×sizeof > 1024) ? 2 : 1` ``。DSL 经上板实测（Ascend950PR_957c，cannbotdsl 0.8.0）确认该判据下的 depth2 双缓冲流水正确且有效（`RingBuffer(MemLoc.UB, dtypes.int32, make_layout((MAX_BATCH_BINS,)), depth=2)` + `next_write()`计桶/`next_read()`flush 使本批 DMA flush ↔ 下一批 count 重叠，实测 1.636x，见 §4 规则 3）。`` `MAX_BATCH_BINS` `` 的 depth 因子必须与该 depth 一致（见 §1 `` `ONCHIP_HIST_CAPACITY` `` 行），避免两套 depth 判据并存
 11. **边界条件与模板分派**：`bins/inputsize < GM_ATOMIC_ADD_FACTOR` 的模板选择、越界元素丢弃、min==max 特判、边界钳制均在 kernel 内按通用层 [../../generic/bin-index.md](../../generic/bin-index.md) / [../../generic/accumulation.md](../../generic/accumulation.md) 落地，不因 DSL 而改变语义

@@ -7,7 +7,7 @@ metadata:
 
 # CANNBotDSL 实现最佳实践
 
-API 写法以 CANNBotDSL 0.8.0 为例；遇到版本差异时，参考本 skill 的编码思想，按实际版本的 API 自适应调整。针对当前实现问题提供可应用的写法、选择依据和正反例。参考内容按主题组织，示例使用通用对象名，不要求某种算法、工程目录或特定实现存在。
+遇到版本差异时，参考本 skill 的编码思想，按实际版本的 API 自适应调整。针对当前实现问题提供可应用的写法、选择依据和正反例。参考内容按主题组织，示例使用通用对象名，不要求某种算法、工程目录或特定实现存在。
 
 ## 输入
 
@@ -29,7 +29,7 @@ API 写法以 CANNBotDSL 0.8.0 为例；遇到版本差异时，参考本 skill 
 | CV 融合编码、C/V 阶段封装、集中调度 | [CV 融合编码示例](references/patterns/cv-fusion.md) | C1→V1→C2→V2 数据交接、错位调度与排空 |
 | 命名、常量、重复、注释、docstring、可读性 | [生产代码](references/production-code.md) | 清楚表达数据、单位与计算意图 |
 | Host 校验、非法输入、约束拦截、dtype、shape、参数组合 | [Host 约束校验](references/patterns/host-validation.md) | 在分配、编译和启动前拒绝非法元数据 |
-| RingBuffer、Buffer、双缓冲、深度、slot | [RingBuffer 与 Buffer](references/patterns/channel-buffer.md) | 存储选择、生命周期和复用 |
+| RingBuffer、Buffer、双缓冲、深度、slot | [RingBuffer 与 Buffer](references/patterns/ring-buffer.md) | 存储选择、生命周期和复用 |
 | 跨核、同步、事件、屏障、流水线交接 | [同步](references/patterns/synchronization.md) | 写入、可见、读取、复用顺序 |
 | VF、寄存器向量、mask、向量归约、cast、pack/unpack、局部编码优化 | [VF 向量计算](references/patterns/vf.md) | 向量操作链、循环与寄存器复用、尾部掩码、类型转换与累计状态 |
 | 搬运优化、批量读写、有效视图、冗余初始化与复制 | [搬运与内存访问](references/patterns/memory_optimization.md) | 既定方案内的批量搬运与冗余访存消除 |

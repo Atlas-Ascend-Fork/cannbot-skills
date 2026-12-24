@@ -166,7 +166,7 @@ def _run_preload(self, task_count, inputs, outputs):
 
 - **下标与收尾：** 每个工作项重复同一计算流、各段采用固定非负滞后时，工作项 `i` 在 `tick = i + 该段实际滞后` 下发该段一次。`self.drain_steps` 取实际最大滞后，空流取 0；上面两段式取 `preload`，它是派生值而非另一个调参项。扩展时按实际依赖、同核次序与资源复用确定滞后及收尾，不由段号推算 `2 * preload`、`3 * preload`。不同任务下发速率需重新确定工作项映射与收尾终点。
 - **原工作项上下文：** 延后计算仍使用该工作项的坐标、有效尺寸、分支条件与状态。可由 `item` 重建的直接重建；需保存的历史值按工作项绑定存储，并在最后使用后复用。主循环与收尾保持一致的上下文映射。
-- **资源与依赖：** 每份数据保留到所有消费者的最后访问结束后再复用，缓冲深度按完整存活区间确定，不能直接用 `preload` 代替深度或作取模除数。分叉、汇合及跨工作项反馈需同时满足数据依赖与本核 FIFO 顺序，避免形成相互等待。使用 RingBuffer 时，`next_write()/next_read()` 只选择槽位并推进游标；实际访问与同步见 [RingBuffer](patterns/channel-buffer.md)、[同步](patterns/synchronization.md)。
+- **资源与依赖：** 每份数据保留到所有消费者的最后访问结束后再复用，缓冲深度按完整存活区间确定，不能直接用 `preload` 代替深度或作取模除数。分叉、汇合及跨工作项反馈需同时满足数据依赖与本核 FIFO 顺序，避免形成相互等待。使用 RingBuffer 时，`next_write()/next_read()` 只选择槽位并推进游标；实际访问与同步见 [RingBuffer](patterns/ring-buffer.md)、[同步](patterns/synchronization.md)。
 
 ### 单 C：任务与计算阶段
 

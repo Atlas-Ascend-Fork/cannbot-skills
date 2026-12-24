@@ -16,15 +16,15 @@
 
 ## DSL 编程模型总结（官方文档导读）
 
-以下主题的完整定义以官方 [编程模型](https://cannbot-dsl.gitcode.com/programming-model/) / [API](https://cannbot-dsl.gitcode.com/api/)（0.7.0）为准，此处只总结与**高性能用法**相关的要点；样例依据见 [samples/test](https://gitcode.com/cann/cannbot-dsl/tree/85b619cd9be3/samples)（`master@85b619cd9be3`，cannbot-dsl 仓暂无 tag，官方打 tag 后替换）。不在此复制版本相关细节，避免随框架版本过期。
+以下主题的完整定义以官方 [编程模型](https://cannbot-dsl.gitcode.com/zh/guide/programming/model/) / [API](https://cannbot-dsl.gitcode.com/zh/api/)为准，此处只总结与**高性能用法**相关的要点；样例依据见 [samples](https://gitcode.com/cann/cannbot-dsl/tree/d95d546e2746db84d1c6e6b716201e72ccca0a31/samples)/[test](https://gitcode.com/cann/cannbot-dsl/tree/d95d546e2746db84d1c6e6b716201e72ccca0a31/test)。不在此复制版本相关细节，避免随框架版本过期。
 
-- [performance](https://cannbot-dsl.gitcode.com/programming-model/performance)：性能口诀与优化入口。核心是让 Cube/Vector/MTE 各 pipe 占满且互相藏匿；落地见各族库的流水建模与容量方程。
-- [data-and-layout](https://cannbot-dsl.gitcode.com/programming-model/data-and-layout)：数据布局与视图。NZ 分形、physical stride 与逻辑 shape 的区别直接影响拆块拷贝与 L0 装配（族库胶水惯用法 §1）。
-- [onchip-memory](https://cannbot-dsl.gitcode.com/programming-model/onchip-memory)：Buffer/Channel 的容量、depth 与存活期语义。台账按物理 capacity 计费，不是软件调度器（族库容量方程 §0）。
-- [vector-registers](https://cannbot-dsl.gitcode.com/programming-model/vector-registers)：寄存器数据流与 VF 链。量化/scale/cast 热链应驻留寄存器链，减少 UB 往返；寄存器压力与 ICache 成本需在完整调用中核验。
-- [compute](https://cannbot-dsl.gitcode.com/programming-model/compute)：Cube/Vector 计算表达。MM 的 shape/dtype/layout 与随路操作决定指令选择（族库积木模块）。
-- [data-types](https://cannbot-dsl.gitcode.com/programming-model/data-types)：dtype 与转换规则。降低输入/累加精度不是默认授权手段，舍入点/饱和/FTZ 逐项核验。
-- [synchronization](https://cannbot-dsl.gitcode.com/programming-model/synchronization)：同步语义。编译器结合 Tensor 访问生成同步；不能删除仍负责可见性或生命周期的同步（族库流水建模通用规则）。
+- [performance](https://cannbot-dsl.gitcode.com/zh/guide/performance.html)：性能口诀与优化入口。核心是提高关键流水线利用率，尽可能重叠计算与搬运；落地见各族库的流水建模与容量方程。
+- [data-and-layout](https://cannbot-dsl.gitcode.com/zh/guide/matrix-memory.html)：数据布局与视图。NZ 分形、physical stride 与逻辑 shape 的区别直接影响拆块拷贝与 L0 装配（族库胶水惯用法 §1）。
+- [onchip-memory](https://cannbot-dsl.gitcode.com/zh/guide/onchip-memory.html)：Buffer/RingBuffer 的容量、depth 与存活期语义。台账按物理 capacity 计费，不是软件调度器（族库容量方程 §0）。
+- [vector-registers](https://cannbot-dsl.gitcode.com/zh/guide/vector-performance.html)：寄存器数据流与 VF 链。量化/scale/cast 热链应驻留寄存器链，减少 UB 往返；寄存器压力与 ICache 成本需在完整调用中核验。
+- [compute](https://cannbot-dsl.gitcode.com/zh/guide/programming/model/simd/)：[Cube](https://cannbot-dsl.gitcode.com/zh/guide/matrix-multiply.html)/[Vector](https://cannbot-dsl.gitcode.com/zh/guide/compute.html) 计算表达。MM 的 shape/dtype/layout 与随路操作决定指令选择（族库积木模块）。
+- [data-types](https://cannbot-dsl.gitcode.com/zh/guide/data-types.html)：dtype 与[转换规则](https://cannbot-dsl.gitcode.com/zh/guide/vector-conversion.html)。降低输入/累加精度不是默认授权手段，逐项核验舍入点以及 [vcast](https://cannbot-dsl.gitcode.com/zh/api/simd/compute/vector/conversion/vcast.html) 的舍入模式和饱和规则。FTZ 行为需单独核验。
+- [synchronization](https://cannbot-dsl.gitcode.com/zh/guide/memory-model.html)：同步语义。编译器结合 Tensor 访问生成同步；不能删除仍负责可见性或生命周期的同步（族库流水建模通用规则）。
 
 ## 跨族专题经验（暂记，未沉淀为库）
 

@@ -11,7 +11,7 @@ import cannbotdsl as cb
 from cannbotdsl import reg as rr
 ```
 
-布局与物理范围见 [布局与尾块](layout-tail.md)，选槽见 [RingBuffer 与 Buffer](channel-buffer.md)，容量见 [Workspace](workspace.md)，完成等待见 [同步](synchronization.md)，块内向量接口见 [VF](vf.md)。
+布局与物理范围见 [布局与尾块](layout-tail.md)，选槽见 [RingBuffer 与 Buffer](ring-buffer.md)，容量见 [Workspace](workspace.md)，完成等待见 [同步](synchronization.md)，块内向量接口见 [VF](vf.md)。
 
 ## MV01．合并同一阶段的规则小搬运
 

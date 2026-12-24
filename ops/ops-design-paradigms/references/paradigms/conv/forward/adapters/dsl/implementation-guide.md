@@ -22,8 +22,8 @@
 |-----------|----------|------|
 | fmap：GM → L1（整行带） | 仅在上下/深度越界时 `cube_fill_l1_zero(band)` + `cube_sync_pipe(MTE2)`；随后一条 `mem_copy(band[row0·W : row1·W, 0:count], x[ci, plane, row0·W:row1·W].permute(1,0))` | 行带按**输入整行宽 W** 存放，连续多行一次搬完（`row1-row0 = band_rows`）；左右越界由 load3d 的 `pad_left/pad_right` 处理，不再逐行搬运 |
 | weight：GM → L1（OIHW → NZ） | 启动时整块零填一次 → 每个 `(kd, ci)` 步 `mem_copy(NZ 视图, weight[co, ci, kd·rs:(kd+1)·rs].permute(0,2,1))` | 分形尾部的零只在启动时写一次；驻留模式下每个 `(batch,n)` 分组搬一次整组权重 |
-| fmap：L1 → L0A（滑窗展开） | `load3d(dst, band, Load3DFeatureMap(height=band_rows, width=W, channels=CT, pad_left, pad_right), Load3DWindow(m_start=<展平输出偏移>, m_extent=rows, k_extent=K), destination=Load3DDestination(k_stride_fractals=MT//16))` | `m_start` 以**输出坐标**计（步长由硬件乘）；左右 pad 由硬件零填充；上下/深度越界由行带零填承担 |
-| weight：L1 → L0B | `mem_copy(b_write, from_tensor(packed, layout=(NT,K), data_format="nz"))` | 每个归约步只读一次（`next_read()` 与写入配对），供全部 M 子块复用 |
+| fmap：L1 → L0A（滑窗展开） | `load3d(dst, band, feature=Load3DFeatureMap(height=band_rows, width=W, channels=CT, pad_left=pad_left, pad_right=pad_right), window=Load3DWindow(m_start=out_col, m_extent=rows, k_extent=K), filter=(Kh, Kw), stride=(Sh, Sw), dilation=(Dh, Dw), destination=Load3DDestination(k_stride_fractals=MT//16))` | `m_start` 以**输出坐标**计（步长由硬件乘）；左右 pad 由硬件零填充；上下/深度越界由行带零填承担 |
+| weight：L1 → L0B | `mem_copy(b_write, from_tensor(packed, layout=make_layout((NT, K)), data_format="nz"))` | 每个归约步只读一次（`next_read()` 与写入配对），供全部 M 子块复用 |
 | MMAD | `matmul(acc[sub], a, b, init=(step==0), bias=...)` | 每个 M 子块一个独立 L0C 累加器；`init` 为 i1 SSA，运行期选择初始化/累加 |
 | output：L0C → GM | `mem_copy(output[ch, row_base+sub_begin : ...].permute(1,0), acc[sub][0:ext, 0:n_actual].convert(fp16))` | 每个子块单独写回；输出按 `(Co, Od·Oh·Ow)` 展平，天然支持跨输出行 |
 
@@ -118,18 +118,24 @@ tasks         = groups · spatial_tasks
 ```python
 @c.kernel
 def kernel(self, x, weight, bias, output):
-    features = RingBuffer(L1, fp16, (band, CT), depth=depth, "nz", physical_layout=...)
-    weights  = Buffer(L1, fp16, (steps*weight_elements,), "nd") if resident else \
-               RingBuffer(L1, fp16, (weight_elements,), depth=1, "nd")
-    left     = RingBuffer(L0A, fp16, (MT, K), depth=depth)
-    right    = RingBuffer(L0B, fp16, (NT, K), depth=depth)
-    accs     = [Buffer(L0C, fp32, (MT, NT)) for _ in range(nsubs)]   # 每个子块一份
-    if has_bias: bias_l1 = Buffer(L1, fp16, (NT,), "nd"); bias_table = Buffer(BIAS, fp32, (NT,), "nd")
+    # feature_layout 为行带的静态物理布局，构造方式见 example/conv/conv_dsl.py
+    features = RingBuffer(MemLoc.L1, fp16, make_layout((band, CT)), depth=depth,
+                          data_format="nz", physical_layout=feature_layout)
+    if resident:
+        weights = Buffer(MemLoc.L1, fp16, make_layout((steps * weight_elements,)), data_format="nd")
+    else:
+        weights = RingBuffer(MemLoc.L1, fp16, make_layout((weight_elements,)), depth=1, data_format="nd")
+    left = RingBuffer(MemLoc.L0A, fp16, make_layout((MT, K)), depth=depth)
+    right = RingBuffer(MemLoc.L0B, fp16, make_layout((NT, K)), depth=depth)
+    accs = [Buffer(MemLoc.L0C, fp32, make_layout((MT, NT))) for _ in range(nsubs)]
+    if has_bias:
+        bias_l1 = Buffer(MemLoc.L1, fp16, make_layout((NT,)), data_format="nd")
+        bias_table = Buffer(MemLoc.BIAS, fp32, make_layout((NT,)), data_format="nd")
 
     # 权重缓冲只在启动时整块清零一次，之后只覆写有效 rs 行/通道
     if resident: _fill_zero(weights, steps*weight_elements//C0)
     else:
-        for _ in range(depth): _fill_zero(weights.next_write(), weight_elements//C0)
+        for _ in c.range_constexpr(depth): _fill_zero(weights.next_write(), weight_elements//C0)
     c.cube_sync_pipe(PIPE.MTE2)
 
     # 本核连续任务区间
@@ -142,19 +148,19 @@ def kernel(self, x, weight, bias, output):
         batch, n_tile  = group // channel_tiles, group % channel_tiles
         row_index = spatial // width_tiles
         out_depth, out_row = row_index // oh_groups, (row_index % oh_groups) * mrows
-        out_col = (spatial % width_tiles) * ms           # ms = nsubs·MT（width_tiles=1 时为 0）
+        out_col = (spatial % width_tiles) * ms           # ms = nsubs * MT（width_tiles=1 时为 0）
         row_count = min(mrows, Oh - out_row)
         total_m   = row_count * Ow
-        band_rows = PH + (row_count - 1)·Sh
-        input_row = out_row·Sh - pad_top
-        input_depth = out_depth·Sd - pad_front
-        row_base  = out_depth·Oh·Ow + out_row·Ow
+        band_rows = PH + (row_count - 1) * Sh
+        input_row = out_row * Sh - pad_top
+        input_depth = out_depth * Sd - pad_front
+        row_base  = out_depth * Oh * Ow + out_row * Ow
         last_begin = (max(out_col, out_col+total_m-MT) if mrows > 1
                       else max(0, Ow-MT))
         if resident:
             if group != last_group:                 # 动态 if，循环携带 last_group
-                for kd in range(Kd):                 # 编译期展开
-                    for chunk in range(ci_tiles):
+                for kd in c.range_constexpr(Kd):                 # 编译期展开
+                    for chunk in c.range_constexpr(ci_tiles):
                         _load_weight(weights, weight, n_tile, kd, chunk,
                                      (kd*ci_tiles+chunk)*weight_elements*2)
                 if has_bias: _load_bias(...)
@@ -162,23 +168,28 @@ def kernel(self, x, weight, bias, output):
         elif has_bias:
             _load_bias(...)
         step = 0
-        for kd in range(Kd):                         # 编译期展开
-            for chunk in range(ci_tiles):            # 编译期展开
+        for kd in c.range_constexpr(Kd):                         # 编译期展开
+            for chunk in c.range_constexpr(ci_tiles):            # 编译期展开
                 feature = features.next_write()
-                _load_feature(feature, x, batch, input_depth + kd·Dd,
+                _load_feature(feature, x, batch, input_depth + kd * Dd,
                               input_row, band_rows, chunk)
-                if resident: packed = from_tensor(weights, (weight_elements,), offset=...)
-                else:        packed = weights.next_write(); _load_weight(...)
-                mem_copy(right.next_write(), from_tensor(packed, (NT,K), "nz"))
+                if resident:
+                    packed = from_tensor(weights, layout=make_layout((weight_elements,)),
+                                         offset=step * weight_elements * 2)
+                else:
+                    packed = weights.next_write()
+                    _load_weight(...)
+                mem_copy(right.next_write(), from_tensor(packed, layout=make_layout((NT, K)), data_format="nz"))
                 b = right.next_read()                # 每个 step 只读一次，供所有子块复用
-                for sub in range(nsubs):             # 编译期展开
-                    sub_begin = min(out_col + sub·MT, last_begin)
+                for sub in c.range_constexpr(nsubs):             # 编译期展开
+                    sub_begin = min(out_col + sub * MT, last_begin)
                     ext = min(MT, out_col + total_m - sub_begin)
                     _load_a(left.next_write(), feature, sub_begin, ext)
-                    matmul(accs[sub], left.next_read(), b, init=(step == 0), bias=...)
+                    matmul(accs[sub], left.next_read(), b, init=(step == 0),
+                           bias=bias_table if has_bias else None)
                 step += 1
-        for sub in range(nsubs):                     # 编译期展开
-            sub_begin = min(out_col + sub·MT, last_begin)
+        for sub in c.range_constexpr(nsubs):                     # 编译期展开
+            sub_begin = min(out_col + sub * MT, last_begin)
             ext = min(MT, out_col + total_m - sub_begin)
             mem_copy(output[ch, row_base+sub_begin : ...].permute(1,0),
                      accs[sub][0:ext, 0:n_actual].convert(fp16))

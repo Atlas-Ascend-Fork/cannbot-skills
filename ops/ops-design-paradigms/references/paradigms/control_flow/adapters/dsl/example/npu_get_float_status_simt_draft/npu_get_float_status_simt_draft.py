@@ -67,7 +67,7 @@ def _clear_side_effect(data: Tensor, output: Tensor, dup_size: cbd.Constexpr[int
     DSL 侧指令序列与 AscendC Duplicate 不同——结论不可平移，逐平台闭环
     （clear→get==0）。
     """
-    buf = Buffer(MemLoc.UB, (dup_size,), dtypes.float16)
+    buf = Buffer(MemLoc.UB, dtypes.float16, cbd.make_layout((dup_size,)))
     with vf(mode="simd"):  # ① 副作用段：向量单元活动（值无意义）
         m = full_mask()
         for i in cbd.range_constexpr(SIDE_EFFECT_DUPS):

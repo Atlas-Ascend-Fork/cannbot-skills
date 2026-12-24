@@ -23,7 +23,7 @@
 | VF 链 | `vne(x,x)` 标 NaN → `vgt/vlt + vselect` 截断 → `floor(z+0.5)` → `vcast int32` → `vcast float32` → 减 `quant_zero` → `vselect(x, y, nan)` 直通 → `vstore` 只写有效 lane | 同文件 §3.3 |
 | 特殊值 | NaN 直通（仅末尾恢复，不预净化）；±Inf 截断到端点格点；空 Tensor 不编译不启动；`num_bits=16` 时 floor 后减零点 | 同文件 §3.3–§5 |
 | 验证 | 单 VL 含 NaN/±Inf（`n=6`）、`n=1000`、尾段（`n=4097`）、核数收缩（`n=10000`）、多 tile（`n=2e6`）、空 Tensor、`num_bits=16`、窄域、`@export` canonical 变体 | 同文件 §5 |
-| 能力依据 | 目标版本实际 API 签名、`VECTOR_REG_WIDTH`、`get_mem_size`、`get_platform_info`、RingBuffer/`mem_copy`/`v*` 的存在性 | [capability-mapping.md](capability-mapping.md) |
+| 能力依据 | 目标版本实际 API 签名、目标架构的向量寄存器字节数、`get_mem_size`、`get_platform_info`、RingBuffer/`mem_copy`/`v*` 的存在性 | [capability-mapping.md](capability-mapping.md) |
 
 ## 一致性检查
 

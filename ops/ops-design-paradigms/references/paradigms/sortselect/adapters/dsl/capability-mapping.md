@@ -20,12 +20,12 @@
 
 - `reg.vhistogram_frequency` 每次返回本块频数，多块需显式相加；不能假定目标寄存器自动累加。
 - `reg.vhistogram_accumulate` 计算 inclusive 累计直方图，并接回前一块状态；减去频数得到 exclusive 桶起点。u8 的 `bin=0/1` 对应桶 0..127/128..255。
-- 四轮 2-bit 稳定分组使用位移、比较、`vgather_reg` 与 `vstore_unalign_begin → vsqueeze_and_storeunalign_init/store → finalize`。四轮位于同一个 SIMD VF，每轮一个 cursor 连续写全部块，末尾统一 finalize 并建立 VST/VLD 依赖。每块原位重排 byte_order。
+- 四轮 2-bit 稳定分组使用位移、比较、`vgather_reg` 与 `vsqueeze_and_storeunalign_init(byte_order) → vsqueeze_and_storeunalign(..., mask=selected) → vsqueeze_and_storeunalign_finalize`。四轮位于同一个 SIMD VF，每轮一个 cursor 连续写全部块，末尾统一 finalize 并建立 VST/VLD 依赖。每块原位重排 byte_order。
 - 最后按桶起点、块内排序位置和本块桶前缀计算全局 permutation，`vscatter` 写出后再 gather 键和原索引。填充字节置 255，但直方图与最终散射只计真实元素；稳定排序保证同值填充留在有效尾部之后。
 
 共用 `sort_local_keys` 的字节提取与 key/index 重排也使用 SIMD：`extract_key_digit` 通过 uint32 视图、移位和 DeInterleave 提取字节，`update_keys_and_ids` 用元素索引 UB Gather，64 位键按双字 gather/interleave。连续 32 位单核/two-stage 的构键采用 DMA+SIMD；其他构键、最终恢复及窄类型单核特化仍含 SIMT。具体源码映射见 [toolkit Radix 移植](toolkit-radix-port.md)。
 
-本例通过下层接口组合排序能力，未使用原生 Sort/Sort32/MrgSort 高阶封装；`reg.vmerge` 是 mask 选择，不能代替有序序列归并。
+本例通过下层接口组合排序能力，未使用原生 Sort/Sort32/MrgSort 高阶封装；`reg.vselect(x, y, cond_mask=mask)` 是 mask 选择，不能代替有序序列归并。
 
 ## 多核前缀与数据通道
 

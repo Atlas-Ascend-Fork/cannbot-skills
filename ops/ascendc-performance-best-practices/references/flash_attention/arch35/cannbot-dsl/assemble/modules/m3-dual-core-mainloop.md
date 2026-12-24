@@ -2,7 +2,7 @@
 
 # 积木模块 M3：双核主循环积木——AIC/AIV tick 主循环与跨核交接胶水（源 L757-1636，含 @kernel 入口）
 
-> **为什么**：AIC 的 QK→PV 相位落后 1 tick，句柄必须跨 tick carry，否则 PV 读错代；AIV 侧 I→G→S→U 延迟线的 tap 深度错会读写竞速。这些跨拍约束只能住在类里（胶水随类走的根因），见 [流水建模](../../optimize/2-pipeline-modeling.md) §2/§3。
+> **为什么**：AIC 的 QK→PV 相位落后 1 tick，句柄必须跨 tick carry，否则 PV 读错代；AIV 侧 I→G→S→U 延迟线的取数拍数错会读写竞速。这些跨拍约束只能住在类里（胶水随类走的根因），见 [流水建模](../../optimize/2-pipeline-modeling.md) §2/§3。
 ```python
 @kernel(profile=cannbotdsl.ProfileSpec(
     name="SparseFlashAttention_DSL", op_type="SparseFlashAttention_DSL",
@@ -62,28 +62,25 @@ class _SparseFlashAttentionKernel:
             preload_num=SOFTMAX_STATE_SLOTS,
         )
 
-        self.qk_ub = Channel(
-            MemLoc.UB,
-            (self.vec_m, TILE_S2),
-            dtypes.float32,
+        self.qk_ub = RingBuffer(
+            MemLoc.UB, dtypes.float32, make_layout((self.vec_m, TILE_S2)),
             depth=2,
-            kind=ChannelKind.CrossCore,
         )
-        self.pv_halves = [Channel(
-            MemLoc.UB, (self.vec_m * 2, 256), dtypes.float32,
-            depth=1, kind=ChannelKind.CrossCore,
+        self.pv_halves = [RingBuffer(
+            MemLoc.UB, dtypes.float32, make_layout((self.vec_m * 2, 256)),
+            depth=1,
         ) for _ in range(2)]
         # Both AIV partitions form one P tile for the AIC.
-        self.p_channel = Channel(
-            MemLoc.L1, (group_size, TILE_S2), dtype_16,
-            depth=1, kind=ChannelKind.CrossCore,
+        self.p_channel = RingBuffer(
+            MemLoc.L1, dtype_16, make_layout((group_size, TILE_S2)),
+            depth=1,
         )
 
         # Ping-pong sparse loads on Vec0: depth=2 lets the gather DMA (mte2) of
         # the next chunk overlap the nd2nz (vec) of the current chunk, which is
         # the AIV critical path now that nd2nz runs on the vector core.
         self.stage0 = [
-            Buffer(MemLoc.UB, (GATHER_CHUNK_ROWS, self.qk_dim), dtype_16)
+            Buffer(MemLoc.UB, dtype_16, make_layout((GATHER_CHUNK_ROWS, self.qk_dim)))
             for _ in range(2)
         ]
 
@@ -92,31 +89,31 @@ class _SparseFlashAttentionKernel:
         # the nd2nz transform off the cube core onto the vector core).
         self.nz_staging = [
             Buffer(
-                MemLoc.UB, (GATHER_CHUNK_ROWS, DIM_NOPE), dtype_16,
+                MemLoc.UB, dtype_16, make_layout((GATHER_CHUNK_ROWS, DIM_NOPE)),
                 data_format="nz",
-                n1_pad=NZ_BLOCK_BYTES // BYTES_PER_16BIT_ELEMENT,
+                physical_layout=_nz_layout(
+                    GATHER_CHUNK_ROWS, DIM_NOPE, NZ_BLOCK_BYTES // BYTES_PER_16BIT_ELEMENT,
+                ),
             )
             for _ in range(2)
         ]
-        # Carry each consumed KV L1 handle from the QK stage to the PV stage.
-        self._kv_handles = [None] * PIPELINE_SLOT_COUNT
 
         # Load indices one Vector tick ahead, so gather does not wait for
         # the preceding softmax/update before issuing its GM reads.
         self.idx_buf = [Buffer(
-            MemLoc.UB, (1, TILE_S2), dtypes.int32
+            MemLoc.UB, dtypes.int32, make_layout((1, TILE_S2))
         ) for _ in range(2)]
 
-        # Channels order GM transfers around Vec1 softmax state updates.
-        self.sink_state = Channel(
-            MemLoc.UB, (self.vec_m, 1), dtypes.float32, depth=1
-        ).produce()
-        self.lse_max_state = Channel(
-            MemLoc.UB, (self.vec_m, 1), dtypes.float32, depth=1
-        ).produce()
-        self.lse_sum_state = Channel(
-            MemLoc.UB, (self.vec_m, 1), dtypes.float32, depth=1
-        ).produce()
+        # State buffers for transfers around Vec1 softmax updates.
+        self.sink_state = RingBuffer(
+            MemLoc.UB, dtypes.float32, make_layout((self.vec_m, 1)), depth=1
+        ).next_write()
+        self.lse_max_state = RingBuffer(
+            MemLoc.UB, dtypes.float32, make_layout((self.vec_m, 1)), depth=1
+        ).next_write()
+        self.lse_sum_state = RingBuffer(
+            MemLoc.UB, dtypes.float32, make_layout((self.vec_m, 1)), depth=1
+        ).next_write()
 
     def __call__(
         self,
@@ -179,31 +176,28 @@ class _SparseFlashAttentionKernel:
         sparse_end = dtypes.int64(0)
         is_query_active = dtypes.int64(0)
 
-        # Nonempty tasks cover at most one KV tile; EMPTY_QUERY_ID marks a bubble.
-        task_pipeline = DelayLineGroup(
-            PIPELINE_STAGE_COUNT,
-            "query_id",
-            "valid_kv_count",
-            "is_first_block",
-            "is_last_block",
-            "is_query_active",
-        )
+        # Keep each task descriptor until the last consumer has read it.
+        depth = PIPELINE_STAGE_COUNT
+        task_query_id = Array(dtypes.int64, depth)
+        task_valid_kv_count = Array(dtypes.int64, depth)
+        task_is_first_block = Array(dtypes.int64, depth)
         # Each tick gathers a new KV tile while older tiles move through
-        # QK, softmax/PV, and output. The final three ticks drain the pipeline.
+        # the following stages. Keep the drain ticks for delayed consumers.
         max_gather_tasks = query_count * (
             (self.sparse_count + TILE_S2 - 1) // TILE_S2
         )
         # CrossCore KV handoff: the AIV gather produces one L1 slot per tile and
         # the cube side consumes it once. QK reads the freshly consumed handle
         # and then advances to the next; PV reuses the handle QK read one tick
-        # earlier (carried via kv_pv), so a single produce feeds both readers.
+        # earlier (pv_lo, pv_hi), so both stages read the same slot.
         if query_count > 0:
             self.matmul.load_q_wide(self._query_tile(query, first_query, head_offset), first_query % 2)
-        kv_lo = self.matmul.right_lower.consume()
-        kv_hi = self.matmul.right_upper.consume()
+        kv_lo = self.matmul.right_lower.next_read()
+        kv_hi = self.matmul.right_upper.next_read()
         pv_lo, pv_hi = kv_lo, kv_hi
         for tick in range(max_gather_tasks + PIPELINE_DRAIN_TICKS):
             next_lo, next_hi = pv_lo, pv_hi
+            write_slot = tick % depth
             # Stage 0: gather a KV tile and register its task.
             if current_query < query_end:
                 # A new Query needs its batch and valid sparse range.
@@ -233,56 +227,51 @@ class _SparseFlashAttentionKernel:
 
                 # The last block lets the gather stage move to the next Query.
                 is_last_block = 1 if sparse_idx >= sparse_end else 0
-                task_pipeline.push(
-                    query_id=current_query,
-                    valid_kv_count=valid_kv_count,
-                    is_first_block=is_first_block,
-                    is_last_block=is_last_block,
-                    is_query_active=is_query_active,
-                )
+                task_query_id[write_slot] = current_query
+                task_valid_kv_count[write_slot] = valid_kv_count
+                task_is_first_block[write_slot] = is_first_block
                 is_first_block = 0
                 if is_last_block != 0:
                     current_query += 1
                     is_first_block = 1
             else:
                 # Fill unused ticks so older tasks can finish the pipeline.
-                task_pipeline.push(
-                    query_id=EMPTY_QUERY_ID,
-                    valid_kv_count=0,
-                    is_first_block=0,
-                    is_last_block=0,
-                    is_query_active=0,
-                )
+                task_query_id[write_slot] = EMPTY_QUERY_ID
+                task_valid_kv_count[write_slot] = 0
+                task_is_first_block[write_slot] = 0
 
             # Stage 1: compute QK for the tile gathered one tick ago.
             if tick >= 1:
-                qk_task = task_pipeline.tap(1)
-                if qk_task.query_id >= 0 and qk_task.valid_kv_count > 0:
-                    if qk_task.is_first_block != 0:
-                        self.matmul.load_q_tail(self._query_tile(query, qk_task.query_id, head_offset))
-                    self._stage_qk(kv_lo, kv_hi, qk_task.valid_kv_count, qk_task.query_id % 2)
+                qk_slot = (tick - 1) % depth
+                qk_query_id = task_query_id[qk_slot]
+                qk_valid_kv_count = task_valid_kv_count[qk_slot]
+                qk_is_first_block = task_is_first_block[qk_slot]
+                if qk_query_id >= 0 and qk_valid_kv_count > 0:
+                    if qk_is_first_block != 0:
+                        self.matmul.load_q_tail(self._query_tile(query, qk_query_id, head_offset))
+                    self._stage_qk(kv_lo, kv_hi, qk_valid_kv_count, qk_query_id % 2)
                     next_lo, next_hi = kv_lo, kv_hi
-                    kv_lo = self.matmul.right_lower.consume()
-                    kv_hi = self.matmul.right_upper.consume()
+                    kv_lo = self.matmul.right_lower.next_read()
+                    kv_hi = self.matmul.right_upper.next_read()
                 # Empty queries still prefetch the next generation, but submit
                 # neither QK nor tail. A following nonempty query therefore
                 # never relies on a skipped producer.
-                if qk_task.query_id >= 0 and qk_task.is_first_block != 0:
-                    if qk_task.query_id + 1 < query_end:
-                        self.matmul.load_q_wide(self._query_tile(query, qk_task.query_id + 1, head_offset), (qk_task.query_id + 1) % 2)
+                if qk_query_id >= 0 and qk_is_first_block != 0:
+                    if qk_query_id + 1 < query_end:
+                        self.matmul.load_q_wide(self._query_tile(query, qk_query_id + 1, head_offset), (qk_query_id + 1) % 2)
 
-
-            # Stage 2: update online softmax and compute PV for the tile
-            # gathered two ticks ago.
+            # Stage 2: compute PV for the task registered two AIC ticks ago.
             if tick >= 2:
-                compute_task = task_pipeline.tap(2)
-                if compute_task.query_id >= 0:
-                    if compute_task.valid_kv_count > 0:
-                        self._stage_pv(pv_lo, pv_hi, compute_task.valid_kv_count, compute_task.is_first_block)
+                compute_slot = (tick - 2) % depth
+                compute_query_id = task_query_id[compute_slot]
+                compute_valid_kv_count = task_valid_kv_count[compute_slot]
+                compute_is_first_block = task_is_first_block[compute_slot]
+                if compute_query_id >= 0:
+                    if compute_valid_kv_count > 0:
+                        self._stage_pv(pv_lo, pv_hi, compute_valid_kv_count, compute_is_first_block)
 
             # Carry the QK handles one tick so PV reads the same published slot.
             pv_lo, pv_hi = next_lo, next_hi
-            task_pipeline.advance()
 
     @jit
     def _vector_program(
@@ -321,32 +310,28 @@ class _SparseFlashAttentionKernel:
         sparse_end = dtypes.int64(0)
         is_query_active = dtypes.int64(0)
 
-        # Nonempty tasks cover at most one KV tile; EMPTY_QUERY_ID marks a bubble.
-        task_pipeline = DelayLineGroup(
-            PIPELINE_STAGE_COUNT + 1,
-            "query_id",
-            "valid_kv_count",
-            "is_first_block",
-            "is_last_block",
-            "is_query_active",
-            "sparse_idx", "sparse_end", "batch",
-        )
+        # Keep each task descriptor until the last consumer has read it.
+        depth = PIPELINE_STAGE_COUNT + 1
+        task_query_id = Array(dtypes.int64, depth)
+        task_valid_kv_count = Array(dtypes.int64, depth)
+        task_is_first_block = Array(dtypes.int64, depth)
+        task_is_last_block = Array(dtypes.int64, depth)
+        task_is_query_active = Array(dtypes.int64, depth)
         # Each tick gathers a new KV tile while older tiles move through
-        # QK, softmax/PV, and output. The final three ticks drain the pipeline.
+        # the following stages. Keep the drain ticks for delayed consumers.
         max_gather_tasks = query_count * (
             (self.sparse_count + TILE_S2 - 1) // TILE_S2
         )
         # CrossCore KV handoff: each AIV pushes its 64-row half into one of the
         # two CrossCore L1 rings; the cube consumes each slot once per tile and
         # carries the same handles from QK to the following PV.
-        kv_lo = self.matmul.right_lower.produce()
-        kv_hi = self.matmul.right_upper.produce()
+        kv_lo = self.matmul.right_lower.next_write()
+        kv_hi = self.matmul.right_upper.next_write()
         for tick in range(max_gather_tasks + PIPELINE_DRAIN_TICKS + 1):
             gather_n = dtypes.int64(0)
             gather_query = current_query
             gather_idx = sparse_idx
-            gather_end = sparse_end
-            gather_batch = batch
+            write_slot = tick % depth
             # Stage 0: gather a KV tile and register its task.
             if current_query < query_end:
                 # A new Query needs its batch and valid sparse range.
@@ -375,34 +360,26 @@ class _SparseFlashAttentionKernel:
                     gather_n = valid_kv_count
                     gather_query = current_query
                     gather_idx = sparse_idx
-                    gather_end = sparse_end
-                    gather_batch = batch
                     sparse_idx += valid_kv_count
 
                 # The last block lets the gather stage move to the next Query.
                 is_last_block = 1 if sparse_idx >= sparse_end else 0
-                task_pipeline.push(
-                    query_id=current_query,
-                    valid_kv_count=valid_kv_count,
-                    is_first_block=is_first_block,
-                    is_last_block=is_last_block,
-                    is_query_active=is_query_active,
-                    sparse_idx=gather_idx, sparse_end=gather_end, batch=gather_batch,
-                )
+                task_query_id[write_slot] = current_query
+                task_valid_kv_count[write_slot] = valid_kv_count
+                task_is_first_block[write_slot] = is_first_block
+                task_is_last_block[write_slot] = is_last_block
+                task_is_query_active[write_slot] = is_query_active
                 is_first_block = 0
                 if is_last_block != 0:
                     current_query += 1
                     is_first_block = 1
             else:
                 # Fill unused ticks so older tasks can finish the pipeline.
-                task_pipeline.push(
-                    query_id=EMPTY_QUERY_ID,
-                    valid_kv_count=0,
-                    is_first_block=0,
-                    is_last_block=0,
-                    is_query_active=0,
-                    sparse_idx=0, sparse_end=0, batch=0,
-                )
+                task_query_id[write_slot] = EMPTY_QUERY_ID
+                task_valid_kv_count[write_slot] = 0
+                task_is_first_block[write_slot] = 0
+                task_is_last_block[write_slot] = 0
+                task_is_query_active[write_slot] = 0
 
             # I(t) is independent of A(t-1). The latter reads a descriptor
             # whose VF producer was issued before the preceding tick's E.
@@ -410,38 +387,39 @@ class _SparseFlashAttentionKernel:
                 self._gather_setup(tick % 2, gather_query, gather_idx, gather_n, indices)
             gather_n = dtypes.int64(0)
             if tick >= 1:
-                gather_task = task_pipeline.tap(1)
-                if gather_task.query_id >= 0:
-                    gather_n = gather_task.valid_kv_count
-                    gather_query = gather_task.query_id
-                    gather_idx = gather_task.sparse_idx
-                    gather_end = gather_task.sparse_end
-                    gather_batch = gather_task.batch
+                gather_slot = (tick - 1) % depth
+                gather_query_id = task_query_id[gather_slot]
+                gather_valid_kv_count = task_valid_kv_count[gather_slot]
+                if gather_query_id >= 0:
+                    gather_n = gather_valid_kv_count
 
             if gather_n > 0:
                 self._gather_chunks(kv_lo, kv_hi, key.view(-1), 0, 2, (tick - 1) % 2, gather_n)
 
-            # Stage 2: update online softmax and compute PV for the tile
-            # gathered two ticks ago.
+            # Consume the score for the task registered three ticks ago.
             if tick >= 3:
-                compute_task = task_pipeline.tap(3)
-                if compute_task.query_id >= 0:
-                    state_slot = compute_task.query_id % SOFTMAX_STATE_SLOTS
-                    if compute_task.is_first_block != 0:
+                compute_slot = (tick - 3) % depth
+                compute_query_id = task_query_id[compute_slot]
+                compute_valid_kv_count = task_valid_kv_count[compute_slot]
+                compute_is_first_block = task_is_first_block[compute_slot]
+                compute_is_query_active = task_is_query_active[compute_slot]
+                if compute_query_id >= 0:
+                    state_slot = compute_query_id % SOFTMAX_STATE_SLOTS
+                    if compute_is_first_block != 0:
                         self._init_query_state(
                             sinks,
                             head_offset,
                             (
-                                compute_task.valid_kv_count
-                                if compute_task.is_query_active != 0
+                                compute_valid_kv_count
+                                if compute_is_query_active != 0
                                 else -1
                             ),
                             state_slot,
                         )
-                    if compute_task.valid_kv_count > 0:
+                    if compute_valid_kv_count > 0:
                         self._stage_softmax(
-                            compute_task.is_first_block,
-                            compute_task.valid_kv_count,
+                            compute_is_first_block,
+                            compute_valid_kv_count,
                             (tick - 3) % SOFTMAX_STATE_SLOTS,
                             state_slot,
                             scale,
@@ -449,26 +427,29 @@ class _SparseFlashAttentionKernel:
 
             if gather_n > 0:
                 self._gather_chunks(kv_lo, kv_hi, key.view(-1), 2, 4, (tick - 1) % 2, gather_n)
-                kv_lo = self.matmul.right_lower.produce()
-                kv_hi = self.matmul.right_upper.produce()
+                kv_lo = self.matmul.right_lower.next_write()
+                kv_hi = self.matmul.right_upper.next_write()
 
             # Stage 3: accumulate or finalize the tile gathered three ticks ago.
             if tick >= 4:
-                output_task = task_pipeline.tap(4)
-                if output_task.query_id >= 0:
+                output_slot = (tick - 4) % depth
+                output_query_id = task_query_id[output_slot]
+                output_valid_kv_count = task_valid_kv_count[output_slot]
+                output_is_first_block = task_is_first_block[output_slot]
+                output_is_last_block = task_is_last_block[output_slot]
+                if output_query_id >= 0:
                     self._stage_output(
-                        output_task.is_first_block,
-                        output_task.is_last_block,
-                        output_task.valid_kv_count,
+                        output_is_first_block,
+                        output_is_last_block,
+                        output_valid_kv_count,
                         (tick - 4) % SOFTMAX_STATE_SLOTS,
-                        output_task.query_id,
+                        output_query_id,
                         head_offset,
                         output,
                         maxima,
                         sums,
                     )
 
-            task_pipeline.advance()
 
     @jit
     def _fill_softmax_sum_one(self, state_slot=0):
@@ -479,17 +460,17 @@ class _SparseFlashAttentionKernel:
 
     @jit
     def _store_softmax_state(self, max_token, sum_token, state_slot=0):
-        mem_copy(reinterpret(self.lse_max_state, shape=(self.vec_m, 1)),
+        mem_copy(from_tensor(self.lse_max_state, layout=make_layout((self.vec_m, 1))),
                  self.vector.sm_max_tb[state_slot])
         mem_copy(
             max_token.partition(dim=0, part_id=self.subblock_idx),
-            reinterpret(self.lse_max_state, shape=(self.vec_m, 1)),
+            from_tensor(self.lse_max_state, layout=make_layout((self.vec_m, 1))),
         )
-        mem_copy(reinterpret(self.lse_sum_state, shape=(self.vec_m, 1)),
+        mem_copy(from_tensor(self.lse_sum_state, layout=make_layout((self.vec_m, 1))),
                  self.vector.sm_sum_tb[state_slot])
         mem_copy(
             sum_token.partition(dim=0, part_id=self.subblock_idx),
-            reinterpret(self.lse_sum_state, shape=(self.vec_m, 1)),
+            from_tensor(self.lse_sum_state, layout=make_layout((self.vec_m, 1))),
         )
 
     @jit
@@ -635,6 +616,11 @@ class _SparseFlashAttentionKernel:
                     for elem in range(GATHER_CHUNK_ROWS * DIM_NOPE // 128):
                         rr.vstore(stage, elem * 128, zero, mask)
                 self._gather_chunk_rows(stage, key_flat, desc_slot, chunk, local_rows, False)
+        # Restore static NZ pitches on the two loop-carried L1 handles.
+        logical = make_layout((TILE_S2 // 2, DIM_NOPE))
+        physical = _nz_layout(TILE_S2 // 2, DIM_NOPE)
+        kv_lo = from_tensor(kv_lo, layout=logical, physical_layout=physical)
+        kv_hi = from_tensor(kv_hi, layout=logical, physical_layout=physical)
         # Both 16-row DMA batches are in flight before VECTOR consumes either.
         for chunk in range_constexpr(chunk_start, chunk_end):
             ready = self.stage0[chunk % 2]
@@ -673,20 +659,20 @@ class _SparseFlashAttentionKernel:
         """Compute QK from the AIV-published NZ KV tile (no cube-side nd2nz).
 
         ``kv_lo``/``kv_hi`` are the CrossCore handles consumed in the pipeline
-        loop; the first data access waits on the Channel's cross-core publish.
+        loop; the first data access depends on the AIV write to the same slot.
         """
         self.matmul.compute_qk(kv_lo, kv_hi, valid_n, q_slot)
         self.matmul.store_score(self.qk_ub, valid_n)
 
     @jit
     def _store_p(self):
-        self.vector.store_p(self.p_channel.produce())
+        self.vector.store_p(self.p_channel.next_write())
 
     @jit
     def _stage_pv(self, kv_lo, kv_hi, valid_n, first):
         # Same CrossCore KV handles the QK stage read, carried one tick forward.
-        self.matmul.compute_pv(kv_lo, kv_hi, self.p_channel.consume(), valid_n,
-                               self.pv_halves[0].produce(), self.pv_halves[1].produce(), first)
+        self.matmul.compute_pv(kv_lo, kv_hi, self.p_channel.next_read(), valid_n,
+                               self.pv_halves[0].next_write(), self.pv_halves[1].next_write(), first)
 
     @jit
     def _cross_init_state(self, state_slot, valid_count):
@@ -812,15 +798,12 @@ class _SparseFlashAttentionKernel:
                                     (0, 0),
                                 )
                                 mem_copy(
-                                    reinterpret(self.sink_state, shape=(rows, 1)),
+                                    from_tensor(self.sink_state, layout=make_layout((rows, 1))),
                                     source,
                                 )
                                 mem_copy(
-                                    reinterpret(
-                                        self.vector.sm_max_tb[state_slot],
-                                        shape=(rows, 1),
-                                    ),
-                                    reinterpret(self.sink_state, shape=(rows, 1)),
+                                    from_tensor(self.vector.sm_max_tb[state_slot], layout=make_layout((rows, 1))),
+                                    from_tensor(self.sink_state, layout=make_layout((rows, 1))),
                                 )
                 self._fill_softmax_sum_one(state_slot)
 
@@ -835,7 +818,7 @@ class _SparseFlashAttentionKernel:
 
     @jit
     def _write_empty_query(self, output, query_id, head_offset):
-        zero_row = Channel(MemLoc.UB, (1, DIM_NOPE), self.dtype_16, depth=1).produce()
+        zero_row = RingBuffer(MemLoc.UB, self.dtype_16, make_layout((1, DIM_NOPE)), depth=1).next_write()
         for row in range(AIV_ROW_CAPACITY):
             head = head_offset + self.subblock_idx * AIV_ROW_CAPACITY + row
             if head < self.head_count:
@@ -850,7 +833,7 @@ class _SparseFlashAttentionKernel:
     @jit
     def _stage_softmax(self, first, valid_n, slot, state_slot, scale):
         """Update online softmax and stage unnormalized weights for PV."""
-        qk = self.qk_ub.consume()
+        qk = self.qk_ub.next_read()
         if const_expr(not self.use_sinks):
             if first != 0:
                 self.vector.softmax_first(
@@ -874,7 +857,7 @@ class _SparseFlashAttentionKernel:
         dst = self._output_tile(output, query_id, 0, self.head_count)
         if valid_n > 0:
             for half in range_constexpr(2):
-                pv = self.pv_halves[half].consume()
+                pv = self.pv_halves[half].next_read()
                 self.vector.output_half(pv, self.vector.sm_sum_tb[state_slot],
                     self.vector.sm_exp_tb[slot], first, last, half,
                     dst, head_offset)

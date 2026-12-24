@@ -21,7 +21,7 @@
 | 能力真值与 API 白名单 | [capability-mapping.md](capability-mapping.md) |
 | DSL 场景写法与尾块 | [implementation-guide.md](implementation-guide.md) |
 | 值依赖输入 | [../../../common/value-depend-process.md](../../../common/value-depend-process.md) |
-| Host/Kernel 结构、布局尾块、Buffer/RingBuffer | 本仓 `ops/cannbot-dsl-best-practice/references/overall-implementation.md`、`references/patterns/layout-tail.md`、`references/patterns/channel-buffer.md` |
+| Host/Kernel 结构、布局尾块、Buffer/RingBuffer | 本仓 `ops/cannbot-dsl-best-practice/references/overall-implementation.md`、`references/patterns/layout-tail.md`、`references/patterns/ring-buffer.md` |
 
 ## 3 全局产出约束
 

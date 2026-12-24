@@ -40,12 +40,12 @@ See LICENSE in the root of the software repository for the full text of the Lice
 2. 阶段内反复读写的局部直方图用 **Buffer**（计数阶段内清 0 → 累加，不跨阶段交接）；仅当「计数」与「归并」真属两个执行阶段需多槽位流水交接时用 **RingBuffer**，`next_write()`（写游标）/`next_read()`（读游标）独立推进游标、无 FIFO 满/空检查（已上板实测，见 capability-mapping.md §4 规则 3）
 3. 单批 bins 数量由 Host 按运行时片上容量 + dtype 字节数计算后传入；对齐粒度以 [capability-mapping.md](capability-mapping.md) `` `ALIGN_GRANULARITY` `` 真值为准（= 32 字节；行宽填充元素数 = 32 / sizeof(HistT)）
 4. **Buffer 静态 shape**（capability-mapping.md §4 规则 5）：DSL Buffer 仅编译期静态 shape，分批 Buffer 建成 `` `batchTotalBins = min(totalBins, MAX_BATCH_BINS) ≤ MAX_BATCH_BINS` `` 不变量，Buffer 物理 shape 统一编译期 `` `MAX_BATCH_BINS` ``，运行时只用前 `` `batchTotalBins` `` 槽位；Host 负责 clamp
-5. 双缓冲（本范式 ascendc 侧为 `` `TQue` `` depth 2）在 DSL 侧对应「分批复用 + 计数/归并并行」：DSL 的 RingBuffer/搬运**已上板实测支持异步交接**（`RingBuffer(UB, int32, depth=2)` + `next_write()`计桶/`next_read()`flush，见 capability-mapping.md §4 规则 3）。depth 判据与 AscendC/通用层一致，均为 `` `totalBins×sizeof > 1024` `` 字节（见 capability-mapping.md §4 规则 10）；depth2 使单批容量减半，`` `MAX_BATCH_BINS` `` 的 depth 因子必须与同一 depth 一致
+5. 双缓冲（本范式 ascendc 侧为 `` `TQue` `` depth 2）在 DSL 侧对应「分批复用 + 计数/归并并行」：DSL 的 RingBuffer/搬运**已上板实测支持异步交接**（`RingBuffer(MemLoc.UB, dtypes.int32, make_layout((MAX_BATCH_BINS,)), depth=2)` + `next_write()`计桶/`next_read()`flush，见 capability-mapping.md §4 规则 3）。depth 判据与 AscendC/通用层一致，均为 `` `totalBins×sizeof > 1024` `` 字节（见 capability-mapping.md §4 规则 10）；depth2 使单批容量减半，`` `MAX_BATCH_BINS` `` 的 depth 因子必须与同一 depth 一致
 
 ## 4 原子累加、归并与同步
 
 1. **片上原子累加**（局部直方图计数步）：在 `` `cb.vf(mode="simt")` `` 内用 `` `cb.simt.atomic_add(local_hist.ptr(off), v)` ``（UB 地址，`` `LOCAL_HIST_ATOMIC` `` 已证实）。SIMT 多线程写同 bin 由原子加收敛；**不在** SIMT VF 内对 UB Buffer 做普通点赋值（capability-mapping.md §4 规则 7）
-2. **归并**（局部直方图归并步）：`` `mem_copy(hist[start:start+bins,], local_hist[0:bins,], atomic_add=True)` ``（`` `LOCAL_HIST_FLUSH` `` 已证实）；1-D 切片用单元素元组（规则 9）
+2. **归并**（局部直方图归并步）：`` `mem_copy(hist[start:start+bins,], local_hist[0:bins,], options=copy_options(atomic="add"))` ``（`` `LOCAL_HIST_FLUSH` `` 已证实）；1-D 切片用单元素元组（规则 9）
 3. **无局部直方图 GM 原子**：`` `scalar.atomic_add(hist.ptr(idx), v)` ``（`` `GLOBAL_MERGE_ATOMIC` `` 已证实）；越界元素丢弃在原子加之前判定
 4. **同步**：SIMT VF 内清 0 与累加之间用 `` `cb.simt.syncthreads()` ``；计数 → 归并的跨引擎同步由 SIMT VF 边界 + DSL 编译器自动处理（无需显式 SetFlag/WaitFlag，`` `VECTOR_MTE3_SYNC` `` 已证实）
 

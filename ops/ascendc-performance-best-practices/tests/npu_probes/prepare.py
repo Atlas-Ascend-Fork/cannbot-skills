@@ -26,8 +26,8 @@ manifest = {
     ).hexdigest(),
 }
 for group in ["reduce", "scan", "conversion", "gather", "sort/arch35"]:
-    for src in (S / "reference" / group / "templates").rglob("*.template"):
-        rel = src.relative_to(S / "reference" / group / "templates")
+    for src in (S / "references" / group / "templates").rglob("*.template"):
+        rel = src.relative_to(S / "references" / group / "templates")
         name = rel.name[:-9]
         if not Path(name).suffix:
             name += ".h"

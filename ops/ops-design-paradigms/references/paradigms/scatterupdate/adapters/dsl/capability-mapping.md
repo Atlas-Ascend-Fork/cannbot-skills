@@ -24,7 +24,7 @@
 | `UINT64_MUL_HIGH_COST` | i64 算术链；无专用展开特化 | use64 路径用 i64 域；不依赖高乘指令 |
 | `BYTE_LEVEL_MOVE` | **true** | 原生 dtype 纯搬移；受限 dtype 在 torch 层 `view` 别名 |
 | `L2_VOLATILE_RW` | `simt.l2cache_load/store`（ldcg/stcg）⇔ volatile 读写；`simt.dcci_single` 行失效 | 跨核轮询点走 ldcg；barrier 后稳定数据走普通 `gm[k]` |
-| `CROSS_CORE_SYNC` | `global_sync_all()`（= vec_sync_all + arrive + wait 三件套） | det Phase1/2/3 阶段隔离；超发核以 `active_cores` 运行期参数参与 |
+| `CROSS_CORE_SYNC` | `cb.global_sync_all()`（示例在 SIMT VF 外调用） | det Phase1/2/3 阶段隔离；超发核以 `active_cores` 运行期参数参与 |
 | `ALIGNED_SINGLE_STORE_ATOMIC` | **true**（对齐 1/2/4/8B 单条 store 原子） | nondet 直写依据；全 dtype 无白名单 |
 | `STABLE_SORT_LIB` | 自包含 `tsnu_sort`（升序稳定，`active_cores` 运行期，perm 恒 int32） | det Phase2 嵌入排序；无系统 SortLib 依赖 |
 | `UB_ALIGN_BYTES` | **32B** | `Buffer` 分配 32B 对齐 |

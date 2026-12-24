@@ -29,7 +29,7 @@
 | `DCACHE_SIMT_SIZE` | SIMT 侧 DCache 32KB，无查询接口；**从 UB 划走（影响预算）** | — | §0a |
 | `SIMT_REG_PER_THREAD` | 寄存器总容量固定，线程数翻倍→每线程减半；溢出到 GM 栈 | — | §0a |
 | `I64_VEC_SOFT_DECOMP` | 无原生 i64 向量运算单元；i64 "向量运算" = 32 位运算 + interleave + reinterpret_lanes 组合 | `reg.vinterleave` / `reg.vreinterpret_lanes` | §4 补充 |
-| `GLOBAL_SYNC_TRIPLE` | 跨核全局同步 = vec_sync_all + arrive + wait 三件套；DSL `global_sync_all` 单调用即三件套 | `simt.global_sync_all` | §0b |
+| `GLOBAL_SYNC_TRIPLE` | 阶段间建立全核屏障，所有参与核按相同顺序到达 | `cb.global_sync_all()`，在 SIMT VF 外调用 | §0b |
 | `SIMT_SYNC_PRIMITIVES` | syncthreads（块内栅栏）/ threadfence（线程间写可见性） | `simt.syncthreads` / `simt.threadfence` | §0b |
 
 ---
@@ -56,7 +56,7 @@
 
 | 公共层同步概念 | DSL 实体 |
 |---|---|
-| 全核屏障三件套 | `simt.global_sync_all`（单调用 = vec_sync_all + arrive + wait） |
+| 全核屏障 | 示例沿用 `cb.global_sync_all()`，在 SIMT VF 外调用。此接口已弃用，新实现可按同步域使用 `cb.BlockSync` |
 | 块内栅栏 | `simt.syncthreads` |
 | 线程间写可见性 | `simt.threadfence` |
 | 超发核计算分块域 | `active_cores` 运行期参数（非发射数） |

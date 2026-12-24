@@ -20,7 +20,7 @@ See LICENSE in the root of the software repository for the full text of the Lice
 @kernel
 def _alloc_zero(output: Tensor):
     with cb.vf(mode="simt"):
-        tid = cbd.simt.thread_idx()[0]
+        tid = cb.simt.thread_idx()[0]
         if tid < 8:                       # [8]×fp32 固定契约（CAP_STATUS_LAYOUT）
             output[tid] = 0.0             # SIMT VF 写 GM，框架保证一致性
 
@@ -40,7 +40,7 @@ def run_alloc(output: Tensor) -> None:
 @kernel
 def _get_zero(data: Tensor, output: Tensor):
     with cb.vf(mode="simt"):
-        for i in range(cbd.simt.thread_idx()[0], 8, cbd.simt.thread_dim()[0]):
+        for i in range(cb.simt.thread_idx()[0], 8, cb.simt.thread_dim()[0]):
             output[i] = 0.0               # 恒写规范零值（幂等，I3）
 ```
 
@@ -54,13 +54,13 @@ def _get_zero(data: Tensor, output: Tensor):
 ```python
 @kernel
 def _clear_side_effect(data: Tensor, output: Tensor, dup_size: cb.Constexpr[int]):
-    buf = Buffer(MemLoc.UB, (dup_size,), dtypes.float16)
+    buf = Buffer(MemLoc.UB, dtypes.float16, cb.make_layout((dup_size,)))
     with cb.vf(mode="simd"):              # ① 副作用段：向量活动（值无意义）
-        m = full_mask()
-        for i in cbd.range_constexpr(6):
-            vstore(buf, 0, vdups(...), m) # 触发向量单元活动（形态参数按 V1 对齐，逐平台重论证）
-    with cb.vf(mode="simt"):              # ② 数据面段：写 [8] 零值
-        for i in range(cbd.simt.thread_idx()[0], 8, cbd.simt.thread_dim()[0]):
+        m, _ = cb.reg.update_mask(dup_size, elem_bits=16)
+        for i in cb.range_constexpr(6):
+            cb.reg.vstore(buf, 0, cb.reg.vdups(0.0, dtypes.float16, mask=m), m)  # 触发向量单元活动（形态参数按 V1 对齐，逐平台重论证）
+    with cb.vf(mode="simt", thread=32):   # ② 数据面段：写 [8] 零值
+        for i in range(cb.simt.thread_idx()[0], 8, cb.simt.thread_dim()[0]):
             output[i] = 0.0
 ```
 
@@ -74,7 +74,7 @@ def _clear_side_effect(data: Tensor, output: Tensor, dup_size: cb.Constexpr[int]
 @kernel
 def _sleep_spin(cycles: Tensor):
     with cb.vf(mode="simt"):
-        if cbd.simt.block_idx()[0] == 0 and cbd.simt.thread_idx()[0] == 0:   # 单线程
+        if cb.simt.block_idx()[0] == 0 and cb.simt.thread_idx()[0] == 0:   # 单线程
             start = get_system_cycle()                    # 位置约束待验证（capability-mapping）
             while get_system_cycle() - start < cycles[0]: # 自旋（SIMT 内 while 合法）
                 pass

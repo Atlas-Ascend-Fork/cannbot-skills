@@ -31,7 +31,7 @@
 
 ### 1.3 视图与 pack
 
-1. `view` / `reshape` / `permute` / `reinterpret` 只做元数据重解释；`reinterpret` 返回同一存储别名，不执行数据重排、类型转换或 padding
+1. Host 用 `view` 或 `permute` 创建共享存储的视图，使用 `reshape` 时核对存储关系。DSL 设备侧可用 `cb.from_tensor(t, layout=...)` 绑定同一存储，视图不执行数据重排、数值转换或填充。
 2. pack 仅在零拷贝且首地址满足对齐条件时启用；in-place 张量不能为对齐做拷贝，不满足时降档至 W=1（W 为字节打包倍数）或关闭 pack
 3. 形状/步长非连续但主范式可表达时，保留真实 stride/offset；不能表达时拒绝，不隐式物化
 

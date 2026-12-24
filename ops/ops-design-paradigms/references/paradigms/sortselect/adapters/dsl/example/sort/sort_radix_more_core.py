@@ -188,14 +188,16 @@ class RadixMoreCore:
         first_pass: cb.Constexpr[bool],
     ):
         if first_pass:
+            source_end = source + valid
             copy_storage(
-                cb.strided_slice(self.raw_tile, (0,), (valid,)),
-                cb.strided_slice(x, (source,), (valid,)),
+                self.raw_tile[:valid],
+                x[source:source_end],
             )
         else:
+            value_end = value_source + valid
             copy_storage(
-                cb.strided_slice(self.raw_tile, (0,), (valid,)),
-                cb.strided_slice(current_values, (value_source,), (valid,)),
+                self.raw_tile[:valid],
+                current_values[value_source:value_end],
             )
         self.extract_value_digit(
             self.raw_tile, valid, byte_index, dtype_bytes(self.dtype)
@@ -282,7 +284,7 @@ class RadixMoreCore:
     ):
         word_storage = storage
         if source_bytes == 8:
-            word_storage = cb.reinterpret(
+            word_storage = cb.from_tensor(
                 storage, cb.dtypes.uint32, cb.make_layout((self.tile_size * 2,))
             )
         with cb.vf(mode="simd"):
@@ -337,7 +339,7 @@ class RadixMoreCore:
                         reg.vreinterpret_lanes(half0, cb.dtypes.uint8),
                         reg.vreinterpret_lanes(half1, cb.dtypes.uint8),
                     )
-                packed = reg.vmerge(tail, packed, fill)
+                packed = reg.vselect(packed, fill, cond_mask=tail)
                 reg.vstore(self.digits, chunk * VECTOR_BYTES, packed, mask8)
                 frequency0 = reg.vadd(
                     frequency0,
@@ -515,10 +517,9 @@ class RadixMoreCore:
                 byte_index == 0,
             )
             if byte_index != 0 and inner == 1:
-                copy_storage(
-                    cb.strided_slice(self.index_tile, (0,), (valid,)),
-                    cb.strided_slice(source_indices, (row_base + start,), (valid,)),
-                )
+                idx_start = row_base + start
+                idx_end = idx_start + valid
+                copy_storage(self.index_tile[:valid], source_indices[idx_start:idx_end])
             eight_bits_sort(self.digits, self.byte_order, valid)
             local_sort(
                 self.digits,

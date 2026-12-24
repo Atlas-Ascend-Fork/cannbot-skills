@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any
 
 SKILL_ROOT = Path(__file__).resolve().parents[1]
-PROBE_ROOT = SKILL_ROOT / "reference" / "common" / "arch35" / "regbase" / "probes"
+PROBE_ROOT = SKILL_ROOT / "references" / "common" / "arch35" / "regbase" / "probes"
 POSITIVE_PROBE = PROBE_ROOT / "xasc_casttrait_static_local_pass.cpp"
 CONTROL_PROBE = PROBE_ROOT / "xasc_casttrait_local_constexpr_control.cpp"
 SOURCE_SUFFIXES = {".c", ".cc", ".cpp", ".cxx", ".asc"}
@@ -43,7 +43,10 @@ def sha256_file(path: Path) -> str:
 def compile_databases(project: Path, explicit: Path | None) -> list[Path]:
     if explicit is not None:
         return [explicit]
-    direct = [project / "compile_commands.json", project / "build" / "compile_commands.json"]
+    direct = [
+        project / "compile_commands.json",
+        project / "build" / "compile_commands.json",
+    ]
     found = [path for path in direct if path.is_file()]
     if found:
         return list(dict.fromkeys(found))
@@ -61,10 +64,15 @@ def command_tokens(entry: dict[str, Any]) -> list[str]:
 
 
 def is_xasc_command(tokens: list[str]) -> bool:
-    return "-xasc" in tokens or any(tokens[index:index + 2] == ["-x", "asc"] for index in range(len(tokens) - 1))
+    return "-xasc" in tokens or any(
+        tokens[index] == "-x" and tokens[index + 1] == "asc"
+        for index in range(len(tokens) - 1)
+    )
 
 
-def load_xasc_entry(project: Path, explicit: Path | None, translation_unit: str | None) -> tuple[dict[str, Any], Path]:
+def load_xasc_entry(
+    project: Path, explicit: Path | None, translation_unit: str | None
+) -> tuple[dict[str, Any], Path]:
     errors: list[str] = []
     for database in compile_databases(project, explicit):
         try:
@@ -79,7 +87,9 @@ def load_xasc_entry(project: Path, explicit: Path | None, translation_unit: str 
             if not isinstance(entry, dict):
                 continue
             source = str(entry.get("file") or "")
-            if translation_unit and not (source == translation_unit or source.endswith(translation_unit)):
+            if translation_unit and not (
+                source == translation_unit or source.endswith(translation_unit)
+            ):
                 continue
             if is_xasc_command(command_tokens(entry)):
                 return entry, database
@@ -95,7 +105,9 @@ def entry_source(entry: dict[str, Any], directory: Path) -> Path | None:
     return (directory / path).resolve() if not path.is_absolute() else path.resolve()
 
 
-def build_probe_command(entry: dict[str, Any], probe: Path, output: Path, database: Path) -> tuple[list[str], Path]:
+def build_probe_command(
+    entry: dict[str, Any], probe: Path, output: Path, database: Path
+) -> tuple[list[str], Path]:
     tokens = command_tokens(entry)
     if not tokens:
         raise ValueError("compile database entry has no command or arguments")
@@ -119,7 +131,11 @@ def build_probe_command(entry: dict[str, Any], probe: Path, output: Path, databa
             continue
         candidate = Path(token)
         if original_source is not None:
-            resolved = (directory / candidate).resolve() if not candidate.is_absolute() else candidate.resolve()
+            resolved = (
+                (directory / candidate).resolve()
+                if not candidate.is_absolute()
+                else candidate.resolve()
+            )
             if resolved == original_source:
                 index += 1
                 continue
@@ -139,7 +155,9 @@ def first_error(stderr: str) -> str | None:
     return None
 
 
-def run_one(entry: dict[str, Any], database: Path, probe: Path, output: Path, timeout: int) -> dict[str, Any]:
+def run_one(
+    entry: dict[str, Any], database: Path, probe: Path, output: Path, timeout: int
+) -> dict[str, Any]:
     command, directory = build_probe_command(entry, probe, output, database)
     completed = subprocess.run(
         command,
@@ -180,7 +198,10 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--project", type=Path, required=True)
     parser.add_argument("--compile-commands", type=Path)
-    parser.add_argument("--translation-unit", help="prefer an xasc entry whose file ends with this value")
+    parser.add_argument(
+        "--translation-unit",
+        help="prefer an xasc entry whose file ends with this value",
+    )
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--timeout", type=int, default=120)
     return parser.parse_args()
@@ -200,8 +221,20 @@ def main() -> int:
         entry, database = load_xasc_entry(project, explicit, args.translation_unit)
         with tempfile.TemporaryDirectory(prefix="reg-cast-probe-") as temporary:
             temporary_root = Path(temporary)
-            positive = run_one(entry, database, POSITIVE_PROBE, temporary_root / "positive.o", args.timeout)
-            control = run_one(entry, database, CONTROL_PROBE, temporary_root / "control.o", args.timeout)
+            positive = run_one(
+                entry,
+                database,
+                POSITIVE_PROBE,
+                temporary_root / "positive.o",
+                args.timeout,
+            )
+            control = run_one(
+                entry,
+                database,
+                CONTROL_PROBE,
+                temporary_root / "control.o",
+                args.timeout,
+            )
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         print(f"[ERROR] {error}", file=sys.stderr)
         return 2

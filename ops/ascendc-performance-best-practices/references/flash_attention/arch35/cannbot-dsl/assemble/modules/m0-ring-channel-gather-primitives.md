@@ -21,7 +21,6 @@ BSND/TND queries, and BSND/TND/PA_BSND KV storage.
 """
 
 from __future__ import annotations
-from cannbotdsl.lang.host import host
 import cannbotdsl
 
 import torch
@@ -38,71 +37,14 @@ from sparse_flash_attention_validation import (
 )
 
 from cannbotdsl import (
-    TensorViewSpec, ViewLayout,
-    copy_options,
-    MemLoc,
-    PIPE,
-    Tensor,
-    dtypes,
-    matmul,
-    mem_copy,
+    Array, Buffer, MemLoc, PIPE, RingBuffer, Tensor,
+    const_expr, copy_options, cube_sync_block_wait, dtypes, from_tensor,
+    get_block_idx, get_subblock_id, host, jit, kernel, make_layout,
+    make_tiler, matmul, mem_copy, range_constexpr, tile_slice,
+    vec_sync_block_arrive, vf,
 )
 from cannbotdsl import reg as rr
-from cannbotdsl.buffer import Buffer
-from cannbotdsl.ring_buffer import RingBuffer
-
-
-class ChannelKind:
-    """Kept so existing call sites still name the cross-core slots.
-
-    RingBuffer synchronization is derived from the accesses themselves.
-    """
-
-    CrossCore = "cross_core"
-
-
-class Channel:
-    """Old produce/consume ring, backed by RingBuffer on this package.
-
-    produce() advances the write cursor (head_next). consume() advances the
-    read cursor (tail_next). kind is accepted and ignored.
-    """
-
-    def __init__(
-        self, mem_loc, shape, dtype, depth=1, data_format=None, n1_pad=0, kind=None, view=None,
-    ):
-        del kind
-        extra = {}
-        if data_format is not None:
-            extra["data_format"] = data_format
-        if n1_pad:
-            extra["n1_pad"] = n1_pad
-        if view is not None:
-            self._ring = RingBuffer(mem_loc, depth=depth, view=view)
-        else:
-            self._ring = RingBuffer(mem_loc, shape, dtype, depth=depth, **extra)
-
-    def produce(self):
-        return self._ring.head_next()
-
-    def consume(self):
-        return self._ring.tail_next()
-from cannbotdsl.lang.constexpr import const_expr, range_constexpr
-from cannbotdsl.lang.jit import jit
-from cannbotdsl.lang.kernel import kernel
-from cannbotdsl.lang.vf import vf
-from cannbotdsl.ops.arch import get_block_idx, get_subblock_id
 from cannbotdsl.ops.cube import set_mmad_direction
-from cannbotdsl.ops.sync import (
-    cube_sync_block_wait,
-    vec_sync_block_arrive,
-)
-from cannbotdsl.tensor import (
-    make_tiler,
-    reinterpret,
-    tile_slice,
-)
-from cannbotdsl.types.delay_line import DelayLineGroup
 
 
 INT32_MAX = 2_147_483_647
@@ -112,7 +54,7 @@ EMPTY_QUERY_ID = -1
 
 TILE_M = 64
 TILE_S2 = 128
-# Width of one matmul D/K feature column block (DIM_NOPE split into 4). This is
+# Width of one matmul D/K feature column block (DIM_NOPE split into 8). This is
 # the L0A/L0B inner dim and the PV output D-chunk, decoupled from the KV token
 # tile TILE_S2 so TILE_S2 can shrink (ds B_TOPK=64) without breaking the cube.
 MM_FEATURE_CHUNK = 64
@@ -183,9 +125,17 @@ def _clamp_nonneg(value: int) -> int:
     return 0 if value < 0 else value
 
 
+def _nz_layout(rows, cols, pad=0):
+    """16-bit NZ tiles. Pad the N1 stride in elements, not bytes."""
+    return make_layout(
+        (cols // 16, rows // 16, 16, 16),
+        stride=(rows * 16 + pad, 256, 16, 1),
+    )
+
+
 def _nz_params(p_ub):
     """Derive NZ fractal addressing from p_ub physical layout stride."""
-    s = p_ub.physical_stride
+    s = p_ub.physical_layout.stride
     s_n1, s_m1, s_m0, s_n0 = s[0], s[1], s[2], s[3]
     m0 = s_m1 // s_m0
     n0 = s_m0 // s_n0

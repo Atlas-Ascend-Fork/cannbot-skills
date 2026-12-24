@@ -179,7 +179,7 @@ class SortDSL:
         原 pass2_round×4 = 8 个 vf 块（每轮 squeeze/置换两块）——core 以 vf
         为调度单位、启动有固定开销（用户领域知识），合并省 7 次启动/字节轮。
         轮内与轮间 RAW 以 vmem_bar 显式同步（陷阱 C 工具 = ASC
-        LocalMemBar<VEC_STORE,VEC_LOAD> 等价；AR 组每轮 begin/finalize
+        LocalMemBar<VEC_STORE,VEC_LOAD> 等价；AR 组每轮 init/finalize
         作用域自洽 = ASC ClearSpr<AR> 的组纪律等价）。
         """
         nblk = ceil_div(n, VL8)
@@ -189,7 +189,7 @@ class SortDSL:
                 vi = r % 2
                 vo = (r + 1) % 2
                 # ── 索引 squeeze（原独立 vf-1）──
-                ui = reg.vstore_unalign_begin(bufs.idx8[vo])
+                ui = reg.vsqueeze_and_storeunalign_init(bufs.idx8[vo])
                 c8j = reg.mask_counter(n)
                 for b in cannbotdsl.range(nblk):
                     bm, c8j = reg.update_mask(c8j, elem_bits=8)
@@ -204,30 +204,10 @@ class SortDSL:
                     m1 = reg.veqs(digit, 1, mask=bm)
                     m2 = reg.veqs(digit, 2, mask=bm)
                     m3 = reg.veqs(digit, 3, mask=bm)
-                    reg.vsqueeze_and_storeunalign(
-                        bufs.idx8[vo],
-                        0,
-                        reg.vsqueeze_and_storeunalign_init(idx, mask=m0),
-                        ui,
-                    )
-                    reg.vsqueeze_and_storeunalign(
-                        bufs.idx8[vo],
-                        0,
-                        reg.vsqueeze_and_storeunalign_init(idx, mask=m1),
-                        ui,
-                    )
-                    reg.vsqueeze_and_storeunalign(
-                        bufs.idx8[vo],
-                        0,
-                        reg.vsqueeze_and_storeunalign_init(idx, mask=m2),
-                        ui,
-                    )
-                    reg.vsqueeze_and_storeunalign(
-                        bufs.idx8[vo],
-                        0,
-                        reg.vsqueeze_and_storeunalign_init(idx, mask=m3),
-                        ui,
-                    )
+                    reg.vsqueeze_and_storeunalign(bufs.idx8[vo], 0, idx, ui, mask=m0)
+                    reg.vsqueeze_and_storeunalign(bufs.idx8[vo], 0, idx, ui, mask=m1)
+                    reg.vsqueeze_and_storeunalign(bufs.idx8[vo], 0, idx, ui, mask=m2)
+                    reg.vsqueeze_and_storeunalign(bufs.idx8[vo], 0, idx, ui, mask=m3)
                 reg.vsqueeze_and_storeunalign_finalize(bufs.idx8[vo], 0, ui)
                 reg.vmem_bar("vst_vld")  # squeeze 写 idx8[vo] → 置换读
                 # ── 值置换（从 pristine gather；原独立 vf-2）──
@@ -252,7 +232,7 @@ class SortDSL:
         vo = (r + 1) % 2
         with vf(mode="simd"):
             reg.full_mask(elem_bits=8)
-            ui = reg.vstore_unalign_begin(bufs.idx8[vo])
+            ui = reg.vsqueeze_and_storeunalign_init(bufs.idx8[vo])
             c8j = reg.mask_counter(n)
             for b in cannbotdsl.range(nblk):
                 bm, c8j = reg.update_mask(c8j, elem_bits=8)
@@ -267,30 +247,10 @@ class SortDSL:
                 m1 = reg.veqs(digit, 1, mask=bm)
                 m2 = reg.veqs(digit, 2, mask=bm)
                 m3 = reg.veqs(digit, 3, mask=bm)
-                reg.vsqueeze_and_storeunalign(
-                    bufs.idx8[vo],
-                    0,
-                    reg.vsqueeze_and_storeunalign_init(idx, mask=m0),
-                    ui,
-                )
-                reg.vsqueeze_and_storeunalign(
-                    bufs.idx8[vo],
-                    0,
-                    reg.vsqueeze_and_storeunalign_init(idx, mask=m1),
-                    ui,
-                )
-                reg.vsqueeze_and_storeunalign(
-                    bufs.idx8[vo],
-                    0,
-                    reg.vsqueeze_and_storeunalign_init(idx, mask=m2),
-                    ui,
-                )
-                reg.vsqueeze_and_storeunalign(
-                    bufs.idx8[vo],
-                    0,
-                    reg.vsqueeze_and_storeunalign_init(idx, mask=m3),
-                    ui,
-                )
+                reg.vsqueeze_and_storeunalign(bufs.idx8[vo], 0, idx, ui, mask=m0)
+                reg.vsqueeze_and_storeunalign(bufs.idx8[vo], 0, idx, ui, mask=m1)
+                reg.vsqueeze_and_storeunalign(bufs.idx8[vo], 0, idx, ui, mask=m2)
+                reg.vsqueeze_and_storeunalign(bufs.idx8[vo], 0, idx, ui, mask=m3)
             reg.vsqueeze_and_storeunalign_finalize(bufs.idx8[vo], 0, ui)
         # 值置换（从 pristine gather——索引域为原始位置；掩码存储 = StoreAlign(maskReg)）
         with vf(mode="simd"):

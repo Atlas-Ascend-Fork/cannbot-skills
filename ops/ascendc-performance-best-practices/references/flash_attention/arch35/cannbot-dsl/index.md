@@ -20,7 +20,7 @@
 |---|---|---|
 | 积木（第 4 层） | 跨核通道/MM/softmax/主循环/host 装配等整类模块 | [modules/](assemble/modules/m0-ring-channel-gather-primitives.md)（台账见 [assemble/index.md](assemble/index.md)） |
 | 胶水（第 5 层） | 表达层合法写法与校验器规则（实施前必读） | [glue-idioms](assemble/glue-idioms.md) |
-| 胶水（第 5 层） | 逐字拼接件（拼接点/顺序/易错点） | [glue-fragments](assemble/glue-fragments.md) |
+| 胶水（第 5 层） | 代码片段（拼接点/顺序/易错点） | [glue-fragments](assemble/glue-fragments.md) |
 
 ## 替换到同类算子（通用路径）
 

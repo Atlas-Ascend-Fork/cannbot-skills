@@ -19,11 +19,9 @@ def _align16_py(value: int) -> int:
     return (value + 15) // 16 * 16
 
 
-def _bounded_local(buffer, shape, capacity, offset=0, stride=None):
-    # Preserve the allocation pitch while narrowing the runtime extent.
-    root = reinterpret(buffer, shape=capacity, offset=offset, stride=stride)
-    return reinterpret(root, shape=make_tiler(shape, alignment=(1, 1)), stride=stride)
-
-
+def _bounded_local(buffer, shape, capacity):
+    # Slice the full NZ tile so a shorter extent retains the allocation pitch.
+    root = from_tensor(buffer, layout=make_layout(capacity))
+    return tile_slice(root, make_tiler(shape, alignment=(1, 1)), (0, 0))
 ```
 

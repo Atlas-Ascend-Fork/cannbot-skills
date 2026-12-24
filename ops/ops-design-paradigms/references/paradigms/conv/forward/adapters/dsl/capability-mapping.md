@@ -31,13 +31,13 @@
 
 | 片上资源 | DSL 实体 | 本示例的形态 | 说明 |
 |----------|---------|-------------|------|
-| L1（特征图行带） | `RingBuffer(MemLoc.L1, dtype, make_layout((band, CT)), depth∈{1,2}, data_format="nz", physical_layout=...)` | 1/2 缓冲，NZ | `band = (PH + (mrows−1)·Sh) · W`，物理布局 `(CT/C0, ceil16(band)/16, 16, C0)`；存放输入**整行**，一个任务可覆盖 `mrows` 个输出行 |
+| L1（特征图行带） | `RingBuffer(MemLoc.L1, dtype, make_layout((band, CT)), depth=depth, data_format="nz", physical_layout=feature_layout)` | 1/2 缓冲，NZ | `band = (PH + (mrows−1)·Sh) · W`，物理布局 `(CT/C0, ceil16(band)/16, 16, C0)`；存放输入**整行**，一个任务可覆盖 `mrows` 个输出行 |
 | L1（权重，流式） | `RingBuffer(MemLoc.L1, dtype, make_layout((weight_elements,)), depth=1, data_format="nd")` | 单缓冲 | 每个 K 分块重新装载 |
-| L1（权重，驻留） | `Buffer(MemLoc.L1, dtype, make_layout((steps × weight_elements,)), data_format="nd")` | 单块 | `steps = Kd × ci_tiles`；整组权重一次装载，按步取视图复用 |
+| L1（权重，驻留） | `Buffer(MemLoc.L1, dtype, make_layout((steps * weight_elements,)), data_format="nd")` | 单块 | `steps = Kd × ci_tiles`；整组权重一次装载，按步取视图复用 |
 | L1（bias） | `Buffer(MemLoc.L1, dtype, make_layout((NT,)), data_format="nd")` | 单块 | 尾块需先清零 |
 | BIAS | `Buffer(MemLoc.BIAS, dtypes.float32, make_layout((NT,)), data_format="nd")` | 单块 | 仅 32 位元素，容量 4096 B |
-| L0A（im2col 行带） | `RingBuffer(MemLoc.L0A, dtype, make_layout((MT, K)), depth∈{1,2})` | 1/2 缓冲，NZ | `K = CT × Kh × Kw` |
-| L0B（权重矩阵） | `RingBuffer(MemLoc.L0B, dtype, make_layout((NT, K)), depth∈{1,2})` | 1/2 缓冲，NZ | 与 L1 打包视图同轴序；每个归约步只读一次 |
+| L0A（im2col 行带） | `RingBuffer(MemLoc.L0A, dtype, make_layout((MT, K)), depth=depth)` | 1/2 缓冲，NZ | `K = CT × Kh × Kw` |
+| L0B（权重矩阵） | `RingBuffer(MemLoc.L0B, dtype, make_layout((NT, K)), depth=depth)` | 1/2 缓冲，NZ | 与 L1 打包视图同轴序；每个归约步只读一次 |
 | L0C（累加） | `Buffer(MemLoc.L0C, dtypes.float32, make_layout((MT, NT)))` × `nsubs` | 每个 M 子块一份 | 写回时 `acc[sub][0:ext, 0:n_actual].convert(fp16)`；容量 `4·MT·NT·nsubs` |
 
 **关键约定**：
@@ -56,9 +56,9 @@
 | 硬件语义 | AscendC 形态（对照用） | DSL 实体 | 本示例位置 |
 |----------|----------------------|----------|-----------|
 | GM → L1 特征图整行带 | `DataCopy`/`DataCopyPad` | 需要时 `cube_fill_l1_zero`，然后**一条** `mem_copy(feature[row0·W:row1·W, 0:count], x[ci, row0·W:row1·W].permute(1,0))` | `_load_feature` |
-| GM → L1 权重（OIHW → NZ 分形） | `DataCopy` + 手动分形排布 | `from_tensor(packed, layout=(NT,Kh·Kw,CT), data_format="nz", physical_layout=...)` + `mem_copy`；3D 按 `kd·Kh·Kw:(kd+1)·Kh·Kw` 取 slice | `_load_weight` |
-| L1 → L0A 滑窗展开（LOAD3D） | `Load3D` + `FMatrix` 位域 | `c.load3d(dst, feature, feature=Load3DFeatureMap(height=band_rows, width=W, channels=CT, pad_left, pad_right), window=Load3DWindow(m_start=<输出坐标偏移>, m_extent=rows, k_extent=K), filter=..., stride=..., dilation=..., destination=Load3DDestination(k_stride_fractals=MT//16))` | `_load_a` |
-| L1 → L0B 矩阵装载 | `LoadData` | `mem_copy(b_write, from_tensor(packed, layout=(NT,K), data_format="nz"))` | kernel |
+| GM → L1 权重（OIHW → NZ 分形） | `DataCopy` + 手动分形排布 | `from_tensor(packed, layout=make_layout((NT, Kh * Kw, CT)), data_format="nz", physical_layout=weight_layout)` + `mem_copy`；3D 按 `kd·Kh·Kw:(kd+1)·Kh·Kw` 取 slice | `_load_weight` |
+| L1 → L0A 滑窗展开（LOAD3D） | `Load3D` + `FMatrix` 位域 | `c.load3d(dst, feature, feature=Load3DFeatureMap(height=band_rows, width=W, channels=CT, pad_left=pad_left, pad_right=pad_right), window=Load3DWindow(m_start=out_col, m_extent=rows, k_extent=K), filter=(Kh, Kw), stride=(Sh, Sw), dilation=(Dh, Dw), destination=Load3DDestination(k_stride_fractals=MT//16))` | `_load_a` |
+| L1 → L0B 矩阵装载 | `LoadData` | `mem_copy(b_write, from_tensor(packed, layout=make_layout((NT, K)), data_format="nz"))` | kernel |
 | L0A×L0B → L0C（MMAD，K 归约） | `Mmad` + `unitFlag` | `c.matmul(accs[sub], a, b, init=(step==0), bias=...)`；每个 M 子块独立累加器 | kernel |
 | L1 → BT（bias table） | `DataCopy` | `mem_copy(bias_table, bias_l1)` | `_load_bias` |
 | L0C → GM（NZ2DN + 类型转换） | `Fixpipe` | `mem_copy(dst, result[0:rows, 0:cols].convert(fp16))` | kernel 末尾 |

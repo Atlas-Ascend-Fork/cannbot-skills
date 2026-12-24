@@ -39,7 +39,7 @@ DSL 与 AscendC 适配层的三个范式级差异（详见各叶子文档）：
 | 任务阶段 | 入口 | 内容 |
 |------|------|------|
 | Kernel 入口与编译 | [kernel-entrance.md](kernel-entrance.md) | `@kernel`/`@host` 结构、params Tensor ABI、`cb.compile`+`lru_cache` 编译实例、launch 几何、值依赖处理 |
-| 原子操作落地 | [atomic-ops.md](atomic-ops.md) | `cb.simt.atomic_add` dtype 边界、`mem_copy(atomic_add=True)` 批量累积、CAS 模拟、幂等直写 |
+| 原子操作落地 | [atomic-ops.md](atomic-ops.md) | `cb.simt.atomic_add` dtype 边界、`mem_copy(dst_gm, src_ub, options=copy_options(atomic="add"))` 批量累积、CAS 模拟、幂等直写 |
 | 索引数学 | [index-mapping.md](index-mapping.md) | int64 全程承载、stride/shape 表 ABI、host 预计算、越界防护 |
 | 陷阱与定位 | [pitfalls.md](pitfalls.md) | UB 预算扣减、Hardware Loop 退化、launch 形态校验、ABI 契约漂移等错题集 |
 

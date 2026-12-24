@@ -84,7 +84,7 @@ output[i] = acc
 ## 5 grad 散射段
 
 - 两段顺序 launch（零初始化 → 散射），同 stream 免栅栏（[kernel-entrance.md](kernel-entrance.md) §4）
-- `cb.simt.atomic_add(output.ptr(off), g * w)`：dtype 域 `{int32, uint32, float32, int64, uint64}`；fp16/bf16 grad 升 fp32 或批量 `mem_copy(atomic_add=True)` 轨
+- `cb.simt.atomic_add(output.ptr(off), g * w)`：dtype 域 `{int32, uint32, float32, int64, uint64}`；fp16/bf16 grad 升 fp32 或批量 `mem_copy(dst_gm, src_ub, options=copy_options(atomic="add"))` 轨
 - 散射项乘积先独立舍入（FMA 未判定）；贡献丢弃类越界在散射前过滤
 
 ## 6 设计输出清单

@@ -36,18 +36,40 @@ root.mkdir(exist_ok=True)
 scan_root = work / "scan"
 scan_root.mkdir(exist_ok=True)
 for group, output in (("reduce", root), ("scan", scan_root)):
-    for source in (skill / "reference" / group / "templates").rglob("*.template"):
-        if group == "reduce" and not (source.name.startswith("softmax") or source.stem == "kernel_utils"):
+    for source in (skill / "references" / group / "templates").rglob("*.template"):
+        if group == "reduce" and not (
+            source.name.startswith("softmax") or source.stem == "kernel_utils"
+        ):
             continue
         (output / (source.stem + ".h")).write_bytes(source.read_bytes())
 print(f"Validation artifacts: {work}", flush=True)
 variants = [
-    ("ar_small_r", "SoftmaxV2ArSmallR", "SoftmaxV2ArSmallRTilingData", "TilingArSmallR"),
+    (
+        "ar_small_r",
+        "SoftmaxV2ArSmallR",
+        "SoftmaxV2ArSmallRTilingData",
+        "TilingArSmallR",
+    ),
     ("ar_full_load", "SoftmaxV2AR", "SoftmaxV2ARTilingData", "TilingArFullLoad"),
-    ("ar_recompute", "SoftmaxV2ArRecompute", "SoftmaxV2ArRecomputeTilingData", "TilingArRecompute"),
+    (
+        "ar_recompute",
+        "SoftmaxV2ArRecompute",
+        "SoftmaxV2ArRecomputeTilingData",
+        "TilingArRecompute",
+    ),
     ("ara_full_load", "SoftmaxV2ARA", "SoftmaxV2ARATilingData", "TilingAraFullLoad"),
-    ("ara_recompute", "SoftmaxV2ARARecompute", "SoftmaxV2ARARecomputeTilingData", "TilingAraRecompute"),
-    ("ara_online", "SoftmaxV2ARAOnline", "SoftmaxV2ARAOnlineTilingData", "TilingAraOnline"),
+    (
+        "ara_recompute",
+        "SoftmaxV2ARARecompute",
+        "SoftmaxV2ARARecomputeTilingData",
+        "TilingAraRecompute",
+    ),
+    (
+        "ara_online",
+        "SoftmaxV2ARAOnline",
+        "SoftmaxV2ARAOnlineTilingData",
+        "TilingAraOnline",
+    ),
 ]
 BODY = r"""
 #include "kernel_operator.h"
@@ -132,9 +154,16 @@ for variant, cls, data, tiler in variants:
         if variant.startswith("ara")
         else f"SoftmaxV2Ops::{cls}<float,float> op(&pipe);op.Init(x,y,&data);"
     )
-    s = BODY.replace("VARIANT", variant).replace("DATA", data).replace("INIT", init).replace("TILER", tiler)
+    s = (
+        BODY.replace("VARIANT", variant)
+        .replace("DATA", data)
+        .replace("INIT", init)
+        .replace("TILER", tiler)
+    )
     sizes = (
-        "{4,8,16}" if variant == "ar_small_r" else ("{33,65,129}" if variant == "ara_full_load" else "{33,129,1025}")
+        "{4,8,16}"
+        if variant == "ar_small_r"
+        else ("{33,65,129}" if variant == "ara_full_load" else "{33,129,1025}")
     )
     s = s.replace("RSIZES[test]", f"std::vector<int64_t>{sizes}[test]").replace(
         "A0", "17" if variant.startswith("ara") else "1"

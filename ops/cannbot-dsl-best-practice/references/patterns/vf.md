@@ -317,9 +317,9 @@ for i in range(n_vec):
 **正例：为各路建立独立游标，访问后推进。**
 
 ```python
-xc = x.reinterpret()
-zc = z.reinterpret()
-yc = y.reinterpret()
+xc = cb.from_tensor(x)
+zc = cb.from_tensor(z)
+yc = cb.from_tensor(y)
 with cb.vf(mode="simd"):
     m = rr.create_mask(pattern="all", elem_bits=32)
     for i in range(n_vec):
@@ -574,13 +574,12 @@ for i in range(count):
 with cb.vf(mode="simd"):
     mask, _ = rr.update_mask(count, elem_bits=8)
     zero = rr.vdups(0, cb.dtypes.uint8, mask=mask)
-    packed = rr.vsqueeze_and_storeunalign_init(zero, mask=mask)
-    cursor = rr.vstore_unalign_begin(out_u8)
-    rr.vsqueeze_and_storeunalign(out_u8, offset, packed, cursor)
+    cursor = rr.vsqueeze_and_storeunalign_init(out_u8)
+    rr.vsqueeze_and_storeunalign(out_u8, offset, zero, cursor, mask=mask)
     rr.vsqueeze_and_storeunalign_finalize(out_u8, offset, cursor)
 ```
 
-begin、写入、finalize 必须使用匹配的 Tensor、偏移和状态，中途不混用另一输出流；零长度在调用方跳过。涉及重叠物理块时保留必要同步，不能仅按逻辑字节区间判断独立性。
+用目标 Tensor 初始化游标，写入时传入有效 lane 的 `mask`。同一输出流复用该游标，写入与收尾使用相同的目标和起始偏移。零长度在调用方跳过。涉及重叠物理块时保留必要同步，不能仅按逻辑字节区间判断独立性。
 
 **检查：** 窄化转换的舍入、溢出和特殊值；不同类型的 lane 数与 mask 粒度，不能直接复制固定步长。
 

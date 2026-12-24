@@ -21,7 +21,9 @@ import sys
 from pathlib import Path
 
 SKILL_ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_CATALOG = SKILL_ROOT / "reference" / "regbase" / "catalog.json"
+DEFAULT_CATALOG = (
+    SKILL_ROOT / "references" / "common" / "arch35" / "regbase" / "catalog.json"
+)
 VALID_FORMS = {"reference_template", "integration_skeleton", "annotated_excerpt"}
 VALID_READINESS = {"integration_skeleton", "annotated_excerpt", "reference_only"}
 VALID_BUILD_CONTRACTS = {"unverified", "device_only", "xasc_combined"}
@@ -89,7 +91,9 @@ def validate(path: Path) -> list[str]:
         if example["readiness"] not in VALID_READINESS:
             errors.append(f"{label}: unsupported readiness {example['readiness']!r}")
         if "verification" in example:
-            errors.append(f"{label}: catalog must not contain historical verification results")
+            errors.append(
+                f"{label}: catalog must not contain historical verification results"
+            )
 
         match_hints = example["match_hints"]
         if (
@@ -112,7 +116,9 @@ def validate(path: Path) -> list[str]:
                 guide_text = target.read_text(encoding="utf-8", errors="replace")
                 for heading in ("## 为什么这样写", "## 怎么使用"):
                     if heading not in guide_text:
-                        errors.append(f"{label}: guide is missing required explanation section {heading!r}")
+                        errors.append(
+                            f"{label}: guide is missing required explanation section {heading!r}"
+                        )
 
         entry_points = example["entry_points"]
         if (
@@ -122,23 +128,34 @@ def validate(path: Path) -> list[str]:
         ):
             errors.append(f"{label}: entry_points must be a non-empty string array")
 
-        missing_code_fields = [field for field in ("implementation_path", "sha256") if field not in example]
+        code_fields = ("implementation_path", "sha256")
+        missing_code_fields = [field for field in code_fields if field not in example]
         if missing_code_fields:
-            errors.append(f"{label}: missing code fields: {', '.join(missing_code_fields)}")
+            errors.append(
+                f"{label}: missing code fields: {', '.join(missing_code_fields)}"
+            )
         else:
             implementation = SKILL_ROOT / str(example["implementation_path"])
             try:
                 implementation.relative_to(SKILL_ROOT)
             except ValueError:
-                errors.append(f"{label}: implementation_path escapes the skill directory")
+                errors.append(
+                    f"{label}: implementation_path escapes the skill directory"
+                )
             else:
                 if not implementation.is_file():
-                    errors.append(f"{label}: implementation_path does not exist: {implementation}")
+                    errors.append(
+                        f"{label}: implementation_path does not exist: {implementation}"
+                    )
                 else:
                     digest = hashlib.sha256(implementation.read_bytes()).hexdigest()
                     if digest != example["sha256"]:
-                        errors.append(f"{label}: sha256 mismatch: expected {example['sha256']}, got {digest}")
-                    implementation_text = implementation.read_text(encoding="utf-8", errors="replace")
+                        errors.append(
+                            f"{label}: sha256 mismatch: expected {example['sha256']}, got {digest}"
+                        )
+                    implementation_text = implementation.read_text(
+                        encoding="utf-8", errors="replace"
+                    )
                     if example["readiness"] != "reference_only":
                         legacy_tokens = {
                             "MicroAPI::": "legacy MicroAPI namespace",
@@ -149,30 +166,50 @@ def validate(path: Path) -> list[str]:
                         }
                         for token, description in legacy_tokens.items():
                             if token in implementation_text:
-                                errors.append(f"{label}: reusable example contains {description}")
+                                errors.append(
+                                    f"{label}: reusable example contains {description}"
+                                )
                     if isinstance(entry_points, list):
                         for symbol in entry_points:
-                            if isinstance(symbol, str) and symbol not in implementation_text:
-                                errors.append(f"{label}: entry point not found in implementation: {symbol!r}")
+                            if (
+                                isinstance(symbol, str)
+                                and symbol not in implementation_text
+                            ):
+                                errors.append(
+                                    f"{label}: entry point not found in implementation: {symbol!r}"
+                                )
 
         example_contract = example["example_build_contract"]
-        if not isinstance(example_contract, dict) or example_contract.get("type") not in VALID_BUILD_CONTRACTS:
-            errors.append(f"{label}: example_build_contract.type must be one of {sorted(VALID_BUILD_CONTRACTS)}")
+        if (
+            not isinstance(example_contract, dict)
+            or example_contract.get("type") not in VALID_BUILD_CONTRACTS
+        ):
+            errors.append(
+                f"{label}: example_build_contract.type must be one of {sorted(VALID_BUILD_CONTRACTS)}"
+            )
         elif example_contract["type"] == "unverified":
             if not example_contract.get("note"):
-                errors.append(f"{label}: unverified example_build_contract requires a note")
+                errors.append(
+                    f"{label}: unverified example_build_contract requires a note"
+                )
         else:
             contract_probe = example_contract.get("probe_path")
             if not contract_probe or not (SKILL_ROOT / str(contract_probe)).is_file():
-                errors.append(f"{label}: example_build_contract requires an existing probe_path")
+                errors.append(
+                    f"{label}: example_build_contract requires an existing probe_path"
+                )
 
         readiness = example["readiness"]
         if readiness == "integration_skeleton":
             if example["form"] != "integration_skeleton":
-                errors.append(f"{label}: integration_skeleton readiness requires integration_skeleton form")
+                errors.append(
+                    f"{label}: integration_skeleton readiness requires integration_skeleton form"
+                )
         elif readiness == "annotated_excerpt":
             if example["form"] != "annotated_excerpt":
-                errors.append(f"{label}: annotated_excerpt readiness requires annotated_excerpt form")
+                errors.append(
+                    f"{label}: annotated_excerpt readiness requires annotated_excerpt form"
+                )
 
     return errors
 

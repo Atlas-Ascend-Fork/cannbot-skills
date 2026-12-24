@@ -102,7 +102,7 @@ def _random_uniform_v2_simd(
     # ① offset 递进（state-management §3 元素计数口径；单写者）
     offset_out[0] = offset_in[0] + out.shape[0]
 
-    buf = Buffer(MemLoc.UB, (CHUNK_ELEMS,), dtypes.float32)
+    buf = Buffer(MemLoc.UB, dtypes.float32, cbd.make_layout((CHUNK_ELEMS,)))
 
     k0 = vdups(key_w0, dtypes.uint32, mask=full_mask())  # seed 字：构图期常量
     k1 = vdups(key_w1, dtypes.uint32, mask=full_mask())  # seed2 字：构图期常量

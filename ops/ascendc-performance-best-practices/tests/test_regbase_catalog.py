@@ -17,10 +17,12 @@ from pathlib import Path
 import pytest
 
 SKILL_ROOT = Path(__file__).resolve().parents[1]
-REGBASE_ROOT = SKILL_ROOT / "reference" / "common" / "arch35" / "regbase"
+REGBASE_ROOT = SKILL_ROOT / "references" / "common" / "arch35" / "regbase"
 CATALOG = json.loads((REGBASE_ROOT / "catalog.json").read_text(encoding="utf-8"))
 VALIDATOR_PATH = SKILL_ROOT / "scripts" / "validate_vf_examples.py"
-VALIDATOR_SPEC = importlib.util.spec_from_file_location("validate_vf_examples", VALIDATOR_PATH)
+VALIDATOR_SPEC = importlib.util.spec_from_file_location(
+    "validate_vf_examples", VALIDATOR_PATH
+)
 assert VALIDATOR_SPEC and VALIDATOR_SPEC.loader
 VALIDATOR = importlib.util.module_from_spec(VALIDATOR_SPEC)
 VALIDATOR_SPEC.loader.exec_module(VALIDATOR)
@@ -30,7 +32,9 @@ def test_regbase_library_is_self_contained() -> None:
     files = [path for path in REGBASE_ROOT.rglob("*") if path.is_file()]
     text = "\n".join(path.read_text(encoding="utf-8") for path in files)
     example_text = "\n".join(
-        path.read_text(encoding="utf-8") for path in files if path.name != "cann_version_compat_faq.md"
+        path.read_text(encoding="utf-8")
+        for path in files
+        if path.name != "cann_version_compat_faq.md"
     )
     assert "http://" not in text
     assert "https://" not in text
@@ -49,7 +53,8 @@ def test_regbase_library_is_self_contained() -> None:
 
 def test_semantic_routes_cover_rope_and_logsumexp_loss() -> None:
     examples = {example["id"]: example for example in CATALOG["examples"]}
-    rope_hints = {hint.lower() for hint in examples["paired-segment-rotate"]["match_hints"]}
+    rope_example = examples["paired-segment-rotate"]
+    rope_hints = {hint.lower() for hint in rope_example["match_hints"]}
     assert {"rope", "rotary", "x*cos + rotate(x)*sin"} <= rope_hints
 
     reduction_hints = " ".join(
@@ -85,7 +90,10 @@ def test_checked_in_catalog_passes_its_documented_validator() -> None:
     [
         ("verification", {"compile_status": "passed", "sdk_version": "9.2.0-beta.2"}),
         ("readiness", "annotated_excerpt"),
-        ("example_build_contract", {"type": "device_only", "probe_path": "missing.cpp"}),
+        (
+            "example_build_contract",
+            {"type": "device_only", "probe_path": "missing.cpp"},
+        ),
         ("sha256", "0" * 64),
     ],
 )

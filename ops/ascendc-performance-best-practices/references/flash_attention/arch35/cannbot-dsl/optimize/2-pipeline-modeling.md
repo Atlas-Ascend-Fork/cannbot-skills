@@ -77,9 +77,9 @@ I: idx_buf ← GM 索引（提前 1 tick 预载，ping-pong）
 G: 索引排序成对 → MTE2 乱序 gather 16 行 → stage0[chunk%2]（下一 chunk DMA 与本 chunk VF 重叠）
    → VECTOR nd2nz: stage0(ND) → nz_staging(NZ 16×16 分形)
    → mem_copy 推 L1 KV 环槽 → 通知 AIC
-S: qk_ub.consume() → fused softmax（scale+max+exp+sum 一趟）→ P̃ bf16 NZ 写 p_ub
+S: qk_ub.next_read() → fused softmax（scale+max+exp+sum 一趟）→ P̃ bf16 NZ 写 p_ub
    → mem_copy 进 L1 p_channel → 通知 AIC
-U: pv_halves.consume() → 在线更新 O（见 §4.7）→ 末 tile 归一化写 GM
+U: pv_halves[i].next_read() → 在线更新 O（见 §4.7）→ 末 tile 归一化写 GM
 ```
 
 AIC 侧（每 tile）：
@@ -91,7 +91,7 @@ PV: 等 p_channel → P 装入 L0A，V 从 KV 环槽转置装 L0B
     → 8 个 D-chunk 各自独立 L0C mmad → fixpipe 到 pv_halves[0/1]
 ```
 
-关键程序序细节：每 query 首个 QK tick 内依次 `load_q_tail(本query) → QK → consume 下块 KV → load_q_wide(下一query, 另一slot)`——宽段 Q 预取距离设计 5 tick，实测领先首用 2.1~3.5µs。
+关键程序序细节：每 query 首个 QK tick 内依次 `load_q_tail(本query) → QK → 选下一块 KV 读槽 → load_q_wide(下一query, 另一slot)`——宽段 Q 预取距离设计 5 tick，实测领先首用 2.1~3.5µs。
 
 ## 4. SFA 实例：模块实现要点（INDEX / GATHER / ND2NZ / QK / SOFTMAX / PV / UPDATE_O）
 

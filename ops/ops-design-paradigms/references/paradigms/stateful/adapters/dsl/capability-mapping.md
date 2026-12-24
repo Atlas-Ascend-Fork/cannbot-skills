@@ -13,11 +13,11 @@
 | 通用层约束（映射标签） | DSL 真值 | DSL 实体 / 依据 |
 |------|------|------|
 | `GM_ALIAS_BINDABLE`：输入与输出共享 GM 地址 | **true** | Host wrapper 将同一 torch 张量（或同 storage 的零拷贝视图）同时作为逻辑输入/输出；kernel 可将该 Tensor 只作为一个形参接收并原址写回。依据：ScatterUpdate DSL wrapper 的 inplace `var` 形态（`return var`、无输出分配、kernel 写同一 `gm_var`） |
-| `HOST_ZERO_COPY_ALIAS`：Host 侧别名不引入复制 | **true（仅元数据/零拷贝视图）** | `view` / `reshape` / `permute` / `reinterpret` 只改 metadata；`Tensor.reinterpret` 返回同一存储别名。禁止 `.contiguous()`、`.copy_()`、`.to()` 等会触发复制或设备计算的调用 |
+| `HOST_ZERO_COPY_ALIAS`：Host 侧别名不引入复制 | **true（仅元数据/零拷贝视图）** | Host 用 `view`、`permute` 等共享存储的视图。`reshape` 须验证未发生复制。禁止 `.contiguous()`、`.copy_()`、`.to()` 等会触发复制或设备计算的调用 |
 | `ALIAS_VISIBLE_TO_DEP_ANALYSIS`：跨 kernel 形参的 GM 别名 | **false（默认不可见）** | DSL 编译器按 Tensor 访问推导同步；不同形参共享同一 GM 存储时，别名不进入可见依赖。依据：Contraction DSL 的别名分析纪律——"看不到的别名必须补足"；ScatterUpdate DSL 采用单参数 inplace 形态 |
 | `COPYOUT_AFTER_COPYIN`：同一区域先读后写 | **语义要求；由结构保证** | 单参数：读/写同一 Tensor，编译期可见 RAW/WAR；双参数：按区域执行"全部 CopyIn → Compute → CopyOut"，区域间不重叠。无数据依赖的纯搬运路径需额外结构或显式同步，不得依赖编译器猜测别名 |
 | `ONCHIP_INPLACE_RMW`：片上存储原位读改写 | **支持（寄存器/累加器域）；非任意 Buffer/`mem_copy` 重叠** | arch35 FA 实践使用"O 原地 vmadd"（UB 驻留累加器、寄存器读写回同一地址）；`mem_copy` 的 src/dst 重叠未文档化，禁止依赖。通用层"AscendC 单次二元操作需 3 块独立 buffer"不是 DSL 事实，DSL 按主范式 Buffer 规划执行 |
-| `COPY_IO_BUFFER_INDEPENDENCE`：CopyIn/CopyOut buffer 独立 | **非硬件强制；按依赖可见性** | 阶段内用 `Buffer`，跨阶段交接用 `RingBuffer`；同一 Buffer 可在消费者完成后复用。`mem_copy` 单次调用的 src/dst 必须非重叠；不得用 `reinterpret` 或手工视图构造重叠 Buffer（UB 别名待验证） |
+| `COPY_IO_BUFFER_INDEPENDENCE`：CopyIn/CopyOut buffer 独立 | **非硬件强制；按依赖可见性** | 阶段内用 `Buffer`，跨阶段交接用 `RingBuffer`；同一 Buffer 可在消费者完成后复用。`mem_copy` 单次调用的 src/dst 必须非重叠；不得用 `from_tensor` 或手工视图构造重叠 Buffer（UB 别名待验证） |
 | `MULTICORE_WRITE_OWNERSHIP`：多核写回归属 | **设计责任，无自动别名排序** | `get_block_num()` / `get_block_idx()` 获取核数/核索引；同一 in-place 区域的读与写必须由同一核完成；归属不一致时用 `global_sync_all(flag_ids=...)` 或重映射。跨核 GM 别名不在编译器依赖分析内 |
 | `BUFFER_BUDGET_UNCHANGED`：不改变主范式 buffer 预算 | **true** | in-place 是 GM 层关系；Buffer/RingBuffer 数量与容量按主范式计划，寄存器域原位更新不新增 buffer。为满足先读后写而调整流水深度属于主范式的深度选择，不写成 Stateful 字段 |
 | `TILING_NO_STATEFUL_FIELDS`：Tiling 不新增字段 | **true** | Host 复用主范式的切分参数；不新增 Stateful 结构键、TilingData/TilingKey 或 kernel 特化维度。读写区域归属是 Host/kernel 的绑定不变量，不是新 tiling 字段 |
@@ -37,9 +37,9 @@
 | 设备计算 | `@kernel` / `@jit`；`vf(mode="simd"/"simt")`、`ops.reg` 按主范式 |
 | tile / 区域 | `tile_slice` / `make_tiler` 或显式下标算术；区域划分跟主范式 |
 | 多核/架构参数 | `get_block_num()` / `get_block_idx()` / `get_mem_size("ub")` |
-| 跨核同步 | `global_sync_all(flag_ids=...)`（默认占 flag id 0/1/2）；`simt.global_sync_all` |
+| 跨核同步 | 已有示例在 VF 外调用 `cb.global_sync_all(flag_ids=...)`，所有核须按相同顺序到达。此接口已弃用，新实现按同步域选择 `cb.BlockSync` |
 | workspace | Host 分配的普通 GM `Tensor`；不是 Buffer/RingBuffer 的片上位置 |
-| 零拷贝视图 | `Tensor.view` / `reshape` / `permute` / `reinterpret`；不触发数据重排或数值转换 |
+| 设备侧零拷贝视图 | `Tensor.view` / `reshape` / `permute` 或 `cb.from_tensor(t, layout=...)`，保留实际跨度和地址范围 |
 
 ## 3 别名可见性与顺序规则
 

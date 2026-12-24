@@ -36,7 +36,7 @@
 ## 4 公共知识依赖
 
 - [../../../common/value-depend-process.md](../../../common/value-depend-process.md) — crops / paddings / offsets 等运行期值依赖输入的读取与回退（DSL 在构图期不能读取运行期 GM 值，按该文判定路径）。
-- 本仓 `ops/cannbot-dsl-best-practice`：`references/overall-implementation.md`（入口/Host/Kernel 结构）、`references/patterns/layout-tail.md`（逻辑范围与物理地址分离）、`references/patterns/channel-buffer.md`（Buffer/RingBuffer）、`references/patterns/synchronization.md`（同步）。
+- 本仓 `ops/cannbot-dsl-best-practice`：`references/overall-implementation.md`（入口/Host/Kernel 结构）、`references/patterns/layout-tail.md`（逻辑范围与物理地址分离）、`references/patterns/ring-buffer.md`（Buffer/RingBuffer）、`references/patterns/synchronization.md`（同步）。
 - 本仓 `ops/cannbot-dsl-best-practice/references/patterns/production-code.md` — 生产代码禁令与命名规范。
 
 ## 5 消费规则

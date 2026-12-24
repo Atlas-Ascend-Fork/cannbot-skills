@@ -11,9 +11,9 @@
 
 ## 0. 资源与存活期预算（通用规则）
 
-用目标 `get_mem_size` / 平台信息和当前包规则建立预算，不硬编码文档样例数字，也不重复扣除接口已经保留的空间。每个 Buffer/Channel 按物理 capacity、格式 padding、stride、元素存储宽度、depth、对齐和并发存活期计费；不能只按逻辑 shape。
+用目标 `get_mem_size` / 平台信息和当前包规则建立预算，不硬编码文档样例数字，也不重复扣除接口已经保留的空间。每个 Buffer/RingBuffer 按物理 capacity、格式 padding、stride、元素存储宽度、depth、对齐和并发存活期计费；不能只按逻辑 shape。
 
-分别列 UB/L1/L0A/L0B/L0C，以及 scratch、归约中间量、scale/mask、workspace 和 SIMT 使用时的额外占用。计算共享/复用前证明最后消费者已完成；阶段地址重用、channel_rewind 或手工 view 需核对当前版本语义及同步资源，不混用互斥分配方式。
+分别列 UB/L1/L0A/L0B/L0C，以及 scratch、归约中间量、scale/mask、workspace 和 SIMT 使用时的额外占用。计算共享/复用前证明最后消费者已完成；阶段地址重用或手工 view 需核对当前版本语义及同步资源，不混用互斥分配方式。
 
 输出可计算的预算和候选参数域，再比较 tile/depth/驻留带来的流量、指令和负载收益。资源模型是候选筛选依据，真实编译/规划结果和边界运行才是放行证据。未知寄存器 spill/编译器保留空间列为待查，不能宣称静态预算已证明全部资源安全。
 
@@ -112,7 +112,7 @@ S2=160 爆 L0B（4×160×64×2B=80KB>64KB）；S2=64 可行但固定开销翻倍
 
 | 层 | 内容 | 验证方式 |
 |---|---|---|
-| 静态自证 | 整除性、容量台账、滞后/深度推导 | 编译期检查 + 逐 buffer 求和；NZ 布局求和必须用物理 stride（`_nz_params` 的 n1_pad），逻辑形状 ≠ 物理占用 |
+| 静态自证 | 整除性、容量台账、滞后/深度推导 | 编译期检查 + 逐 buffer 求和；NZ 布局求和必须用物理 stride（`physical_layout.stride` 包含 N1 间距），逻辑形状 ≠ 物理占用 |
 | 必须实测 | T_C=FLOP/RF、T_V=max(四流水)、平衡判据、带宽 | 板上 PipeTimeline + npusim 交叉验证（见流水篇 §6） |
 | 未决项 | GM 聚合需求 2.95TB/s vs HBM 峰值（若 1.6TB/s 需 L2 命中率 ≥ ~45%）；单芯片 BF16 峰值（MFU 分母） | L2 命中率计数器 / 规格核实 |
 

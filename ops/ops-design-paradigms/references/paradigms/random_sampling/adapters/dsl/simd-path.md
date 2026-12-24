@@ -30,8 +30,8 @@ See LICENSE in the root of the software repository for the full text of the Lice
 @kernel
 def _uniform_simd(seed_key: Tensor, out: Tensor, params: Tensor,
                   block_loops: cb.Constexpr[int], vl: cb.Constexpr[int]):
-    buf = Buffer(MemLoc.UB, (PER_BLOCK,), dtypes.uint32)      # 流结果暂存
-    out_buf = Buffer(MemLoc.UB, (PER_BLOCK,), dtypes.float32)
+    buf = Buffer(MemLoc.UB, dtypes.uint32, cb.make_layout((PER_BLOCK,)))      # 流结果暂存
+    out_buf = Buffer(MemLoc.UB, dtypes.float32, cb.make_layout((PER_BLOCK,)))
     # key/counter 经 params 读出（运行期）或 Constexpr（构图期已知）
     with vf(mode="simd"):
         full = full_mask()
@@ -61,7 +61,7 @@ offset 回写（A 族递进语义）：本路线 SIMT 段承担或独立顺序 l
 主循环须满足规范否则**静默退化**软件循环 + 阻断 VF 融合：
 
 - 迭代从 0 开始、步长 1；体内无运行时跳转（`if`/三元）；最多四层嵌套
-- **"做不做"改"做几次"**：`for _ in cbd.range(has_tail)` 替代尾块分支
+- **"做不做"改"做几次"**：`for _ in cb.range(has_tail)` 替代尾块分支
 - 相邻可融合矢量操作放**同一 VF 作用域**（轮链 + 变换链不落 UB）；需独立同步的拆开
 - 指令过多触发 ICache Miss 阻断双发——10 轮 Philox 展开与双发预算的平衡首例实测登记
 
@@ -81,11 +81,11 @@ offset 回写（A 族递进语义）：本路线 SIMT 段承担或独立顺序 l
 ```python
 @kernel
 def _mixed(seed_key: Tensor, out: Tensor, params: Tensor):
-    buf = Buffer(MemLoc.UB, (N,), dtypes.uint32)
+    buf = Buffer(MemLoc.UB, dtypes.uint32, cb.make_layout((N,)))
     with vf(mode="simd"):                     # ① 生成段
         ... vstore(buf, ...)
     with vf(mode="simt", thread=512):         # ② 变换段（逐元素分支/标量数学）
-        i = cbd.simt.thread_idx()[0]
+        i = cb.simt.thread_idx()[0]
         ... out[i] = transform(buf[i])
 ```
 
