@@ -48,9 +48,8 @@ THREADS = 256
 AddDslBlockLimit = int(os.environ.get("ADD_DSL_BLOCKS", "28"))
 if AddDslBlockLimit < 1:
     raise ValueError("ADD_DSL_BLOCKS must be positive")
-# OpKit runtime limits one axis extent to opkit::limits::kAxis (1Mi); the entry
-# flattens its inputs, so the flattened length must stay within that budget.
-AddDslMaxElements = 1024 * 1024
+# Declared dynamic element-count upper bound of the compiled program (16Mi).
+AddDslMaxElements = 16 * 1024 * 1024
 
 
 @cbd.kernel

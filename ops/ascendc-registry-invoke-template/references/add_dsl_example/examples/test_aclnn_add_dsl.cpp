@@ -119,7 +119,7 @@ int main()
            result.back());
 
 #ifdef CHECK_INVALID_INPUTS
-    failed += !RejectsAdd(context, "over 1Mi", 1048577, 1048577, ACL_FLOAT, 1);
+    failed += !RejectsAdd(context, "over 16Mi", 16777217, 16777217, ACL_FLOAT, 1);
     failed += !RejectsAdd(context, "shape mismatch", 64, 63, ACL_FLOAT, 1);
     failed += !RejectsAdd(context, "wrong dtype", 64, 64, ACL_INT32, 1);
     failed += !RejectsAdd(context, "non-contiguous", 64, 64, ACL_FLOAT, 2);

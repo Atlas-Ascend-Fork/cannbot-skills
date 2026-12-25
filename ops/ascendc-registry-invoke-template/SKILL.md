@@ -195,7 +195,7 @@ ST 测试开发指南，包含：
 
 | 样例 | 类型 | 公式 / 说明 | 参考来源 |
 |------|------|-------------|----------|
-| `references/add_dsl_example/` | 逐元素（动态 N） | `y[i] = x1[i] + x2[i]`，展平后 N ∈ [1, 1Mi] | cannbot-dsl `samples/vector/add` |
+| `references/add_dsl_example/` | 逐元素（动态 N） | `y[i] = x1[i] + x2[i]`，展平后 N ∈ [1, 16Mi] | cannbot-dsl `samples/vector/add` |
 | `references/reduce_dsl_example/` | 归约 | `y[m] = sum_n x[m, n]`，`vreduce_sum` 行归约 | cannbot-dsl `samples/vector/cross_entropy` |
 | `references/broadcast_dsl_example/` | 广播 | `y[m, n] = x[m, n] + bias[n]` | cannbot-dsl `samples/vector/add` 扩展 |
 | `references/matmul_dsl_example/` | 矩阵乘 | 固定 64×64×64 `C = A·B`（SIMT 参考实现） | cannbot-dsl `samples/matmul/matmul`（Cube 生产实现） |
@@ -264,8 +264,8 @@ Kernel 使用 `get_block_num()` 分核，ACLNN 公共接口无需暴露核数。
 
 限制：DSL 样例仅走 aclnn 直调（无手写 op_host Tiling、无 op_graph GE 图模式），编译目标
 `dav-3510`（Ascend 950PR/950DT）；matmul/attention 样例为固定尺寸的参考实现，生产实现见
-cannbot-dsl 仓对应 samples 与 `cannbot-dsl-best-practice` 技能。OpKit 运行时还限制秩 ≤ 8、
-单维 extent ≤ 1Mi（`opkit::limits::kAxis`），add 样例因此把元素数上限定为 1Mi。
+cannbot-dsl 仓对应 samples 与 `cannbot-dsl-best-practice` 技能。OpKit 运行时限制秩 ≤ 8
+（`opkit::limits::kRank`）与 NZ 布局元素数 ≤ 2^30（`opkit::limits::kTensorElements`）。
 
 ## 快速参考
 

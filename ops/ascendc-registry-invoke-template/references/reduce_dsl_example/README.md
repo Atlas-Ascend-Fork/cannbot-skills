@@ -165,8 +165,8 @@ bash tests/st/run.sh
 
 - 仅 aclnn 直调，不提供 GE 图模式（无 op proto / `op_graph`）。
 - 目标仅 `dav-3510`（Ascend 950PR / 950DT），未在 A2/A3 实机验证。
-- OpKit 运行时预算：秩 ≤ 8、单维 extent ≤ 1,048,576（`opkit::limits::kAxis`）、
-  张量元素数 ≤ 2^30、单次 workspace ≤ 1GiB、单次设备调用绑定数 ≤ 64、prepare 循环预算 65536。
+- OpKit 运行时预算：秩 ≤ 8（`opkit::limits::kRank`）、NZ 布局元素数 ≤ 2^30（`opkit::limits::kTensorElements`）、
+  单次 workspace ≤ 1GiB、单次设备调用绑定数 ≤ 64、prepare 循环预算 65536。
 - `@opkit.aclnn` 入口只支持受限 Python 子集：参数必须全部注解、必须显式 `return` 局部
   Tensor（各分支数量一致、不得复用入参）、不支持嵌套定义 / `try` / `match`。
 - 设备代码与 CANNBot-DSL / CANN 版本绑定；升级后需重新 `build.sh`。
