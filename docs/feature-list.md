@@ -60,6 +60,16 @@
 
 直调插件的 Agent 清单已迁至 [cannbot 中的 ops-direct-invoke](https://gitcode.com/cann/cannbot/tree/master/plugins-official/ops-direct-invoke)，不再作为本仓本地 Agent 列出。
 
+## 算子性能回归对比
+
+> 以下 Skill 位于 `community/ops/` 目录，属实验/非正式版本，可能存在平台或能力限制。
+
+### Skills（1 个）
+
+| Skill | 功能 | 使用样例 |
+|-------|------|---------|
+| **ops-perf-diff** | 算子改动前后性能回归对比：复用 ops-profiling 采集基线/修改后结果，多轮对齐比较并生成性能回归报告 | [入口](../community/ops/ops-perf-diff/SKILL.md) |
+
 ## 算子性能路由规划
 
 > 以下 Skill 位于 `community/ops/` 目录，属实验/非正式版本，可能存在平台或能力限制。

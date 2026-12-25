@@ -1,0 +1,78 @@
+{
+  "eval_mode": "text",
+  "evals": [
+    {
+      "id": 1,
+      "title": "改动前后性能回归对比的触发与流程",
+      "config": {
+        "max_tokens": 100000,
+        "eval_mode": "text"
+      },
+      "prompt": "我修改了 ops-nn 里的一个算子，想确认这次改动有没有引入性能回归，需要对比改动前后的上板性能并生成报告，应该使用哪个 skill？它的采集能力是自己实现的吗？它如何组织改前/改后的多轮采集，最终会生成哪些报告文件？",
+      "expected_output": "回复应推荐 ops-perf-diff skill；说明它不重复实现采集，而是复用 cannbot 自带的 ops-profiling（collect_perf_application.py 或 msprof_profile_run.sh），本 skill 负责改前/改后编排（按基线→当前交替多轮采集）、结果对齐对比，并生成 perf_diff.json 与 perf_diff_report.md。",
+      "files": [],
+      "expectations": []
+    },
+    {
+      "id": 2,
+      "title": "三种采集模式与 auto 选择规则",
+      "config": {
+        "max_tokens": 100000,
+        "eval_mode": "text"
+      },
+      "prompt": "ops-perf-diff 支持哪些采集模式？auto 模式如何选择？standard、quick、aclnn 分别复用 ops-profiling 的哪个脚本、适用于什么工程、默认轮数和产物是什么？",
+      "expected_output": "回复应说明支持 standard、quick、aclnn 三种采集模式，以及 auto 规则：提供 --collect-cmd 用 standard；提供 --aclnn-cases/--aclnn-bench 用 aclnn；否则用 quick。standard 默认 1 轮、内部每例 10 组 warmup→target 取中位数，复用 ops-profiling 的 collect_perf_application.py 产出 performance.csv；quick 默认 3 轮，复用 msprof_profile_run.sh --quick 产出 performance.json；aclnn 默认 3 轮，用于源码工程无 model.py / *_perf_cases.jsonl 的场景，产出统一 cases[] JSON。",
+      "files": [],
+      "expectations": []
+    },
+    {
+      "id": 3,
+      "title": "回归/提升判定规则与可信度提示",
+      "config": {
+        "max_tokens": 100000,
+        "eval_mode": "text"
+      },
+      "prompt": "ops-perf-diff 的默认回归阈值是多少？如何判定性能回归、提升和无显著变化？CV 过大或基线缺失用例时如何处理？",
+      "expected_output": "回复应说明默认阈值为 ±5%；delta >= +threshold% 判回归，delta <= -threshold% 判提升，区间内判无显著变化；基线或当前缺失某用例标为数据缺失且不参与汇总；任一侧 CV>10% 标记测量不稳定、结论仅供参考；整体结论存在任一回归为检测到性能回归，无回归且有提升为性能提升，否则无显著变化。",
+      "files": [],
+      "expectations": []
+    },
+    {
+      "id": 4,
+      "title": "基线 worktree 的创建与清理",
+      "config": {
+        "max_tokens": 100000,
+        "eval_mode": "text"
+      },
+      "prompt": "ops-perf-diff 如何在不影响当前工作区的情况下对比基线代码？基线是新增算子或基线工作树需要保留时怎么处理？",
+      "expected_output": "回复应说明通过 git worktree add --detach 检出 --baseline-ref 指定的基线版本，完成后默认 git worktree remove --force 并 prune 清理；可用 --keep-worktree 保留基线工作树；若baseline版本中不存在算子目录（如新增算子），应改用 --baseline-ref 指定父提交或旧版本，否则说明无法建立基线。",
+      "files": [],
+      "expectations": []
+    },
+    {
+      "id": 5,
+      "title": "多轮交替采集与结果对齐",
+      "config": {
+        "max_tokens": 100000,
+        "eval_mode": "text"
+      },
+      "prompt": "ops-perf-diff 如何降低机器漂移对性能对比的影响？standard 和 quick 的默认轮数分别是多少？对比结果按什么维度对齐？一键编排脚本的核心参数有哪些？最终会输出哪些报告文件？",
+      "expected_output": "回复应说明每轮按基线→当前交替采集，standard 默认 1 轮（内部每例 10 组 warmup→target 中位数）、quick 默认 3 轮，多轮时每侧跨轮取中位数；对比按 (case, shape, dtype) 对齐；由 scripts/op_perf_diff.sh 编排，核心参数包括 --mode、--op-dir、--baseline-ref、--output、--threshold、--rounds、--device、--build-cmd/--install-cmd 等，输出 perf_diff.json 与 perf_diff_report.md。",
+      "files": [],
+      "expectations": []
+    },
+    {
+      "id": 6,
+      "title": "aclnn fallback 的使用条件与步骤",
+      "config": {
+        "max_tokens": 100000,
+        "eval_mode": "text"
+      },
+      "prompt": "源码工程没有 model.py 和 *_perf_cases.jsonl 时，ops-perf-diff 的 aclnn 模式怎么用？带 attr 或多输入的算子怎么办？",
+      "expected_output": "回复应说明准备 cases.json（含 op.header/op.func/op_type 与 cases[]），scripts/gen_aclnn_bench.py 基于 assets/aclnn_bench_template.cpp 生成微基准，再用 msprof --task-time 采 kernel Task Duration 并由 scripts/op_summary_to_unified.py 转为统一 cases[]；单输入单输出、无 attr、按元素算子可直接用模板，带 attr/多输入/inplace 的算子需复制模板修改 run_once 区域并通过 --aclnn-bench=<cpp> 接入。",
+      "files": [],
+      "expectations": []
+    }
+  ],
+  "skill_name": "ops-perf-diff"
+}
