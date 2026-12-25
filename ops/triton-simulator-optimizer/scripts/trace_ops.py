@@ -2809,7 +2809,8 @@ def ir_side(ir_dir, kernel):
     # 编译旋钮（json 元数据，多变体取"最真值"：multibuffer 任一 True 即 True）
     for jf in glob.glob(os.path.join(ir_dir, "**", f"{kernel}.json"), recursive=True):
         try:
-            meta = json.load(open(jf))
+            with open(jf, encoding="utf-8") as fh:
+                meta = json.load(fh)
         except Exception:
             continue
         for k in COMPILE_KNOBS:

@@ -1085,7 +1085,8 @@ def resource_audit_main():
     sketch_fingerprint = None
     if a.sketch and os.path.exists(a.sketch):
         try:
-            sk = json.load(open(a.sketch))
+            with open(a.sketch, encoding="utf-8") as fh:
+                sk = json.load(fh)
             sketch_fingerprint = sk.get("code_md5_prefix")
             exprs = ((sk.get("kernels") or {}).get(a.kernel) or {}).get("exprs") or {}
             syms = json.loads(a.symbols) if a.symbols else {}
@@ -1368,10 +1369,12 @@ def variable_traffic_account_main():
     args = parser.parse_args()
 
     symbols = json.loads(args.symbols)
-    hints = json.load(open(args.hints, encoding="utf-8"))
+    with open(args.hints, encoding="utf-8") as fh:
+        hints = json.load(fh)
     names = dict(hints.get("arg_names") or {})
     if args.arg_names:
-        names.update(json.load(open(args.arg_names, encoding="utf-8")))
+        with open(args.arg_names, encoding="utf-8") as fh:
+            names.update(json.load(fh))
     with open(args.mlir, encoding="utf-8", errors="replace") as fh:
         functions = split_functions(fh.read())
     all_rows, total_unresolved = [], 0

@@ -675,9 +675,10 @@ def last_pass_inventory_main():
     if a.instr_csv:
         agg = collections.defaultdict(lambda: [0, 0])
         for f in glob.glob(a.instr_csv, recursive=True):
-            for r in csv.DictReader(open(f, errors="ignore")):
-                agg[r["pipe"]][0] += int(r["call_count"])
-                agg[r["pipe"]][1] += int(r["cycles"])
+            with open(f, encoding="utf-8", errors="ignore") as fh:
+                for r in csv.DictReader(fh):
+                    agg[r["pipe"]][0] += int(r["call_count"])
+                    agg[r["pipe"]][1] += int(r["cycles"])
         instr = {
             p: {"instr_calls": c, "cycles": cyc}
             for p, (c, cyc) in sorted(agg.items(), key=lambda kv: -kv[1][1])
@@ -865,7 +866,8 @@ def ir_read_duplication_audit_main():
     loop = find_loop(lines)
     hints = {}
     if a.hints:
-        hints = json.load(open(a.hints))
+        with open(a.hints, encoding="utf-8") as fh:
+            hints = json.load(fh)
     names = hints.get("arg_names", {})
     nprog = hints.get("program_count")
 
