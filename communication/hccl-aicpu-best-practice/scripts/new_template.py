@@ -171,7 +171,7 @@ def patch_local_cmake(repo, op, filebase, guard, prefix):
 
 
 def patch_kernel_cmake(repo, op, filebase, guard, prefix):
-    path = os.path.join(repo, "src/scatter_aicpu_kernel.cmake")
+    path = os.path.join(repo, "src/hccl_aicpu_kernel.cmake")
     if not os.path.exists(path):
         return ("MISSING", path, "文件不存在", None)
 
@@ -196,7 +196,7 @@ def patch_kernel_cmake(repo, op, filebase, guard, prefix):
     if guard:
         block = find_block(
             lines,
-            r"^\s*target_sources\(scatter_aicpu_kernel PRIVATE",
+            r"^\s*target_sources\(hccl_aicpu_kernel PRIVATE",
             r"^\s*\)\s*$",
             guard=True,
         )
@@ -204,19 +204,17 @@ def patch_kernel_cmake(repo, op, filebase, guard, prefix):
             return (
                 "FAIL",
                 path,
-                "找不到 target_sources(scatter_aicpu_kernel PRIVATE ...) 块，需手工加 if(NOT HCCL_CANN_COMPAT_850) 分支",
+                "找不到 target_sources(hccl_aicpu_kernel PRIVATE ...) 块，需手工加 if(NOT HCCL_CANN_COMPAT_850) 分支",
                 None,
             )
         entry = "        " + entry_body
     else:
-        block = find_block(
-            lines, r"^add_library\(scatter_aicpu_kernel SHARED", r"^\)\s*$"
-        )
+        block = find_block(lines, r"^add_library\(hccl_aicpu_kernel SHARED", r"^\)\s*$")
         if block is None:
             return (
                 "FAIL",
                 path,
-                "找不到 add_library(scatter_aicpu_kernel SHARED ...) 块",
+                "找不到 add_library(hccl_aicpu_kernel SHARED ...) 块",
                 None,
             )
         entry = "    " + entry_body
@@ -369,7 +367,7 @@ def main():
         h_path,
         cc_path,
         os.path.join(outdir, "CMakeLists.txt"),
-        os.path.join(repo, "src/scatter_aicpu_kernel.cmake"),
+        os.path.join(repo, "src/hccl_aicpu_kernel.cmake"),
     )
     for destination in destinations:
         relative = Path(destination).relative_to(Path(repo))

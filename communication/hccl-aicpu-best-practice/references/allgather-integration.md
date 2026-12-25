@@ -1,7 +1,7 @@
 # AllGather AICPU：Sole / Parallel 接入卡
 
 适用于新增用户算法并复用现有 AllGather Sole/Parallel executor，默认选路保持不变。
-来源为 HCCL `978d01b68c477572962b5be67c4ea9929ca9e2d7`，2026-09-28 核对；
+来源为 HCCL `2ce1e8a2ddaa3a3435245836ba75a4247e1c4f27`，2026-12-18 核对；
 路径均相对已确认的 HCCL 仓。本文描述基准源码，不声称其中已有 Ring 注册或支持全部模式。
 
 ```bash
@@ -32,7 +32,7 @@ python3 <template 子 skill 路径>/scripts/check_sources.py --repo "$HCCL_REPO"
 |---|---|
 | `src/ops/all_gather/algorithm/template/aicpu/ins_temp_<name>.{h,cc}` | 新 template；生成器提供接口骨架，资源与数据流按用户算法实现 |
 | 同目录 `CMakeLists.txt` | host `src_list` 加新 .cc |
-| `src/scatter_aicpu_kernel.cmake` | device `ops/all_gather/algorithm/template/aicpu/...cc` 加同一源码 |
+| `src/hccl_aicpu_kernel.cmake` | device `ops/all_gather/algorithm/template/aicpu/...cc` 加同一源码 |
 | `src/ops/all_gather/algorithm/executor/ins_v2_all_gather_sole_executor.cc` | include 新头、单 template 注册、同名 REGISTER_ALG_ATTRS；核对成本参数和初始化契约 |
 | 同目录 `ins_v2_all_gather_parallel_executor.cc` | include 新头、按已选组合注册两个 template、同名属性；核对四个成本调用 |
 | `src/common/alg_parse.h` / `.cc` | 新类型缺失时补 AlgoType、ALGO_TYPES、GetAlgoTypeToNameMap、GetAlgoNameToTypeMap；保留既有枚举数值 |
@@ -65,11 +65,11 @@ UT stub/文档按实际交付范围核对，本卡不要求复用历史任务的
 | 调用方 / 真源 | 执行期顺序（本版本 AICPU_TS 分支） |
 |---|---|
 | Sole `OrchestrateLoop` | 新建 template → 对新 Ring 等满足条件的模板调用 SetchannelsPerRank → KernelRun；具体条件为 `isPod || algName != AicpuAllGatherSoleNHR` |
-| Parallel `Orchestrate` | 新建 intra/inter → **仅 inter** 调用 SetchannelsPerRank → PrepareResForTemplate 读取两者 GetRes → OrchestrateLoop/KernelRun |
+| Parallel `Orchestrate` | 新建 intra/inter → 调用 inter 的 SetchannelsPerRank，且 `rankSizeLevel0_ > 1` 时调用 intra 的 SetchannelsPerRank → PrepareResForTemplate 读取两者 GetRes → OrchestrateLoop/KernelRun |
 
 基类 `SetchannelsPerRank` 对空 map 返回错误。Sole 即使 KernelRun 内能处理 N=1，仍可能在调用它之前失败。
 只有已声明支持该路径时才实现相应空 channel 行为，并核对 executor 的其他拒绝条件。
-Parallel 的 intra 未经过该初始化，GetRes 若依赖 channelsPerRank 等状态，须证明其执行期值与申请预算一致。
+Parallel 在 `rankSizeLevel0_ == 1` 时跳过 intra 的 SetchannelsPerRank（保留 CalcRes 阶段的值），若 GetRes 依赖 channelsPerRank 等状态，须证明其执行期值与申请预算一致。
 该版本 Parallel 对上述 SetchannelsPerRank/GetRes 调用没有传播返回码，不能靠基类报错保证立即停止。
 
 接口的纯虚/默认实现以直接基类 `InsAlgTemplateBase` 为准：Describe 和两种 GetNotifyIdx 为纯虚；
@@ -105,11 +105,11 @@ python3 <父 skill 路径>/scripts/check_cost_forwarding.py \
 ## 5. 选择器版本与配置来源
 
 当前卡片的普通分发路径：`src/ops/op_common/op_common.cc::Selector` 在
-`level0Topo == MESH_1D || AutoSelectorBase::IsDevType960()` 时进入 SelectorEngine，否则走 ExecuteSelector。
+`!useNdaSelector && (level0Topo == MESH_1D || AutoSelectorBase::IsDevType960())` 时进入 SelectorEngine，否则走 ExecuteSelector（host DPU only 且支持 NDA 时走 `useNdaSelector` 分支）。
 该条件不消费 `HCCL_USE_NEW_SELECTOR`；不能把旧版本开关加进命令当作启用证据。
-新链建立成本候选，过滤引擎和 HCCL_ALGO，再选择最小成本；空成本结果不会被显式配置凭空加入。
+新链建立成本候选，按引擎/拓扑/算子过滤并由 HCCL_ALGO 标注优先级，再选择最小成本；空成本结果不会被显式配置凭空加入。
 
-`src/common/alg_parse.cc::FilterCmByHcclAlgo` 的配置来源：
+`src/common/alg_parse.cc::MarkHcclAlgoPriority` 的配置来源：
 
 1. 读取通信域 `HcclGetHcclAlgo`；失败时清空结果，继续回退环境变量。
 2. 通信域结果为空时读取 `HCCL_ALGO`；环境 `EmptyString` 表示未配置。

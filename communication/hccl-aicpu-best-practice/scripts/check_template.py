@@ -97,7 +97,7 @@ RULES = {
     "R-IFACE-012": (BLOCKER, ALL, "禁用 V1 的 REGISTER_TEMPLATE（枚举 key）"),
     "R-IFACE-013": (SHOULD, NEW, "必须有某个 REGISTER_EXEC_V2 把它当模板参数引用"),
     "R-CMAKE-001": (BLOCKER, ALL, "登记进同目录 CMakeLists.txt 的 set(src_list ...)"),
-    "R-CMAKE-002": (BLOCKER, ALL, "登记进 src/scatter_aicpu_kernel.cmake"),
+    "R-CMAKE-002": (BLOCKER, ALL, "登记进 src/hccl_aicpu_kernel.cmake"),
     "R-STYLE-001": (MUST, ALL, "单行不超过 120 列"),
     "R-STYLE-002": (MUST, ALL, "4 空格缩进，禁用 tab"),
     "R-STYLE-004": (
@@ -281,14 +281,15 @@ def class_body(text, cls):
     m = re.search(r"\bclass\s+%s\b[^;{]*\{" % re.escape(cls), text)
     if not m:
         return ""
-    depth, j = 0, m.end() - 1
+    body_start = m.end()
+    depth, j = 0, body_start - 1
     while j < len(text):
         if text[j] == "{":
             depth += 1
         elif text[j] == "}":
             depth -= 1
             if depth == 0:
-                return text[m.end():j]
+                return text[body_start:j]
         j += 1
     return ""
 
@@ -355,8 +356,9 @@ def output_copy_without_guard(code, cls):
     """只认可执行 scratch->output 拷贝的同一方法里读取 outBuffType。"""
     bodies = []
     for method in re.finditer(r"\b%s::\w+\s*\(" % re.escape(cls), code):
-        opening = code.find("{", method.end())
-        if opening < 0 or ";" in code[method.end():opening]:
+        signature_start = method.end()
+        opening = code.find("{", signature_start)
+        if opening < 0 or ";" in code[signature_start:opening]:
             continue
         depth = 1
         end = opening + 1
@@ -428,8 +430,9 @@ def check_semantics(rep, cls, cc, hh):
     bare = []
     for prim in HCCL_PRIMS:
         for m in re.finditer(r"(?<![\w:.>])%s\s*\(" % prim, code):
-            start = max(code.rfind(c, 0, m.start()) for c in ";{}")
-            span = code[start + 1:m.start()]
+            end = m.start()
+            start = max(code.rfind(c, 0, end) for c in ";{}") + 1
+            span = code[start:end]
             if "CHK_RET" in span or "CHK_PRT_RET" in span:
                 continue
             if re.search(r"(?:return|=)\s*$", span):  # return Prim(...) / x = Prim(...)
@@ -503,7 +506,8 @@ def check_semantics(rep, cls, cc, hh):
     # ---- R-DEC-009：CalcCostCoeff 里的硬编码时间常数 ----
     m = re.search(r"CalcCostCoeff\s*\([^)]*\)\s*\{", code)
     if m:
-        depth, j = 0, m.end() - 1
+        body_start = m.end()
+        depth, j = 0, body_start - 1
         while j < len(code):
             if code[j] == "{":
                 depth += 1
@@ -512,7 +516,7 @@ def check_semantics(rep, cls, cc, hh):
                 if depth == 0:
                     break
             j += 1
-        body = code[m.end():j]
+        body = code[body_start:j]
         lits = []
         for lit in re.finditer(
             r"(?<![\w.])(\d+\.\d*(?:[eE]-?\d+)?f?|\d+[eE]-?\d+f?)", body
@@ -750,15 +754,18 @@ def check_explicit_only(rep, cls, cc, hh):
         match = re.search(r"\bCalcCostCoeff\s*\([^)]*\)\s*\{", code)
     body = ""
     if match:
-        depth, end = 1, match.end()
+        body_start = match.end()
+        depth, end = 1, body_start
         while end < len(code) and depth:
             depth += (code[end] == "{") - (code[end] == "}")
             end += 1
         if depth == 0:
-            body = code[match.end():end - 1]
+            body_end = end - 1
+            body = code[body_start:body_end]
     returns = list(re.finditer(r"\breturn\s+([^;]+);", body))
     definite = False
-    if len(returns) == 1 and not body[returns[0].end():].strip():
+    return_end = returns[0].end() if len(returns) == 1 else None
+    if return_end is not None and not body[return_end:].strip():
         result = returns[0].group(1).strip()
         prefix = body[: returns[0].start()]
         # The returned initializer is visibly nonempty, at function-body scope.
@@ -1089,7 +1096,7 @@ def check_one(repo, cc_path, strict_new=False, explicit_only=False):
     # ---------- 两处 CMake 接线 ----------
     if op:
         local_cmake = os.path.join(os.path.dirname(cc_path), "CMakeLists.txt")
-        kernel_cmake = os.path.join(repo, "src/scatter_aicpu_kernel.cmake")
+        kernel_cmake = os.path.join(repo, "src/hccl_aicpu_kernel.cmake")
 
         if os.path.exists(local_cmake):
             if has_source(
@@ -1121,15 +1128,15 @@ def check_one(repo, cc_path, strict_new=False, explicit_only=False):
             ):
                 rep.add(
                     OK,
-                    "已登记到 src/scatter_aicpu_kernel.cmake（device libscatter_aicpu_kernel.so）",
+                    "已登记到 src/hccl_aicpu_kernel.cmake（device libhccl_aicpu_kernel.so）",
                     rid="R-CMAKE-002",
                 )
             else:
                 rep.add(
                     ERROR,
-                    "未登记到 src/scatter_aicpu_kernel.cmake",
+                    "未登记到 src/hccl_aicpu_kernel.cmake",
                     "★ 最高频接线 bug：只加了 host 侧，AICPU 侧运行时找不到符号。\n"
-                    "加到 add_library(scatter_aicpu_kernel SHARED ...) 块里：\n"
+                    "加到 add_library(hccl_aicpu_kernel SHARED ...) 块里：\n"
                     "    ${CMAKE_CURRENT_SOURCE_DIR}/%s" % needle,
                     rid="R-CMAKE-002",
                 )
@@ -1197,7 +1204,7 @@ def globs(repo, tail):
 
 
 def src_rel(repo, path):
-    """相对 src/ 的路径 —— scatter_aicpu_kernel.cmake 里登记的就是这个形式。"""
+    """相对 src/ 的路径 —— hccl_aicpu_kernel.cmake 里登记的就是这个形式。"""
     return os.path.relpath(path, os.path.join(repo, "src")).replace(os.sep, "/")
 
 
@@ -1341,11 +1348,8 @@ def main():
     targets = []
 
     if args.all:
-        targets = [
-            p
-            for p in globs(repo, "template/aicpu/*.cc")
-            if "/op_common/" not in p
-        ]
+        sources = globs(repo, "template/aicpu/*.cc")
+        targets = [p for p in sources if "/op_common/" not in p]
         if not targets:
             ap.error(
                 "--all 在 %s 下没扫到任何 AICPU template。\n"

@@ -9,10 +9,10 @@
 
 ### W01 两处 CMake 登记（BLOCKER）
 
-AICPU template 同时被编进 host 侧 `libhccl.so` 和 device 侧 `libscatter_aicpu_kernel.so`：
+AICPU template 同时被编进 host 侧 `libhccl.so` 和 device 侧 `libhccl_aicpu_kernel.so`：
 
 1. `src/ops/{算子}/algorithm/template/aicpu/CMakeLists.txt` 的 `set(src_list ...)`（漏了：**根本不编译**）；
-2. `src/scatter_aicpu_kernel.cmake` 的 `add_library(scatter_aicpu_kernel SHARED ...)` 块
+2. `src/hccl_aicpu_kernel.cmake` 的 `add_library(hccl_aicpu_kernel SHARED ...)` 块
    （漏了：**host 编得过，运行时 AICPU 侧找不到符号**）。
 
 ★ 第 2 处是本仓最高频的接线 bug。带版本守卫的（`if(NOT HCCL_CANN_COMPAT_850)` / `list(APPEND src_list ...)`）

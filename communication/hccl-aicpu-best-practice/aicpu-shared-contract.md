@@ -175,7 +175,7 @@ HCCL 仓内 ST/UT 不是本参考的默认验收证据，也不能替代 Checker
 1. **算法身份一致**：旧 selector 路径的 `selectAlgName`、executor 注册名和 `REGISTER_ALG_ATTRS` 名称逐字符一致；新 DSL 路径核对 DSL 拼出的全名及对应注册，不为机械凑齐“三处”新增默认分支。
 2. **资源消费一致**：Template 的 `CalcRes`、`GetRes`、`GetThreadNum`、Notify 索引和实际 executor 消费方式一致，尤其检查 Parallel `PrepareResForTemplate → GetRes`。
 3. **数据流一致**：Spec 与代码中的 offset、length、repeat、stride、scratch、channel、线程和同步位置一致。
-4. **两侧接线一致**：AICPU template 同时接入 host CMake 和 `scatter_aicpu_kernel.cmake`，不能只保证 host 编译。
+4. **两侧接线一致**：AICPU template 同时接入 host CMake 和 `hccl_aicpu_kernel.cmake`，不能只保证 host 编译。
 5. **架构边界**：不 include HCOMM 私有头；跨仓接口走 `src/common/hcomm_dlsym/` weak 符号并先查询支持性；不建立反向依赖；legacy 不承接新特性。
 6. **编码规范**：CANN-2.0 许可头、PascalCase 类名、`camelCase_` 成员变量、120 列、`.clang-format`；C++ 标准以目标 CMake 为准，当前核对为 C++17；编译无告警。
 7. **支持性契约**：新增能力限制/模式分支时，核对字段赋值与消费时序、完整模式枚举及拒绝路径，见 [support-contract.md](references/support-contract.md)。

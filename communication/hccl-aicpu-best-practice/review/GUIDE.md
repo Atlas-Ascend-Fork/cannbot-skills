@@ -90,7 +90,7 @@ python3 "$REVIEW_DIR/scripts/review_template.py" --repo "$HCCL_REPO" --base orig
 归属方式是**在 base 快照上再评一遍、比对 finding 身份**，不看行号——纯删除、只改 `.h`、
 只改 CMake 这些改动本来就没有"新增行"可锚，按行号归属必然漏掉。
 
-自动选目标时不只看 `.cc/.h`：局部 CMakeLists、全局 `scatter_aicpu_kernel.cmake`、
+自动选目标时不只看 `.cc/.h`：局部 CMakeLists、全局 `hccl_aicpu_kernel.cmake`、
 executor、`src/common`（`AlgoType` 真源）变了，都会把受影响的 template 拉进来重评。
 已提交、已暂存、未暂存、未跟踪四种改动都覆盖。
 

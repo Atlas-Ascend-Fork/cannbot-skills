@@ -13,7 +13,7 @@
 ```
 
 跳过 ① 直接看语义，常见的结果是花半小时评一个**根本没登记进
-`src/scatter_aicpu_kernel.cmake`、运行时找不到符号**的文件。
+`src/hccl_aicpu_kernel.cmake`、运行时找不到符号**的文件。
 `--semantic-only` 只在"接线已经由别的工具查过"时才用。
 
 ## 2. 一条意见要有三样东西

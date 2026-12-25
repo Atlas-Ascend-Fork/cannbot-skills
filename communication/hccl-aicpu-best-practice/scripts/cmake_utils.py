@@ -75,7 +75,7 @@ def has_source(text, entry, target, compat_guard=False):
         else:
             relevant = command.lower() in ("add_library", "target_sources") and args[
                 :1
-            ] == ["scatter_aicpu_kernel"]
+            ] == ["hccl_aicpu_kernel"]
         if relevant and entry in args:
             return True
     return False

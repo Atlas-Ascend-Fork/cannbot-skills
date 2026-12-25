@@ -198,7 +198,7 @@ else
     cp "$REPO/src/common/alg_parse.h" "$MINI/src/common/" 2>/dev/null
     # 机械层 W01 要查两处 CMake，所以最小骨架里也得有它们（原样复制，只读）
     cp "$REPO/src/ops/all_reduce/algorithm/template/aicpu/CMakeLists.txt" "$DST/" 2>/dev/null
-    cp "$REPO/src/scatter_aicpu_kernel.cmake" "$MINI/src/" 2>/dev/null
+    cp "$REPO/src/hccl_aicpu_kernel.cmake" "$MINI/src/" 2>/dev/null
     # executor 目录留空即可：W06 只报 MINOR
     mkdir -p "$MINI/src/ops/all_reduce/algorithm/executor"
     T="$DST/ins_temp_all_reduce_mesh_1D_one_shot.cc"
@@ -225,11 +225,11 @@ else
     expect_rules "注入③删掉 PostSyncInterThreads" "$OUT" C07
     cp "$WORK/orig.cc" "$T"
 
-    # ④ 从 scatter_aicpu_kernel.cmake 里摘掉这一行 —— 本仓最高频的接线 bug
-    sed -i '\|ops/all_reduce/algorithm/template/aicpu/ins_temp_all_reduce_mesh_1D_one_shot.cc|d' "$MINI/src/scatter_aicpu_kernel.cmake"
+    # ④ 从 hccl_aicpu_kernel.cmake 里摘掉这一行 —— 本仓最高频的接线 bug
+    sed -i '\|ops/all_reduce/algorithm/template/aicpu/ins_temp_all_reduce_mesh_1D_one_shot.cc|d' "$MINI/src/hccl_aicpu_kernel.cmake"
     python3 "$REVIEW" --repo "$MINI" "$T" > "$OUT" 2>&1
-    expect_rules "注入④漏登记 scatter_aicpu_kernel.cmake" "$OUT" W01
-    cp "$REPO/src/scatter_aicpu_kernel.cmake" "$MINI/src/"
+    expect_rules "注入④漏登记 hccl_aicpu_kernel.cmake" "$OUT" W01
+    cp "$REPO/src/hccl_aicpu_kernel.cmake" "$MINI/src/"
 
     # ⑤ 删掉 CalcScratchMultiple 的实现 —— 基类默认实现直接返回失败
     sed -i 's/^u64 InsTempAllReduceMesh1DOneShot::CalcScratchMultiple/u64 InsTempAllReduceMesh1DOneShot::CalcScratchMultipleXX/' "$T"
@@ -248,10 +248,10 @@ else
     expect_only "还原后" "$OUT"
 
     # ⑦ --semantic-only 应当跳过机械层
-    sed -i '\|ops/all_reduce/algorithm/template/aicpu/ins_temp_all_reduce_mesh_1D_one_shot.cc|d' "$MINI/src/scatter_aicpu_kernel.cmake"
+    sed -i '\|ops/all_reduce/algorithm/template/aicpu/ins_temp_all_reduce_mesh_1D_one_shot.cc|d' "$MINI/src/hccl_aicpu_kernel.cmake"
     python3 "$REVIEW" --repo "$MINI" --semantic-only "$T" > "$OUT" 2>&1
     if grep -qE "(BLOCKER|MAJOR) +W01 " "$OUT"; then bad "--semantic-only 没跳过机械层"; else ok "--semantic-only 跳过了 W01"; fi
-    cp "$REPO/src/scatter_aicpu_kernel.cmake" "$MINI/src/"
+    cp "$REPO/src/hccl_aicpu_kernel.cmake" "$MINI/src/"
 fi
 
 hdr "5. 代码 ↔ spec 对照"
@@ -296,7 +296,7 @@ mini_for() {   # <op> <filebase>：建最小仓骨架，设置 MINI_DIR / MINI_C
     cp "$src.cc" "$src.h" "$d/"
     cp "$REPO/src/common/alg_parse.h" "$MINI_DIR/src/common/" 2>/dev/null
     cp "$REPO/src/ops/$op/algorithm/template/aicpu/CMakeLists.txt" "$d/" 2>/dev/null
-    cp "$REPO/src/scatter_aicpu_kernel.cmake" "$MINI_DIR/src/" 2>/dev/null
+    cp "$REPO/src/hccl_aicpu_kernel.cmake" "$MINI_DIR/src/" 2>/dev/null
     MINI_CC="$d/$fb.cc"
 }
 inject() {     # <说明> <op> <filebase> <sed脚本> <期望规则...>
@@ -359,7 +359,7 @@ else
     cp "$REPO/src/ops/all_reduce/algorithm/template/aicpu/CMakeLists.txt" \
        "$BW/src/ops/all_reduce/algorithm/template/aicpu/" 2>/dev/null
     cp "$REPO/src/common/alg_parse.h" "$REPO/src/common/alg_parse.cc" "$BW/src/common/" 2>/dev/null
-    cp "$REPO/src/scatter_aicpu_kernel.cmake" "$BW/src/" 2>/dev/null
+    cp "$REPO/src/hccl_aicpu_kernel.cmake" "$BW/src/" 2>/dev/null
     mkdir -p "$BW/src/ops/all_reduce/algorithm/executor"
     cat > "$BW/src/ops/all_reduce/algorithm/executor/ins_v2_all_reduce_exec.cc" <<'EXEOF'
 #include "ins_temp_all_reduce_mesh_1D_one_shot.h"
@@ -400,8 +400,8 @@ EXEOF
     base_case "只改 .h 的 AlgoType" W03
 
     # ③ 只改全局 CMake：连 template 文件都没动，自动选目标也必须覆盖到
-    sed -i '\|ins_temp_all_reduce_mesh_1D_one_shot.cc|d' "$BW/src/scatter_aicpu_kernel.cmake"
-    base_case "只删 scatter_aicpu_kernel.cmake 的接线" W01
+    sed -i '\|ins_temp_all_reduce_mesh_1D_one_shot.cc|d' "$BW/src/hccl_aicpu_kernel.cmake"
+    base_case "只删 hccl_aicpu_kernel.cmake 的接线" W01
 
     # ④ 改 .cc 里的语句（原有能力不能退化）
     sed -i 's/u64 scratchMultiple = templateRankSize_;/u64 scratchMultiple = 1;/' "$BT.cc"
@@ -434,7 +434,7 @@ EXEOF
 
     # 删干净 = template + 两处 CMake + executor 的 include 与注册都清掉
     rm -f "$BT.cc" "$BT.h"
-    sed -i '\|ins_temp_all_reduce_mesh_1D_one_shot|d' "$BW/src/scatter_aicpu_kernel.cmake" \
+    sed -i '\|ins_temp_all_reduce_mesh_1D_one_shot|d' "$BW/src/hccl_aicpu_kernel.cmake" \
         "$BW/src/ops/all_reduce/algorithm/template/aicpu/CMakeLists.txt" 2>/dev/null
     rm -f "$BW/src/ops/all_reduce/algorithm/executor/ins_v2_all_reduce_exec.cc"
     python3 "$REVIEW" --repo "$BW" --base HEAD --strict > "$OUT" 2>&1
@@ -460,14 +460,14 @@ EXEOF
 
     # 只删 .cc、保留 .h —— 同样是配对缺失，不能被当成「整份删掉」只报 INFO
     rm -f "$BT.cc"
-    sed -i '\|ins_temp_all_reduce_mesh_1D_one_shot|d' "$BW/src/scatter_aicpu_kernel.cmake" \
+    sed -i '\|ins_temp_all_reduce_mesh_1D_one_shot|d' "$BW/src/hccl_aicpu_kernel.cmake" \
         "$BW/src/ops/all_reduce/algorithm/template/aicpu/CMakeLists.txt" 2>/dev/null
     base_case "只删 .cc 保留 .h" C02
 
     # 删干净了 template 与两处 CMake，但 executor 还留着 include 与注册 —— 确定的编译失败。
     # 类名必须从 base 快照的 .h 解析：按文件名拼会拼成 AllReduceMesh1dOneShot，永远匹配不上。
     rm -f "$BT.cc" "$BT.h"
-    sed -i '\|ins_temp_all_reduce_mesh_1D_one_shot|d' "$BW/src/scatter_aicpu_kernel.cmake" \
+    sed -i '\|ins_temp_all_reduce_mesh_1D_one_shot|d' "$BW/src/hccl_aicpu_kernel.cmake" \
         "$BW/src/ops/all_reduce/algorithm/template/aicpu/CMakeLists.txt" 2>/dev/null
     python3 "$REVIEW" --repo "$BW" --base HEAD --strict > "$OUT" 2>&1
     rc=$?

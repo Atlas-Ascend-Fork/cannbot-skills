@@ -72,26 +72,26 @@
     },
     "all-gather-integration": {
       "op": "all_gather",
-      "source_commit": "978d01b68c477572962b5be67c4ea9929ca9e2d7",
-      "verified_at": "2026-09-28",
+      "source_commit": "2ce1e8a2ddaa3a3435245836ba75a4247e1c4f27",
+      "verified_at": "2026-12-18",
       "reference": "../../../references/allgather-integration.md",
       "files": {
-        "src/ops/op_common/op_common.cc": "10809d41601318713b05ecf3f6196993b13dc3a774fd1fc9887ed145ae49da4c",
-        "src/common/alg_parse.h": "ce60728d4ac32d3b752c01c9a2dd93201de68599a34def71ed62787db13dab3e",
-        "src/common/alg_parse.cc": "08980942187990fd244fd37a1f223908294f76ebaffb7d73d272343036bd288e",
-        "src/ops/op_common/selector/cost_model.h": "27967b813fef84ea77f97c08d19668b31abcf82ea15a97056b55f0645a2577bc",
-        "src/ops/op_common/selector/cost_model.cc": "7342676e536b1ca750b2ec2cd1188a1ecd736c12b8fb407328abb4f949f30bf5",
-        "src/ops/op_common/selector/selector_engine.cc": "0070d1528bc25bb551b287d2148142935bb52735114e4bfca9f583184fea6cc1",
-        "src/ops/op_common/selector/alg_attrs_registry.h": "d192c94d9c3f8a9db3fbb77cfcd8cb3e2be4d02231ef369c1d852819eee644a2",
-        "src/ops/op_common/selector/alg_attrs_registry.cc": "8c40bd2d970194dbd31ba1ec290fb1cfb2ce8c6dc39d88e69516bbeebd1ba38f",
+        "src/ops/op_common/op_common.cc": "04c112b6b90190d3c136276e417014a6a793b4c3ea870717943d30e1c1cbb921",
+        "src/common/alg_parse.h": "fa1334a43559ccde88c45467c2056ce5cb69f259efd657e0817841a2575558f5",
+        "src/common/alg_parse.cc": "c6937b51a05cffa1a37f5e16b4e958240898c2f30bae04c6627d079abed35578",
+        "src/ops/op_common/selector/cost_model.h": "75fd789e2ab82ca0d8930a9c23140e039fbf04314210f26123e29404b7935e2d",
+        "src/ops/op_common/selector/cost_model.cc": "63c8cbe365acdca80f8022e108faaa582cc6c79030eb118657ab3e92441b3b1a",
+        "src/ops/op_common/selector/selector_engine.cc": "3a3a81d9e7e8dac0b77384cc5f92325e4776f74fca0f0da388e8a16a6b2d2b7c",
+        "src/ops/op_common/selector/alg_attrs_registry.h": "8f48815c1508eee71e86abc2a29f56697ff747beb80b7b02f3b9b7d5fb66d076",
+        "src/ops/op_common/selector/alg_attrs_registry.cc": "f7f82dbeafe56d1c89be16488f53bb6c1857aff5077798c13afb5c1091e7e68f",
         "src/ops/op_common/algorithm/executor/registry/coll_alg_v2_exec_registry.h": "b4853e1c210726eb96bfd72eba88f2310f3d2056bc2f0bc451170e1038fed636",
-        "src/ops/all_gather/algorithm/executor/ins_v2_all_gather_sole_executor.cc": "d9a41606207907a85dae34629578f6d28d112c7929a0fe72c21b388ef0faa0c9",
-        "src/ops/all_gather/algorithm/executor/ins_v2_all_gather_parallel_executor.cc": "c7c32fa1c65b0f466584eed4dd8a5b2898884ad73f49b8cb7968f054b2cded6b",
-        "src/ops/op_common/algorithm/template/alg_v2_template_base.h": "568c1a6b39092f0555cfbb388a466c0125e914e7b4e0bf7cb3b2b429d55eb5af",
-        "src/ops/op_common/algorithm/template/alg_v2_template_base.cc": "da4067e309262256efd5a9ad4c8173063fed153dfe43bdea93bcfa4767060688",
-        "src/ops/op_common/algorithm/template/common_alg_template_base.h": "0556e63ce58650b557b92bf330dae9ac8e79cc985d5a292d8a02e8bc8e2a40e6",
-        "src/ops/all_gather/algorithm/template/aicpu/CMakeLists.txt": "58d02e216bb87e65e66f00c4bac3f9c7b691b38b80bdd664cb2937f675f19a75",
-        "src/scatter_aicpu_kernel.cmake": "4545bd749eaa1c35aa99ef9ec9f08f4ebbf7e6495f52c47beefe4e6a78e50274"
+        "src/ops/all_gather/algorithm/executor/ins_v2_all_gather_sole_executor.cc": "c3ef316175a1a06ac9fda107271e1a6c04c0af88197f0a78b22de2a0fce7040d",
+        "src/ops/all_gather/algorithm/executor/ins_v2_all_gather_parallel_executor.cc": "1954ee916189eb5ab0853933516a95c4cbe59c169c72d924220dcdef1885fe2a",
+        "src/ops/op_common/algorithm/template/alg_v2_template_base.h": "c148cce94c100a096ff681ad2e8e0a41ac83299029670be40d2e23ceace6fb86",
+        "src/ops/op_common/algorithm/template/alg_v2_template_base.cc": "27cac1973d119ee90e10e4286f509b756f5408cad0613b5a92c0945a5eca4a50",
+        "src/ops/op_common/algorithm/template/common_alg_template_base.h": "f2c7dd724b4360e86466031b15a941f1f4aadaca39787244301958c146206e82",
+        "src/ops/all_gather/algorithm/template/aicpu/CMakeLists.txt": "d02e9d8aaa823d30028cc49d1538e76164c31f2ca4fb4149c67c61f1213aa76e",
+        "src/hccl_aicpu_kernel.cmake": "70ddf2296e271d62042257982801856666067ae8b46877217c51219f2e26bd23"
       }
     }
   }

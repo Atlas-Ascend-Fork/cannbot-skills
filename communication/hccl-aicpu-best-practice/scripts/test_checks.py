@@ -220,8 +220,8 @@ class TemplateTests(unittest.TestCase):
                 "enum class AlgoType { UNKNOWN };\n"
             )
             (out / "CMakeLists.txt").write_text("set(src_list\n)\n")
-            (repo / "src/scatter_aicpu_kernel.cmake").write_text(
-                "add_library(scatter_aicpu_kernel SHARED\n)\n"
+            (repo / "src/hccl_aicpu_kernel.cmake").write_text(
+                "add_library(hccl_aicpu_kernel SHARED\n)\n"
             )
             result = subprocess.run(
                 [
@@ -394,9 +394,9 @@ class TemplateTests(unittest.TestCase):
                         + filename
                         + ".cc"
                     )
-                    device = repo / "src/scatter_aicpu_kernel.cmake"
+                    device = repo / "src/hccl_aicpu_kernel.cmake"
                     device.write_text(
-                        "add_library(scatter_aicpu_kernel SHARED\n# "
+                        "add_library(hccl_aicpu_kernel SHARED\n# "
                         + device_entry
                         + "\n)\n"
                     )
@@ -466,7 +466,7 @@ class TemplateTests(unittest.TestCase):
                         )
                     )
                     device.write_text(
-                        "add_library(scatter_aicpu_kernel SHARED\n# "
+                        "add_library(hccl_aicpu_kernel SHARED\n# "
                         + device_entry
                         + "\n)\n"
                     )
@@ -489,9 +489,9 @@ class GeneratorBoundaryTests(unittest.TestCase):
         self.out = self.repo / "src/ops/all_reduce/algorithm/template/aicpu"
         self.out.mkdir(parents=True)
         self.local = self.out / "CMakeLists.txt"
-        self.device = self.repo / "src/scatter_aicpu_kernel.cmake"
+        self.device = self.repo / "src/hccl_aicpu_kernel.cmake"
         self.local.write_text("set(src_list\n)\n")
-        self.device.write_text("add_library(scatter_aicpu_kernel SHARED\n)\n")
+        self.device.write_text("add_library(hccl_aicpu_kernel SHARED\n)\n")
         self.entry = "${CMAKE_CURRENT_SOURCE_DIR}/ins_temp_probe.cc"
         self.device_entry = "${CMAKE_CURRENT_SOURCE_DIR}/ops/all_reduce/algorithm/template/aicpu/ins_temp_probe.cc"
 
@@ -657,7 +657,7 @@ int main() {
     def test_guard_requires_correct_branch(self):
         blocks = [
             (self.local, "list(APPEND src_list\n)\n"),
-            (self.device, "target_sources(scatter_aicpu_kernel PRIVATE\n)\n"),
+            (self.device, "target_sources(hccl_aicpu_kernel PRIVATE\n)\n"),
         ]
         for path, block in blocks:
             path.write_text(

@@ -147,10 +147,10 @@ $HCCL_REPO/src/ops/<op>/algorithm/template/aicpu/ins_temp_<snake_name>.cc
 
 ## 5. 两处 CMake 登记 —— 最容易漏的一步
 
-AICPU template 同时被编进 **host 侧 `libhccl.so`** 和 **device 侧 `libscatter_aicpu_kernel.so`**，必须两处都加：
+AICPU template 同时被编进 **host 侧 `libhccl.so`** 和 **device 侧 `libhccl_aicpu_kernel.so`**，必须两处都加：
 
 1. `$HCCL_REPO/src/ops/{op}/algorithm/template/aicpu/CMakeLists.txt` → `set(src_list ...)`
-2. `$HCCL_REPO/src/scatter_aicpu_kernel.cmake` → `add_library(scatter_aicpu_kernel SHARED ...)` 块里对应算子的段落
+2. `$HCCL_REPO/src/hccl_aicpu_kernel.cmake` → `add_library(hccl_aicpu_kernel SHARED ...)` 块里对应算子的段落
 
 **只加第 1 处：host 编得过，运行时 AICPU 侧找不到符号。** 这是本仓最高频的接线 bug。
 

@@ -9,7 +9,7 @@ AICPU template 同一份源码要编进**两个**产物：
 | 产物 | 目标名 | 登记位置 |
 |---|---|---|
 | host 侧 `libhccl.so` | `hccl` | `src/ops/<op>/algorithm/template/aicpu/CMakeLists.txt` |
-| device 侧 `libscatter_aicpu_kernel.so` | `scatter_aicpu_kernel` | `src/scatter_aicpu_kernel.cmake` |
+| device 侧 `libhccl_aicpu_kernel.so` | `hccl_aicpu_kernel` | `src/hccl_aicpu_kernel.cmake` |
 
 **只加第 1 处的症状**：host 编译通过、链接通过，运行到 AICPU 展开时找不到符号 / 行为回退到旧算法。
 这是本仓最高频的接线 bug，`scripts/check_template.py` 专门查它。
@@ -38,9 +38,9 @@ if(TARGET hccl)
 endif()
 ```
 
-### 1.2 `src/scatter_aicpu_kernel.cmake`
+### 1.2 `src/hccl_aicpu_kernel.cmake`
 
-源文件列表在文件开头的 `add_library(scatter_aicpu_kernel SHARED ...)` 块里，按算子分段。找到你的算子那一段追加：
+源文件列表在文件开头的 `add_library(hccl_aicpu_kernel SHARED ...)` 块里，按算子分段。找到你的算子那一段追加：
 
 ```cmake
     ${CMAKE_CURRENT_SOURCE_DIR}/ops/all_reduce/algorithm/template/aicpu/ins_temp_all_reduce_mesh_1D_one_shot.cc
@@ -52,7 +52,7 @@ endif()
 
 ```cmake
 if(NOT HCCL_CANN_COMPAT_850)
-    target_sources(scatter_aicpu_kernel PRIVATE
+    target_sources(hccl_aicpu_kernel PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/ops/xxx/algorithm/template/aicpu/ins_temp_xxx_dpu.cc
     )
 endif()
@@ -95,12 +95,12 @@ python3 "$SKILL_DIR/scripts/check_template.py" --repo "$HCCL_REPO" --strict-new 
 
 ## 4. 跨层证据交接
 
-AICPU template 同时进入 host 侧 `libhccl.so` 和 device 侧 `libscatter_aicpu_kernel.so`，因此静态检查无法单独证明实现可用。实现证据至少包含：
+AICPU template 同时进入 host 侧 `libhccl.so` 和 device 侧 `libhccl_aicpu_kernel.so`，因此静态检查无法单独证明实现可用。实现证据至少包含：
 
 | 证据 | 内容 |
 |---|---|
 | 源码身份 | 仓路径、分支、HEAD、未提交差异或可恢复快照 |
-| Template 文件 | `.h` / `.cc`、局部 `CMakeLists.txt`、`scatter_aicpu_kernel.cmake` |
+| Template 文件 | `.h` / `.cc`、局部 `CMakeLists.txt`、`hccl_aicpu_kernel.cmake` |
 | 设计证据 | Dataflow Spec 标识、布局量化样例、绑定 executor 和选路约束 |
 | 静态结果 | 命令、退出码、报告路径及未解析 WARN |
 | 外部前提 | 构建所需 CANN/第三方环境，以及未验证范围 |

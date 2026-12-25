@@ -45,7 +45,7 @@ python3 "$SKILL_DIR/scripts/list_templates.py" --format md      # Markdown 表�
 | `SCRATCH` | `CalcScratchMultiple()` 的返回表达式 | 函数体（回溯局部变量赋值） |
 | `THREADS` | 线程总数表达式 | `GetThreadNum()`，否则 `CalcRes/GetRes` 里的 `slaveThreadNum` |
 | `CHANNEL` | `CalcRes` 里用的 channel 申请函数 | `CalcChannelRequest*` 调用 |
-| `CMAKE` | `H`=host `libhccl.so`，`D`=device `libscatter_aicpu_kernel.so` | 两处 CMake |
+| `CMAKE` | `H`=host `libhccl.so`，`D`=device `libhccl_aicpu_kernel.so` | 两处 CMake |
 | 尾部标记 | `[变体←父类]` `[<algoType>]` `[strReg]` `[未被executor引用]` | .h / .cc / executor 扫描 |
 
 **`CMAKE` 列不是 `HD` 就说明接线漏了**，参见 `05-build-and-verify.md` §1。

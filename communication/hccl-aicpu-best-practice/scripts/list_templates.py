@@ -227,7 +227,7 @@ def cmake_status(repo, op, op_tmpl_prefix, filebase, engine_dir):
         local = os.path.join(
             repo, "src/ops", op_tmpl_prefix, "template", "CMakeLists.txt"
         )
-    kernel = os.path.join(repo, "src/scatter_aicpu_kernel.cmake")
+    kernel = os.path.join(repo, "src/hccl_aicpu_kernel.cmake")
     host = os.path.exists(local) and has_source(
         read(local), "${CMAKE_CURRENT_SOURCE_DIR}/%s.cc" % filebase, "host"
     )
@@ -422,7 +422,7 @@ def print_detail(rows, name):
             )
         )
         print(
-            "  CMake 接线    : %s   (H=host libhccl.so, D=device libscatter_aicpu_kernel.so)"
+            "  CMake 接线    : %s   (H=host libhccl.so, D=device libhccl_aicpu_kernel.so)"
             % r["cmake"]
         )
         print(
@@ -548,7 +548,7 @@ def main():
         return 0
     print_table(rows, args.format)
     print(
-        "\n共 %d 个 template。CMAKE 列：H=host libhccl.so，D=device libscatter_aicpu_kernel.so，"
+        "\n共 %d 个 template。CMAKE 列：H=host libhccl.so，D=device libhccl_aicpu_kernel.so，"
         "两者都应为 H D。" % len(rows)
     )
     return 0

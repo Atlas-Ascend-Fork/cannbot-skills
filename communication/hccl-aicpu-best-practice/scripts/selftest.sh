@@ -21,7 +21,7 @@
 #                     且没有同名 probe 文件时才执行；恢复用的是**跑之前存下来的原始字节**，
 #                     不调用 git checkout，因此不会吃掉任何未提交改动。
 #   --with-aicpu-build 额外在隔离副本里跑一次 bash build.sh --aicpu，
-#                     验证 device 侧 libscatter_aicpu_kernel.so 也能编（慢，需要 CANN 环境）。
+#                     验证 device 侧 libhccl_aicpu_kernel.so 也能编（慢，需要 CANN 环境）。
 #
 #   --strict          前置条件缺失导致「没验成」的项（缺 compile_commands.json、开不了 worktree、
 #                     工作树脏）也按失败返回非 0。CI 里建议加上。
@@ -100,7 +100,7 @@ for LAYOUT in "algorithm/template/aicpu" "template/aicpu"; do
     mkdir -p "$FAKE/src/ops/all_reduce/$LAYOUT" "$FAKE/src/common"
     printf 'set(src_list\n)\n' > "$FAKE/src/ops/all_reduce/$LAYOUT/CMakeLists.txt"
     printf 'enum class AlgoType : uint8_t {\n MESH,\n MESH_ONESHOT,\n NHR,\n UNKNOWN,\n};\n' > "$FAKE/src/common/alg_parse.h"
-    # 故意不建 src/scatter_aicpu_kernel.cmake
+    # 故意不建 src/hccl_aicpu_kernel.cmake
     python3 "$SKILL_DIR/scripts/new_template.py" --repo "$FAKE" --op all_reduce \
             --class InsTempAllReduceMesh1DFoo --pattern all-reduce-mesh-oneshot >/dev/null 2>&1
     rc=$?
@@ -127,7 +127,7 @@ fi
 
 WORKDIR=""; WT=""; SAVED=""
 CMAKE1="$AICPU_REL/CMakeLists.txt"
-CMAKE2="src/scatter_aicpu_kernel.cmake"
+CMAKE2="src/hccl_aicpu_kernel.cmake"
 PROBES="ins_temp_all_reduce_mesh_1D_probe ins_temp_all_reduce_nhr_probe"
 
 cleanup() {
@@ -210,13 +210,13 @@ if [ -n "$WORKDIR" ]; then
         AICPU_LOG="$(mktemp "${TMPDIR:-/tmp}/hccl-selftest-aicpu.XXXXXX.log")"
         echo "  device 构建日志: $AICPU_LOG"
         if (cd "$WORKDIR" && bash build.sh --aicpu >"$AICPU_LOG" 2>&1); then
-            ok "libscatter_aicpu_kernel.so 编译通过"
+            ok "libhccl_aicpu_kernel.so 编译通过"
         else
             echo "  device 构建日志末尾 20 行："; tail -20 "$AICPU_LOG"
             bad "device 侧编译失败"
         fi
     else
-        info "本次只验了 host 侧；device 侧 libscatter_aicpu_kernel.so 要加 --with-aicpu-build"
+        info "本次只验了 host 侧；device 侧 libhccl_aicpu_kernel.so 要加 --with-aicpu-build"
     fi
 fi
 

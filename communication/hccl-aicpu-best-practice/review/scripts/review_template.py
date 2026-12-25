@@ -49,7 +49,7 @@ MARK = {BLOCKER: "✗ BLOCKER", MAJOR: "▲ MAJOR  ", MINOR: "! MINOR  ", INFO: 
 RULES = [
     (
         "W01",
-        "没登记进两处 CMake（局部 CMakeLists + scatter_aicpu_kernel.cmake）",
+        "没登记进两处 CMake（局部 CMakeLists + hccl_aicpu_kernel.cmake）",
         "references/02 §0",
     ),
     ("W02", "缺少 InsAlgTemplateBase 要求的方法实现", "references/02 §0"),
@@ -290,7 +290,9 @@ def lineno(text, pos):
 def line_at(text, pos):
     start = text.rfind("\n", 0, pos) + 1
     end = text.find("\n", pos)
-    return text[start:end if end != -1 else len(text)].strip()
+    if end == -1:
+        end = len(text)
+    return text[start:end].strip()
 
 
 def has_scratch_to_output_copy(code):
@@ -318,8 +320,9 @@ def output_copy_without_guard(code, cls):
     """只认可发生拷贝的同一方法中读取 outBuffType。"""
     bodies = []
     for method in re.finditer(r"\b%s::\w+\s*\(" % re.escape(cls), code):
-        opening = code.find("{", method.end())
-        if opening < 0 or ";" in code[method.end():opening]:
+        signature_start = method.end()
+        opening = code.find("{", signature_start)
+        if opening < 0 or ";" in code[signature_start:opening]:
             continue
         depth = 1
         end = opening + 1
@@ -359,7 +362,8 @@ def func_body(text, cls, method):
             elif text[i] == "}":
                 depth -= 1
                 if depth == 0:
-                    return text[brace:i + 1], lineno(text, brace)
+                    end = i + 1
+                    return text[brace:end], lineno(text, brace)
             i += 1
     return None, 0
 
@@ -377,7 +381,8 @@ def inline_body(hh, method):
         elif hh[i] == "}":
             depth -= 1
             if depth == 0:
-                return hh[brace:i + 1], lineno(hh, brace)
+                end = i + 1
+                return hh[brace:end], lineno(hh, brace)
         i += 1
     return None, 0
 
@@ -680,14 +685,10 @@ class Facts(object):
         if fam_cc:
             for meth in ("CalcRes", "GetRes"):
                 for mm in re.finditer(r"\w+::%s\s*\(" % meth, fam_cc):
-                    b, _ = func_body(
-                        fam_cc,
-                        fam_cc[fam_cc.rfind(" ", 0, mm.start()) + 1:mm.start()].strip(
-                            ":"
-                        )
-                        or "X",
-                        meth,
-                    )
+                    name_end = mm.start()
+                    name_start = fam_cc.rfind(" ", 0, name_end) + 1
+                    name = fam_cc[name_start:name_end].strip(":") or "X"
+                    b, _ = func_body(fam_cc, name, meth)
                     if b:
                         self.fam_res += b
                     break
@@ -784,7 +785,7 @@ def check_mechanical(f, rv, algo_types):
     # ---- W01 两处 CMake 登记 ----
     if f.op and f.in_repo_tree:
         local = f.layout.cmake_local(f.repo, f.op)
-        kernel = os.path.join(f.repo, "src/scatter_aicpu_kernel.cmake")
+        kernel = os.path.join(f.repo, "src/hccl_aicpu_kernel.cmake")
         if os.path.exists(local):
             if ("/%s.cc" % f.filebase) not in read(local):
                 rv.add(
@@ -802,10 +803,10 @@ def check_mechanical(f, rv, algo_types):
                 rv.add(
                     "W01",
                     BLOCKER,
-                    "未登记到 src/scatter_aicpu_kernel.cmake",
+                    "未登记到 src/hccl_aicpu_kernel.cmake",
                     hint="★ 本仓最高频的接线 bug：只加了 host 侧 → 编得过，\n"
-                    "但 device 侧 libscatter_aicpu_kernel.so 里没有这个符号，运行时才崩。\n"
-                    "加到 add_library(scatter_aicpu_kernel SHARED ...) 块里：\n"
+                    "但 device 侧 libhccl_aicpu_kernel.so 里没有这个符号，运行时才崩。\n"
+                    "加到 add_library(hccl_aicpu_kernel SHARED ...) 块里：\n"
                     "    ${CMAKE_CURRENT_SOURCE_DIR}/%s" % needle,
                 )
         else:
@@ -1186,9 +1187,9 @@ def check_common(f, rv):
         )
     elif ats:
         unchecked = [
-            (ln, a)
-            for ln, _, a in ats
-            if a and not any(a in c for c in counts)
+            (line, argument)
+            for line, _, argument in ats
+            if argument and not any(argument in check for check in counts)
         ]
         for ln, a in unchecked[:3]:
             rv.add(
@@ -1221,7 +1222,8 @@ def check_common(f, rv):
         for ln, m in f.find(r"(?<![\w:])%s\s*\(" % prim):
             head = cc.rfind(";", 0, m.start())
             head = max(head, cc.rfind("{", 0, m.start()), cc.rfind("}", 0, m.start()))
-            stmt = cc[head + 1:m.start()]
+            start, end = head + 1, m.start()
+            stmt = cc[start:end]
             if not re.search(r"CHK_RET|CHK_PRT_RET|=|return|\bif\b", stmt):
                 unwrapped.append((ln, prim))
     for ln, prim in unwrapped[:5]:
@@ -1408,7 +1410,12 @@ def check_ring(f, rv, algo_types):
     has_next = re.search(r"\+\s*1\s*\)\s*%\s*" + _rs_pattern, cc)
     # prev 有两种等价写法：(idx - 1 + N) % N 与 (idx + N - 1) % N
     has_prev = re.search(
-        r"(?:-\s*1\s*\+\s*" + _rs_pattern + r"|\+\s*" + _rs_pattern + r"\s*-\s*1)\s*\)\s*%", cc
+        r"(?:-\s*1\s*\+\s*"
+        + _rs_pattern
+        + r"|\+\s*"
+        + _rs_pattern
+        + r"\s*-\s*1)\s*\)\s*%",
+        cc,
     )
     # 读/写原语可在互斥模式分支里出现，不能据此断言实现是双向环。
     if not has_next and not has_prev:
@@ -1616,8 +1623,9 @@ def markdown_section(text, number, title_pattern):
             r"^%d(?:\.|、)?\s+.*%s" % (number, title_pattern), title, re.I
         ):
             continue
+        next_index = index + 1
         end = next(
-            (pos for pos, _, depth, _ in headings[index + 1:] if depth <= level),
+            (pos for pos, _, depth, _ in headings[next_index:] if depth <= level),
             len(text),
         )
         return text[start:end]
@@ -1846,7 +1854,7 @@ def materialize_base(repo, base, layout, workdir):
     # 用工作树里枚举出的**具体目录**当 pathspec：git 的 pathspec 不把
     # `src/ops/*/algorithm/template/aicpu` 当目录通配（ls-tree 直接匹配不到），
     # 而 git archive 只要有一条 pathspec 落空就整体失败（exit 128）。
-    specs = ["src/common", "src/scatter_aicpu_kernel.cmake"]
+    specs = ["src/common", "src/hccl_aicpu_kernel.cmake"]
     for mid in (layout.tmid, layout.emid):
         for d in glob.glob(os.path.join(repo, "src/ops/*", mid)):
             specs.append(os.path.relpath(d, repo).replace(os.sep, "/"))
@@ -1903,7 +1911,7 @@ def affected_templates(repo, layout, changes):
     """把「改了哪些文件」映射成「要重新评审哪些 template」。
 
     只看 .cc/.h 会漏掉三类真实改动：改了局部 CMakeLists、改了全局
-    scatter_aicpu_kernel.cmake（W01）、改了 executor 的注册（W06）。
+    hccl_aicpu_kernel.cmake（W01）、改了 executor 的注册（W06）。
     删除同样要管：删掉配套 .h、删掉 CMake、删掉 executor 注册都是真实故障，
     以前一律 `continue` 跳过，等于把这类改动整个漏掉。
 
@@ -1931,10 +1939,7 @@ def affected_templates(repo, layout, changes):
             elif cc_rel not in gone:
                 gone.append(cc_rel)  # 两半都没了 → 查有没有悬空的接线/注册
             continue
-        if (
-            slashed.startswith("/src/common/")
-            or rel == "src/scatter_aicpu_kernel.cmake"
-        ):
+        if slashed.startswith("/src/common/") or rel == "src/hccl_aicpu_kernel.cmake":
             take_all = True  # 真源/全局接线变了，影响面是全仓
             continue
         if tmid in slashed:
@@ -1973,9 +1978,9 @@ def dangling_refs(repo, layout, cc_rel, base_root=None):
     filebase = os.path.basename(cc_rel)[:-3]
     op = layout.op_of(cc_rel)
     out = []
-    kernel = os.path.join(repo, "src/scatter_aicpu_kernel.cmake")
+    kernel = os.path.join(repo, "src/hccl_aicpu_kernel.cmake")
     if os.path.exists(kernel) and layout.kernel_needle(op, filebase) in read(kernel):
-        out.append("src/scatter_aicpu_kernel.cmake")
+        out.append("src/hccl_aicpu_kernel.cmake")
     if op:
         local = layout.cmake_local(repo, op)
         if os.path.exists(local) and ("/%s.cc" % filebase) in read(local):

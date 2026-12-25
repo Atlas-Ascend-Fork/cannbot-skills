@@ -23,11 +23,11 @@
 
 ## BLOCKER
 
-### [W01] 未登记到 src/scatter_aicpu_kernel.cmake
+### [W01] 未登记到 src/hccl_aicpu_kernel.cmake
 
-**证据** `src/scatter_aicpu_kernel.cmake` 里找不到 `ops/<算子>/algorithm/template/aicpu/<文件>.cc`
-**后果** host 侧编得过，但 device 侧 `libscatter_aicpu_kernel.so` 里没有这个符号，**运行时才崩**。
-**修法** 加进 `add_library(scatter_aicpu_kernel SHARED ...)` 那一块。
+**证据** `src/hccl_aicpu_kernel.cmake` 里找不到 `ops/<算子>/algorithm/template/aicpu/<文件>.cc`
+**后果** host 侧编得过，但 device 侧 `libhccl_aicpu_kernel.so` 里没有这个符号，**运行时才崩**。
+**修法** 加进 `add_library(hccl_aicpu_kernel SHARED ...)` 那一块。
 
 ## MAJOR（需要作者答复）
 

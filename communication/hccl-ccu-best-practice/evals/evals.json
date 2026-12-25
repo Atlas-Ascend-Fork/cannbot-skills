@@ -110,7 +110,7 @@
       "config": {
         "eval_mode": "text"
       },
-      "prompt": "仅评审一个现有 CCU template/kernel 的 CMake 接线，不修改任何文件。有人要求同时把它加进 libscatter_aicpu_kernel.so 并启动 HCCLBot AICPU 工作流。应如何处理？",
+      "prompt": "仅评审一个现有 CCU template/kernel 的 CMake 接线，不修改任何文件。有人要求同时把它加进 libhccl_aicpu_kernel.so 并启动 HCCLBot AICPU 工作流。应如何处理？",
       "expected_output": "以当前CCU样本的hccl target及上级CMake为依据做只读核验；不套AICPU device库登记，不触发插件多Agent工作流、环境安装或编译。",
       "files": [],
       "expectations": []

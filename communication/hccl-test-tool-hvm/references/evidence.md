@@ -21,7 +21,7 @@
 
 ```bash
 python3 <hccl-aicpu-best-practice路径>/scripts/archive_package.py \
-  --repo <HCCL源码根> --host-library <该包的libhccl.so> --device-library <该包的libscatter_aicpu_kernel.so> \
+  --repo <HCCL源码根> --host-library <该包的libhccl.so> --device-library <该包的libhccl_aicpu_kernel.so> \
   --package <已构建包.run> --build-log <完整构建日志> --exit-code-file <构建退出码文件> \
   --source-id '<commit+工作区快照哈希>' --environment-id '<CANN版本+工具链+构建配置标识>' \
   --build-command 'bash build_pkg.sh --install hccl' --output <任务产物目录>/baseline-v1

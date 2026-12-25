@@ -170,7 +170,7 @@ python3 "$SKILL_DIR/scripts/check_template.py" --rule R-SAFE-007   # 查单条
 | ID | 等级 | 验证方式 | 适用 | 规则 | 理由 |
 |---|---|---|---|---|---|
 | R-CMAKE-001 | BLOCKER | 自动:check_template | 全量 | 登记进**同目录** `CMakeLists.txt` 的 `set(src_list ...)` | 不登记 host 侧 `libhccl.so` 里没有这个符号 |
-| R-CMAKE-002 | BLOCKER | 自动:check_template | 全量 | 登记进 `$HCCL_REPO/src/scatter_aicpu_kernel.cmake` 的 `add_library(scatter_aicpu_kernel SHARED ...)` 块 | ★ 本仓最高频接线 bug：只加第 1 处 → host 编得过，device 侧运行时找不到符号 |
+| R-CMAKE-002 | BLOCKER | 自动:check_template | 全量 | 登记进 `$HCCL_REPO/src/hccl_aicpu_kernel.cmake` 的 `add_library(hccl_aicpu_kernel SHARED ...)` 块 | ★ 本仓最高频接线 bug：只加第 1 处 → host 编得过，device 侧运行时找不到符号 |
 | R-CMAKE-003 | MUST | 人工核对 | 新增 | 只在 CANN 9.x 才编的文件放进 `if(NOT HCCL_CANN_COMPAT_850)` / `list(APPEND src_list ...)` 块 | 放错块会在 850 兼容构建上编译失败 |
 | R-CMAKE-004 | MUST | 人工核对 | 新增+修改 | 目录重命名/移动后，同步检查两处 CMake、测试 include 路径、`#include` 相对路径，并清理 build 目录重验 | 见 `$HCCL_REPO/AGENTS.md` §8 |
 

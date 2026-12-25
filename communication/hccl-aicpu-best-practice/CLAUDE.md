@@ -75,7 +75,7 @@ SKILL.md 仅保留核心契约和路由，详细技术内容下沉到 `reference
 
 - 只有新增算法或修改 slice、scratch、同步点、收发模式时，Dataflow Spec 才是实现前置条件。
 - 技术 TBD 用真实源码、公式和接口契约消解；需求歧义作为上游输入缺口返回。
-- AICPU template 必须同时登记进局部 `CMakeLists.txt` 和 `src/scatter_aicpu_kernel.cmake`。
+- AICPU template 必须同时登记进局部 `CMakeLists.txt` 和 `src/hccl_aicpu_kernel.cmake`。
 - 跨 rank 边只描述一个方向；写模式仅消费 tx slices，读模式仅消费 rx slices。
 - `CalcScratchMultiple` 与单次 repeat 的最大 scratch 写入范围一致；repeat/stride 由 executor 提供，template 只读。
 - 静态检查和 Skill 自测不替代完整构建或 hccl-vm Checker。跨层技术判据见 `aicpu-shared-contract.md` 和 `references/build-verification.md`。
