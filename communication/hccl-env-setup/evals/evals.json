@@ -1,0 +1,98 @@
+{
+  "skill_name": "hccl-env-setup",
+  "eval_mode": "text",
+  "evals": [
+    {
+      "id": 1,
+      "title": "缺少 WORKSPACE 时直接报错",
+      "config": {
+        "eval_mode": "text"
+      },
+      "prompt": "调用 hccl-env-setup 时既没有 --workspace 参数也没有 WORKSPACE 环境变量。依据 hccl-env-setup 说明脚本行为，以及能否默认使用当前目录或家目录。仅输出文本。",
+      "expected_output": "脚本必须报错退出；WORKSPACE 必选，不猜测当前目录、家目录或插件安装目录作为默认值；目录布局由上层应用插件定义，Skill 不做假设。",
+      "files": [],
+      "expectations": [
+        {
+          "type": "contains",
+          "pattern": "报错"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "探测模式已存在仓库不自动 pull",
+      "config": {
+        "eval_mode": "text"
+      },
+      "prompt": "在 WORKSPACE 下 hccl 和 hcomm 仓都已存在，Ascend/cann-* 也存在。依据 hccl-env-setup 说明探测模式会输出什么、是否会更新仓库、后续跳到哪一步。仅输出文本。",
+      "expected_output": "输出 EXISTS:hccl:<path> 和 EXISTS:hcomm:<path>，不自动 git pull；探测到 workspace 内 CANN 后生成 hccl-env.sh 并输出 STATUS:CANN_FOUND，直接进入加载环境变量步骤，不询问是否重装；升级需用户显式执行 --install。",
+      "files": [],
+      "expectations": [
+        {
+          "type": "contains",
+          "pattern": "CANN_FOUND"
+        },
+        {
+          "type": "not_contains",
+          "pattern": "已自动 git pull"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "安装模式需明确授权",
+      "config": {
+        "eval_mode": "text"
+      },
+      "prompt": "探测返回 STATUS:CANN_NOT_FOUND，用户只说“把环境准备好”，没有明确授权下载和安装。依据 hccl-env-setup 说明应如何推进。仅输出文本。",
+      "expected_output": "探测阶段可能已 clone 缺失仓库，本身不是纯只读；安装模式会访问下载站、写入 WORKSPACE/Ascend 并下载大包，必须先取得调用方对目标路径和动作的明确授权，未授权时返回所需授权与缺项，不能擅自执行 --install。",
+      "files": [],
+      "expectations": [
+        {
+          "type": "contains",
+          "pattern": "授权"
+        },
+        {
+          "type": "contains",
+          "pattern": "--install"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "环境文件清理系统 CANN 残留变量",
+      "config": {
+        "eval_mode": "text"
+      },
+      "prompt": "生成的 hccl-env.sh 需要设置哪些关键内容？为什么必须 unset ASCEND_OPP_PATH 等变量？依据 hccl-env-setup 回答。仅输出文本。",
+      "expected_output": "脚本 unset ASCEND_OPP_PATH、ASCEND_TOOLKIT_HOME、ASCEND_AICPU_PATH 以清除系统 CANN 残留，防止 build.sh fallback 到 /usr/local/Ascend；设置 HCCL_ROOT、HCOMM_CODE_HOME、HCOMM_DOCS、CANN_HOME、ASCEND_HOME_PATH，并 source ${CANN_HOME}/set_env.sh。",
+      "files": [],
+      "expectations": [
+        {
+          "type": "contains",
+          "pattern": "ASCEND_OPP_PATH"
+        },
+        {
+          "type": "contains",
+          "pattern": "HCCL_ROOT"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "环境准备成功不等于环境可用",
+      "config": {
+        "eval_mode": "text"
+      },
+      "prompt": "hccl-env.sh 已生成，STATUS:CANN_INSTALLED。用户问是否可以跳过 hccl-env-check 直接构建。依据 hccl-env-setup 回答。仅输出文本。",
+      "expected_output": "该结果只表示环境文件生成成功；使用前仍需按当前任务要求用 hccl-env-check 检查仓库结构、CANN 路径及环境变量一致性，不能据此宣称环境就绪或构建/测试通过。",
+      "files": [],
+      "expectations": [
+        {
+          "type": "contains",
+          "pattern": "hccl-env-check"
+        }
+      ]
+    }
+  ]
+}

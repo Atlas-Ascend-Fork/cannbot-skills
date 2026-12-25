@@ -434,9 +434,9 @@ run_behavior_test() {
     local prompt="$2"
     local expected="$3"
     local timeout="${4:-25}"
-    
+
     echo "Testing: $name"
-    
+
     if output=$(timeout "$timeout" claude -p "$prompt 用 1 行回答。" 2>&1); then
         if echo "$output" | grep -qiE "$expected"; then
             print_pass "Correct response"
@@ -464,25 +464,25 @@ analyze_premature_actions() {
     local session_file="$1"
     local target_type="$2"  # "skill" or "agent"
     local target_name="$3"
-    
+
     if [ ! -f "$session_file" ]; then
         echo "  [SKIP] Session file not found"
         return 0
     fi
-    
+
     local passed=true
     local tool_invoked=false
     local first_tool_line=""
-    
+
     # Find the first tool invocation (Skill or Task)
     local search_pattern='"name":"Skill"'
     [ "$target_type" = "agent" ] && search_pattern='"name":"Task"'
-    
+
     if grep -q "$search_pattern" "$session_file" 2>/dev/null; then
         tool_invoked=true
         first_tool_line=$(grep -n "$search_pattern" "$session_file" 2>/dev/null | head -1 | cut -d: -f1)
     fi
-    
+
     # Check if the target was invoked
     if $tool_invoked; then
         local target_pattern
@@ -491,7 +491,7 @@ analyze_premature_actions() {
         else
             target_pattern="\"subagent_type\":\"[^\"]*${target_name}[^\"]*\""
         fi
-        
+
         if grep -qE "$target_pattern" "$session_file" 2>/dev/null; then
             print_pass "Target $target_type '$target_name' was invoked"
         else
@@ -513,7 +513,7 @@ analyze_premature_actions() {
             print_info "No explicit Task tool invocation (agent may be triggered implicitly)"
         fi
     fi
-    
+
     # Check for premature Write/Edit operations
     if $tool_invoked && [ -n "$first_tool_line" ]; then
         local premature_tools=$(head -n "$first_tool_line" "$session_file" 2>/dev/null | \
@@ -525,7 +525,7 @@ analyze_premature_actions() {
             grep -v '"name":"Glob"' 2>/dev/null | \
             grep -v '"name":"Grep"' 2>/dev/null | \
             grep -E '"name":"(Write|Edit|Bash)"' 2>/dev/null || true)
-        
+
         if [ -n "$premature_tools" ]; then
             print_fail "Premature actions detected BEFORE $target_type invocation:"
             echo "$premature_tools" | head -5 | sed 's/^/    /'
@@ -534,7 +534,7 @@ analyze_premature_actions() {
             print_pass "No premature Write/Edit/Bash actions before $target_type"
         fi
     fi
-    
+
     # Check for TodoWrite usage (acceptable before tool)
     local todo_before=0
     if $tool_invoked && [ -n "$first_tool_line" ]; then
@@ -542,11 +542,11 @@ analyze_premature_actions() {
             grep -c '"name":"TodoWrite"' 2>/dev/null | tr -cd '0-9' || true)
         todo_before="${todo_before:-0}"
     fi
-    
+
     if [ "$todo_before" -gt 0 ]; then
         print_info "TodoWrite used $todo_before time(s) before $target_type (acceptable for planning)"
     fi
-    
+
     # Check for Read usage before tool (acceptable for context)
     local read_before=0
     if $tool_invoked && [ -n "$first_tool_line" ]; then
@@ -554,11 +554,11 @@ analyze_premature_actions() {
             grep -c '"name":"Read"' 2>/dev/null | tr -cd '0-9' || true)
         read_before="${read_before:-0}"
     fi
-    
+
     if [ "$read_before" -gt 0 ]; then
         print_info "Read used $read_before time(s) before $target_type (acceptable for context)"
     fi
-    
+
     # Summary
     if $passed; then
         return 0
@@ -601,7 +601,7 @@ get_all_skills_with_paths() {
     # discovered as top-level skills.
     find "$SKILLS_DIR" \
         \( -name "node_modules" -o -name ".git" -o -name "teams" \) -prune -o \
-        \( -path "*/skills/*" -o -path "*/ops/*" -o -path "*/graph/*" -o -path "*/model/*" -o -path "*/infra/*" -o -path "*/tools/*" \) \
+        \( -path "*/skills/*" -o -path "*/ops/*" -o -path "*/graph/*" -o -path "*/model/*" -o -path "*/infra/*" -o -path "*/tools/*" -o -path "*/communication/*" \) \
         -iname "skill.md" \
         -print 2>/dev/null > "$tmpfile" || true
 
@@ -1360,22 +1360,22 @@ get_triggered_skills() {
 # Returns: tool call sequence with timestamps
 analyze_tool_chain() {
     local session_file="$1"
-    
+
     if [ ! -f "$session_file" ]; then
         echo "No session file"
         return 1
     fi
-    
+
     echo "=== Tool Call Chain ==="
-    
+
     local line_num=0
     local tool_count=0
     local skill_invoked=false
     local skill_line=0
-    
+
     while IFS= read -r line; do
         ((line_num++)) || true
-        
+
         # Check for Skill invocation
         if echo "$line" | grep -q '"name":"Skill"'; then
             skill_invoked=true
@@ -1384,7 +1384,7 @@ analyze_tool_chain() {
             echo "  [SKILL] Line $line_num: $skill_name"
             ((tool_count++)) || true
         fi
-        
+
         # Check for other tool invocations
         if echo "$line" | grep -q '"type":"tool_use"'; then
             local tool_name=$(echo "$line" | grep -o '"name":"[^"]*"' | head -1 | sed 's/"name":"//;s/"$//')
@@ -1397,9 +1397,9 @@ analyze_tool_chain() {
                 ((tool_count++)) || true
             fi
         fi
-        
+
     done < "$session_file"
-    
+
     echo ""
     echo "Total tool calls: $tool_count"
 }
@@ -1408,46 +1408,46 @@ analyze_tool_chain() {
 # Usage: analyze_cost_breakdown "$session_file"
 analyze_cost_breakdown() {
     local session_file="$1"
-    
+
     if [ ! -f "$session_file" ]; then
         echo "[ERROR] Session file not found"
         return 1
     fi
-    
+
     if ! command -v jq &> /dev/null; then
         echo "[ERROR] jq is required for cost analysis"
         return 1
     fi
-    
+
     echo "=== Cost Breakdown Analysis ==="
     echo ""
-    
+
     # Main session usage
     local main_usage=$(jq -s '[.[] | select(.type == "result")] | last | .usage // {}' "$session_file" 2>/dev/null)
-    
+
     if [ -n "$main_usage" ] && [ "$main_usage" != "{}" ]; then
         echo "Main Session:"
         echo "$main_usage" | jq -r '"  Input: \(.input_tokens // 0), Output: \(.output_tokens // 0), Cache Read: \(.cache_read_input_tokens // 0)"' 2>/dev/null || echo "  (unable to parse)"
         echo ""
     fi
-    
+
     # Subagent usage
     local subagent_count=$(jq -s '[.[] | select(.type == "user") | .toolUseResult? | select(. != null) | select(.agentId != null)] | length' "$session_file" 2>/dev/null || echo "0")
-    
+
     if [ "$subagent_count" -gt 0 ]; then
         echo "Subagents ($subagent_count total):"
-        jq -s '[.[] | select(.type == "user") | .toolUseResult? | select(. != null) | select(.agentId != null)] | 
+        jq -s '[.[] | select(.type == "user") | .toolUseResult? | select(. != null) | select(.agentId != null)] |
             .[] | {agentId, input: .usage.input_tokens // 0, output: .usage.output_tokens // 0, prompt: .prompt[0:50]}' \
             "$session_file" 2>/dev/null | \
             jq -r '"  \(.agentId): Input=\(.input), Output=\(.output) - \(.prompt)..."'
         echo ""
     fi
-    
+
     # Total estimation (approximate pricing)
     local total_input=$(jq -s '[.[] | .usage.input_tokens // 0, .toolUseResult?.usage?.input_tokens // 0] | add' "$session_file" 2>/dev/null || echo "0")
     local total_output=$(jq -s '[.[] | .usage.output_tokens // 0, .toolUseResult?.usage?.output_tokens // 0] | add' "$session_file" 2>/dev/null || echo "0")
     local total_cache=$(jq -s '[.[] | .usage.cache_read_input_tokens // 0] | add' "$session_file" 2>/dev/null || echo "0")
-    
+
     echo "Totals:"
     echo "  Input tokens: $total_input"
     echo "  Output tokens: $total_output"

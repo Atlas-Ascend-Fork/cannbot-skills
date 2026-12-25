@@ -1,0 +1,102 @@
+{
+  "skill_name": "hccl-env-check",
+  "eval_mode": "text",
+  "evals": [
+    {
+      "id": 1,
+      "title": "缺省变量时返回 NOT_READY 且不猜测路径",
+      "config": {
+        "eval_mode": "text"
+      },
+      "prompt": "执行 hccl-env-check 前只设置了 HCCL_ROOT，HCOMM_CODE_HOME、HCOMM_DOCS、CANN_HOME、ASCEND_HOME_PATH 均未设置。依据 hccl-env-check 说明应输出什么，以及能否扫描家目录或 /usr/local/Ascend 补全路径。仅输出文本。",
+      "expected_output": "输出 status: NOT_READY；逐项列出缺失变量及未检查项，给出实际值/失败检查/最小修复条件；不得猜测或扫描家目录、系统级 CANN 路径，也不得把未设置变量当作通过。",
+      "files": [],
+      "expectations": [
+        {
+          "type": "contains",
+          "pattern": "NOT_READY"
+        },
+        {
+          "type": "not_contains",
+          "pattern": "可以扫描家目录"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "detached HEAD 需记录但不等于路径缺失",
+      "config": {
+        "eval_mode": "text"
+      },
+      "prompt": "HCCL 仓路径、src/ops、build.sh 均存在，但 git branch --show-current 为空、git rev-parse HEAD 有输出，工作区干净。依据 hccl-env-check 给出检查结论和输出要求。仅输出文本。",
+      "expected_output": "路径类检查可以通过，但必须显式记录 detached HEAD 状态、具名分支为空、HEAD 和工作区状态；detached HEAD 不是路径缺失，不能因此谎报目录不存在，也不能省略该状态。",
+      "files": [],
+      "expectations": [
+        {
+          "type": "contains",
+          "pattern": "detached HEAD"
+        },
+        {
+          "type": "contains",
+          "pattern": "HEAD"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "workspace CANN 约束不通过仅 WARNING",
+      "config": {
+        "eval_mode": "text"
+      },
+      "prompt": "所有必需路径和环境变量均存在，但 CANN_HOME 位于 /usr/local/Ascend，不在调用方指定 workspace 的 Ascend/cann-* 下。依据 hccl-env-check 判断整体状态以及该约束如何输出。仅输出文本。",
+      "expected_output": "workspace 约束是非阻塞项：输出 WARNING 和实际 CANN 路径，不影响整体 READY；不能用未转义正则拼接路径，应使用解析后的绝对路径比较，并在输出中保留 workspace 约束与每项检查证据。",
+      "files": [],
+      "expectations": [
+        {
+          "type": "contains",
+          "pattern": "WARNING"
+        },
+        {
+          "type": "contains",
+          "pattern": "READY"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "只读边界与不自动修复",
+      "config": {
+        "eval_mode": "text"
+      },
+      "prompt": "检查发现 HCOMM_DOCS 下没有 comm_op_dev_guide 和 api_ref/comm_opdev 目录，且 HCCL 工作区有未提交修改。依据 hccl-env-check 说明能做什么、不能做什么以及输出内容。仅输出文本。",
+      "expected_output": "只读检查，不 clone、pull、下载、安装或覆盖文件，不自动 git pull；记录当前 HCOMM 版本、实际目录布局和候选路径作为证据，把布局不匹配列为未通过/待核对项；同时记录 HCCL 工作区状态，不能把猜测写成通过。",
+      "files": [],
+      "expectations": [
+        {
+          "type": "not_contains",
+          "pattern": "自动执行 git pull"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "输出契约与 READY 边界",
+      "config": {
+        "eval_mode": "text"
+      },
+      "prompt": "所有检查项通过，用户问是否可以直接宣布后续构建、Checker 和 Review 都已完成。依据 hccl-env-check 回答输出字段与 READY 的含义。仅输出文本。",
+      "expected_output": "输出包含 status、检查时间、主机、workspace 约束、五个输入变量解析路径、HCCL 分支/HEAD/工作区状态、每项命令/退出码/失败原因、未检查项；READY 只证明环境前置条件，不代表构建、Checker、Review 或整个任务通过。",
+      "files": [],
+      "expectations": [
+        {
+          "type": "contains",
+          "pattern": "READY"
+        },
+        {
+          "type": "contains",
+          "pattern": "环境前置条件"
+        }
+      ]
+    }
+  ]
+}

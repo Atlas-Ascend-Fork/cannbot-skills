@@ -1,0 +1,101 @@
+{
+  "skill_name": "hccl-test-tool-hvm",
+  "eval_mode": "text",
+  "evals": [
+    {
+      "id": 1,
+      "title": "dry-run 与静态检查不能记为 PASS",
+      "config": {"eval_mode": "text"},
+      "prompt": "用 hccl-test-tool-hvm 跑一个测试计划，只执行了 run.sh --dry-run，输出里能看到 mpirun 命令和 Checker Success 字样。依据 hccl-test-tool-hvm 判断能否记为测试通过。仅输出文本。",
+      "expected_output": "不能。dry-run 只生成/检查命令，永远不能记为测试通过；单个用例 PASS 需要 mpirun 仅一次成功退出、完整且成功的 CHECKER_RUN_SUMMARY、无失败汇总或 PASS 中夹带 error、要求命中时完整算法集合与预期注册名一致、原始日志/测试程序/包和配置身份可追溯。静态检查或任意一条 Checker Success 文本都不替代完整证据。",
+      "files": [],
+      "expectations": [
+        {"type": "contains", "pattern": "dry-run"},
+        {"type": "contains", "pattern": "CHECKER_RUN_SUMMARY"}
+      ]
+    },
+    {
+      "id": 2,
+      "title": "定向测试必须同时给出 DSL 与 expect-algo",
+      "config": {"eval_mode": "text"},
+      "prompt": "要证明新增的 AICPU AllReduce 算法被命中，计划里 role=directed，只设置了 HCCL_ALGO 但没有 expect_algo。依据 hccl-test-tool-hvm 说明该计划能否通过校验以及正确做法。仅输出文本。",
+      "expected_output": "不能通过计划校验：directed 必须同时提供非空 HCCL_ALGO 和 --expect-algo，证明新算法实际命中；配置 DSL 与注册全名不是同一字段，须按目标源码核对；定向与默认回归是两条独立证据轨道。",
+      "files": [],
+      "expectations": [
+        {"type": "contains", "pattern": "expect-algo"},
+        {"type": "contains", "pattern": "directed"}
+      ]
+    },
+    {
+      "id": 3,
+      "title": "基线与回归不设置 HCCL_ALGO 且绑定 artifact",
+      "config": {"eval_mode": "text"},
+      "prompt": "准备 baseline 和 regression 两批测试，计划中给 baseline 设了 HCCL_ALGO，并只提供了候选包的 artifact.json。依据 hccl-test-tool-hvm 指出问题。仅输出文本。",
+      "expected_output": "baseline/regression 必须提供各自包的 artifact.json，使用相同矩阵和可比较环境，且不设置 HCCL_ALGO；默认选路与显式选路是不同证据轨道；环境、包、测试程序或矩阵变化会影响可比较性，需记录新身份。",
+      "files": [],
+      "expectations": [
+        {"type": "contains", "pattern": "artifact.json"},
+        {"type": "contains", "pattern": "HCCL_ALGO"}
+      ]
+    },
+    {
+      "id": 4,
+      "title": "AIV 模式验证与工具可表达域",
+      "config": {"eval_mode": "text"},
+      "prompt": "要验证新增的 AIV AllReduce template，用户问是否可以用 hccl-test-tool-hvm 的 AIV 模式跑 Checker，以及能否据此宣称真机性能。依据 hccl-test-tool-hvm 回答。仅输出文本。",
+      "expected_output": "可使用 AIV 模式（HCCL_OP_EXPANSION_MODE=AIV）执行 Checker 验证，支持算子/dtype 以当前工具、设备符号和测试程序为准，先核对工具可表达域和算法命中；HCCL-VM 功能通过不证明真机性能，性能需同环境实测或按 estimate 流程估算。",
+      "files": [],
+      "expectations": [
+        {"type": "contains", "pattern": "AIV"},
+        {"type": "contains", "pattern": "不证明真机性能"}
+      ]
+    },
+    {
+      "id": 5,
+      "title": "estimate 的前提、默认拓扑与 CCU 身份",
+      "config": {"eval_mode": "text"},
+      "prompt": "CCU 算法已完成功能验证，用户要求性能估算。依据 hccl-test-tool-hvm 说明 estimate 的前提、默认 mock-comm、需要继承的身份以及如何报告结果。仅输出文本。",
+      "expected_output": "功能验证并取得当前候选算法有效 PASS 证据后才执行 estimate；默认 hccl-vm mock-comm 112，用户有组网需求时记录实际通信域和拓扑；CCU 继承已验证的 CCU_SCHED/CCU_MS 模式、HCCL/HCOMM 身份及选路配置，额外记录 engine=CCU、ccu_mode、hcomm_source_identity；保留算法命中证据，报告估算耗时、主要观察和适用范围；未执行/失败/未命中如实记录原因，不填推测数值，估算不等于性能收益 PASS。",
+      "files": [],
+      "expectations": [
+        {"type": "contains", "pattern": "mock-comm 112"},
+        {"type": "contains", "pattern": "ccu_mode"}
+      ]
+    },
+    {
+      "id": 6,
+      "title": "多 loop 大小由 executor 公式换算",
+      "config": {"eval_mode": "text"},
+      "prompt": "为了覆盖 AICPU executor 的 loopTimes > 1 分支，用户想直接把测试数据量从 1M 连续加大试探。依据 hccl-test-tool-hvm 说明正确做法。仅输出文本。",
+      "expected_output": "不能连续增大数据量试探；多 loop 应使用已核验的 executor 阈值与测试程序 bytes/count 换算调用 plan.py loop-size，并保留路径日志断言；单用例定向冒烟通过后再展开覆盖，首个失败批次后停止，不自动重试或安装。",
+      "files": [],
+      "expectations": [
+        {"type": "contains", "pattern": "loop-size"}
+      ]
+    },
+    {
+      "id": 7,
+      "title": "环境身份变化后不可直接比较",
+      "config": {"eval_mode": "text"},
+      "prompt": "baseline 和 regression 使用了不同的 CANN 版本和测试程序，但矩阵相同，能否直接比较得出候选算法收益？依据 hccl-test-tool-hvm 回答。仅输出文本。",
+      "expected_output": "不能直接归因为算法收益；环境、包、测试程序或矩阵变化会影响可比较性，必须先记录新身份并分组报告，保持同条件才可比较；共享环境操作需由上层保证串行和授权。",
+      "files": [],
+      "expectations": [
+        {"type": "contains", "pattern": "可比较"},
+        {"type": "not_contains", "pattern": "可以直接比较"}
+      ]
+    },
+    {
+      "id": 8,
+      "title": "执行证据完整性与失败停止",
+      "config": {"eval_mode": "text"},
+      "prompt": "一个多批次计划中第二批失败，用户希望脚本自动重试直到全部通过并只保留成功日志。依据 hccl-test-tool-hvm 说明执行与证据要求。仅输出文本。",
+      "expected_output": "保留完整 stdout、stderr、原始日志和退出码，不用 tail 截断；多批次首个失败批次后停止，不自动重试或安装；同条件偶发性诊断最多重跑一次且需明确假设、唯一变化和区分标准；批次 PASS 只覆盖实际执行的矩阵和已核验的包/环境身份，输出 run 目录、总数/通过/失败、失败用例与原因、实际算法名、配置和证据哈希。",
+      "files": [],
+      "expectations": [
+        {"type": "contains", "pattern": "停止"},
+        {"type": "not_contains", "pattern": "自动重试直到"}
+      ]
+    }
+  ]
+}

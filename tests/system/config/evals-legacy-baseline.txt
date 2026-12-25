@@ -8,9 +8,6 @@
 
 # evals 存量缺口基线（一次性快照）：这些技能在本文件引入前已存在但缺 evals/evals.json，
 # 仅告警、不阻断；新增技能不在此表则必须携带 evals。补齐后请同步删除对应行。
-communication/hccl-env-check
-communication/hccl-env-setup
-communication/hccl-test-tool-hvm
 community/ops/ascendc-evolution-knowledge
 community/ops/ascendc-evolution-report
 community/ops/ascendc-evolution-strategies
