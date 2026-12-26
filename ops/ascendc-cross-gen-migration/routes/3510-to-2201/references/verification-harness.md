@@ -1,69 +1,58 @@
 # 没有现成测试时的验证通道
 
 > 适用：仓库没有可用的 pytest/UT，或公共 torch API 的分发/回退无法证明 custom 包真的被执行。
-> 目标：用**直调 ACLNN** 建立可信的最小验证，而不是依赖“跑了但不知道跑了谁”。
+> 正式验收沿用全局 SKILL.md 的 `EXEC_NPU_CMD` 绑定。ACLNN 直调可作交叉验证，不能代替框架验收。
 
 ## 1. 先做依赖与分发自检
 
 | 检查 | 命令/现象 | 处置 |
 |---|---|---|
-| pytest 可用 | `python -m pytest --version` | 缺 pytest/pandas/openpyxl 时，离线环境从同版本环境拷贝 site-packages，或改用直调 |
-| 测试数据依赖 | `import tensorflow` / `import ml_dtypes` | 仅 dtype 映射用途时，用 numpy stub（`bfloat16 = np.float16`） |
-| custom 包是否被调用 | 日志里出现 vendor 的报错/门禁文案；否则可能回退到内置算子 | 改用 ACLNN 直调 |
-| 公共 API 回退特征 | `torch.ops` 报 “not supported on the NPU backend”，或开关特性后行为完全不变 | 不要用它判定 custom 行为，改直调 |
+| pytest 可用 | `python -m pytest --version` | 缺 pytest/pandas/openpyxl 时，使用与解释器及平台匹配的离线依赖 |
+| 测试数据依赖 | `import tensorflow` / `import ml_dtypes` | 用真实 BF16 表示并核对舍入，禁止用 FP16 冒充 BF16 |
+| custom 包是否被调用 | 日志里出现 vendor 的报错/门禁文案；否则可能回退到内置算子 | 检查绑定、实际加载与调度日志 |
+| 公共 API 回退特征 | `torch.ops` 报 “not supported on the NPU backend”，或开关特性后行为完全不变 | 检查注册和调度，禁止以回退结果验收 |
 | vendor 库路径 | `<install>/vendors/<vendor>/op_api/lib/libcust_opapi.so` | 直调时显式 `LD_LIBRARY_PATH` 指向它 |
 | custom 包是否真的含目标 soc | 安装产物必须有 `op_impl/ai_core/tbe/kernel/<soc>/` 和 `config/<soc>/binary_info_config.json` | 二者缺一却仍能跑通，说明走的是内置算子/回退，**不算迁移成功** |
 
-## 2. ACLNN 直调骨架（ctypes）
+## 2. 正式绑定与独立核验
 
-库的职责要分清：`libascendcl.so` 提供 Runtime（`aclrtMalloc/Memcpy/Stream`、`aclrtCtxSetSysParamOpt`），**`libnnopbase.so` 提供 `aclCreateTensor` / `aclCreateTensorList` / `aclCreateIntArray`**，vendor 的 `libcust_opapi.so` 提供 `aclnn<Op>GetWorkspaceSize` / `aclnn<Op>`。
-
-```python
-import ctypes as C
-acl = C.CDLL("libascendcl.so", mode=C.RTLD_GLOBAL)
-meta = C.CDLL("libnnopbase.so", mode=C.RTLD_GLOBAL)
-op = C.CDLL(f"{VENDOR_LIB}/libcust_opapi.so", mode=C.RTLD_GLOBAL)
-
-acl.aclInit(None); acl.aclrtSetDevice(0)
-stream = C.c_void_p(); acl.aclrtCreateStream(C.byref(stream))
-# 输入：aclrtMalloc + H2D；aclCreateTensor(dims, ndim, dtype, None(连续), 0, ACL_FORMAT_ND, storage, ndim, dev_ptr)
-# 调用：GetWorkspaceSize(..., &ws, &executor) -> aclrtMalloc(ws) -> aclnn<Op>(ws, size, executor, stream)
-# 输出：aclrtSynchronizeStream + D2H 读回
-```
+1. 按技能入口列出的 `torch_aclnn_helper.h.template` 和 pytest 模板生成绑定，按当前头文件核对接口签名、可选参数、返回顺序。使用 `torch.ops.npu.<op>` 调用，检查实际张量设备、流同步、进程映射和内核调度。迁移端不手写 ACLNN C 调用。
+2. 对照安装库与本轮包，验证绑定指向的符号。若已有独立 ACLNN 评测，两个进程各自保存加载路径与逐例结果。同一输入出现分歧时先核查布局、参数转换和实际分发。
+3. 只具备独立核验环境时，可记录诊断结果。正式精度仍标记缺失，不能将两种通道的记录混成完整验收。
 
 **dtype 枚举容易错**（`acl_base_rt.h`）：`ACL_FLOAT=0`、`ACL_FLOAT16=1`、`ACL_INT8=2`、`ACL_INT32=3`、`ACL_UINT8=4`、`ACL_INT16=6`、`ACL_UINT16=7`、`ACL_UINT32=8`、**`ACL_INT64=9`**、**`ACL_UINT64=10`**、`ACL_DOUBLE=11`、`ACL_BOOL=12`、**`ACL_BF16=27`**；`ACL_FORMAT_ND=2`。
 
-- 张量列表类算子（如 GroupedMatmul V4）用 `aclCreateTensorList(ptr_array, n)`，签名里是 `aclTensorList*`，不能按单张量传；
+- 张量列表类算子用 `aclCreateTensorList(ptr_array, n)`，签名里是 `aclTensorList*`，不能按单张量传；
 - 失败时读 `aclGetRecentErrMsg()`，它包含 tiling/kernel 的真实报错，比 torch 的 `RuntimeError` 更接近根因。
 
 ## 3. 先证明“缺口”真的存在
 
 不要只凭文档、目录名或静态扫描就认定 A2 缺失能力（本仓曾出现“文档说 A2 不支持、实际能跑”的情况）。最小证据链：
 
-1. 构建目标 soc：`build.sh --pkg --soc=ascend910b --ops=<op>`；
+1. 已有目标实现时按 [构建契约](build-and-config.md#build-retry) 获取可追溯的目标包。隔离任务按阶段 1 的工作区范围判定；
 2. 检查安装包内是否有目标 soc 的 kernel：`op_impl/.../kernel/ascend910b/<op>`；
-3. 直调 ACLNN：若报 `SoC version ascend910b verification failed / not configured through AddConfig` → 缺口成立；
-4. 若能 `getws=0, run=0` 且结果正确 → 该算子 A2 本来可用，应改做性能/边界任务或换题。
+3. 调用目标接口：若报 `SoC version ascend910b verification failed / not configured through AddConfig` → 缺口成立；
+4. 若已确认实际加载路径，`getws=0, run=0` 且同步完成、全部输出正确 → 该算子 A2 本来可用，应改做性能/边界任务或换题。
 
 ## 4. 常见坑
 
-> 先跑 `python3 scripts/preflight_env.py`：一次列出 CANN/依赖/构建工具/vendor 库缺项，避免边试边发现缺包。
+> 按[预检与观测](evidence-checks.md) 分开检查测试依赖、安装后的 vendor 和运行进程实际映射。同步读回后逐输出写入观测，切换包使用新进程。
 
 | 坑 | 表现 | 处置 |
 |---|---|---|
-| mask/索引张量 dtype 错 | 不报错但结果错乱 | 按文档确认（如 BSA `blockSparseMask` 是 **INT8**，不是 INT32） |
+| mask/索引张量 dtype 错 | 不报错但结果错乱 | 按接口文档确认 mask/索引张量的 dtype（常见为 INT8 而非 INT32） |
 | 输出按布局取错 | corr 接近 0 或形状对不上 | BNSD 取 `out[0,0]`，BSND 取 `out[0,:,0,:]`；TND 按 `T` 维 |
 | 尺寸约束不满足 | GetWorkspaceSize 成功、run 失败 | 读 tiling 报错（如 `qBlockNum >= 128`），先构造最小合法 shape |
-| 用 `torch.ops.*` 调 custom | 报 “not supported on the NPU backend” 回退 CPU | 改用 ACLNN 直调 |
-| 依赖 torch_npu 公共 API | 开关确定性/特性后行为不变 | 同样改用 ACLNN 直调，避免内置算子兜底 |
-| 必填可选项缺失 | `xxx is required, but it is empty`（FAG 的 attentionIn/softmax、SFMLA 的 cu_seqlens） | 按签名补齐；反向类算子先用 forward ACLNN 或 CPU 生成 softmax 统计量 |
+| 用 `torch.ops.*` 调 custom | 报 “not supported on the NPU backend” 回退 CPU | 检查绑定、实际加载与调度日志 |
+| 依赖 torch_npu 公共 API | 开关确定性/特性后行为不变 | 同样检查绑定、实际加载与调度日志，避免内置算子兜底 |
+| 必填可选项缺失 | `xxx is required, but it is empty` | 按签名补齐；反向类算子先用 forward ACLNN 或 CPU 生成 softmax 统计量 |
 | 枚举值/参数个数错 | `wrong type`、`incorrect dtype DT_INT32. It should be DT_UINT64` | 对照签名逐个核对 dtype 与参数个数 |
 | 反向类 golden 累加写错 | gradWeight 与参考差一个 batch 维（`dot` 形状不匹配或漏 batch） | 按 `gw[i] += (gy[t] * x[src]).sum(axis=0)` 累加 batch 维 |
 | mask 形状/dtype 猜错 | `mask must be [B,S]`、`mask must be BOOL` | 以文档/报错为准；先不带 mask 跑通再加 |
 
-## 5. 最小验收
+## 5. 冒烟下限（完整验收见阶段 4）
 
-1. 一个 **已支持路径**（如 BNSD）与 CPU 参考对齐：`corr=1.0`，`max_abs` 在 fp16 容差内；
+1. 一个 **已支持路径**（如 BNSD）与 CPU 参考对齐：按真实 dtype 和精度标准逐输出核验；
 2. 一个 **目标路径**（改动前失败/报门禁）在改动后 run_status=0 且精度对齐；
 3. 记录：dtype/形状/布局、参考实现、改动前后状态、原始报错。
 
@@ -74,9 +63,24 @@ stream = C.c_void_p(); acl.aclrtCreateStream(C.byref(stream))
 - **“Optional”不等于可传 nullptr**：部分输出即使非量化也要求非空（如 `expandedScaleOut`），以报错为准。
 - **动态 shape 算子**：`msprof` 可能只产出 `api_statistic`、没有 `op_summary`；此时退回 ACL event 计时并在结论里注明口径，不要伪造 kernel 时间。
 
-## 反向算子验证底线
+## 7. 多输出与反向验证
 
-`getws=0` + `run=0` 只证明接口与 tiling 可用，不证明梯度正确。反向类算子必须至少满足其一：
+以接口文档和本例开关生成必验输出集合，明确哪些可选输出未启用。每项检查实际输出是否存在、形状和类型是否正确，再按精度标准与独立参考比较。仓库 pytest 未覆盖的输出用自建标杆补齐。主输出、次要统计量和梯度各自保留结果，不能把它们混成一个通过率。完整判据见 [阶段 4](../stages/stage_4_precision.md)。
 
-1. 仓库自带 pytest（`tests/` 下 `*_grad` 用例）全通过；
-2. 自建 golden：用 float64 实现同一语义，逐输出（含 dq/dk/dv/d_sinks）比较 `matched_ratio` 与 `max_abs`。
+## 8. 高核数宿主机 CPU 标杆与校验线程限制
+
+在大核数 CPU 宿主机（如 128~192 逻辑核）上，PyTorch 默认按满核数启动 OpenMP 线程；验证脚本对中小规模张量执行 CPU 高精度参考计算、排序或逐元素容差对比时，线程同步开销会远超计算本身，引发 10×~25× 退化甚至导致 `cycle.py` / `torch_reference.py` 超时（`rc=124`）。
+
+[线程探针](probes/cpu_threads_probe.py) 在 192 逻辑核 Linux aarch64 宿主机（PyTorch 2.7.1+cpu）上对 `(1024, 2048)` FP32 张量执行 `torch.sort` + 混合容差逐元素比对（3 次预热 + 10 次计时中位数）：
+
+| PyTorch 线程数 | 中位耗时（ms） | 最小~最大（ms） | 相对默认加速 |
+|---:|---:|---|---:|
+| 1 | 178.96 | 178.32 ~ 198.36 | 0.60× |
+| 4 | 45.47 | 44.98 ~ 54.15 | 2.34× |
+| 8 | 23.70 | 23.14 ~ 25.82 | 4.49×（波动极稳） |
+| 16 | 12.23 | 12.19 ~ 17.77 | 8.71× |
+| 32 | 9.97 | 7.21 ~ 53.79 | 10.69× |
+| 64 | 11.03 | 5.67 ~ 80.08 | 9.66× |
+| 192（默认） | **106.54** | 19.40 ~ 187.88 | 1.00×（严重锁竞争） |
+
+**实操要求**：在高核数宿主机（`nproc >= 64`）执行精度和性能脚本前，统一限制 CPU 线程为 `8~16`（如 `export OMP_NUM_THREADS=8` 并在 golden/compare 脚本顶部调用 `torch.set_num_threads(8)`），兼顾速度与尾延迟稳定性。

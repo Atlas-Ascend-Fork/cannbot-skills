@@ -39,7 +39,7 @@ extern "C" __global__ __aicore__ void <op>_arch22(GM_ADDR key, GM_ADDR cache, GM
 
 ## 4. 小拷贝（≤4KB/token）别上重装备
 
-实测（见 [experiments/spc.md](../experiments/spc.md)）：单 `TBuf` + 两次 `DataCopyPad` + `PipeBarrier` 明显快于 TQue 双缓冲 + 每 token `AllocTensor/EnQue/DeQue` + 批量预取（约 9.9 vs 13.9 µs，同一 case、同机、msprof 中位数）。
+经验对照：单 `TBuf` + 两次 `DataCopyPad` + `PipeBarrier` 在小 token 搬运场景通常明显快于 TQue 双缓冲 + 每 token `AllocTensor/EnQue/DeQue` + 批量预取，实际以目标机 `msprof` 同用例中位数对照为准。
 
 - token 很小、token 数不多时，**不要**用 TQue 双缓冲、批量 slot 预取、复杂事件链；
 - 单个 `TBuf`（16 KiB 足够）+ `DataCopyPad` 入/出 + `PipeBarrier<PIPE_ALL>` 更贴近硬件；

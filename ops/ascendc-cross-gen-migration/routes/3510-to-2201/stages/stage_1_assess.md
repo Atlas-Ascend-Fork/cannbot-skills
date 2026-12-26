@@ -5,26 +5,22 @@
 ## 必读
 
 - `[LOADED] a5-only-inventory`
+- `[LOADED] api-migration-recipes`，按目标 API 检索并核对版本。
 - `[LOADED] input-contract`
 - 按需：`ascendc-regbase-best-practice`（识别 RegBase 形态）、`ascendc-simt-best-practices`（识别 SIMT 形态）
 
 ## Step 1.0 先证明“A2 缺口”真的存在
 
-文档、目录名（`arch35`/`arc35`）和静态扫描都可能误判；开始盘点前先拿到运行时证据：
+先区分工程缺口与运行时缺口，避免为同一结论反复构建。
 
-1. 构建目标 soc：`bash build.sh --pkg --soc=ascend910b --ops=<op>`；
-2. 看安装包是否含目标 soc kernel：`op_impl/.../kernel/ascend910b/<op>`；
-3. 直调 ACLNN（或仓库最小用例）：
-   - 报 `SoC version ascend910b verification failed / not configured through AddConfig` → 缺口成立；
-   - `getws=0, run=0` 且结果正确 → 该算子 A2 本来可用，**不要按迁移做**，改性能/边界任务或换题。
-
-这一步只花 10–20 分钟，可避免把“已经支持 A2 的算子”当成迁移任务做完整轮次。
+- **A5-only / 隔离迁移**：检查目标注册、入口分发、配置和源文件，记录缺失项及证据。缺少实现时直接盘点，无须构建空包。只声明当前工作区缺失，不推断外部版本的支持情况。
+- **已有目标实现**：优先核对可追溯到当前源码的目标包。没有可用包时按 [构建契约](../references/build-and-config.md#build-retry) 构建一次。确认目标 kernel 与实际加载路径后，用目标参数直调并同步、逐输出对照标杆。区分未注册、门禁拒绝和计算错误，不能凭 `getws/run=0` 宣布支持。
 
 ## Step 1.1 静态扫描
 
 ```bash
-python3 scripts/scan_a5_only.py --root "${OP_REPO}" --format md --out migration_scan.md
-python3 scripts/scan_a5_only.py --root "${OP_REPO}" --format json --out migration_scan.json
+# OP_DIR 是目标算子的源码根目录，伴随算子分别扫描、单独保存报告
+python3 "${ROUTE_DIR}/scripts/scan_a5_only.py" --root "${OP_DIR}" --format both --out migration_scan
 ```
 
 产出：按类别分组的命中表 + 等级初判（D1/D2/D3）+ `blocking/decision/verify/advisory` 计数。
@@ -50,7 +46,7 @@ python3 scripts/scan_a5_only.py --root "${OP_REPO}" --format json --out migratio
 
 ## Step 1.4 定级
 
-按 SKILL.md 的决策树定级：
+按本路线 `route.md` 的决策树定级：
 
 - 命中 RegBase/MicroAPI 或 SIMT → **D3**
 - 命中 A5 专有通路/同步/dtype → **D2**
@@ -69,6 +65,16 @@ python3 scripts/scan_a5_only.py --root "${OP_REPO}" --format json --out migratio
 
 **边界**：arch35 与公共模板不改；仅当接口签名必须同步时才动一行。不要用"先编译看报错"代替门禁盘点，也不要为四处门禁各跑一轮全量构建。
 
+### Step 1.4c 骨架留弃决策闸门（Keep-vs-Rewrite Gate，防路径锁定）
+
+Step 1.1 的 `scan_a5_only.py` 会自动扫描**整个算子目录（含与 `op_kernel/` 同级的 `basic_modules/` 等共享设备子目录）**并机算输出 **`recommended_arch_strategy`**。动笔前必须对照脚本结论与 [骨架留弃微卡片](../references/patterns/architecture_keep_vs_rewrite.md) 做量化裁定并写入分析报告（脚本已判 `REWRITE_A2_NATIVE` 时禁止无定量依据强行降级为 `ADAPT_IN_PLACE`）：
+
+- 命中以下**任一条件** → 强制判定 **`ARCH_STRATEGY=REWRITE_A2_NATIVE`**（仅保留 A5 host 契约与数学语义，在 `arch22/` 从零搭建干净 A2 原生主循环，禁止在旧骨架上层层打补丁）：
+  1. 移除 A5 独占通路（`L0C→UB`、`SSBuffer`、`NDDMA`、`SIMT`）后，旧骨架会在内层循环新增 `≥2` 次 GM 中转，或 `usedCoreNum × perCoreWorkspace > 0.5 × L2`（910B 典型 `>96 MiB`）；
+  2. 旧内核由多文件串行子模块/包装类组成，内层将单次 `Mmad` 用 `PipeBarrier<PIPE_M>` 或 `SetFlag+WaitFlag` 紧贴串行化，或跨 5+ 文件耦合 A5 调度状态；
+  3. 属于 D3（RegBase/SIMT）重写级，或简单搬运复用重型通用模板。
+- 未命中上述条件 → 判定 **`ARCH_STRATEGY=ADAPT_IN_PLACE`**，但阶段 2 结束仍须通过 `scan_a2_perf_antipatterns.py --fail-on high`。
+
 ## Step 1.5 预算初算
 
 ```bash
@@ -76,6 +82,8 @@ python3 scripts/a2_ub_budget.py --scale-from-a5 --tile-elements <A5_tile> --dtyp
 ```
 
 把 kernel 内 buffer 清单（A5 原值）与 A2 预算差距落表；标记"预计会超限"的项，作为阶段 2 的重点。
+
+列出实际分支条件、切分周期、阈值、有效长度、输出开关和对应源码位置。标明在什么条件下两个分支会同时命中。记录每项未知的最小验证方法和预计耗时，优先验证影响算法可行性或会触发整轮重编的假设。
 
 ## Step 1.6 风险清单
 
@@ -85,7 +93,7 @@ python3 scripts/a2_ub_budget.py --scale-from-a5 --tile-elements <A5_tile> --dtyp
 - 精度风险（FTZ 回退、Cast 语义、量化语义）
 - 性能风险（多一次 GM 往返、tile 缩小、scalar 化）
 - 工程风险（构建系统不支持、无 A2 先例、CANN 版本 API 缺失）
-- 验证风险（无 A2 设备、无基线、用例覆盖不足）
+- 验证风险（目标设备、合法分支组合、选定标杆与理论规格的证据缺口）。列出实现中的容量上限及同时越过多个上限的合法输入。
 
 ## 产出：`migration_analysis_<op>.md`
 
@@ -100,7 +108,7 @@ python3 scripts/a2_ub_budget.py --scale-from-a5 --tile-elements <A5_tile> --dtyp
 ## Gate
 
 ```
-[GATE-1] LEVEL=D1|D2|D3 BLOCKING=<n> DECISIONS=<n>
+[GATE-1] LEVEL=D1|D2|D3 ARCH_STRATEGY=REWRITE_A2_NATIVE|ADAPT_IN_PLACE BLOCKING=<n> DECISIONS=<n>
 ```
 
 `BLOCKING>0` 是正常的（待改）；`DECISIONS` 必须已全部有结论，否则输出 `BLOCKED`。

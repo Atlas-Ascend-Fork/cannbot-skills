@@ -2,6 +2,11 @@
 
 > 本文件回答三个问题：**迁移要用到哪些事实、这些事实的真源在哪、置信度多少**。任何写进代码或报告的架构断言，都应能回溯到这里的某一行。
 
+- [槽位错位、跨流水复用与索引身份](dependency-checks.md)含设备正反例和回归步骤。
+- [双场景性能契约](performance-contract.md)含标杆冻结、流水折算与逐例复算。
+
+新知识在对应主题文档内保留核心探针、环境、关键用例、对照值与统计口径。完整采样和日志仅存于独立实验目录；除 `references/probes/` 下用于离线复核的可复现探针源码外（索引见 [探针清单](probes/README.md)），参考目录其余位置只保留 Markdown。
+
 ## 1. 关键术语
 
 | 术语 | 含义 | 本技能中的用法 |
@@ -28,18 +33,20 @@
 | A5 上 SIMT DCache 复用 UB，需预留 40KB；A2 无此预留。注意 `l1-guide.md` 的 216KB 是物理 256KB 起算口径，与本路线 248−40=208KB 的用户可用口径不同 | `ascendc-cross-gen-migration` 的 `references/l1-guide.md`「UB 预留规范」、`references/ub-budget-guide.md` §1.3 | MEDIUM | 目标平台 tiling 实测 |
 | 精度容差（rtol/atol、matched_ratio 0.99、max_abs_error） | `ops-precision-standard`（唯一真源） | HIGH | 直接引用，不复制 |
 | msprof 指标字段（`aiv_vec_ratio`、`aic_mte2_ratio` 等）与 arch22 可分析性 | `ops-profiling` 的 `references/csv_fields_reference.md`、SKILL.md「深度分析」 | HIGH | 采集产物字段核对 |
-| arch22 工程接线：`arch22/`、`config/ascend910b/`、`AddConfig("ascend910b")`、`--soc=ascend910b` | `ascendc-cross-gen-migration` 的 `references/l1-guide.md`、`routes/2201-to-2002/references/m200-port-guide.md` | MEDIUM | 目标仓 `build.sh --help`、现有 arch22 算子先例 |
+| arch22 工程接线：`arch22/`、`config/ascend910b/`、`AddConfig("ascend910b")`、`--soc=ascend910b` | 本路线 `references/build-and-config.md`、`ascendc-cross-gen-migration` 的 `references/l1-guide.md` | MEDIUM | 目标仓 `build.sh --help`、现有 arch22 算子先例 |
 
 ## 3. 按阶段加载
+
+阶段 0、2–4、6 依次使用[环境与一致性检查](evidence-checks.md)。阶段 1 识别多级切分、共享工作区或条件分支时，阶段 2、4、5 按需加载[地址、API 与性能探针](branch-probes.md)。
 
 | 阶段 | MUST 读 | 按需读 |
 |---|---|---|
 | 0 | `references/input-contract.md`、`stages/stage_0_env.md` | `npu-arch`（型号映射） |
-| 1 | `references/a5-only-inventory.md`、`stages/stage_1_assess.md` | `ascendc-regbase-best-practice`、`ascendc-simt-best-practices`（识别形态） |
+| 1 | `references/api-migration-recipes.md`、`references/a5-only-inventory.md`、`stages/stage_1_assess.md` | `ascendc-regbase-best-practice`、`ascendc-simt-best-practices`（识别形态） |
 | 2 | `references/api-migration-recipes.md`、`references/resource-budget.md`、`references/build-and-config.md` | `ascendc-api-best-practices`（具体 API 签名）、`ascendc-tiling-design` |
-| 3 | `references/build-and-config.md`、`references/pitfalls.md` | 目标仓构建文档 |
-| 4 | `references/precision-verification.md`、`ops-precision-standard` | `ascendc-precision-debug`（失败时） |
-| 5 | `references/performance-tuning-a2.md`、`ops-profiling` | `ascendc-performance-best-practices`、`ops-theoretical-performance-estimation` |
+| 3 | `references/evidence-checks.md`、`references/build-and-config.md`、`references/pitfalls.md` | 目标仓构建文档、[打包脚本](../scripts/build_target.sh)、[卡死定位](pitfalls.md#hang) |
+| 4 | `references/precision-verification.md`、`ops-precision-standard` | `ascendc-precision-debug`（失败时）、[反向公式核对](sinks-backward-migration.md)（适用时） |
+| 5 | `references/patterns/README.md`（经 `diagnose_profile.py` 路由只读命中的微卡片）、`references/performance-tuning-a2.md`、`ops-profiling` | `ascendc-performance-best-practices`、`ops-theoretical-performance-estimation` |
 | 6 | `assets/migration-report.md.template` | — |
 
 ## 4. 与其他技能的边界

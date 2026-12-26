@@ -15,11 +15,11 @@
 1. 确认目标芯片：`910B` 系列 → `SOC_BUILD=ascend910b`；`910_93` → `SOC_BUILD=ascend910_93`。
 2. 在目标环境实测架构：
 
-```bash
-source "${CANN_SET_ENV}"
-npu-smi info 2>/dev/null | head -20            # 设备型号
-python3 -c "import torch, torch_npu; print(torch.npu.get_device_name(0))" 2>/dev/null
-```
+   ```bash
+   source "${CANN_SET_ENV}"
+   npu-smi info 2>/dev/null | head -20            # 设备型号
+   python3 -c "import torch, torch_npu; print(torch.npu.get_device_name(0))" 2>/dev/null
+   ```
 
 3. 记录 `NpuArch`（应为 **2201**）。若目标机报 3510/2002/其他 → 停止：目标平台与技能范围不符。
 4. 记录芯片子型号（影响核数/L2），但**不要**把核数写死到代码。
@@ -33,7 +33,8 @@ python3 --version
 ```
 
 - 记录 CANN 版本（决定 API 是否存在、`--soc` 拼写、`Fixpipe` 结构体命名）。
-- 确认目标 CANN 支持 `ascend910b`：`bash build.sh --help | grep -i soc`（在目标仓内执行）。
+- `preflight_env.py` 会自动执行 `bisheng` 的 `<cstdint>/<cstdlib>` 头文件自检；若宿主因残缺高版本 GCC 目录导致报错，立即按提示导出 `CPATH` 后再进入编译阶段。
+- 在目标仓核对 `SOC_BUILD` 和打包选项。按 [构建契约](../references/build-and-config.md#build-retry) 确认默认清理行为、增量开关和产物位置。
 
 ## Step 0.4 工程入口
 
@@ -44,7 +45,7 @@ grep -rn "AddConfig(" --include=*_def.cpp . | head
 grep -rn "SUPPORT_TILING_DIR" --include=CMakeLists.txt . | head
 ```
 
-记录：算子名、`build.sh` 路径、安装方式（`install.sh` 或 run 包）、现有 A2 先例目录（用于阶段 2 照抄接线）。
+核对算子、构建入口、安装方式与允许的接线资料。检查提示词、挂载、工作区和加载的技能，隔离算子先验、旧包和其他实现。按[性能契约](../references/performance-contract.md)选择模式。需 A5 真机时仅用用户提供的访问方式。无 A5 标杆时仅在 A2 910B 预检 Torch NPU 小算子、同步与回读。不得将任何连接信息、账号、私有目录或原始终端日志写入技能。
 
 ## Step 0.5 执行环境
 
@@ -61,24 +62,29 @@ grep -rn "SUPPORT_TILING_DIR" --include=CMakeLists.txt . | head
 ```bash
 export CANN_SET_ENV=<CANN>/set_env.sh
 export OP_REPO=<工程根目录>
-export OP_NAME=<算子名>
-export SOC_BUILD=ascend910b|ascend910_93
+export OP_NAME=<构建目标列表>
+export OP_DIR=<当前扫描算子的源码目录>
+export OP_DIRS=<按构建顺序以冒号分隔的目录>
+export PLAN=<本次用例计划绝对路径>
+export EXPECTED_OPP=<预期的目标OPP根目录>
+export RUNNER=pytest  # 独立端已有 ACLNN 验证时才改为 aclnn
+export SOC_BUILD=ascend910b  # A3 改为 ascend910_93
+export ROUTE_DIR=<本路线包绝对路径>
+export CANN_VERSION=<实际版本>
 export PYTHON_PATH=$(which python3)
 ```
 
 ## Step 0.7 测试依赖自检
 
-在依赖仓库自带 pytest/UT 之前，先确认目标环境具备运行条件；不满足时提前规划替代验证（见 `references/verification-harness.md`）：
+按[预检与预算](../references/evidence-checks.md) 在实际构建 shell 下执行。确认构建入口重载 SDK 后仍使用约定目录。限时任务先设置截止时间、预计构建耗时和验证预留。记录工具版本、设备映射、负载、依赖来源和各阶段起止时间。
 
 ```bash
-python3 -m pytest --version 2>&1 | head -1
-python3 -c "import numpy, pandas; print('pandas ok')" 2>&1 | tail -1
-python3 -c "import tensorflow" 2>&1 | tail -1   # 部分算子 pytest 仅用它做 bf16 dtype 映射
-python3 -c "import ml_dtypes" 2>&1 | tail -1
+cd "$OP_REPO" || exit 1
+python3 "$ROUTE_DIR/scripts/preflight_env.py" --runner "$RUNNER" --strict \
+    --expected-opp "${EXPECTED_OPP:?}" --workdir . --json > preflight.json || exit $?
 ```
 
-- 缺包且离线：从同版本环境拷贝 site-packages，或用 numpy stub 替代仅做 dtype 映射的依赖；
-- 无法补齐：不要卡在 pytest 上，改用 ACLNN 直调 + CPU 参考建立最小验收。
+按实际依赖追加 `--require` 并验证导入。缺失可选模块不阻断独立直调。若仓内测试依赖无法满足，先确认接口验收范围，再按[验证通道](../references/verification-harness.md) 准备独立标杆。不能用占位模块替代数值实现。
 
 ## 完成判据
 

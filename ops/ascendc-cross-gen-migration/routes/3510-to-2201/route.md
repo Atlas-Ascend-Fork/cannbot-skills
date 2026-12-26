@@ -4,11 +4,21 @@
 
 **回退校验**：若实际源/目标平台不是 DAV_3510→DAV_2201，立即停止并退回 `../../SKILL.md` Step R 重新判定，禁止沿用本文件的差异清单与决策树。
 
-进入本路线后，本文件的约束与 `../../SKILL.md` 的全局约束、Gate 协议同等强制；阶段执行细则在本包 `stages/`、路线专属知识在 `references/`、脚本在 `scripts/`、模板在 `assets/`、迁移数据在 `experiments/`。本包自包含，禁止引用其他路线包的内容。
+进入本路线后，本文件的约束与 `../../SKILL.md` 的全局约束、Gate 协议同等强制；阶段执行细则在本包 `stages/`、路线专属知识在 `references/`、脚本在 `scripts/`、模板在 `assets/`。本包自包含，禁止引用其他路线包的内容。隔离评测从阶段 0 起遵守「限时任务的执行与恢复」中的资料边界。
 
 # Ascend 算子架构迁移（A5 → A2/A3）
 
 把 A5 算子"降"到 A2 不是换编译参数，而是**能力裁剪 + 数据通路改道 + 预算重算 + 性能重建**。A5 上更难写、更快的能力（RegBase、SIMT、L0C→UB 直通、FP8 计算通路）在 A2 上不可用；A5 上被删除或降速的设施（L1→GM、GM→L0A/L0B、int4 Mmad、4:2 稀疏、高吞吐 `vnchwconv`）在 A2 上重新可用。迁移要同时做两件事：**删掉 A2 没有的**，**用回 A2 有的**。
+
+**限时构建任务现在先读 [限时迁移执行单](references/timed-cycle.md) 和 [设备同步及排序实测](references/device-lifetimes.md)。** 在首轮构建时准备完整验证。每次新包先用 `scripts/cycle.py test` 或等效验证，通过后再用 `cycle.py perf` 采集性能，失败回退。不得沿用旧包通过记录。
+
+> **稳定产出高性能算子的 5 项脚本强门禁与状态机（防旧骨架锁定与局部极值）**：
+>
+> 1. **阶段 1→2 骨架留弃闸门（Keep-vs-Rewrite Gate）**：`scripts/scan_a5_only.py` 自动扫描整个算子目录（含与 `op_kernel/` 同级的共享子模块目录）并机算 `recommended_arch_strategy`；进入阶段 2 前据此与 [骨架留弃微卡片](references/patterns/architecture_keep_vs_rewrite.md) 裁定 `ARCH_STRATEGY=REWRITE_A2_NATIVE` 或 `ADAPT_IN_PLACE`（写入 `[GATE-1]`），严禁忽略脚本结论硬补丁遗留骨架；
+> 2. **阶段 2 性能反模式与防套壳静态门禁**：进入阶段 3 前必跑 `scripts/scan_a2_perf_antipatterns.py --arch-strategy <GATE1_ARCH_STRATEGY> --fail-on high`，机检阻断 Cube 文件内任意（含 helper 封装）`PipeBarrier<PIPE_M>` 与紧贴 `SetFlag+WaitFlag<MTE2_MTE1>` / 串行 L0、内层高阶 `Matmul::IterateAll()/End()`、循环内 `SetAtomicAdd+Fixpipe` / `SyncAll`、非法 `PipeBarrier<PIPE_S>()`（`A2-PERF-08`，不可豁免）、循环内逐行 `Nd2NzParams(nValue=1)`（`A2-PERF-09`）、`Fixpipe` 未 512B 对齐（`A2-PERF-10`），以及 `REWRITE_A2_NATIVE` 下多跳引用或整目录迁入含串行/原子反模式遗留模块（`A2-PERF-11`，不可豁免）（写入 `[GATE-2]`）；
+> 3. **阶段 4→5 干净上下文交接与闭环硬锁**：精度通过后必跑 `scripts/prepare_perf_handoff.py --arch-strategy ... --bound ...` 生成含 `subagent_handoff_prompt` 的 `perf_handoff.json`，以**前台同步阻塞方式（`run_in_background=false`）**派发**实际改码重建实测**的干净上下文优化子代理专注执行阶段 5（严禁只读纸面评审，`after_us=null` 的建议型轮次不计入有效轮次）；只要 `performance.json` 含未清零 P0、未修复 `static_lint.high` 或 `stage5_closure.status == "OPEN_OPTIMIZATION_REQUIRED"`，禁止跳过优化直接进入阶段 6 宣告 `DELIVERY=INCOMPLETE` 或下调交付系数（阶段 6 必过 `check_performance.py --require-stage5-closure`）；
+> 4. **阶段 5 症状驱动微卡片路由（Progressive Disclosure）**：每次采集 `msprof` 后必跑 `scripts/diagnose_profile.py --bound compute|memory` 解析 `op_summary*.csv`（正确识别 910B 等待周期语义、`FIXPIPE_DOMINATED_LOW_MAC`、`CRUSHED_COMPUTE_UTILIZATION`、`ICACHE_THRASHING`），**只加载脚本命中的 1–3 张 [微卡片](references/patterns/README.md)**，避免被长文档淹没；
+> 5. **停滞→强制架构跃迁（Pivot）、非对齐尾块、反过拟合分布与全模式对称性门禁**：P0 结构空泡未清零且连续 2 轮单轮收益 `<15%` 时，禁止继续局部微调，强制在独立 git 分支执行 `tier="structural_pivot"` 结构重构；同时 `check_cases.py` 与 `check_performance.py` 强制校验非对齐尾块覆盖（`tail_alignment` / `period>=32` / `cuts>=32` / 主轴默认 mod-64 兜底）、逐行独立非退化索引与最细支持粒度（如 `block_size=1`）覆盖、`det=False/True` 双档覆盖与对称性（默认 `T_det/T_nondet ≤ 1.5×`），跨规模分化收益须用 Host Tiling 双路径分发而非整包回退。
 
 ## 本技能解决什么 / 不解决什么
 
@@ -76,17 +86,18 @@
 - **A5 专有数据类型属于"决策项"而非机械替换项**：A2 没有对应硬件格式时，等价性由算子语义决定（换 dtype / 拆量化 / 拒绝支持），必须经用户确认并记录（见 `references/a5-only-inventory.md`）。
 
 **D3 方案与改写说明**须读取 [api-migration-recipes.md](references/api-migration-recipes.md) §2、§3、§6，并完整覆盖：寄存器对象改为 `LocalTensor`，mask 改为 count 与尾块处理，删除 `__VEC_SCOPE__`，跨流水用 `SetFlag/WaitFlag` 保序、同流水按依赖使用 `PipeBarrier`。存在转换时，逐处将 `CastTrait` 的舍入要求映射到目标 `RoundMode`，饱和行为另按目标 dtype/API 验证；不能只说明类型与计算 API 替换而省略同步、舍入和精度边界。SIMT 替代与 dtype 非等价项仍按本路线决策树和用户确认处理。
+
 - 扫描器只做静态初判，不替代人工确认；`verify` 级命中（如 `LoadData2DParamsV2` 是否在 A2 头文件存在）必须查头文件/文档确认。
 
 ## 小范围能力下沉快速路径（feature down-port）
 
-当 A5 已实现、A2 只是被门禁挡住某个**既有语义**（典型：GBSA 的 `mask_type=0` 非因果、`residual_block_mode=1` 隐式尾块），不必按 7 阶段全量重做。先花 10–20 分钟做两件事：① `python3 scripts/preflight_env.py` 确认 CANN/依赖/构建工具/vendor 库没有硬缺失；② **证明缺口**：构建包内是否含目标 soc kernel、ACLNN 直调是否真的失败。若直调 `getws=0, run=0` 则说明 A2 本来可用，不要按迁移做。确认缺口后按"四处门禁 + 一条验证"推进：
+当 A5 已实现、A2 只是被门禁挡住某个**既有语义**（常见形态：语义开关型门禁，如 mask/非因果、隐式尾块/残差模式等 dtype、layout、quant 组合），不必按 7 阶段全量重做。先花 10–20 分钟做两件事：① 按[分阶段预检](references/evidence-checks.md) 核对构建依赖，安装后再查 vendor；② **证明缺口**：构建包内是否含目标 soc kernel、目标调用是否真的失败。只有确认调到目标实现、同步成功且目标语义的全部输出与标杆对齐，才判定 A2 已支持。隔离实验按阶段 1 的源码范围判定，不探测原生实现。确认缺口后按"四处门禁 + 一条验证"推进：
 
 1. **host tiling 门禁**：定位 `socVer_ == 950` 之类的限制，确认放开条件（dtype / quant / layout / mask）。
 2. **aclnn / metadata 门禁**：同一参数在 `op_api` 层通常还有一份校验，必须同步放开，否则主算子仍被拦。
 3. **tilingKey**：新增目标组合（dtype × mask × residual × LSE），键位与既有 bitfield 一致，旧 key 不动。
 4. **arch22 kernel**：照 arch35 的 `if constexpr (isCausal / hasResidualBlock)` 语义改可见范围、尾块追加、块计数上限；**不改 arch35 与公共模板**。
-5. **验证下限**：干净构建 + 可见用例 + 至少 1 个自造残块/非因果用例（可见用例覆盖不到时），并记录参考来源。
+5. **验证下限**：目标包构建安装 + 可见用例 + 至少 1 个自造残块/非因果用例（可见用例覆盖不到时），并记录参考来源。
 
 **改动边界**：只动 arch22、tilingKey、两处 host 门禁；arch35 仅在接口签名必须同步时改一行，不做重构。
 
@@ -97,54 +108,43 @@
 | 门禁型 | arch22 kernel 已有该语义分支，只是 host/metadata 拒绝 | 放开两处门禁，补用例 |
 | 内核扩展型 | 目标布局/组合没有 tilingKey 或 arch22 分支（如新增 BSND layout、新 residual 语义） | 门禁 + tilingKey + arch22 kernel 分支；先列文件清单再动手 |
 
-**构建成本**：大算子（注意力反向类）单算子全量构建可能 1–2 小时。首次构建后保留 `build/` 做增量；只有切换 soc/arch 或缓存明显污染时才 `rm -rf build`。文档/README 改动不触发重编。
-
-**命令块（不要反复全量构建）**：
-
-```bash
-chmod +x build.sh
-bash build.sh --pkg --soc=ascend910b --ops=<op>,<op_metadata>
-./build_out/*.run --quiet --install-path=<独立目录>
-source <独立目录>/vendors/<vendor>/bin/set_env.bash
-python3 <可见用例 runner>
-```
+**快速路径也执行构建与冒烟检查**。首次用独立工作区，后续同配置走 [增量构建](references/build-and-config.md#build-retry)。核对本轮包、注册和实际加载路径，按 [阶段 3](stages/stage_3_build.md) 的最小用例同步并逐输出比对。超时转 [卡死分诊](references/pitfalls.md#hang)，不得用出包或接口返回替代精度验收。
 
 ### 简单算子效率路径（S 类，先按这个顺序开工）
 
 目标：**≤25 min、≤25M tokens** 完成一个简单搬运/寄存器类算子的 A2 迁移。
 
-1. 只读 `SKILL.md` + `assets/simple-arch22-kernel.md`，不先大范围读 arch35 代码；
+1. 按快速路径核对接口与 A5 语义，按需读 `assets/simple-arch22-kernel.md`；
 2. **先写四件套**：小 POD tiling 结构 → A2 host tiling → `REGISTER_TILING_DATA_CLASS` → 独立 kernel 入口；
 3. kernel 只改必要文件，一次构建（≤3 次）；
-4. 直调一次 + `msprof` 一次，Task Duration 不高于参考 5% 即停止。
+4. 冒烟后完成 GATE-4，再做 `msprof` 对比，按阶段 5 约定口径逐例判定。
 
-禁止“先复用大 tiling 跑通、再重构成小结构”：实测这种返工多花 2–3 倍时间与 tokens。
+首编前确定最小 tiling 字段，避免在验证阶段更换结构并重复构建。
 
-**等待纪律（最容易被忽视的耗时来源）**：构建用一次前台 `timeout 600–900 bash build.sh ... > log 2>&1; tail -5 log`，不要用 `sleep 90/180` 反复轮询；后台构建时先做下一项编辑，只用 `pgrep` 查一次。禁止 `find /` 或全盘 grep，检索限定在仓库/安装目录并加 `-maxdepth`。
+**等待纪律**：同一工作区只允许一个构建写入者。等待构建退出时可准备标杆和测试数据，不改正在编译的源文件。以退出码和日志确认完成，进程查询只用于定位。
 
 ### 任务规模决定流程深度
 
 | 规模 | 判定 | 流程 |
 |---|---|---|
-| S 单点 | 只缺 AddConfig/注册，或单个 kernel 文件的小改动（如 masked_causal_conv1d） | Step 1.0 缺口验证 + 最小注册/内核 + 一个 smoke；不写文档、UT、性能 |
-| M 门禁/扩展 | 门禁 + tilingKey + arch22 分支（GBSA/BSA/SFAG） | 快速路径，预算 ≤200 次工具调用 / ≤40 min |
-| L 整算子 | 完全没有 arch22 内核（block_attn_res_prepare） | 7 阶段裁剪 + 增量构建，允许更长预算 |
+| S 单点 | 只缺 AddConfig/注册，或单个 kernel 文件的小改动 | Step 1.0 缺口验证 + 最小注册/内核 + 冒烟和精度回归 |
+| M 门禁/扩展 | 门禁 + tilingKey + arch22 分支（语义开关型门禁类） | 快速路径，预算 ≤200 次工具调用 / ≤40 min |
+| L 整算子 | 完全没有 arch22 内核（整算子迁移类） | 按 7 阶段推进，先打通最小合法输入，按「限时任务的执行与恢复」预留验证时间 |
 
 S 类若 30 min 内没有跑通 smoke，按 M 处理；不要把 S 类做成完整交付文档。
 
 ### 预算与必读（防止过度流程）
 
 - **预算**：门禁型 ≤ 120 次工具调用 / ≤ 20 min；内核扩展型 ≤ 200 次 / ≤ 40 min。超出仍未收敛时停止扩大调研，先交付最小可验证改动。
-- **必读最小集**：本文件 + `references/feature-downport-playbook.md`；只在命中具体报错时查 `references/pitfalls.md`。不要读 stages 0–6 的完整流程，也不要写分析/交付模板。
-- **Gate 最小集**：快速路径覆盖 7 阶段流程，只需 `GATE-0`（环境简版）、`GATE-3`（构建安装）、`GATE-4`（精度）；不要求 GATE-1/2/5/6 文档。
+- **快速路径必读**：本文件与 `references/feature-downport-playbook.md`。构建时加载阶段 3，验收时加载阶段 4，有性能要求时加载阶段 5。无需逐一展开其他阶段或填写全套模板。
+- **Gate 最小集**：快速路径保留 `GATE-0`（环境简版）、`GATE-3`（构建安装）、`GATE-4`（精度）；冒烟不计作全量精度。要求性能或为简单搬运类时还需 GATE-5。
 - **构建纪律**：禁止反复 `rm -rf build` 全量重建；批量改完再构建一次；S 类 ≤3 次、M 类 ≤6 次；到上限仍未通过时停止重建，先读日志定位根因（此时继续构建通常只是重复失败）。
 - **验收边界**：验收前不新增 UT/文档；已有 UT 与改动冲突时只做最小修复。
 - **简单搬运类硬性要求**：A5 侧是通用模板时，必须在 arch22 文件内自行实现主循环（不得只包一层通用类）；验收看核时，不看文件是否存在。
-- **小拷贝实现约束（≤4 KB/token）**：固定 16 KiB `TBuf` + 两次 `DataCopyPad` + `PipeBarrier<PIPE_ALL>`、按字节拷贝；不要用 TQue/双缓冲、逐 token 事件链、按 UB 全量分配的大 buffer（收益需以本机 profile 为准，见 `experiments/spc.md`）。
-- **停止条件**：构建通过 + 目标用例通过 + 回归通过即停止；UT、文档、性能阶段仅在用户明确要求时补。
+- **小拷贝**：按真实最大跨度核算容量，对照简单搬运、队列和双缓冲的初始化与同步开销。先证明依赖满足，再用本机核时选择实现。
+- **停止条件**：目标包通过完整精度和回归，且约定的性能对比已完成。
 
-完整案例与常见错法见 `references/feature-downport-playbook.md`；没有 pytest/UT 或 custom 包分发不确定时，按 `references/verification-harness.md` 搭 ACLNN 直调验证。
-
+完整案例与常见错法见 `references/feature-downport-playbook.md`；没有 pytest/UT 或 custom 包分发不确定时，按 `references/verification-harness.md` 补齐绑定。独立端已有 ACLNN 验证可用于交叉核对。
 
 ## 与 `2201-to-3510` 路线的关系（禁止反向套用）
 
@@ -154,21 +154,21 @@ S 类若 30 min 内没有跑通 smoke，按 M 处理；不要把 S 类做成完�
 |---|---|
 | L1 基础适配 / L2 RegBase 改造 / L3 SIMT 优化 | **不适用**；本路线使用 D1/D2/D3（按 A5 专有能力依赖范围定级） |
 | stage 6 = A5 新特性使能 | **不适用**；本路线 stage 6 = 交付（`stage_6_delivery.md`） |
-| 先接线、再逐层改 RegBase/SIMT | **顺序相反**：必须先完成 A5 专有构造盘点（stage 1 + `scripts/scan_a5_only.py`），blocking 清零后再接线/改代码 |
+| 先接线、再逐层改 RegBase/SIMT | **顺序相反**：必须先完成 A5 专有构造盘点（stage 1 + `scripts/scan_a5_only.py`），逐项确定处置方案后再改造 |
 
-**前置步骤（硬性）**：`scripts/scan_a5_only.py --root <工程> --fail-on blocking` 返回 0 且 `RESIDUAL=0` 后，才允许进入 stage 2 的代码改造与 arch22 接线。
+**扫描范围**：阶段 1 盘点 A5 源码，阻塞项必须有处置计划。阶段 2 改造后检查可进入目标编译链的代码，要求 `RESIDUAL=0`。保留的 A5 实现单独做回归，禁止为了清零删除源架构代码。
 
-**构建命令（完整）**：
+## 限时任务的执行与恢复
 
-```bash
-source <cann>/set_env.sh
-cd <op_repo>
-bash build.sh --pkg --ops=<op> --soc=ascend910b 2>&1 | tee build_910b.log
-```
+- 开工时固定截止时间、回归范围与[性能模式](references/performance-contract.md)。仅使用获准源码、通用资料及本次获准的源端证据。禁止加载其他实现、历史实验和案例。访问方式只在运行环境中使用，技能、探针数据和模板不得包含主机名、地址、用户名、私人路径、会话标识或凭据。
+- 最先准备一条非退化的合法输入及全部输出的标杆。每轮先跑它与上次失败例，恢复正常后再扩大覆盖面。完整精度和回归仍按阶段 4 执行。
+- 每次重编前核算 `可用构建秒数 = 剩余秒数 − 安装、冒烟、全量精度、约定回归与性能、归档的预留秒数`。按同环境最近实测更新估算，首次标明估算依据。无法容纳下一轮时停止扩展改动，优先验证已确认的当前版本。
+- 每阶段记录开始与结束时间、主动工作、构建与测试等待、重试原因及证据路径。并行准备标杆与构建时按时间区间并集核算墙钟耗时。区分已读资料与已验证事实。
+- 每轮结束保存版本或差异、构建配置与日志、包摘要、最后成功的 Gate、失败输入及下一条复现命令。超时、仍有调试分支或源码领先于包时标记 `BLOCKED`，恢复时从最早失效的 Gate 重做。会话记录与完整验证结果均留在任务运行目录内归档，禁止将特定算子实验案例写入通用技能包。
 
 ## 阶段执行流程
 
-**MUST 按顺序执行；每个阶段开始时先读对应 stage 文件，完成时输出 Gate Token。没有上一阶段 Gate 不得进入下一阶段。**（例外：走「小范围能力下沉快速路径」时，按该节的必读最小集与 Gate 最小集执行，不读 stages 0–6。）
+**MUST 按顺序执行；每个阶段开始时先读对应 stage 文件，完成时输出 Gate Token。没有上一阶段 Gate 不得进入下一阶段。**（例外：走「小范围能力下沉快速路径」时，按该节的必读最小集与 Gate 最小集执行，保留阶段 3、4 及适用的阶段 5。）
 
 | 阶段 | 文件 | Gate Token |
 |---|---|---|
@@ -177,16 +177,16 @@ bash build.sh --pkg --ops=<op> --soc=ascend910b 2>&1 | tee build_910b.log
 | 2 迁移改造 | [stages/stage_2_implement.md](stages/stage_2_implement.md) | `[GATE-2] MIGRATION=PASS FILES=<n> RESIDUAL=0` |
 | 3 编译与安装 | [stages/stage_3_build.md](stages/stage_3_build.md) | `[GATE-3] BUILD=PASS INSTALL=PASS` |
 | 4 精度验证 | [stages/stage_4_precision.md](stages/stage_4_precision.md) | `[GATE-4] PRECISION=N/N_PASS`（N_FAIL≠0 时输出 `PRECISION=N/M_PASS BLOCKED`） |
-| 5 性能验证与调优 | [stages/stage_5_performance.md](stages/stage_5_performance.md) | `[GATE-5] PERF=COLLECTED TARGET=<met\|not-met\|blocked> EVIDENCE=<n>` |
-| 6 交付 | [stages/stage_6_delivery.md](stages/stage_6_delivery.md) | `[GATE-6] DELIVERY=READY REPORT=<path>` |
+| 5 性能验证与调优 | [stages/stage_5_performance.md](stages/stage_5_performance.md) | `[GATE-5] PERF=COLLECTED TARGET=<met\|not-met> EVIDENCE=10` 或 `PERF=NOT_COLLECTED TARGET=blocked BLOCKED` |
+| 6 交付 | [stages/stage_6_delivery.md](stages/stage_6_delivery.md) | `[GATE-6] DELIVERY=<READY\|INCOMPLETE> REPORT=<path>` |
 
-阶段 4/5 是**交付门槛**，不是可选项："可运行"= GATE-3 + GATE-4，"高性能"= GATE-5 达标或给出硬件受限的证据与整改项。用户明确只要"能跑"时，MUST 在报告中标注 `PERF=NOT_REQUIRED_BY_USER` 并保留阶段 5 的基线数据，不得悄悄跳过。
+完整迁移要求阶段 3、4 全部通过，合法分支无缺口，历史异常均已归因并回归，阶段 5 证据齐备且每例通过冻结的性能标准。只有这些条件均满足才能标记 `DELIVERY=READY`。用户明确只要求可运行时，限定范围并标注 `PERF=NOT_REQUIRED_BY_USER`，不得声称性能通过。
 
-无 A2 设备时 GATE-4/5 保持 `BLOCKED`，记录缺失证据（A2 真机编译安装、全量精度输出、`msprof` 采集与瓶颈归因）；A5 耗时或跨架构数据不能替代 A2 基线。条件接受仅限已归因的非缺陷差异，必须用户明确确认并记录 `CONDITIONAL` + `USER_ACCEPTED` + 豁免明细，不得用它替代缺失的 GATE-4/5 实测证据。
+缺少目标设备时阶段 4、5 均为 `BLOCKED`。无 A5 标杆时仅在 A2 910B 上采用同卡 Torch NPU 小算子组合，有 A5 标杆时按源流水瓶颈与实际型号理论比值验收。已选模式证据不足时保留成果并标记 `TARGET=blocked`。已获用户确认的非缺陷差异记为 `CONDITIONAL` 和 `USER_ACCEPTED`，仍需实测。
 
 ## Gate 协议
 
-1. **先读 stage，再干活**：每阶段开始 MUST 读取对应 `stages/stage_*.md`。
+1. **先读 stage，再干活**：完整路径逐阶段读取 `stages/stage_*.md`，快速路径按上文最小集加载。
 2. **LOADED 标记**：stage 要求加载的参考文件，加载后 MUST 输出 `[LOADED] <文件名>`。
 3. **证据化 Gate**：禁止仅凭"改完了"、"应该没问题"、Todo 勾选、静态分析判定 PASS。每个 Gate 必须有可复核产物（扫描报告、编译日志/产物、精度输出、msprof 数据、报告文件）。
 4. **状态不许美化**：证据不足时输出 `BLOCKED` / `NOT VERIFIED`；部分通过输出实际分子分母（如 `PRECISION=27/30_PASS`），禁止四舍五入成 PASS。
@@ -209,7 +209,7 @@ bash build.sh --pkg --ops=<op> --soc=ascend910b 2>&1 | tee build_910b.log
 
 | 禁止 | 应该做 |
 |---|---|
-| 直接 `--soc=ascend910b` 编译 arch35 代码，指望"能过就过" | 先按阶段 1 盘点，删/改 A5 专有构造后再接线 |
+| 直接 `--soc=ascend910b` 编译 arch35 代码，指望"能过就过" | 先按阶段 1 盘点，删/改 A5 专有构造后再接线，按 `bash build.sh --pkg --ops=<op> --soc=ascend910b` 构建（910_93 用 `--soc=ascend910_93`） |
 | 把 `arch35/` 目录改名为 `arch22/` 就宣布完成 | 目录名是架构承诺：内容必须真的只剩 arch22 可用实现 |
 | 保留 `__VEC_SCOPE__` / `MicroAPI::` / `RegTensor` 到 arch22 | 按 `references/api-migration-recipes.md` 重写为 `LocalTensor` + count 语义与尾块处理 |
 | 把 SIMT `VF_CALL` 直接注释掉留空实现 | 明确选择 SIMD 重写 / AICPU 实现 / 不支持三种结论之一 |
@@ -226,26 +226,34 @@ bash build.sh --pkg --ops=<op> --soc=ascend910b 2>&1 | tee build_910b.log
 | 文件 | 用途 |
 |---|---|
 | [references/knowledge-index.md](references/knowledge-index.md) | 知识地图、来源与置信度、按阶段加载清单 |
+| [references/evidence-checks.md](references/evidence-checks.md) | 阶段 0、2–4、6 的构建、安装、用例与证据一致性检查 |
+| [references/branch-probes.md](references/branch-probes.md) | 分支覆盖、地址对账、API 反例、设备微测及关键样本复算 |
 | [references/input-contract.md](references/input-contract.md) | 输入形态、必需事实、拒绝条件与澄清话术 |
 | [references/a5-only-inventory.md](references/a5-only-inventory.md) | A5 专有能力清单：识别信号 → A2 处置 → 严重级 → 验证方式 |
 | [references/api-migration-recipes.md](references/api-migration-recipes.md) | 代码级改写配方（RegBase→MemBase、SIMT、dtype、同步、Cube、FTZ） |
 | [references/resource-budget.md](references/resource-budget.md) | 预算差异与重算公式、UB/L0C/BT/L1 对照、`a2_ub_budget.py` 用法 |
 | [references/build-and-config.md](references/build-and-config.md) | arch22 工程接线、构建命令、常见编译错误 |
 | [references/precision-verification.md](references/precision-verification.md) | 迁移场景的精度验证设计（dtype 等价、FTZ 回退、边界） |
-| [references/performance-tuning-a2.md](references/performance-tuning-a2.md) | A2 性能调优手册（口径、指标、手段、收敛规则） |
+| [references/patterns/README.md](references/patterns/README.md) | 症状驱动微卡片路由索引（≤55 行/张，阶段 5 按 `diagnose_profile.py` 命中按需加载） |
+| [references/performance-tuning-a2.md](references/performance-tuning-a2.md) | A2 性能调优完整参考与实测探针数据真源 |
 | [references/pitfalls.md](references/pitfalls.md) | 迁移专属故障模式与处置 |
-| [references/feature-downport-playbook.md](references/feature-downport-playbook.md) | 小范围能力下沉方法（四处门禁、边界、验证下限）+ 案例索引（实验记录在 `experiments/`） |
-| [references/verification-harness.md](references/verification-harness.md) | 无 pytest/UT 或 custom 分发不确定时的 ACLNN 直调验证、依赖自检与常见坑 |
+| [references/feature-downport-playbook.md](references/feature-downport-playbook.md) | 小范围能力下沉方法（四处门禁、边界、验证下限）与常见下沉模式 |
+| [references/verification-harness.md](references/verification-harness.md) | 正式绑定与独立端交叉验证、依赖自检与常见坑 |
+| [scripts/build_target.sh](scripts/build_target.sh) | 首次与增量打包、退出码、产物摘要 |
 | [scripts/scan_a5_only.py](scripts/scan_a5_only.py) | A5 专有构造静态扫描（JSON/Markdown 报告 + 等级初判） |
+| [scripts/scan_a2_perf_antipatterns.py](scripts/scan_a2_perf_antipatterns.py) | A2 性能反模式静态扫描（拦截串行 L0/PIPE_M、内层 MatmulImpl、循环内 atomic/SyncAll） |
+| [scripts/diagnose_profile.py](scripts/diagnose_profile.py) | `msprof` `op_summary*.csv` 自动诊断与微卡片路由器（含 work-pipe、L2、det 对称性检查） |
+| [scripts/prepare_perf_handoff.py](scripts/prepare_perf_handoff.py) | 生成阶段 4→5 `perf_handoff.json` 干净上下文交接包 |
 | [scripts/a2_ub_budget.py](scripts/a2_ub_budget.py) | UB 预算核算与 A5→A2 tile 缩放建议 |
+| [scripts/derive_target_spec.py](scripts/derive_target_spec.py) | 从 CANN `.ini` 自动推导并单位校验 `target_spec.json`（防 FLOP/s 量级误填） |
+| [scripts/perf_probe.py](scripts/perf_probe.py) | 通用端到端计时探针（warmup/迭代/中位数，供性能对比复现） |
+| [scripts/profile_probe.py](scripts/profile_probe.py) | 单流单任务 `msprof` 原始 CSV 离线复算 |
+| [scripts/workspace_probe.py](scripts/workspace_probe.py) | workspace 生产者/消费者字节区间一比一对账 |
+| [scripts/bind_build.py](scripts/bind_build.py) | 为仓库构建入口接入受核验的增量构建包装 |
 | [assets/migration-analysis.md.template](assets/migration-analysis.md.template) | 阶段 1 分析报告模板 |
 | [assets/migration-report.md.template](assets/migration-report.md.template) | 阶段 6 交付报告模板 |
-| [experiments/gbsa.md](experiments/gbsa.md) | GBSA 实验记录：门禁原文、tilingKey、精度、A/B 成本 |
-| [experiments/sfa.md](experiments/sfa.md) | SFA 实验记录：LSE+PA_BSND 门禁、基线行为、评测命令 |
-| [experiments/bsa.md](experiments/bsa.md) | BSA 实验记录：BSND 门禁、tilingKey/arch22 改动、ACLNN 直调配方 |
-| [experiments/sfag.md](experiments/sfag.md) | SFAG 实验记录：sinks 仅 950、arch22 改动与收益 |
-| [experiments/block_attn_res_prepare.md](experiments/block_attn_res_prepare.md) | block_attn_res_prepare 实验记录：A2 构建注册/内核、收益 |
-| [experiments/mcc.md](experiments/mcc.md) | MaskedCausalConv1d 实验记录：A2 注册、因果卷积精度、收益 |
+| [assets/simple-arch22-kernel.md](assets/simple-arch22-kernel.md) | 简单搬运类算子的专用 arch22 kernel 模板 |
+| [references/sinks-backward-migration.md](references/sinks-backward-migration.md) | 带 sinks 的反向算子迁移指引（语义基线、分块归约、公式与差分验证） |
 
 ## 官方来源与置信度
 
@@ -254,11 +262,5 @@ bash build.sh --pkg --ops=<op> --soc=ascend910b 2>&1 | tee build_910b.log
 - **必须现场验证**：A2 头文件是否存在某 API、某 dtype 枚举是否可用、目标 CANN 的 `--soc` 拼写与 `AddConfig` 字符串。验证方式：`grep` 目标 CANN 的 `include/` 与 `opp/` 目录、查官方文档、`ascendc-docs-search`。
 
 > 任何"我记得 A2 支持/不支持 X"都必须落到上述证据，不能凭经验断言。
-| [assets/simple-arch22-kernel.md](assets/simple-arch22-kernel.md) | 简单搬运类算子的专用 arch22 kernel 模板 |
-| [experiments/spc.md](experiments/spc.md) | 简单搬运类下沉 A2 的实现路径对比与核时收益 |
-- **tiling 结构（简单算子必做）**：不要复用 A5/arch35 的大 tiling 结构，按四步做 A2 专用小结构：① 定义只含必需字段的 POD 结构；② host tiling 只填这些字段；③ `REGISTER_TILING_DATA_CLASS` 注册；④ 独立 kernel 入口读取。复用大结构实测约 11.0 µs，小结构约 8.9–9.7 µs（见 `experiments/spc.md`）。
-- **性能验收**：简单算子必须 msprof 对比参考实现，Task Duration 高于参考 5% 以上视为未完成。
-| [experiments/baru.md](experiments/baru.md) | 复杂 Attention 反向算子：A2 注册、标量暂存区、尾块修复与 28/28 数据 |
 
 > GATE-3 必须在 A2 真机（`NpuArch=2201`）完成；无 A2 设备只能 `BUILD=BLOCKED REASON=NO_A2_DEVICE`，A5 机器不能替代 A2 验证。
-| [references/sfag-sinks-port.md](references/sfag-sinks-port.md) | SFAG sinks 反向移植指引（参考实现、公式、atomic、验证） |

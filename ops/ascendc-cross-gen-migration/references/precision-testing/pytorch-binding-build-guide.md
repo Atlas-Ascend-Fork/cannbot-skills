@@ -131,6 +131,7 @@ GetOpApiFuncAddr("aclnnTopKTopPSampleV2")
 ```
 
 **重要**：
+
 - 绑定文件**必须**使用 `.cpp` 扩展名，**禁止**使用 `.asc`（ASC 编译器在纯 C++ 绑定场景下不适用）
 - `torch_aclnn_helper.h` **必须**从 ascend-kernel 项目的 `csrc/utils/` 目录复制到绑定项目源码目录
 
@@ -256,6 +257,10 @@ target_include_directories(custom_ops PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}          # 包含 torch_aclnn_helper.h
 )
 
+target_link_directories(custom_ops PRIVATE
+    ${TORCH_NPU_PATH}/lib
+)
+
 target_link_libraries(custom_ops PRIVATE
     torch_npu
     Python3::Python
@@ -277,6 +282,7 @@ target_compile_options(custom_ops PRIVATE
 | `find_package(Torch)` | 通过 Python 动态获取 cmake_prefix_path | **必须**，不能硬编码 |
 | `TORCH_NPU_INCLUDE_DIRS` | torch_npu 的 include 路径 | 包含 `third_party/acl/inc` 等 |
 | `ASCEND_HOME` | `$ENV{ASCEND_HOME_PATH}` | CANN 头文件路径 |
+| `target_link_directories` | `${TORCH_NPU_PATH}/lib` | **必须**，否则链接时报 `cannot find -ltorch_npu` |
 | `target_link_libraries` | `torch_npu`, `dl` | **必须链接 `dl`**（dlsym 需要），**不需要**链接 `libcust_opapi.so`（EXEC_NPU_CMD 运行时动态加载） |
 | `-D_GLIBCXX_USE_CXX11_ABI=1` | C++11 ABI | **必须与 torch_npu ABI 一致** |
 | `${CMAKE_CURRENT_SOURCE_DIR}` | 包含 `torch_aclnn_helper.h` | helper 文件必须在 include 路径中 |
@@ -385,6 +391,7 @@ export LD_LIBRARY_PATH=/path/to/vendors/<vendor>/op_api/lib:$LD_LIBRARY_PATH
 **根因**：CANN 运行时需要通过 `ASCEND_CUSTOM_OPP_PATH` 找到算子的 tiling 和 kernel binary。
 
 **解决方案**：
+
 ```bash
 export ASCEND_CUSTOM_OPP_PATH=/path/to/vendors
 ```
@@ -396,6 +403,7 @@ export ASCEND_CUSTOM_OPP_PATH=/path/to/vendors
 **根因**：多个进程争用同一 NPU 设备。
 
 **解决方案**：
+
 ```bash
 export ASCEND_RT_VISIBLE_DEVICES=N  # 指定空闲 NPU 设备编号
 ```
@@ -412,6 +420,8 @@ export ASCEND_RT_VISIBLE_DEVICES=N  # 指定空闲 NPU 设备编号
 
 | 错误 | 根因 | 修复 |
 |------|------|------|
+| `/usr/bin/ld: cannot find -ltorch_npu` | 缺少 `torch_npu/lib` 链接目录 | 添加 `target_link_directories(custom_ops PRIVATE ${TORCH_NPU_PATH}/lib)` |
+| `static library kineto_LIBRARY-NOTFOUND` | CPU 版 PyTorch CMake 附加提示 | 通常为非致命提示；优先确认 `-ltorch_npu` 链接目录已配置 |
 | `unknown type name 'aclTensor'` | 未包含 `torch_aclnn_helper.h` | `#include "torch_aclnn_helper.h"` |
 | `use of undeclared identifier 'ACL_BF16'` | 旧版头文件 | `torch_aclnn_helper.h` 已包含，无需额外处理 |
 | `NPU arch is not supported!!!` | 使用了 ASC 编译器 | 改为纯 C++ 编译（`LANGUAGES CXX`），文件扩展名 `.cpp` |

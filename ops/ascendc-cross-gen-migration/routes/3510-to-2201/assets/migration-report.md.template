@@ -6,7 +6,7 @@
 |---|---|
 | 可运行 | 是 / 否 |
 | 精度 | <N>/<N> PASS（标准：ops-precision-standard / <文件>） |
-| 性能 | TARGET=<met\|not-met\|blocked>；口径：<...>；结果：<...> |
+| 性能 | TARGET=<met\|not-met\|blocked>，模式、逐例结果和缺项 <...> |
 | 功能裁剪 | <无 / 列表> |
 | 条件接受 | <无 / 列表 + 用户确认> |
 | 交付等级 | 完整 / 有条件 / 不完整 |
@@ -19,7 +19,7 @@
 | 目标 | <910B\|910_93>，DAV_2201，arch22 |
 | CANN / 驱动 | <version> / <version> |
 | 设备 | <型号 + 数量> |
-| 构建命令 | `bash build.sh --pkg --ops=<op> --soc=<$SOC_BUILD>` |
+| 构建命令 | <本轮实际命令、构建模式、退出码> |
 | 安装方式 | `install.sh` / `<run 包>` |
 
 ## 3. A5 依赖处置汇总
@@ -48,26 +48,34 @@
 | GATE-0 | `[GATE-0] ENV_CONFIRMED ...` | <命令输出路径> |
 | GATE-1 | `[GATE-1] LEVEL=... BLOCKING=... DECISIONS=...` | `migration_analysis_<op>.md` |
 | GATE-2 | `[GATE-2] MIGRATION=PASS FILES=<n> RESIDUAL=0` | `migration_scan_after.md` |
-| GATE-3 | `[GATE-3] BUILD=PASS INSTALL=PASS` | `build_<soc>.log`、安装输出 |
-| GATE-4 | `[GATE-4] PRECISION=N/N_PASS` | `precision.log`、精度报告 |
-| GATE-5 | `[GATE-5] PERF=COLLECTED TARGET=... EVIDENCE=<n>` | `performance.json`、`PROF_GROUP_*` |
-| GATE-6 | `[GATE-6] DELIVERY=READY ...` | 本报告 |
+| GATE-3 | `[GATE-3] BUILD=PASS INSTALL=PASS` | `status`、`build.log`、`build.json`、`package.json`、`installed.json`、加载路径、`smoke.log` |
+| GATE-4 | `[GATE-4] PRECISION=N/N_PASS` | `plan.json`、`observations.jsonl`、`case-check.json`、精度报告 |
+| GATE-5 | `[GATE-5] PERF=<...> TARGET=<...> EVIDENCE=<n>` | 计划、规格、原始样本、measurements.json 和 performance.json |
+| GATE-6 | `[GATE-6] DELIVERY=<READY\|INCOMPLETE> ...` | 本报告及缺项 |
+
+| 阶段 | 起止时间及时区 | 墙钟秒数 | 其中等待与重试 | 失效原因和恢复命令 |
+|---|---|---|---|---|
+| | | | | |
 
 ## 6. 精度结果摘要
 
-| case | shape | dtype | layout | matched_ratio | max_abs_error | 结论 |
-|---|---|---|---|---|---|---|
-| | | | | | | |
+- <分支与边界、覆盖缺口、各输出校验方式、标杆版本、失败与跳过数>
+
+| case / 种子 | 输出 | shape | dtype | layout | matched_ratio | max_abs_error | 结论 |
+|---|---|---|---|---|---|---|---|
+| | | | | | | | |
 
 失败/豁免明细：<...>
 
 ## 7. 性能结果摘要
 
-| case | shape | dtype | 中位耗时(us) | 基线(us) | 加速比 | 主 Bound |
-|---|---|---|---|---|---|---|
-| | | | | | | |
+| case | 序列档位 (`short`/`long`) | shape | dtype | 理论最快耗时(us) & 主 Bound | 迁移耗时(us) | 理论/实测效率 & 交付系数（附调整依据） | 标杆耗时(us) & 参考加速比（必要时并列 Dev 口径） |
+|---|---|---|---|---|---|---|---|
+| | | | | | | | |
 
-优化记录：
+列出交叉边界、未覆盖域、曾失败输入及修复与回归记录。只披露匿名化复现环境。
+
+每项优化附核心探针、设备和负载、编译选项、计时边界、预热与采样顺序、原始 CSV 和复算命令。
 
 | 改动 | before(us) | after(us) | 改善 | 保留/回退 |
 |---|---|---|---|---|
@@ -84,12 +92,25 @@
 ## 9. 复现命令
 
 ```bash
+set -eo pipefail
 source "${CANN_SET_ENV}"
 cd "${OP_REPO}"
-rm -rf ./build
-bash build.sh --pkg --ops="${OP_NAME}" --soc="${SOC_BUILD}" 2>&1 | tee "build_${SOC_BUILD}.log"
-bash install.sh
-python3 -m pytest <测试目录> -v 2>&1 | tee precision.log
+# 干净工作区复现，预先导出阶段 0 的变量和 BUILD_SECONDS
+bash "${ROUTE_DIR}/scripts/build_target.sh" first
+# 填入实际的 RUN_DIR、校验与安装命令、vendor 环境和冒烟命令
+python3 "$ROUTE_DIR/scripts/check_artifacts.py" package "$RUN_DIR" --vendor "$VENDOR"
+sha256sum -c "${RUN_DIR}/package.sha256"
+read -r digest package < "${RUN_DIR}/package.sha256"
+bash "$package" --quiet --install-path="${INSTALL_DIR}"
+python3 "$ROUTE_DIR/scripts/check_artifacts.py" installed "$RUN_DIR" --vendor "$VENDOR" --install-dir "$INSTALL_DIR"
+source "${INSTALL_DIR}/vendors/${VENDOR}/bin/set_env.bash"
+export RUN_DIR PYTHONPATH="$ROUTE_DIR/scripts${PYTHONPATH:+:$PYTHONPATH}"
+python3 "$ROUTE_DIR/scripts/check_cases.py" freeze "$RUN_DIR" --plan "$PLAN"
+timeout -k 10s "${SMOKE_SECONDS}" python3 -u "${SMOKE_RUNNER}"
+python3 "$ROUTE_DIR/scripts/check_cases.py" smoke "$RUN_DIR"
+timeout -k 10s "${PRECISION_SECONDS}" python3 -m pytest "${TEST_DIR}" -v -ra 2>&1 | tee "$RUN_DIR/precision.log"
+python3 "$ROUTE_DIR/scripts/check_cases.py" full "$RUN_DIR"
+
 python3 <ops-profiling>/scripts/collect_perf_application.py ... --out-dir ./perf/a2
 ```
 

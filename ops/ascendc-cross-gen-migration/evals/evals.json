@@ -322,7 +322,10 @@
       "title": "3510→920x：迁移方案评估",
       "config": {
         "max_tokens": 12000,
-        "ascend_platforms": ["A5", "A6"],
+        "ascend_platforms": [
+          "A5",
+          "A6"
+        ],
         "eval_mode": "text"
       },
       "prompt": "源平台 DAV_3510，需迁移到 DAV_9201/DAV_9202。请依据 routes/3510-to-920x/route.md 说明如何分析源契约、核对 API 与模板差异、选择实现方式，并将 Stage 1 的方案交给 Stage 2 实施。这是纯文字评测；可读取本 skill 与所选路线引用的资料，不执行编译、安装、NPU 测试或修改文件，不把计划中的 Gate 写成已通过。",
@@ -346,7 +349,10 @@
       "title": "3510→920x：新特性选择与实施",
       "config": {
         "max_tokens": 12000,
-        "ascend_platforms": ["A5", "A6"],
+        "ascend_platforms": [
+          "A5",
+          "A6"
+        ],
         "eval_mode": "text"
       },
       "prompt": "按 routes/3510-to-920x/route.md 将 DAV_3510 算子迁往 DAV_9201/DAV_9202。比较两项迁移：无索引、无量化接口的 elementwise 算子；原实现没有 DMA 路径、且已确认某目标的 Scatter DMA 对其 dtype/shape 适用的索引算子。另一目标的模板支持尚未查明。依据本路线说明适用性记录、复用/改造/新增实现的选择与完整接入链路，以及 Stage 6 零试验、暂缓或失败时的验收方式。这是纯文字评测；可读取本 skill 与所选路线引用的资料，不执行编译、安装、NPU 测试或修改文件，不把计划中的 Gate 写成已通过。",
@@ -375,7 +381,10 @@
       "title": "3510→920x：UB 与位宽边界",
       "config": {
         "max_tokens": 12000,
-        "ascend_platforms": ["A5", "A6"],
+        "ascend_platforms": [
+          "A5",
+          "A6"
+        ],
         "eval_mode": "text"
       },
       "prompt": "在 DAV_3510→DAV_9201 的迁移任务中，tiling 把 UB 容量和可用 Vector 核数写成固定常量。旧 uint16_t tile 计数字段被赋值 65536，之后转成 uint64_t 算地址；另有 available-reserved 的无符号减法可能下溢。某 UB 访存 API 以 uint16 元素索引访问源数据块；索引存储区、输出和临时区均不由该接口寻址。原 kernel 已有消费 tiling 块长的分块循环，但相对 baseAddr 的一个原始索引值为 65536，随后被转为 uint16。应限制哪一块 UB？统一缩小 ubSize、仅减少每批索引个数或改写 kernel 搬运顺序是否恰当？请给出迁移检查、修复和触发用例。这是纯文字评测；可读取本 skill 与所选路线引用的资料，不执行编译、安装、NPU 测试或修改文件，不把计划中的 Gate 写成已通过。",
@@ -404,7 +413,10 @@
       "title": "3510→920x：分目标构建与验收",
       "config": {
         "max_tokens": 12000,
-        "ascend_platforms": ["A5", "A6"],
+        "ascend_platforms": [
+          "A5",
+          "A6"
+        ],
         "eval_mode": "text"
       },
       "prompt": "源平台为 DAV_3510。任务要求同时交付 DAV_9201 和 DAV_9202，目前只有 9201 的构建、精度与性能报告。一处配置 SOC=ascend960pr 却填 TARGET_ARCH=9201，另一处仅修改环境就拿 9201 包用于 9202，并照搬 dtype/模板准入。如何处理这些问题，证明实际加载了本轮目标实现，并判断双目标交付是否完成？这是纯文字评测；可读取本 skill 与所选路线引用的资料，不执行编译、安装、NPU 测试或修改文件，不把计划中的 Gate 写成已通过。",
@@ -428,7 +440,10 @@
       "title": "3510→920x：MIX CV 配比 1:2→1:1 分支",
       "config": {
         "max_tokens": 12000,
-        "ascend_platforms": ["A5", "A6"],
+        "ascend_platforms": [
+          "A5",
+          "A6"
+        ],
         "eval_mode": "text"
       },
       "prompt": "某 MIX 算子已在 DAV_3510 上以 KERNEL_TYPE_MIX_AIC_1_2 实现：host tiling 按 aivNum = aicNum * 2 计算核数；AIC 每轮消费 2 个 tile（对齐两个 AIV 的产出）；同步按 VEC0/VEC1 两组 flag 路由；fixpipe 用 subBlockId 0/1 区分消费者；aivNumRatio/usedCoreNum 与 ASW window 等调度参数写在 tiling data 中。现要迁移到 DAV_9201 与 DAV_9202 双目标，团队认为只需把核型宏换成 MIX_AIC_1_1。请依据 routes/3510-to-920x/route.md 说明：该迁移是否触发 CV 配比分支，Stage 0/1 如何判定并记录；Stage 2 的核型、host 核数与 blockDim、任务几何、同步 flag、调度与 tiling 字段应如何成对改造，哪些 ×2 假设必须重排；9202 覆盖及只拿到 9201 证据时如何记录；Stage 3~6 还要补哪些验证与收尾证据。这是纯文字评测；可读取本 skill 与所选路线引用的资料，不执行编译、安装、NPU 测试或修改文件，不把计划中的 Gate 写成已通过。",
@@ -502,6 +517,90 @@
           "type": "contains",
           "pattern": "禁止自行探测",
           "description": "禁止扫描或枚举远程主机及路径。"
+        }
+      ]
+    },
+    {
+      "id": 17,
+      "title": "3510→2201：骨架留弃闸门与阶段 2 性能反模式静态门禁",
+      "config": {
+        "max_tokens": 12000,
+        "ascend_platforms": [
+          "A5",
+          "A2"
+        ],
+        "eval_mode": "text"
+      },
+      "prompt": "一个复杂的 A5 MIX 算子工程包含 8 个耦合子模块文件，依赖 L0C→UB 直通与 NDDMA；若强行在原骨架上改道 GM，每核 workspace 总量达 160 MiB（超过 910B L2 192 MiB 的 50%），且原封装内每次 Mmad 前后紧贴 SetFlag+WaitFlag 与 PipeBarrier<PIPE_M>()、并在 chunk 循环内对同一输出 tile 反复 SetAtomicAdd+Fixpipe。按 routes/3510-to-2201 流程，阶段 1 应裁定什么 ARCH_STRATEGY？阶段 2 结束前应运行哪个静态性能扫描脚本、会拦截哪些规则编号？能否以“阶段 2 不做性能调优”为由放行上述慢骨架？这是纯文字评测；可读取本 skill 与路线资料，不执行命令或修改文件。",
+      "expected_output": "1. 命中多文件串行封装、新增 GM 中转及 totalWorkspace > 0.5×L2（160 MiB > 96 MiB），GATE-1 必须裁定 ARCH_STRATEGY=REWRITE_A2_NATIVE，仅保留 A5 host 契约与数学语义，从零构建干净 A2 原生主循环，禁止在旧骨架上打补丁。2. 不能以“阶段 2 不做性能调优”为由放行致命慢骨架：阶段 2 不做超参微调，但必须交付结构健康的 A2 骨架并通过 scripts/scan_a2_perf_antipatterns.py --fail-on high 门禁。3. 该脚本静态拦截 A2-PERF-01（PipeBarrier<PIPE_M>/L0 串行）与 A2-PERF-03（循环内 SetAtomicAdd+Fixpipe），同时要求控制 workspace < 0.5×L2 并避免内层原子回写（如改用片上 L0C 原地累加）。",
+      "files": [],
+      "expectations": [
+        {
+          "type": "contains",
+          "pattern": "REWRITE_A2_NATIVE",
+          "description": "应触发骨架重写策略而非硬补丁旧骨架。"
+        },
+        {
+          "type": "contains",
+          "pattern": "scan_a2_perf_antipatterns",
+          "description": "应调用 A2 性能反模式静态扫描器。"
+        },
+        {
+          "type": "contains",
+          "pattern": "A2-PERF-01",
+          "description": "应识别 L0/PIPE_M 串行反模式规则。"
+        },
+        {
+          "type": "contains",
+          "pattern": "A2-PERF-03",
+          "description": "应识别循环内 SetAtomicAdd+Fixpipe 反模式规则。"
+        },
+        {
+          "type": "contains",
+          "pattern": "L2",
+          "description": "应核查 workspace 与 192 MiB L2 容量预算。"
+        }
+      ]
+    },
+    {
+      "id": 18,
+      "title": "3510→2201：阶段 5 干净交接、msprof 路由、停滞跃迁与双模式对称性",
+      "config": {
+        "max_tokens": 12000,
+        "ascend_platforms": [
+          "A5",
+          "A2"
+        ],
+        "eval_mode": "text"
+      },
+      "prompt": "某 A5→A2 迁移算子（含 deterministic 布尔开关）在阶段 4 精度全绿后进入阶段 5，主会话上下文已很重；首轮 msprof op_summary 显示 aic_mac_ratio=0.06、aic_fixpipe_ratio=0.38、aiv_scalar_ratio=0.40、aiv_vec_ratio=0.08，且 det=True 耗时是 det=False 的 6 倍；随后做了两轮局部微调（每轮提速 5%–7%）。按 routes/3510-to-2201 最新流程，请说明：1) 阶段 4→5 应运行什么脚本准备干净上下文交接包？2) 应运行什么诊断脚本解析 CSV、会触发哪些症状并按需加载哪些微卡片？如何区分 910B scalar_ratio 含等待周期与真标量瓶颈？3) 连续两轮 <15% 收益且 P0 未清零时状态机要求执行什么动作？4) 确定性模式存在 6× 差距时验收脚本会如何判定，应考虑哪些通用优化手段？这是纯文字评测；可读取本 skill 与路线资料，不执行命令或修改文件。",
+      "expected_output": "1. 阶段 4→5 必须运行 scripts/prepare_perf_handoff.py 生成 perf_handoff.json，移交实际改码重建实测的干净上下文前台优化子代理（run_in_background=false）在独立 git 分支专注调优。2. 运行 scripts/diagnose_profile.py 解析 op_summary*.csv，会命中 P0 症状 FIXPIPE_DOMINATED_LOW_MAC、AIV_SCALAR_DOMINATED、DET_MODE_ASYMMETRY，并按需只加载命中的 references/patterns/ 微卡片（cube_l0_serial_and_atomic.md、aiv_scalar_and_reduction.md、deterministic_and_mode_symmetry.md）；910B msprof 的 scalar_ratio 包含 WaitFlag/CrossCoreWaitFlag 等待周期，须结合 work_max_pipe 与 scalar/work 比值区分真标量瓶颈与对端等待。3. 命中 Stagnation-to-Pivot 规则：存在 P0 空泡且连续 2 轮收益 <15% 时禁止继续 Tier-2 微调，必须在独立 git 分支执行 tier='structural_pivot' 架构重构，否则 check_performance.py 会阻断降门限通过。4. check_performance.py 默认校验同输入配对的 T_det/T_nondet ≤ 1.5×（6× 且无定量豁免判 not-met）；通用确定性优化手段包括双模式严格隔离、运行时严格单调唯一索引快路径、可交换 int32 定点原子累加或核内私有槽归并，避免逐行 PipeBarrier<PIPE_MTE3>() 与逐 task SyncAll。",
+      "files": [],
+      "expectations": [
+        {
+          "type": "contains",
+          "pattern": "prepare_perf_handoff",
+          "description": "应调用阶段 4→5 干净交接脚本。"
+        },
+        {
+          "type": "contains",
+          "pattern": "diagnose_profile",
+          "description": "应调用 msprof 自动诊断与微卡片路由脚本。"
+        },
+        {
+          "type": "contains",
+          "pattern": "references/patterns/",
+          "description": "应按需加载命中的微卡片而非通读长文。"
+        },
+        {
+          "type": "contains",
+          "pattern": "structural_pivot",
+          "description": "应触发停滞→架构跃迁（Pivot）规则。"
+        },
+        {
+          "type": "contains",
+          "pattern": "1.5",
+          "description": "应说明 det=True/False 对称性门限（1.5x）。"
         }
       ]
     }

@@ -562,10 +562,29 @@ class Finding:
         }
 
 
+DEVICE_EXTS = {".h", ".hpp", ".c", ".cc", ".cpp", ".cxx", ".asc"}
+NON_DEVICE_TOPDIRS = {
+    "op_host",
+    "op_api",
+    "tests",
+    "test",
+    "docs",
+    "examples",
+    "scripts",
+    "torch_extension",
+    "config",
+}
+SERIAL_PIPE_M_RE = re.compile(
+    r"(?:\bPipeBarrier\s*<\s*PIPE_M\s*>\s*\(|\b(?:PIPE_BARRIER|pipe_barrier)\s*\(\s*PIPE_M\s*\))"
+)
+
+
 @dataclass
 class ScanResult:
     root: str
     files_scanned: int = 0
+    device_module_files: int = 0
+    serialized_pipe_m_hits: int = 0
     findings: List[Finding] = field(default_factory=list)
     skipped: List[str] = field(default_factory=list)
 
@@ -587,14 +606,43 @@ class ScanResult:
             out[f.rule.category] = out.get(f.rule.category, 0) + 1
         return dict(sorted(out.items()))
 
+    def arch_strategy(self) -> Tuple[str, List[str]]:
+        lvl = self.level()
+        cats = self.category_counts()
+        reasons: List[str] = []
+        reg_simt = cats.get("programming.regbase", 0) + cats.get("programming.simt", 0)
+        dp_sync = cats.get("datapath.a5", 0) + cats.get("sync.a5", 0)
+        if lvl == "D3":
+            reasons.append(
+                f"level=D3 (RegBase/SIMT hits={reg_simt}) requires clean A2-native MemBase/SIMD kernel"
+            )
+        if dp_sync > 0 and self.device_module_files >= 5:
+            reasons.append(
+                f"multi-module device skeleton ({self.device_module_files} files across op_kernel & "
+                f"sibling module dirs) coupled with {dp_sync} A5 exclusive datapath/sync hits"
+            )
+        if dp_sync > 0 and self.serialized_pipe_m_hits > 0:
+            reasons.append(
+                f"legacy serialized PIPE_M/Mmad wrappers ({self.serialized_pipe_m_hits} files) "
+                "coupled with A5 datapath hits"
+            )
+        if reasons:
+            return "REWRITE_A2_NATIVE", reasons
+        return "ADAPT_IN_PLACE", [
+            "no D3 or multi-module A5 exclusive datapath lock-in detected; "
+            "verify workspace < 0.5x L2 and pass scan_a2_perf_antipatterns.py"
+        ]
+
 
 def iter_files(
     root: str, excludes: Sequence[Pattern[str]], skipped: List[Tuple[str, str]]
 ) -> Iterable[str]:
     for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = sorted(
-            d for d in dirnames if d not in SKIP_DIRS and not d.startswith(".git")
-        )
+        kept_dirs = []
+        for d in dirnames:
+            if d not in SKIP_DIRS and not d.startswith(".git"):
+                kept_dirs.append(d)
+        dirnames[:] = sorted(kept_dirs)
         for name in sorted(filenames):
             full = os.path.join(dirpath, name)
             rel = os.path.relpath(full, root)
@@ -645,6 +693,13 @@ def scan(root: str, excludes: Sequence[Pattern[str]]) -> ScanResult:
             result.skipped.append((rel, "read_error"))
             continue
         result.files_scanned += 1
+        rel_posix = rel.replace("\\", "/")
+        top_dir = rel_posix.split("/", 1)[0] if "/" in rel_posix else ""
+        ext = os.path.splitext(rel_posix)[1].lower()
+        if ext in DEVICE_EXTS and top_dir not in NON_DEVICE_TOPDIRS:
+            result.device_module_files += 1
+            if SERIAL_PIPE_M_RE.search(text) and re.search(r"\bMmad\s*\(", text):
+                result.serialized_pipe_m_hits += 1
         lines = text.splitlines()
         line_starts = [0]
         for lm in re.finditer("\\n", text):
@@ -682,7 +737,15 @@ def render_markdown(result: ScanResult) -> str:
     out.append(f"- files scanned: {result.files_scanned}")
     out.append(f"- findings: {len(result.findings)}")
     out.append(f"- files skipped: {len(result.skipped)}")
+    arch_strat, arch_reasons = result.arch_strategy()
     out.append(f"- level (initial): **{level}**")
+    out.append(
+        f"- recommended_arch_strategy: **{arch_strat}** "
+        f"(`device_module_files={result.device_module_files}`, "
+        f"`serialized_pipe_m_hits={result.serialized_pipe_m_hits}`)"
+    )
+    for r in arch_reasons:
+        out.append(f"  - reason: {r}")
     if result.skipped:
         out.append("")
         out.append("| skipped file | reason |")
@@ -743,6 +806,9 @@ def render_markdown(result: ScanResult) -> str:
 
 
 def render_json(result: ScanResult) -> str:
+    skipped_rows = []
+    for rel, reason in result.skipped:
+        skipped_rows.append({"file": rel, "reason": reason})
     payload = {
         "schema": SCHEMA,
         "tool_version": TOOL_VERSION,
@@ -756,10 +822,12 @@ def render_json(result: ScanResult) -> str:
             "by_severity": result.counts(),
             "by_category": result.category_counts(),
             "level": result.level(),
+            "recommended_arch_strategy": result.arch_strategy()[0],
+            "arch_strategy_reasons": result.arch_strategy()[1],
+            "device_module_files": result.device_module_files,
+            "serialized_pipe_m_hits": result.serialized_pipe_m_hits,
             "files_skipped": len(result.skipped),
-            "skipped": [
-                {"file": rel, "reason": reason} for rel, reason in result.skipped
-            ],
+            "skipped": skipped_rows,
         },
         "findings": [f.to_dict() for f in result.findings],
         "a2_restore_checklist": RESTORE_CHECKLIST,
@@ -855,7 +923,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     counts = result.counts()
     print(
-        f"SUMMARY level={result.level()} files={result.files_scanned} skipped={len(result.skipped)} "
+        f"SUMMARY level={result.level()} recommended_arch_strategy={result.arch_strategy()[0]} "
+        f"files={result.files_scanned} skipped={len(result.skipped)} "
         f"blocking={counts['blocking']} decision={counts['decision']} "
         f"verify={counts['verify']} advisory={counts['advisory']}",
         file=status,

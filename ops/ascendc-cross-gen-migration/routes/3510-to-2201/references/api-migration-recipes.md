@@ -34,7 +34,6 @@
 | `LocalMemBar<MemType::UB>()` | `SetFlag/WaitFlag` 或 `PipeBarrier` | A2 没有隐式屏障，必须显式 |
 | `Sort/MrgSort4/Extract/GatherMask(..., mask)` | 同名 API，参数用 count | 语义接近，仍要核对输出布局 |
 
-
 ### 2.3 CastTrait → RoundMode 映射（逐条对照）
 
 RegBase 的 `Cast` 用 `CastTrait`（模板参数，含舍入/饱和语义）；MemBase 用 `AscendC::RoundMode` 枚举。常见映射：
@@ -52,6 +51,7 @@ RegBase 的 `Cast` 用 `CastTrait`（模板参数，含舍入/饱和语义）；
 | `CAST_SATURATE`（饱和） | 无独立枚举 | 溢出语义由目标 dtype + `RoundMode` 决定；INT8 饱和/回绕需用边界值用例验证，不能假设与 A5 一致 |
 
 **硬性要求**：
+
 - 每一处 RegBase `CastTrait` 都要在迁移记录中写明「原 trait → 目标 RoundMode → 验证用例」；
 - FP32→FP16/BF16、FP32→INT8、FP16→INT8 至少各 1 个含 subnormal/饱和边界的用例；
 - 只改类型名、不映射 RoundMode 会导致精度整体偏移（常见现象：matched_ratio 95%–99%，难定位）。
@@ -99,7 +99,7 @@ FP8（E4M3/E5M2）在 A2 上无原生计算通路，只能反量化到 bf16/fp16
 ### 3.2 改写要点
 
 - SIMT 的 `GetBlockIdx/GetThreadIdx` 线程索引，在 SIMD 里对应"核号 + tile 内偏移"，用 `GetBlockIdx()` + 循环表达。
-- SIMT 的全局内存直读，在 A2 上要么走 UB 中转（`DataCopy` 到 UB 再算），要么用 `Gather` 系列直接取；不要在 A2 上假设存在等价"缓存直读"语义。
+- 将 SIMT 全局访存改写为显式搬运和局部计算。普通 `Gather` 的源为 `LocalTensor`，先准备 UB 数据。偏移、对齐和索引来源参见[设备反例与主机 tiling 数据](branch-probes.md)。
 - AICPU 实现要和主 kernel 的 workspace 契约、同步顺序一起设计，避免"AICPU 还没写完 AIV 就读"。
 
 ## 4. dtype 迁移配方
@@ -149,7 +149,7 @@ FP8（E4M3/E5M2）在 A2 上无原生计算通路，只能反量化到 bf16/fp16
 
 ### 5.2 Fixpipe 参数
 
-- A5 的 `FixpipeParamsArch3510` / `FixpipeParamsC310` 字段单位（`srcStride` 以 C0_SIZE、`dstStride` 以 element）与 A2 的 `FixpipeParamsV220`（`dstStride` 以 datablock）**不同**，逐字段重算，不要改类型名了事。
+- `FixpipeParamsV220.dstStride` 随输出格式变化。NZ→NZ 以 32 B 块为单位，NZ→ND 以目的元素为单位。按[格式分支与跨度算例](branch-probes.md) 核算写回范围，不能只改结构体名。
 - `nSize` 的 16 倍数约束按目标 API 文档核对。
 
 ### 5.3 分形与 LoadData
@@ -172,7 +172,7 @@ FP8（E4M3/E5M2）在 A2 上无原生计算通路，只能反量化到 bf16/fp16
 | 跨核（AIC↔AIV） | `CrossCoreSetFlag<2, PIPE_...>` / `CrossCoreWaitFlag<2, PIPE_...>`（模式 2）；必要时 `SyncAll` |
 | 多核间 | `SyncAll` / workspace 标志位（按仓约定） |
 
-**flagId 分配**：统一在一处定义常量表，避免与 KFC（框架占用 15/31）和自定义同步冲突；A5 的 `CrossCoreSetFlag<4,...>` 不能照抄。
+**事件分配**：按目标工具链确认同一事件域内的分配、使用与释放规则，**严禁在 `DAV_2201` 上硬编码 `HardEvent::M_MTE1` 的 `EVENT_ID0/1/2`**（A2 `TPipe::Init()` 已无条件预占并置位这 3 个编号，若与标量阻塞等待混用必触发三流水死锁；一律用 `pipe.AllocEventID<HardEvent::...>()` 申请并 `ReleaseEventID` 归还，详见 [device-lifetimes.md](device-lifetimes.md) 与 [同步排查](pitfalls.md#hang)）。
 
 ## 7. Subnormal / FTZ 反向处理
 
@@ -186,3 +186,42 @@ FP8（E4M3/E5M2）在 A2 上无原生计算通路，只能反量化到 bf16/fp16
 ## 8. 预算与 tiling
 
 改写引入的 buffer 变化（寄存器→UB、workspace 中转、fp8→bf16 变宽）都要进预算表。公式与脚本见 `references/resource-budget.md`。
+
+## 9. CANN 头文件版本路径定位与 A2 高频 API 约束速查
+
+### 9.1 头文件目录定位（避免路径盲猜）
+
+不同 CANN 版本的 AscendC 头文件布局存在演进，查签名或硬件约束前先确认实际根目录，不要硬拼旧路径：
+
+| 目录形态 | CANN 9.3.x 常见位置（相对 `$ASCEND_HOME_PATH/<arch>-linux/`） | 旧版本常见位置 |
+|---|---|---|
+| 基础 API 接口 | `asc/include/basic_api/`（注意无 `interface/` 子层） | `tikcpp/tikcfw/interface/` |
+| 基础 API A2 实现与校验 | `asc/impl/basic_api/dav_c220/`、`asc/impl/basic_api/kernel_operator_*_check.h` | `tikcpp/tikcfw/impl/dav_c220/` |
+| 高阶 API 接口与实现 | `asc/include/adv_api/`、`asc/impl/adv_api/detail/` | `tikcpp/tikcfw/lib/` |
+| SoC 硬件规格 `.ini` | `data/platform_config/<SoC>.ini`（如 `Ascend910B3.ini`） | 同左 |
+
+一行定位命令（通用）：
+
+```bash
+grep -rn "<SymbolName>" "$ASCEND_HOME_PATH"/*-linux/asc/{include,impl} "$ASCEND_HOME_PATH"/*-linux/tikcpp 2>/dev/null | head -30
+```
+
+> 若本地存在 `$DEVKIT_PATH`，也可结合技能根的 [devkit-path-map.md](../../../references/devkit-path-map.md) 快速查阅文档与样例。
+
+### 9.2 A2（DAV_2201）高频易错通用 API 速查
+
+落地前仍以本机头文件核对为准，下列条目用于减少反复 grep 实现校验代码的开销：
+
+| API / 语法 | A2 关键约束与高频坑 |
+|---|---|
+| `FixpipeParamsV220` | `dstStride` 随输出格式切换：NZ→ND 按**目的元素数**计，NZ→NZ 按 **32 B 块**计；`nSize` 须满足 16 对齐；`quantPre` 仅支持与 `(src, dst)` 类型合法匹配的模式（如 `float→float` 不启用量化，`float→half/bf16` 须核对 `dav_c220/kernel_operator_fixpipe_v2_impl.h` 中的 `quantPre` 校验表） |
+| `LoadData2DParams` | A2 往往无 `LoadData2DParamsV2`（查 `dav_c220/kernel_operator_mm_impl.h`）；切回 `LoadData2DParams` 时 `repeatTimes`/`srcStride`/`dstGap` 按 512 B 分形块重算，且 L0A 分形为 ZZ 而非 A5 的 NZ |
+| `WholeReduceSum` / `BlockReduceSum` | 核对 `mask`、单 repeat 跨度与结果连续写回布局；**仅适合宽连续行单次归约**——对窄行或需转置/跨步 `DataCopy` 的多行归约，`WholeReduceSum` 显著慢于连续向量 `Mul/Add` 归约树（[探针实测](probes/vec_sync_reduce_probe.asc) 差 `2.37×`），改用前务必先测微探针 |
+| `Sort32` / `MrgSort` / `Extract` | `Sort32` 以 32 元素为基本块且需 proposal 暂存区；`MrgSort`/`MrgSort4` 单路输入硬限 **`≤ 4095`** 且 `validBit` 仅合法值 `3 / 7 / 15`；`Extract` 单次 **`repeat ≤ 255`** 且输出缓冲须 32 B 对齐（超限必须分段切分与迭代归并，否则触发 VEC 参数异常或跨段乱序） |
+| `DataCacheCleanAndInvalid`（DCCI） | A2 上 **`MTE3 写 GM → Scalar 读 GM`**（含 `SyncAll` 跨核标量读候选/状态区）即使已等待 `WaitFlag<HardEvent::MTE3_S>`，仍会命中标量数据 Cache 脏行（[DCCI 探针](probes/dcci_scalar_read_probe.asc) 实测脏读 `161,280 / 163,840`）；标量读前必须显式调用 `DataCacheCleanAndInvalid<T, CacheLine::ENTIRE_DATA_CACHE, DcciDst::CACHELINE_OUT>` |
+| `Cast`（`float → bfloat16`） | A2 不支持 `float → bfloat16` 的 `RoundMode::CAST_NONE`，须使用 `RoundMode::CAST_RINT`；优先对连续整块做批量 `Cast`，避免逐行小循环 |
+| `CrossCoreSetFlag` / `WaitFlag` | A2 不支持模式 4，切模式 2（1 AIC : 2 AIV 组内硬件栅栏，双 AIV 发同一 `flagId` 由 AIC 单次 wait 汇聚）并核对每轮参与核发送/等待守恒（含尾块/零任务路径） |
+| `TPipe::AllocEventID`（`M_MTE1`） | A2 `TPipe::Init()` 预占并置位 `M_MTE1` 的 `EVENT_ID0/1/2`（首空闲号为 `3`）；硬编码 `0/1/2` 遇标量阻塞等待必触发三流水死锁（见 [device-lifetimes.md](device-lifetimes.md)） |
+| `InitGlobalMemory` | 内部借用 UB 栈临时区并在末尾仅做 `PIPE_MTE3` 屏障；连续多次调用或紧接 UB 写须补 `MTE3_V` 事件（见 [device-lifetimes.md](device-lifetimes.md)） |
+| `ArithProgression` | `--cce-auto-sync=off` 下 `count > BLOCK_NUM` 分支在部分 CANN 版本省略前置 `V_S`；复用 UB 调用前须显式加 `SetFlag/WaitFlag<HardEvent::V_S>` |
+| 模板与设备函数语法 | 依赖模板参数的 `LocalTensor` 调用 `ReinterpretCast` 须写 `buf.template ReinterpretCast<T>()`；`__aicore__` 设备函数**禁止递归调用**（包括间接递归），归并/分治一律改为显式迭代循环 |
