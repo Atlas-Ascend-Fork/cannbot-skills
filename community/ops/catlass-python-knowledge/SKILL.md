@@ -61,6 +61,11 @@ knowledge/ops/catlass-dsl/
 （category、tag、status、operator family）保持严格；文本匹配按标题、算子族、标签、描述、
 路径和正文加权。零命中时调整关键词或分类重查，不得仅凭零命中断言没有相关知识。
 
+当任务涉及 CATCCOS 通信、SHMEM、`tla_dist`、集合通信或 MegaMoE 时，先读知识仓根
+`references/catccos-index.md`；查询词在基础词表上叠加知识仓根
+`references/catccos-query-vocabulary.yaml`，通信 learned 扩展见
+`references/catccos-learned-entry.md`。
+
 条目必须包含执行所需的接口、代码模式、约束和验证方法。`operator/` 条目还应包含
 “算子算法”“分核策略与基本块切分”“数据路径与存储层级”“流水排布、同步关系与数值精度”
 四个主题。离线时使用内置条目，并结合 `verified` 与 `stale_after` 判断可信度和新鲜度。
@@ -101,6 +106,7 @@ knowledge/ops/catlass-dsl/
 
 - 安全的 `operator_family`、`topic`、架构 `c310` 和 CATLASS/CANN 版本；
 - shape、dtype、layout、仓库集成条件；
+- 通信算子另按知识仓根 `references/catccos-learned-entry.md` 追加通信字段和证据要求。
 - 假设、实际修改、修改前后正确性和性能；
 - 修改后正确性 `passed`；
 - 至少一个项目内可访问的 test 或 profiling 普通文件路径；

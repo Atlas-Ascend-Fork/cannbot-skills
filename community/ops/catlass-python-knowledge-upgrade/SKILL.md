@@ -156,3 +156,9 @@ description: 维护 catlass-python-generator 知识库与版本基线。当用�
 验证命令与结果、未覆盖项与 review 清单、下一步建议。禁止只给结论不给证据。
 
 详细发布顺序见 `references/release-runbook.md`，判据说明见 `references/gates.md`。
+
+## CATCCOS 通信知识扩展
+
+升级 `catccos` 或通信知识时继续使用同一 K0–K5。版本边界、矩阵项、manifest/样例索引同步
+和失败反例门禁的维护规范位于知识仓 `references/catccos-maintenance.md`；本 Skill 只负责
+升级工作流入口。

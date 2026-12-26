@@ -1,6 +1,6 @@
 ---
 name: catlass-python-workflow
-description: Use when the user asks for any CATLASS Python operator task (design, implementation, debugging, benchmark, optimization, knowledge) or mentions catlass.tla, to route stages and apply the gate-checked workflow rules before any other catlass-python skill runs. 当用户提及 CATLASS Python 算子开发、实现、复现、调试、精度对齐、benchmark、优化或上板时，必须先加载本 Skill。
+description: Use when the user asks for any CATLASS Python operator task (design, implementation, debugging, benchmark, optimization, knowledge), including CATCCOS communication, tla_dist, SHMEM, multi-rank communication or MegaMoE, or mentions catlass.tla, to route stages and apply the gate-checked workflow rules before any other catlass-python skill runs. 当用户提及 CATLASS Python 算子开发、实现、复现、调试、精度对齐、benchmark、优化或上板，或 CATCCOS 通信、tla_dist、SHMEM、多 rank 通信、MegaMoE 时，必须先加载本 Skill。
 ---
 
 # CATLASS Python 工作流入口（门禁引导）
@@ -22,6 +22,10 @@ CATLASS Python 知识位于 cannbot-knowledge 仓库的 `knowledge/ops/catlass-d
 也可用 `CANNBOT_KNOWLEDGE_ROOT` 指向知识仓 checkout。各阶段 SKILL.md 中
 `knowledge/ops/catlass-dsl/` 下的路径都相对该根目录解析；项目经验只写
 `<项目>/.catlass-python/knowledge/learned/`。
+
+通信 / 通算融合任务的阶段扩展、样例与结果字段要求统一维护在知识仓根
+`references/catccos-workflow-patch.md`；进入阶段前完整读取该知识补丁，并沿用本工作流、
+阶段 Skill 与 `gate.py` 的既有阶段和产物，不另建流程。
 
 > **自动执行**：默认自主推进，不把阶段边界或阶段卡变成等待用户的理由。门禁通过并记录
 > 里程碑后，立即进入下一阶段；只有缺少只有用户能提供的信息、环境缺失或可行路径穷尽时

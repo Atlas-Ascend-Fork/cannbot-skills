@@ -42,4 +42,6 @@
 | K5 交付 | `upgrade-report.md` + `pr-checklist.md` |
 
 - 逐阶段判据：`references/gates.md`
+
+CATCCOS 通信知识升级额外读取知识仓 `references/catccos-maintenance.md`；阶段与产物不变。
 - 完整发布顺序与双基线细节：`references/release-runbook.md`
