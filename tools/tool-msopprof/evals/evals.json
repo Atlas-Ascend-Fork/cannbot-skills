@@ -1,0 +1,28 @@
+{
+  "skill_name": "msopprof",
+  "eval_mode": "text",
+  "evals": [
+    {
+      "id": 1,
+      "title": "离线查询 A5 的 L2 读命中率",
+      "prompt": "我手上的 L2Cache.csv 来自 A5 的 msopprof 采集。现在没有板卡，怎么查 aic_read_hit_rate(%) 的含义和公式？请给出命令，并说明分母统计了哪些请求。",
+      "expected_output": "从 tools/tool-msopprof/ 目录运行 python3 scripts/lookup_metric.py --section L2Cache --field 'aic_read_hit_rate(%)' --platform A5 即可离线查询。该字段是 Cube 核的 L2 读命中率，单位为百分比。分子是近端和远端的读命中数之和，分母还包括两端的读未命中数和读驱逐数。",
+      "expectations": [
+        {"type": "contains", "pattern": "lookup_metric.py"},
+        {"type": "contains", "pattern": "--platform A5"}
+      ]
+    },
+    {
+      "id": 2,
+      "title": "单算子基线和候选的默认采样方式",
+      "prompt": "我有同一用例的两个单算子实现，要用 msopprof 正式对比。默认每版启动几次 profiler、执行几次目标调用？预热怎么算，加速比取哪两个值？",
+      "expected_output": "每个用例的基线和候选各启动一次 profiler，各自在同一 runner 进程内执行 10 次完整目标调用。每个被采集的 Kernel 默认由 profiler 预热 5 次。每个样本先汇总该次目标调用的全部 Kernel Task 耗时，加速比为基线样本中位耗时除以候选样本中位耗时。"
+    },
+    {
+      "id": 3,
+      "title": "ACLGraph 回放中的单算子采集",
+      "prompt": "我的程序通过 ACLGraph 回放执行，只想看图内一个算子的耗时。能用 msprof op 直接采这个入口吗？应该怎么采？",
+      "expected_output": "实际执行入口是 ACLGraph 回放，应使用 msprof 采集真实图入口，再定位目标算子对应的 Kernel。即使只关注图内单个算子，也不能用 msopprof（msprof op）采这个入口。"
+    }
+  ]
+}

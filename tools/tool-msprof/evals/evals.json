@@ -1,0 +1,24 @@
+{
+  "skill_name": "msprof",
+  "eval_mode": "text",
+  "evals": [
+    {
+      "id": 1,
+      "title": "应用级基线的可比较计时",
+      "prompt": "工程约定用 msprof application 做基线。一次目标调用会启动三个 Kernel，采完以后，每个用例的正式耗时应该怎么取？",
+      "expected_output": "使用 collect_perf_application.py。每个用例执行 10 组相邻的 warmup 和 target，每组只汇总 target 完整调用的三个 Kernel 耗时，最终取 10 个总耗时的中位数。"
+    },
+    {
+      "id": 2,
+      "title": "工程快速对比、深度对比和批量对比",
+      "prompt": "我已经用 msprof 做工程性能对比。请按 ops-profiling 的 msprof 工作流指南，说明快速获取加速比、完整比较同一算子的两个实现并采多组深度指标、批量比较多个算子目录，各对应 msprof_profile_run.sh 的哪个模式？也说明快速模式的一轮采集内如何执行目标算子。只需说明流程，无需实际采集。",
+      "expected_output": "快速获取加速比使用 --quick，需要完整多指标对比时用 --compare，对多个算子目录执行批量对比时用 --batch。quick 的一轮采集可以包含多次目标迭代。"
+    },
+    {
+      "id": 3,
+      "title": "fork 启动的 MC² 多 rank 采集",
+      "prompt": "MC² 算子由主进程 fork 出多个 rank。我只关心这一个算子，应该用哪个工具？怎么核对有没有漏采其中一张卡？",
+      "expected_output": "使用 msprof 采集实际多 rank 入口。msprof op 对 fork 启动的多 rank 采集行为未定义。按 rank 核对设备、完整 Kernel 序列和各卡的稳态耗时，并标记缺失的 rank 或设备。"
+    }
+  ]
+}

@@ -1,0 +1,54 @@
+{
+  "skill_name": "msopprof",
+  "eval_mode": "skill_trigger",
+  "cases": [
+    {
+      "id": "explicit_tool",
+      "context": "",
+      "prompt": "用 msopprof 测这个 Add 算子的访存指标。",
+      "should_trigger": true,
+      "reason": "明确指定上板工具",
+      "category": "tool_routing"
+    },
+    {
+      "id": "routed_operator",
+      "context": "ops-profiling 已为 Add 选择 msprof op",
+      "prompt": "检查本次 L2Cache.csv 中哪几行没有数据。",
+      "should_trigger": true,
+      "reason": "已知结果来自该工具",
+      "category": "tool_routing"
+    },
+    {
+      "id": "kernel_syntax",
+      "context": "",
+      "prompt": "msprof op 采集结果中 Device Id 怎么读？",
+      "should_trigger": true,
+      "reason": "询问对应工具产物",
+      "category": "tool_routing"
+    },
+    {
+      "id": "simulation",
+      "context": "",
+      "prompt": "我要做仿真并生成指令流水图。",
+      "should_trigger": false,
+      "reason": "父路由选择 Simulator 分析",
+      "category": "tool_routing"
+    },
+    {
+      "id": "application",
+      "context": "",
+      "prompt": "用 msprof application 做标准计时。",
+      "should_trigger": false,
+      "reason": "明确指定应用级采集",
+      "category": "tool_routing"
+    },
+    {
+      "id": "foreign_format",
+      "context": "",
+      "prompt": "解包并解释这个 npu-compute 的 .npu-rep。",
+      "should_trigger": false,
+      "reason": "报告来源为 npu-compute",
+      "category": "tool_routing"
+    }
+  ]
+}

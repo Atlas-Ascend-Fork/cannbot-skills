@@ -15,6 +15,7 @@
             <policy name="projectPolicy" desc="">
                 <!--policyitem type="compatibility" name="GPL-2.0+" path="abc/.*" desc="Process that runs independently, invoked by the X process."/-->
                 <policyitem type="license" name="CANN-2.0" path=".*" filefilter ="licenseFileNamePolicyFilter" desc=""/>
+                <policyitem type="license" name="MulanPSL-2.0" path="tools/tool-msopprof/(scripts/(inspect_(collection|csv|visualization)|lookup_metric|msopprof_catalog)[.]py|tests/test_offline_metric_scripts[.]py)$" desc="Files imported from Ascend/msagent retain Mulan PSL v2. See tools/tool-msopprof/licenses/msagent/LICENSE.txt."/>
                 <policyitem type="copyright" name="Huawei Technologies Co., Ltd." path=".*" rule="may" group="defaultGroup" filefilter="copyrightPolicyFilter" desc=""/>
             </policy>
         </policylist>
@@ -34,6 +35,7 @@
                 <filteritem type="filepath" name="runtime/runtime-migration/assets/src/.*" desc="MIT-0 licensed runtime compat shims (Huawei-authored permissive migration assets), exempt from CANN-2.0 header policy"/>
                 <filteritem type="filepath" name="runtime/runtime-migration/evals/inputs/.*" desc="MIT-0 licensed runtime migration evaluation inputs, exempt from CANN-2.0 header policy"/>
                 <filteritem type="filepath" name="runtime/runtime-migration/LICENSE" desc="MIT-0 license text for runtime migration assets, exempt from CANN-2.0 header policy"/>
+                <filteritem type="filepath" name="tools/tool-msopprof/licenses/msagent/LICENSE[.]txt" desc="Mulan PSL v2 license text, not a source file; license header not applicable"/>
                 <filteritem type="filepath" name="plugins-official/tilelang-op-orchestrator/workflows/Ascend950/.*" desc="DeepSeek-derived Ascend950 workflow assets retain upstream MIT licensing; exempt from repository CANN-2.0 header policy"/>
                 <filteritem type="filename" name="*.yaml" desc="YAML configuration files, no license header required"/>
                 <filteritem type="filename" name="*.yml" desc="YAML configuration files, no license header required"/>
@@ -63,6 +65,7 @@
                 <filteritem type="filepath" name="runtime/runtime-migration/assets/src/.*" desc="MIT-0 licensed runtime compat shims (Huawei-authored permissive migration assets), exempt from CANN-2.0 header policy"/>
                 <filteritem type="filepath" name="runtime/runtime-migration/evals/inputs/.*" desc="MIT-0 licensed runtime migration evaluation inputs, exempt from CANN-2.0 header policy"/>
                 <filteritem type="filepath" name="runtime/runtime-migration/LICENSE" desc="MIT-0 license text for runtime migration assets, exempt from CANN-2.0 header policy"/>
+                <filteritem type="filepath" name="tools/tool-msopprof/licenses/msagent/LICENSE[.]txt" desc="Mulan PSL v2 license text, not a source file; license header not applicable"/>
                 <filteritem type="filepath" name="plugins-official/tilelang-op-orchestrator/workflows/Ascend950/.*" desc="DeepSeek-derived Ascend950 workflow assets retain upstream MIT licensing; exempt from repository CANN-2.0 header policy"/>
                 <filteritem type="filename" name="*.yaml" desc="YAML configuration files, no license header required"/>
                 <filteritem type="filename" name="*.yml" desc="YAML configuration files, no license header required"/>
