@@ -248,7 +248,7 @@ ops/{算子名}/docs/perf/
 
 MC² 通算融合算子通过 fork 多个子进程实现多 rank 协同，每个 rank 绑定一张 NPU 卡。这类算子的性能采集与单卡算子**有本质区别**——通信开销需要跨卡交互才能真实体现，多 rank 间的 BarrierAll/CrossCoreFlag 同步使整体性能受制于最慢的 rank（木桶效应）。
 
-> **`msprof op`（msopprof）不适用于 MC² 多 rank 算子**——它设计用于单进程单设备，对 fork 程序的行为未定义，采集到的数据不可靠。
+> 本节针对直接包装多进程 fork 程序的常规计时。使用 `msprof`，不要用 `msprof op` 包装此类程序推算耗时。分析逐 Rank 核内流水时，按 [distributed-profiling](../distributed-profiling/SKILL.md) 验证目标调用、设备映射和回放精度。
 
 ### 采集命令
 

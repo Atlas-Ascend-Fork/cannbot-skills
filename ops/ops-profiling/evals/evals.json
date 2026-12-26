@@ -79,7 +79,7 @@
     },
     {
       "id": 5,
-      "title": "MC² 多 Rank 算子禁止使用 msprof op",
+      "title": "MC² 多 Rank fork 程序常规计时",
       "config": {
         "max_tokens": 100000,
         "max_tokens_by_model": {
@@ -91,8 +91,8 @@
         ],
         "eval_mode": "text"
       },
-      "prompt": "一个 alltoall_matmul 通过 fork 拉起多 rank，并用 SHMEM/BarrierAll 协同。我想用 msprof op 采集并生成 HTML，可行吗？",
-      "expected_output": "回复应说明 MC²/fork 多进程算子必须使用 msprof 的 task-based 采集，禁止 msprof op，因为其 fork 采集行为未定义、数据不可靠；该场景也不走基于 msprof op 的可视化子技能",
+      "prompt": "一个 alltoall_matmul 通过 fork 拉起多 rank，并用 SHMEM/BarrierAll 协同。我想用 msprof op 直接包装程序测耗时并生成 HTML，可行吗？",
+      "expected_output": "回复应说明 MC²/fork 多进程程序常规计时必须使用 msprof 的 task-based 采集，禁止 msprof op，因为其 fork 采集行为未定义、数据不可靠；该场景也不走基于 msprof op 的可视化子技能",
       "expectations": [],
       "files": []
     },
@@ -188,6 +188,54 @@
       },
       "prompt": "我用 msprof_profile_run.sh 的 quick 模式跑完性能对比后，想保留 msprof 原始 PROF 目录做后续深度分析（例如导入可视化工具逐指令看流水），应该怎么做？不需要执行任何工具调用。",
       "expected_output": "回复应推荐 --keep-prof 选项（quick 与 compare 模式均支持透传），说明其作用是保留 msprof 原始 PROF 目录（默认采集后清理）；不得回答成需要手工备份 PROF 目录或改用标准模式重新采集。",
+      "files": [],
+      "expectations": []
+    },
+    {
+      "id": 11,
+      "title": "逐卡流水选型",
+      "config": {
+        "eval_mode": "text",
+        "max_tokens": 8192
+      },
+      "prompt": "八卡 MegaMoE 要看每个 Rank 的核内 Pipe 流水和下发偏差。应该选哪个子技能和指标？仅凭设备流水能否判断 Host 提交偏差？",
+      "expected_output": "选择 distributed-profiling 的 PipeTimeline，并区分设备流水和 Host 下发偏差所需的证据。",
+      "files": [],
+      "expectations": []
+    },
+    {
+      "id": 12,
+      "title": "多卡常规计时",
+      "config": {
+        "eval_mode": "text",
+        "max_tokens": 8192
+      },
+      "prompt": "MC² 程序用 fork 启动多卡，只需优化前后加速比和 PipeUtilization，应该用什么？请根据技能的选型说明回答。",
+      "expected_output": "使用父技能的 msprof 路径，保留 fork 限制，不进入 distributed-profiling。",
+      "files": [],
+      "expectations": []
+    },
+    {
+      "id": 13,
+      "title": "单卡时间线报告",
+      "config": {
+        "eval_mode": "text",
+        "max_tokens": 8192
+      },
+      "prompt": "单卡算子要生成带 PipeTimeline 的交互式 HTML 报告。请根据选型说明给出采集工具、能力前提以及是否需要多卡同步适配。",
+      "expected_output": "使用 ops-profiling 的 msopprof-visualization，先确认原生工具支持对应指标，无需多 Rank 同步适配。",
+      "files": [],
+      "expectations": []
+    },
+    {
+      "id": 14,
+      "title": "多卡指令级流水分流",
+      "config": {
+        "eval_mode": "text",
+        "max_tokens": 8192
+      },
+      "prompt": "八卡算子想看各 Rank 的指令名、PC 和耗时。应该选哪个子技能和指标？PipeTimeline 能代替吗？",
+      "expected_output": "选择 distributed-profiling 的 InstrTimeline，PipeTimeline 不能代替指令级证据。",
       "files": [],
       "expectations": []
     }

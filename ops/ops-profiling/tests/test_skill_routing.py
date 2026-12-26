@@ -28,6 +28,17 @@ class ProfilingSkillRoutingTest(unittest.TestCase):
         for relative in required:
             self.assertTrue((ROOT / relative).is_file(), relative)
 
+    def test_distributed_pipe_capture_is_nested(self) -> None:
+        skill = (ROOT / "SKILL.md").read_text(encoding="utf-8")
+        link = "distributed-profiling/SKILL.md"
+        self.assertIn(f"]({link})", skill)
+        self.assertIn("distributed-profiling", skill.split("---", 2)[1])
+        child = ROOT / "distributed-profiling"
+        self.assertIn("name: distributed-profiling", (ROOT / link).read_text(encoding="utf-8"))
+        for path in ("scripts/build.py", "scripts/capture.py", "scripts/audit.py",
+                     "scripts/prepare.sh", "assets/version.json", "evals/evals.json"):
+            self.assertTrue((child / path).is_file(), path)
+
     def test_route_precedence_is_explicit(self) -> None:
         skill = (ROOT / "SKILL.md").read_text(encoding="utf-8")
         ordered_phrases = (

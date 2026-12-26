@@ -1,13 +1,13 @@
 ---
 name: ops-profiling
-description: NPU 性能采集与分析，支持 msprof application 标准可比较计时（每例 10 组 warmup→target 取中位数）、msprof 深度指标采集与算子级瓶颈定位、kernel-level 对比测试（--compare/--quick/--batch）和交互式可视化。核心工具：collect_perf_application.py（标准可比较计时）、msprof_profile_run.sh（标准采集 / --compare 对比测试 / --quick 快速对比 / --batch 批量并行）、msprof_perf_summary.py（瓶颈分析、对比报告）与 compute_efficiency.py（MBU/MFU/瓶颈类型/理论上限）。加速比对比用 msprof_profile_run.sh 的 compare/quick 模式，输出 performance.json、performance.log 和 markdown 对比报告（perf_report.md）三件套即完成，无需可视化；quick/compare 均支持 --keep-prof 保留默认会清理的原始 PROF 目录。另含 msopprof-visualization 子技能，用于用户明确要求的交互式 HTML 性能报告：支持含 collection_manifest.json 的采集目录以 visualize 模式重渲染，也支持算子工程经 run_pipeline.py 采集并生成报告；不直接接收 msprof_profile_run.sh 的 PROF_GROUP_* 归档，不用于加速比对比场景。当用户在算子开发过程中提到"上板性能"、"算子性能测试"、"硬件性能验证"、"NPU性能采集"、"NPU profiling"、"性能对比"、"加速比"、"性能可视化"、"性能报告"等场景时触发。
+description: NPU 性能采集与分析，支持 msprof application 标准可比较计时（每例 10 组 warmup→target 取中位数）、msprof 深度指标采集与算子级瓶颈定位、kernel-level 对比测试（--compare/--quick/--batch）和交互式可视化。核心工具：collect_perf_application.py（标准可比较计时）、msprof_profile_run.sh（标准采集 / --compare 对比测试 / --quick 快速对比 / --batch 批量并行）、msprof_perf_summary.py（瓶颈分析、对比报告）与 compute_efficiency.py（MBU/MFU/瓶颈类型/理论上限）。加速比对比用 msprof_profile_run.sh 的 compare/quick 模式，输出 performance.json、performance.log 和 markdown 对比报告（perf_report.md）三件套即完成，无需可视化；quick/compare 均支持 --keep-prof 保留默认会清理的原始 PROF 目录。单机多卡核内 PipeTimeline、InstrTimeline、下发偏差和 Replay 排查使用 distributed-profiling。另含 msopprof-visualization 子技能，用于用户明确要求的交互式 HTML 性能报告：仅用其 collect.py 生成且含 collection_manifest.json 的目录做 visualize 重渲染，也支持算子工程经 run_pipeline.py 采集并生成报告；不直接接收 msprof_profile_run.sh 的 PROF_GROUP_* 归档，不用于加速比对比场景。当用户需要算子上板性能测试、硬件性能验证、NPU profiling、加速比、性能可视化或性能报告时触发。
 ---
 
 # 上板性能采集与调优
 
 在真实 NPU 上采集算子性能数据，系统化解读指标文件，判定性能是否达标，定位瓶颈类型，并给出可操作的优化建议。
 
-本技能保留 `msprof`、`msprof op` 两条独立路径。先按"外部选择优先"确定工具，只有 `msprof` 路径使用 10 组相邻预热与中位数的新计时协议；`msprof op` 保持自身的采集和归档口径。
+常规性能测试保留 `msprof`、`msprof op` 两条独立路径。先按"外部选择优先"确定工具，只有 `msprof` 路径使用 10 组相邻预热与中位数的新计时协议；`msprof op` 保持自身的采集和归档口径。
 
 ## 高频问答速查（先查这里——本节答案即为权威结论，已与脚本实际行为对齐，无需再读源码验证）
 
@@ -15,10 +15,10 @@ description: NPU 性能采集与分析，支持 msprof application 标准可比�
 |---|---|
 | compare 模式下用例文件加载优先级？ | ① `<op>_perf_cases.jsonl`（标准命名）→ ② 任意 `*.jsonl` → ③ 任意 `*.json`（非 `.bak`）→ ④ `model.py` 的 `get_input_groups()`。同时存在时**选①**（详见下文「用例加载优先级」） |
 | 怎么做标准可比较计时？ | `collect_perf_application.py`：一次 `msprof application` 覆盖完整 case 集，每例固定 10 组 `warmup → target`，取 target 中位数；大 case 集按会话上限自动拆分（详见「使用方式 1」与 [application_runner_contract.md](references/application_runner_contract.md)） |
-| 怎么生成交互式 HTML 性能报告？ | 使用 [msopprof-visualization](msopprof-visualization/SKILL.md)：已有含 `collection_manifest.json` 的采集目录用 `run_pipeline.py --mode visualize` 重渲染；有算子工程用其 `run_pipeline.py` 采集并生成报告。`msprof_profile_run.sh` 的 `PROF_GROUP_*` 归档不能直接用于此渲染链路。 |
+| 怎么生成交互式 HTML 性能报告？ | 使用 [msopprof-visualization](msopprof-visualization/SKILL.md)：已有该子技能 `collect.py` 生成且含 `collection_manifest.json` 的采集目录用 `run_pipeline.py --mode visualize` 重渲染；有算子工程用其 `run_pipeline.py` 采集并生成报告。`msprof_profile_run.sh` 的 `PROF_GROUP_*` 归档不能直接用于此渲染链路。 |
 | 怎么做加速比对比，什么时候需要标准深度采集？ | 用 `msprof_profile_run.sh --compare`（全量）/ `--quick`（1 轮 msprof 采集），**不**走可视化子技能。只想快速获得加速比时选 `--quick`，无需先采 7 组 aic-metrics，输出 `performance.json`、`performance.log` 和 `perf_report.md`。只有性能不达标，或需要定位主 Bound、流水和搬运瓶颈时，才走标准模式采集 7 组 aic-metrics + sample-based，并使用 `msprof_perf_summary.py` 做深度分析。 |
 | quick / compare 如何保留原始 PROF？ | 推荐 `--keep-prof` 选项（quick 与 compare 模式均支持透传），作用是保留 msprof 原始 PROF 目录（默认在采集后清理），供后续深度分析或可视化工具导入；**不需要手工备份 PROF 目录，也不需要切换标准模式重新采集**。保留已有数据与补采缺失指标是不同需求，不能把重采作为保留目录的前提，也不能承诺标准模式可提供未经确认的逐指令流水数据。 |
-| MC² / 多 rank（fork）算子用什么采集？ | **必须 `msprof`**，禁止 `msprof op`（详见 msprof-guide.md「MC² 多 rank 算子采集」） |
+| MC² / 多 rank（fork）算子常规计时用什么采集？ | **必须 `msprof`**，禁止 `msprof op`（详见 msprof-guide.md「MC² 多 rank 算子采集」） |
 | 采集结果如何判定瓶颈？ | 用 `msprof_perf_summary.py` 解析 `PROF_GROUP_*`，输出瓶颈类型与各 pipe 占比，判定规则见 `references/msprof-guide.md`；需要 MBU/MFU/理论上限量化时用 `compute_efficiency.py`（[cost-model-contract.md](references/cost-model-contract.md)） |
 
 ### 阅读纪律（防上下文爆炸，必须遵守）
@@ -30,6 +30,18 @@ description: NPU 性能采集与分析，支持 msprof application 标准可比�
 ---
 
 ## 工具选择
+
+先按问题选择采集路径，再为常规性能测试选择工具。
+
+| 用户需要的数据 | 执行路径 |
+|---|---|
+| 单卡或多卡耗时、加速比、PipeUtilization 统计 | 按下方常规规则选工具。MC² 多 Rank fork 程序只用 `msprof`，禁止回落到 `msprof op`。 |
+| 单卡核内 Pipe 流水或指令级流水 | 加载 [msopprof-visualization](msopprof-visualization/SKILL.md)，分别检查 `timeline` 和 `instruction-timeline` 的工具支持情况。 |
+| 单机多卡核内流水、下发偏差、多 Rank Replay 异常或 msopprof-pipe 适配 | 使用 [distributed-profiling](distributed-profiling/SKILL.md)。看流水轨道选 PipeTimeline，Host 提交偏差需另有提交记录。看指令名、PC 和耗时选 InstrTimeline。已有结果先复核，新采时先确认设备和原生工具支持目标指标。 |
+
+需要同时解释优化收益与流水空档时，分开计时和采集，不用 Replay 时长计算加速比。
+
+### 常规性能测试的工具选择
 
 选择依据是**外部输入与探测结果**，不得凭固定偏好选路。外部未指定时，**先探测工具可用性**（如 `which msopprof msprof`；必要时核对 `$ASCEND_HOME_PATH` / `$ASCEND_OPP_PATH` 的 CANN 安装完整性），再按探测结果分支：
 
@@ -43,7 +55,7 @@ description: NPU 性能采集与分析，支持 msprof application 标准可比�
 - 已选定 `msprof` 后，环境不稳定导致 application 数据无法通过身份、频率、launch 映射或波动门禁：回落到 `msprof op`。必须记录回落原因，不得混合两条路径的数据做前后对比。
 - 环境稳定性必须由实际探测与采集产物判断，不能仅凭工具是否安装推断。
 
-**MC² / 多 rank（fork）算子是硬约束**：算子通过 `fork()` 创建多个子进程绑定不同 NPU 卡、子进程间经 SHMEM UDMA / BarrierAll / CrossCoreFlag 协同通信（如 alltoall_matmul、allgather_matmul、matmul_reducescatter）时，无论外部是否指定，都**必须使用 `msprof`、禁止 `msprof op`**（`msprof op` 对 fork 程序的采集行为未定义）。加载 [`references/msprof-guide.md`](references/msprof-guide.md) 的「MC² 多 rank 算子采集」章节，同时参考 `ascendc-perf-optimize` skill 的 `references/comm-compute/index.md`「性能采集方法」章节。
+**MC² 多 Rank fork 程序的常规计时**。算子通过 `fork()` 创建多个子进程绑定不同 NPU 卡、子进程间经 SHMEM UDMA / BarrierAll / CrossCoreFlag 协同通信（如 alltoall_matmul、allgather_matmul、matmul_reducescatter）时，采集可比较耗时**必须使用 `msprof`、禁止 `msprof op`**（`msprof op` 对 fork 程序的采集行为未定义）。加载 [`references/msprof-guide.md`](references/msprof-guide.md) 的「MC² 多 rank 算子采集」章节，同时参考 `ascendc-perf-optimize` skill 的 `references/comm-compute/index.md`「性能采集方法」章节。
 
 | 工具 | 流程文档 | 用途 |
 |------|----------|------|
@@ -205,7 +217,7 @@ Markdown 报告包含：
 
 **回答时必须同时列出以下两个分支，不能只回答 visualize；即使用户明确说“已经采集过数据”，也不得省略算子工程分支：**
 
-- 已有含 `collection_manifest.json` 的采集目录 → 只用 visualize 模式重渲染，不得重复采集；
+- 已有该子技能 `collect.py` 生成且含 `collection_manifest.json` 的采集目录 → 只用 visualize 模式重渲染，不得重复采集；
 - 有算子工程可上板 replay → 用其子技能的 `run_pipeline.py` 做最小非重复采集并生成报告。
 
 此类“如何生成可视化报告”的回答不要展开 compare / quick 对比链路；只有用户另行询问加速比对比时，才按上方对比测试模式处理。
@@ -222,8 +234,8 @@ Markdown 报告包含：
 
 | 文件 | 内容 | 何时查阅 |
 |------|------|---------|
-| [`references/msprof-guide.md`](references/msprof-guide.md) | `msprof`：标准可比较计时、深度采集 / 归档 / **主 Bound 判定** / **MC² 多 rank 采集**（文末章节） | 选用 `msprof` 时，或 MC² / fork 多进程算子 |
-| [`references/msprof-op-guide.md`](references/msprof-op-guide.md) | `msprof op`：构建 / 采集 / 归档 / 判定 / 瓶颈 / 回归 | 外部选择或环境回落到 `msprof op` 时（不适用于 MC²） |
+| [`references/msprof-guide.md`](references/msprof-guide.md) | `msprof`：标准可比较计时、深度采集 / 归档 / **主 Bound 判定** / **MC² 多 rank 采集**（文末章节） | 选用 `msprof` 时，或 MC² / fork 多进程常规计时 |
+| [`references/msprof-op-guide.md`](references/msprof-op-guide.md) | `msprof op`：构建 / 采集 / 归档 / 判定 / 瓶颈 / 回归 | 外部选择或环境回落到 `msprof op` 时（不直接包装 MC² fork 程序计时） |
 | [`references/application_runner_contract.md`](references/application_runner_contract.md) | application runner、manifest、launch 映射与中位数协议 | `msprof` 可比较计时 |
 | [`references/csv_fields_reference.md`](references/csv_fields_reference.md) | CSV 字段定义与阈值 | 理解指标含义时 |
 | [`references/optimization_quickref.md`](references/optimization_quickref.md) | 瓶颈类型与优化方法 | 定位瓶颈后 |
@@ -245,7 +257,8 @@ Markdown 报告包含：
 | 场景 | 推荐命令 | 说明 |
 |------|----------|------|
 | 标准可比较性能采集 | `collect_perf_application.py` | `msprof application`，每例 10 组 `warmup → target`，取 target 中位数；大 case 集自动按会话上限拆分 |
-| **MC² 多 rank 算子采集** | `msprof --aic-mode=task-based` | **必须用 msprof，禁止 msprof op**，详见 msprof-guide.md「MC² 多 rank 算子采集」章节 |
+| **MC² 多 Rank fork 程序常规计时** | `msprof --aic-mode=task-based` | **必须用 msprof，禁止 msprof op**，详见 msprof-guide.md「MC² 多 rank 算子采集」章节 |
+| **多卡核内流水** | [distributed-profiling](distributed-profiling/SKILL.md) | 验证原生工具能否逐 Rank 采集目标流水。回放耗时不能用于计算加速比。 |
 | 算子开发完成后的性能验收 | `msprof_profile_run.sh --compare` | 快速对比自定义算子 vs 标杆 |
 | 性能问题定位 | `msprof_profile_run.sh` + `msprof_perf_summary.py` | 深度瓶颈分析 |
 | 优化效果验证 | `msprof_profile_run.sh` + `msprof_perf_summary.py` | 对比优化前后的归档数据 |
