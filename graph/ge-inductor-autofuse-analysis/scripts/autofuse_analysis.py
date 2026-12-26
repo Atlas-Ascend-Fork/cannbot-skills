@@ -2013,6 +2013,13 @@ class GraphAnalyzer:
         return results
 
     def find_unfused_segments(self):
+        """提取"可融但未融合"的链式段与并行段。
+
+        链式段沿 ``_build_adjacency()``（穿 trivial、不穿 compute）向下游生长，每步在
+        尚未归链的可融后继里取后缀最长的一支；分叉落选的孤儿节点只报它与已归链
+        邻居的可融对。段之间不保证节点不相交，共用的节点列在 ``shared_nodes``。
+        并行段要求成员间无真实边，消费者限 compute/cube 节点。
+        """
         topo = self._topological_sort()
         compute = [
             (name, self.node_map[name])
@@ -2022,73 +2029,129 @@ class GraphAnalyzer:
             and self.node_map[name].op_type not in CUBE_OP_TYPES
         ]
         adj = self._build_adjacency()
-        reverse_adj = defaultdict(set)
-        for src, dsts in adj.items():
-            for dst in dsts:
-                reverse_adj[dst].add(src)
-        segments = []
+        compute_set = {name for name, _ in compute}
         used = set()
 
-        i = 0
-        while i < len(compute):
-            if compute[i][0] not in used:
-                j = i
-                seg_names = [compute[i][0]]
-                seg_cats = [
-                    classify_op_for_fusion(compute[i][1].op_type, compute[i][1].name)
-                ]
-                while j + 1 < len(compute) and compute[j + 1][0] not in used:
-                    candidate = compute[j + 1]
-                    cand_name, cand_node = candidate[0], candidate[1]
-                    cand_cat = classify_op_for_fusion(cand_node.op_type, cand_node.name)
-                    connected = any(
-                        cand_name in adj.get(sn, set())
-                        or sn in adj.get(cand_name, set())
-                        for sn in seg_names
-                    )
-                    if not connected:
-                        break
-                    can_fuse = any(
-                        can_vertically_fuse(seg_cats[k], cand_cat)
-                        or can_vertically_fuse(cand_cat, seg_cats[k])
-                        for k in range(len(seg_cats))
-                    )
-                    if not can_fuse:
-                        break
-                    seg_names.append(cand_name)
-                    seg_cats.append(cand_cat)
-                    j += 1
-                if len(seg_names) >= 2:
-                    has_unfused = any(
-                        not self.node_map[sn].is_fused for sn in seg_names
-                    )
-                    if has_unfused:
-                        for sn in seg_names:
-                            used.add(sn)
-                        self._append_segment(segments, seg_names)
-                i = j + 1
-            else:
-                i += 1
+        def category(node) -> str:
+            return classify_op_for_fusion(node.op_type, node.name)
 
+        cat = {name: category(node) for name, node in compute}
+
+        # compute 节点的反向边表：孤儿节点往前找已归链的上游用
+        radj = defaultdict(set)
+        for src in compute_set:
+            for dst in adj.get(src, ()):
+                if dst in compute_set:
+                    radj[dst].add(src)
+
+        # 按拓扑序 DP：best_len[u] = 从 u 出发（不计已归链节点）可融后缀的最长长度，
+        # 只用于给可融后继排序；succ[u] 即排好序的 compute 可融后继
+        best_len: dict = {}
+        succ: dict = {}
+        for u in reversed(topo):
+            if u not in compute_set:
+                continue
+            cands = [
+                v
+                for v in sorted(adj.get(u, ()))
+                if v in compute_set and can_vertically_fuse(cat[u], cat[v])
+            ]
+            best_len[u] = 1 + max((best_len[v] for v in cands), default=0)
+            succ[u] = sorted(cands, key=lambda v: (-best_len[v], v))
+
+        def grow_from(start: str) -> List[str]:
+            """从 start 向下游取可融链：每步在尚未归链的可融后继里取后缀最长的一支。"""
+            path = [start]
+            seen = {start}
+            while True:
+                cur = path[-1]
+                nxt = next(
+                    (v for v in succ.get(cur, ()) if v not in used and v not in seen),
+                    None,
+                )
+                if nxt is None:
+                    return path
+                path.append(nxt)
+                seen.add(nxt)
+
+        def has_unfused(names: List[str]) -> bool:
+            return any(not self.node_map[n].is_fused for n in names)
+
+        chains: List[List[str]] = []
+        # 第一轮：按拓扑序取链（上游必先于下游，链头天然先被访问）
+        for name, _ in compute:
+            if name in used:
+                continue
+            seg = grow_from(name)
+            if len(seg) >= 2 and has_unfused(seg):
+                used.update(seg)
+                chains.append(seg)
+
+        # 第二轮：分叉落选的孤儿节点只报它与已归链邻居的可融对
+        # （往前 [src, name]，往后 [name, dst]），不复制宿主链
+        for name, _ in compute:
+            if name in used:
+                continue
+            placed = False
+            for src in sorted(radj.get(name, ())):
+                if src not in used or not can_vertically_fuse(cat[src], cat[name]):
+                    continue
+                if has_unfused([src, name]):
+                    chains.append([src, name])
+                    used.add(name)
+                    placed = True
+                    break
+            if placed:
+                continue
+            for dst in sorted(adj.get(name, ())):
+                if dst not in used or not can_vertically_fuse(cat[name], cat[dst]):
+                    continue
+                if has_unfused([name, dst]):
+                    chains.append([name, dst])
+                    used.add(name)
+                    break
+
+        segments = []
+        for seg in chains:
+            self._append_segment(segments, seg)
+
+        # 并行段：同一消费者的 compute 生产者组。消费者限 compute/cube，
+        # trivial 中间节点不算（其真实消费者已在透传边里）
+        consumer_ok = compute_set | {
+            node_name
+            for node_name, node in self.node_map.items()
+            if node.op_type in CUBE_OP_TYPES
+        }
         consumer_groups = defaultdict(list)
-        for name, node in compute:
+        for name, _ in compute:
             if name not in used:
-                for dst in adj.get(name, set()):
-                    consumer_groups[dst].append(name)
-        for consumer, producers in consumer_groups.items():
+                for dst in adj.get(name, ()):
+                    if dst in consumer_ok:
+                        consumer_groups[dst].append(name)
+        for producers in consumer_groups.values():
             available = [p for p in producers if p not in used]
-            if len(available) >= 2:
-                cats = [
-                    classify_op_for_fusion(
-                        self.node_map[p].op_type, self.node_map[p].name
-                    )
-                    for p in available
-                ]
-                first_cat = cats[0]
-                if all(can_horizontally_fuse(first_cat, c) for c in cats[1:]):
-                    for p in available:
-                        used.add(p)
-                    self._append_segment(segments, available)
+            if len(available) < 2:
+                continue
+            cats = [category(self.node_map[p]) for p in available]
+            first_cat = cats[0]
+            if not all(can_horizontally_fuse(first_cat, c) for c in cats[1:]):
+                continue
+            # 成员间有真实边（含穿 trivial 的透传边）的是链，不是并行组
+            members = set(available)
+            has_edge = any(adj.get(a, ()) & (members - {a}) for a in available)
+            if has_edge:
+                continue
+            for p in available:
+                used.add(p)
+            self._append_segment(segments, available)
+
+        # 段之间不保证节点不相交：标出同时出现在多个段里的节点，供下游去重
+        node_count = defaultdict(int)
+        for seg in segments:
+            for node_name in seg["nodes"]:
+                node_count[node_name] += 1
+        for seg in segments:
+            seg["shared_nodes"] = [n for n in seg["nodes"] if node_count[n] > 1]
 
         segments.sort(
             key=lambda x: x["ratio_pct"] if x["ratio_pct"] > 0 else x["total_us"],
@@ -2662,6 +2725,9 @@ class GraphAnalyzer:
                 names = ", ".join(name_flags)
                 if len(seg["nodes"]) > 3:
                     names += " ..."
+                if seg.get("shared_nodes"):
+                    # 与其它片段共用节点，提示不要重复计数
+                    names += f" (与其它片段共用 {len(seg['shared_nodes'])} 个节点)"
                 t_str = f"{seg['total_us']:.1f}" if seg["total_us"] > 0 else "N/A"
                 r_str = f"{seg['ratio_pct']:.1f}" if seg["ratio_pct"] > 0 else "N/A"
                 seg_type = seg.get("seg_type", "可融未融")
@@ -3038,6 +3104,9 @@ class GraphAnalyzer:
         return len(common) >= 1
 
     def _build_adjacency(self):
+        """返回邻接表：直接边 + 穿过 trivial 节点的透传边（不在 compute 节点上透传）。
+        供可视化、连通性统计与可融段判定共用。
+        """
         cached = self._cache.get("adjacency")
         if cached is not None:
             return cached
