@@ -86,6 +86,7 @@ gitcode 四条规则的组织名匹配忽略大小写（`cann`/`CANN`、`Ascend`
 - TensorFlowCommunity 分组规则同上，得 `9.x.0` 后删除 `.`（如 `9.3.0-beta.1` -> `9.2.0` -> `920`）；
 - `cann/pypto-gym` 仓无 beta 分支，分组规则同上并保留版本号格式
   （beta `9.X.0-beta.N` -> `9.(X-1).0`，如 `9.3.0-beta.1` -> `9.2.0`；正式版 -> 同名版本）。
+- 中间位为 0 的 beta（如 `10.0.0-beta.1`，跨大版本的首个 beta）：`9.(X-1).0` 分组算术在 `X=0` 时越界、无法推导同组正式版本，改为探测**上一个存在的正式非 beta 版本**作为同组版本（`git ls-remote --heads origin` 远端分支列表，锚定目标 `-d` 所在 git 仓，远端不可达时回退本地远端跟踪分支，整个运行只探测一次；版本按数值比较取小于当前分支的最大者）——如 `9.3.0` 之后拉出 `10.0.0-beta.1`，同组即 `9.3.0`：pypto-gym `master` -> `9.3.0`、Ascend `master` -> `26.3.0`、TF 文档 `latest` -> `930`、hiascend Pytorch `latest` -> `2630`；探测失败时相关链接保持原样并在告警中列明原因。
 
 当前分支为 `master`/`main`/`HEAD` 时拒绝执行；分支不符合版本号规则时对应链接保持原样并告警；
 `Ascend/pytorch` 的分支映射需在线访问 gitcode.com（懒加载，仅当目标中存在该类链接时才查询，
@@ -105,7 +106,8 @@ Ascend/pytorch 链接或分支号，请检查该表）。
 
 ### 产品内容删除（remove_npu_tags.py）
 
-**待删除标签缺省范围**：从 cann/docs 仓文档写作规范 `specification/document_writing_specs.md`
+**待删除标签缺省范围**：从 cann/community 仓文档写作规范 `contributor/docs/document_writing_specs.md`
+（页面：[document_writing_specs.md#分支文档维护要求](https://gitcode.com/cann/community/blob/master/contributor/docs/document_writing_specs.md#分支文档维护要求)）
 "分支文档维护要求"章节的"产品标签使用要求"列表项（"不允许存在`...` 标签内容"）在线获取
 不允许存在的标签列表——**以在线获取结果为准**（标签范围随规范演进可能变化，不得用文档中
 出现的标签示例代替在线获取、更不得硬编码为 `--npu` 显式传入）；

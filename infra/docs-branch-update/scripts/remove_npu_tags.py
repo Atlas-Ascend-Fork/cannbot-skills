@@ -33,9 +33,9 @@
 控制台; 无 git 仓时回退当前目录)。
 全部处理采用字节级读写与替换, 保持文件原有编码(UTF-8/GBK)与行尾(LF/CRLF)不变。
 
-待删除标签缺省范围在线获取: 从 cann/docs 仓 specification/document_writing_specs.md 的
-"分支文档维护要求"章节, 取"产品标签使用要求"列表项 (第一个无序列表项) 中不允许存在的
-标签范围 (不允许存在`...` 标签内容) 作为默认删除范围; 仅在未显式指定 --npu 且需要删除
+待删除标签缺省范围在线获取: 从 cann/community 仓 contributor/docs/document_writing_specs.md
+的"分支文档维护要求"章节, 取"产品标签使用要求"列表项 (第一个无序列表项) 中不允许存在
+的标签范围 (不允许存在`...` 标签内容) 作为默认删除范围; 仅在未显式指定 --npu 且需要删除
 产品内容时查询一次, 获取失败时退出并提示显式指定 --npu。
 
 用法:
@@ -56,20 +56,23 @@ import urllib.request
 NPU_START_TAG_RE = re.compile(rb'<!-- npu="([^"]+)" id(\d+) -->')
 
 # 默认删除标签范围的在线获取来源:
-# cann/docs 仓文档写作规范 "分支文档维护要求" 章节, "产品标签使用要求"列表项中
+# cann/community 仓文档写作规范 "分支文档维护要求" 章节, "产品标签使用要求"列表项中
 # 不允许存在的标签范围 = '不允许存在`...` 标签内容' 中的标签列表
-SPEC_PATH = 'specification/document_writing_specs.md'
+# (页面: https://gitcode.com/cann/community/blob/master/contributor/docs/
+#  document_writing_specs.md#分支文档维护要求)
+SPEC_REPO = 'cann/community'
+SPEC_PATH = 'contributor/docs/document_writing_specs.md'
 DISALLOWED_TAG_RE = re.compile(r'不允许存在`([^`]+)`')
 
 
 def fetch_disallowed_npu_types():
-    """从 cann/docs 仓 specification/document_writing_specs.md 的"分支文档维护要求"章节,
-    取"产品标签使用要求"列表项 (该章节第一个无序列表项) 中不允许存在的标签范围,
+    """从 cann/community 仓 contributor/docs/document_writing_specs.md 的"分支文档维护要求"
+    章节, 取"产品标签使用要求"列表项 (该章节第一个无序列表项) 中不允许存在的标签范围,
     即 '不允许存在`...` 标签内容' 中的标签列表。
     例如 -> ['IPV350', '5162A', 'x90', '9020', '9030', '9050', 'kirin1', 'kirin2', 'kirin3']。
     获取或解析失败时返回 None。
     """
-    url = ('https://gitcode.com/api/v5/repos/cann/docs/contents/'
+    url = ('https://gitcode.com/api/v5/repos/{0}/contents/'.format(SPEC_REPO)
            + urllib.parse.quote(SPEC_PATH) + '?ref=master')
     try:
         request = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0'})
@@ -395,14 +398,17 @@ def render_manifest(target, npu_types, npu_source, file_stats):
 
 
 def main():
+    """入口: 解析参数与目标 -> 缺省标签范围在线获取 (未显式指定 --npu 时) ->
+    逐文件删除/改写 NPU 标签并局部清理接缝 -> 输出修改清单并按需落盘。
+    """
     parser = argparse.ArgumentParser(
         description='删除指定 NPU 标签及其内容 (不必要的产品内容), 直接修改并输出修改清单')
     parser.add_argument('-d', '--dir', metavar='DIR', default=None,
                         help='目标目录或单个 .md 文件 (默认: <仓库根>/docs/zh)')
     parser.add_argument('--npu', metavar='TYPE', nargs='+', default=None,
-                        help='待删除的 NPU 标签类型, 可多个 (默认: 从 cann/docs 仓文档写作规范 '
-                             '"分支文档维护要求-产品标签使用要求" 在线获取不允许存在的标签范围, '
-                             '仅查询一次)')
+                         help='待删除的 NPU 标签类型, 可多个 (默认: 从 cann/community 仓文档写作规范 '
+                              '"分支文档维护要求-产品标签使用要求" 在线获取不允许存在的标签范围, '
+                              '仅查询一次)')
     parser.add_argument('--output', metavar='FILE', default=None,
                         help='修改清单写入指定文件 (默认: 有净命中时写入 <仓库根>/'
                              'reports/docs-branch-update/remove_npu_tags-<时间戳>.md, 不覆盖历史)')

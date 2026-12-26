@@ -16,6 +16,12 @@
 Ascend/pytorch 的映射分支从 Ascend/docs 仓 TorchNPU手册名称汇总表在线查询, 未获取时
 (仓还未创建对应 md、表中无 pytorch 链接或分支号等) 该类链接不做替换、保持原样,
 修改清单"未替换链接"部分逐条列明链接与具体原因。
+中间位为 0 的 beta 分支 (如 10.0.0-beta.1, 跨大版本的首个 beta) 的分组映射: 同组
+正式版本无法由 X.(Y-1).0 算术得出 (如 9.3.0 之后直接拉出 10.0.0-beta.1, 同组
+应为 9.3.0 而非 9.9.0), 改为探测上一个存在的正式非 beta 版本 (git ls-remote
+--heads origin, 锚定目标 -d 所在 git 仓; 失败回退本地远端跟踪分支, 整个运行只
+探测一次): pypto-gym -> 9.3.0、Ascend -> 26.3.0、TF 文档 -> 930; 探测失败时
+相关链接保持原样并在告警中列明原因。
 直接修改文件并输出修改清单 (修改后可用 git diff 复查、git checkout 回退)。
 未显式指定 --output 且本次存在净命中时, 修改清单默认写入当前仓库固定目录下带
 时间戳后缀的新文件 <仓库根>/reports/docs-branch-update/update_links-<时间戳>.md
@@ -67,6 +73,8 @@ HIAS_PYTORCH_PATTERN = re.compile(rb'(www\.hiascend\.com/document/detail/(?:zh|e
 HIAS_TF_PATTERN = re.compile(rb'(www\.hiascend\.com/document/detail/(?:zh|en)/TensorFlowCommunity/)latest(/)')
 
 CANN_VERSION_RE = re.compile(r'^(\d+)\.(\d+)\.(\d+)(-beta\.\d+)?$')
+# 正式版本分支名 (无 beta 后缀), 用于远端探测上一个存在的正式版本
+OFFICIAL_VERSION_RE = re.compile(r'^(\d+)\.(\d+)\.(\d+)$')
 PYTORCH_TERMS_PATH = 'FrameworkPTAdapter/CommonTerms/{0} TorchNPU手册名称汇总.md'
 # 分支字符集排除 ) " ' < >: Markdown 纯文本以空白/竖线收尾, HTML <a href="..."> 属性中
 # 链接以引号与尖括号收尾, 均不应吃进分支号
@@ -78,11 +86,44 @@ LINK_RULES = ('cann', 'cann/pypto-gym', 'Ascend', 'pytorch仓',
 # Ascend/pytorch 映射分支懒加载缓存: 整个运行过程只查询一次; reason 记录未获取的具体原因
 PYTORCH_FETCH_STATE = {'fetched': False, 'repl': None, 'reason': None}
 
+# 中间位为 0 的 beta 分支 (如 10.0.0-beta.1) 的同组正式版本 (上一个存在的正式非 beta
+# 版本) 懒加载缓存: 整个运行只探测一次; reason 记录未获取的具体原因, 供告警引用
+PREV_RELEASE_STATE = {'fetched': False, 'version': None, 'reason': None}
+
+# 版本分支探测的锚定仓库 (目标 -d 所在的 git 仓顶层目录): 从非目标仓目录运行时,
+# ls-remote origin 探测的必须是目标仓库的远端, 而非当前目录仓库的远端;
+# 未设置 (None) 时回退当前目录所在仓
+PROBE_REPO = [None]
+
+
+def set_probe_repo(target):
+    """锚定版本分支探测的仓库: 目标 (-d, 文件取其目录) 所在的 git 仓; 目标不在
+    git 仓时回退当前目录所在仓 (均探测失败时 PROBE_REPO 保持 None, 探测命令
+    按当前目录执行)。在 build_link_rules 之前调用 (main 与 check_links_replaced)。
+    """
+    anchor = target if os.path.isdir(target) else os.path.dirname(os.path.abspath(target))
+    top = run_git(['git', '-C', anchor, 'rev-parse', '--show-toplevel'])
+    PROBE_REPO[0] = top or run_git(['git', 'rev-parse', '--show-toplevel'])
+
+
+# git 子进程调用约束: 超时秒数 (网络类命令如 ls-remote 可能因远端无响应或
+# 凭据交互挂起, 必须有界)
+GIT_TIMEOUT_SECONDS = 30
+
 
 def run_git(args):
-    """执行 git 命令, 返回去除首尾空白的输出; 失败时返回 None。"""
+    """执行 git 命令, 返回去除首尾空白的输出; 失败或超时返回 None。
+
+    stdin 接 DEVNULL 且置 GIT_TERMINAL_PROMPT=0, 防止 ls-remote 等网络类命令在
+    需要凭据/无终端场景下交互挂起; 超时经现有异常兜底返回 None, 探测场景据此
+    回退本地远端跟踪分支。
+    """
+    env = dict(os.environ)
+    env['GIT_TERMINAL_PROMPT'] = '0'
     try:
-        out = subprocess.check_output(args, stderr=subprocess.DEVNULL)
+        out = subprocess.check_output(args, stderr=subprocess.DEVNULL,
+                                      stdin=subprocess.DEVNULL, env=env,
+                                      timeout=GIT_TIMEOUT_SECONDS)
         return out.decode('utf-8', errors='replace').strip()
     except Exception:
         return None
@@ -98,6 +139,72 @@ def detect_branch(explicit):
     return branch
 
 
+def probe_git(args_suffix):
+    """在探测锚定仓库 (PROBE_REPO, 未设置时当前目录所在仓) 执行 git 命令。"""
+    if PROBE_REPO[0]:
+        return run_git(['git', '-C', PROBE_REPO[0]] + args_suffix)
+    return run_git(['git'] + args_suffix)
+
+
+def fetch_prev_official_release(branch):
+    """中间位为 0 的 beta 分支 (如 10.0.0-beta.1, 跨大版本的首个 beta) 的同组正式
+    版本: 上一个存在的正式非 beta 版本。分组算术 X.(Y-1).0 在 Y=0 时越界、无法推导
+    (如 9.3.0 之后直接拉出 10.0.0-beta.1, 同组应为 9.3.0 而非 9.9.0), 改为从远端
+    分支列表确定: 取版本号小于当前分支的最大正式版本分支 (版本按 major/minor/patch
+    数值比较, 如 9.10.0 > 9.9.0)。
+
+    探测锚定 PROBE_REPO 指定的仓库 (目标 -d 所在 git 仓, 未设置时当前目录所在仓):
+    git ls-remote --heads origin (远端权威) -> 本地远端跟踪分支 (远端不可达时的
+    回退, 可能为过期数据)。返回 (版本 or None, 失败原因)。
+    """
+    match = CANN_VERSION_RE.match(branch)
+    if not match:
+        return None, '分支不符合版本号规则'
+    current = (int(match.group(1)), int(match.group(2)), int(match.group(3)))
+    output = probe_git(['ls-remote', '--heads', 'origin'])
+    source = 'git ls-remote --heads origin'
+    if not output:
+        output = probe_git(['for-each-ref',
+                            '--format=%(refname:short)', 'refs/remotes/origin'])
+        source = '本地远端跟踪分支 (远端不可达, 可能为过期数据)'
+    if not output:
+        return None, '无法获取远端分支列表 (ls-remote 与本地远端跟踪分支均失败)'
+    best = None
+    for line in output.splitlines():
+        ref = line.split('\t', 1)[1] if '\t' in line else line
+        if ref.startswith('refs/heads/'):
+            name = ref[len('refs/heads/'):]
+        elif ref.startswith('origin/'):
+            name = ref[len('origin/'):]
+        else:
+            continue
+        version_match = OFFICIAL_VERSION_RE.match(name)
+        if not version_match:
+            continue
+        version = (int(version_match.group(1)), int(version_match.group(2)),
+                   int(version_match.group(3)))
+        if version >= current:
+            continue
+        if best is None or version > best[0]:
+            best = (version, name)
+    if best is None:
+        return None, '未找到早于当前分支的正式版本分支 (来源: {0})'.format(source)
+    return best[1], None
+
+
+def get_prev_official_release(branch):
+    """(懒加载) 中间位为 0 的 beta 分支的同组正式版本 (上一个存在的正式非 beta
+    版本), 整个运行只探测一次; 无法确定时返回 None, 原因缓存在
+    PREV_RELEASE_STATE['reason'] 供告警引用。
+    """
+    if not PREV_RELEASE_STATE['fetched']:
+        PREV_RELEASE_STATE['fetched'] = True
+        version, reason = fetch_prev_official_release(branch)
+        PREV_RELEASE_STATE['version'] = version
+        PREV_RELEASE_STATE['reason'] = reason
+    return PREV_RELEASE_STATE['version']
+
+
 def branch_to_doc_version(branch):
     """hiascend CANN 社区版文档版本号: 分支名删除 '.' 与 '-'。例如 9.3.0-beta.1 -> 930beta1。"""
     return branch.replace('.', '').replace('-', '')
@@ -108,7 +215,10 @@ def cann_to_ascend_branch(branch):
     - 正式版 9.X.0        -> 26.X.0
     - 测试版 9.X.0-beta.N -> 26.(X-1).0
     即 9.x.0 与 9.(x+1).0-beta.* 对应同一 Ascend 分支 (例如 9.2.0 与
-    9.3.0-beta.* 均对应 26.2.0)。分支不符合版本号规则时返回 None。
+    9.3.0-beta.* 均对应 26.2.0)。中间位为 0 的 beta (如 10.0.0-beta.1, 跨大版本的
+    首个 beta) 算术越界, 改按上一个存在的正式版本分组 (如 9.3.0 之后拉出
+    10.0.0-beta.1 -> 同组 9.3.0 -> 26.3.0)。分支不符合版本号规则、或上一个
+    正式版本无法确定时返回 None。
     """
     match = CANN_VERSION_RE.match(branch)
     if not match:
@@ -119,13 +229,20 @@ def cann_to_ascend_branch(branch):
     is_beta = match.group(4) is not None
     ascend_minor = minor - 1 if is_beta else minor
     if ascend_minor < 0:
-        return None
+        # 中间位为 0 的 beta: 同组正式版本跨大版本, 由上一个存在的正式版本确定;
+        # 无法确定时返回 None, 相关链接保持原样
+        grouped = get_prev_official_release(branch)
+        if grouped is None:
+            return None
+        return cann_to_ascend_branch(grouped)
     return '{0}.{1}.{2}'.format(major + 17, ascend_minor, patch)
 
 
 def branch_to_tf_version(branch):
     """hiascend TensorFlowCommunity 文档版本号: 当前分支 9.x.0 与 9.(x+1).0-beta.* 同组
     对应 TF 版本 9.x.0, 再删除 '.'。例如 9.3.0-beta.1 -> 9.2.0 -> 920。
+    中间位为 0 的 beta (如 10.0.0-beta.1) 算术越界, 改按上一个存在的正式版本取
+    (如 9.3.0 之后拉出 10.0.0-beta.1 -> 9.3.0 -> 930)。无法确定时返回 None。
     """
     match = CANN_VERSION_RE.match(branch)
     if not match:
@@ -135,14 +252,21 @@ def branch_to_tf_version(branch):
     is_beta = match.group(4) is not None
     tf_minor = minor - 1 if is_beta else minor
     if tf_minor < 0:
-        return None
+        # 中间位为 0 的 beta: 同组正式版本跨大版本, 取上一个存在的正式版本
+        grouped = get_prev_official_release(branch)
+        if grouped is None:
+            return None
+        return grouped.replace('.', '')
     return '{0}.{1}.0'.format(major, tf_minor).replace('.', '')
 
 
 def branch_to_prev_release(branch):
     """当前分支映射为上一个正式版本(保留版本号格式): beta 9.X.0-beta.N -> 9.(X-1).0,
     正式版 9.X.0 -> 9.X.0。例如 9.3.0-beta.1 -> 9.2.0, 9.2.0 -> 9.2.0。
-    用于无 beta 分支的仓(如 cann/pypto-gym)的链接映射。分支不符合版本号规则时返回 None。
+    中间位为 0 的 beta (如 10.0.0-beta.1) 算术越界, 直接取上一个存在的正式版本
+    (如 9.3.0 之后拉出 10.0.0-beta.1 -> 9.3.0)。
+    用于无 beta 分支的仓(如 cann/pypto-gym)的链接映射。分支不符合版本号规则、
+    或上一个正式版本无法确定时返回 None。
     """
     match = CANN_VERSION_RE.match(branch)
     if not match:
@@ -152,7 +276,8 @@ def branch_to_prev_release(branch):
     is_beta = match.group(4) is not None
     ref_minor = minor - 1 if is_beta else minor
     if ref_minor < 0:
-        return None
+        # 中间位为 0 的 beta: 上一个正式版本跨大版本, 取上一个存在的正式版本
+        return get_prev_official_release(branch)
     return '{0}.{1}.0'.format(major, ref_minor)
 
 
@@ -355,8 +480,13 @@ def process_file(path, branch, link_rules, ascend_branch, warnings):
                     stats['links_kept'][key] = stats['links_kept'].get(key, 0) + 1
                 continue
         elif repl is None:
-            warnings.append('规则 {0} 无法映射 (分支 {1} 不符合版本号规则), 相关链接保持原样'
-                            .format(name, branch))
+            if PREV_RELEASE_STATE['reason'] is not None:
+                warnings.append('规则 {0} 无法映射 (中间位为 0 的 beta 分支, 未能确定'
+                                '上一个正式版本: {1}), 相关链接保持原样'
+                                .format(name, PREV_RELEASE_STATE['reason']))
+            else:
+                warnings.append('规则 {0} 无法映射 (分支 {1} 不符合版本号规则), 相关链接保持原样'
+                                .format(name, branch))
             continue
         count = 0
         for m in pattern.finditer(data):
@@ -723,6 +853,9 @@ def render_manifest(target, branch, ascend_branch, file_stats, warnings):
 
 
 def main():
+    """入口: 解析参数与目标 -> 探测锚定与分支校验 -> 构建链接替换规则 -> 逐文件替换
+    -> 修改后链接在线校验与 404 回退 -> 输出修改清单并按需落盘。
+    """
     parser = argparse.ArgumentParser(
         description='文档参考链接版本号更新: 按当前分支映射更新 gitcode/hiascend 链接中的版本号, '
                     '直接修改并输出修改清单')
@@ -749,6 +882,9 @@ def main():
     if not os.path.exists(target):
         sys.stderr.write('[ERROR] 目标不存在: {0}\n'.format(target))
         sys.exit(1)
+    # 中间位为 0 的 beta 分支的探测锚定: 目标所在 git 仓 (非目标仓目录运行时,
+    # ls-remote 须探测目标仓库的远端而非当前目录仓库的远端)
+    set_probe_repo(target)
 
     branch = detect_branch(args.branch)
     if not branch:

@@ -15,10 +15,11 @@
 映射 (直接导入该模块, 保证检查口径与替换逻辑完全一致), 递归扫描目标目录下
 全部 .md 文件, 检查各规则应替换的 master/latest 链接是否仍有残留:
 
-- 无法映射版本号的规则 (分支不符合 X.Y.Z[-beta.N] 格式, 或 9.0.0-beta.*
-  边界): 与 update_links 一致按"保持原样"处理, 不计为未替换, 逐条列入
-  stdout 清单"保持原样、不计入检查的链接"部分, 并按规则以 [NOTE] 汇总
-  处数 (stderr);
+- 无法映射版本号的规则 (分支不符合 X.Y.Z[-beta.N] 格式, 或中间位为 0 的 beta 分支
+  探测上一个正式版本失败): 与 update_links 一致按"保持原样"处理, 不计为未替换,
+  逐条列入 stdout 清单"保持原样、不计入检查的链接"部分, 并按规则以 [NOTE] 汇总
+  处数 (stderr); 中间位为 0 的 beta 探测成功时与 update_links 一致按探测到的
+  正式版本分组, 相关链接计入检查;
 - Ascend/pytorch 规则与 update_links 相同: 仅在扫描到该类链接时才在线查询
   映射分支 (整个运行只查询一次)。查询失败属"本次未能检查"的运行级事件,
   不属于"保持原样"类别: 仅以单条 [NOTE] 汇总具体原因与处数 (stderr),
@@ -71,7 +72,19 @@ MAP_FAIL_REASONS = {
 }
 
 
+def map_fail_detail(name, probe_reason):
+    """映射失败原因短语: 静态 MAP_FAIL_REASONS 短语, 探测失败时附具体失败原因。"""
+    detail = MAP_FAIL_REASONS.get(name, '无法映射目标版本号')
+    if probe_reason:
+        detail = ('{0}; 中间位为 0 的 beta 未能确定上一个正式版本: {1}'
+                  .format(detail, probe_reason))
+    return detail
+
+
 def main():
+    """入口: 解析分支与目标 -> 探测锚定 -> 复用 update_links 规则表扫描残留的
+    master/latest 链接 -> 输出 true/false 与未替换清单 (退出码 0/1)。
+    """
     parser = argparse.ArgumentParser(
         description='检查 update_links.py 应替换的 master/latest 链接是否已完全替换: '
                     '输出 true 或 false, false 时同步输出未替换链接清单; '
@@ -99,7 +112,13 @@ def main():
                           '请指定版本分支\n'.format(branch))
         sys.exit(2)
 
+    # 探测锚定与 update_links 一致: 目标所在 git 仓 (中间位为 0 的 beta 分支的
+    # 上一个正式版本探测)
+    ul.set_probe_repo(target)
     link_rules, ascend_branch = ul.build_link_rules(branch)
+    # 中间位为 0 的 beta 探测失败的具体原因 (None = 未触发探测或探测成功):
+    # 存在时附入 [NOTE] 与"保持原样"分组原因, 与 update_links 的告警口径一致
+    probe_reason = ul.PREV_RELEASE_STATE['reason']
     files = ul.collect_md_files(target)
     base = os.path.abspath(target)
     if os.path.isfile(base):
@@ -154,7 +173,7 @@ def main():
         sys.stderr.write('[NOTE] 规则 {0} 无法映射 (分支 {1} {2}), {3} 处链接保持原样、'
                          '不计入检查结果, 详见清单"保持原样、不计入检查的链接"部分\n'
                          .format(name, branch,
-                                 MAP_FAIL_REASONS.get(name, '无法映射目标版本号'),
+                                 map_fail_detail(name, probe_reason),
                                  map_fail[name]))
     if unchecked_count:
         sys.stderr.write('[NOTE] 本次未能检查 {0} 处 pytorch仓 链接 (原因: {1}), '
@@ -179,8 +198,7 @@ def main():
             if name != current_rule:
                 current_rule = name
                 print('[{0}] 原因: 分支 {1} {2}'.format(
-                    name, branch,
-                    MAP_FAIL_REASONS.get(name, '无法映射目标版本号')))
+                    name, branch, map_fail_detail(name, probe_reason)))
             print('- {0}:{1} [{2}] {3}'.format(
                 rel, line, name, text.decode('utf-8', 'replace')))
     sys.exit(1 if findings else 0)
