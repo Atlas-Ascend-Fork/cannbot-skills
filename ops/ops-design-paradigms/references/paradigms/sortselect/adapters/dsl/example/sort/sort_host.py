@@ -15,6 +15,8 @@ from sort_radix_one_core import NarrowRadixOneCore, RadixOneCore
 from sort_common import dtype_bytes
 from sort_small_axis_insertion import InsertionSort
 from sort_small_axis_two_stage import SmallAxisTwoStage
+from merge import MERGE_ONE_MAX_LENGTH, MERGE_RECORD_ALIGN
+from sort_merge_one_core import MergeOneCore
 
 
 # 路由编号用于编译特化与导出。
@@ -23,22 +25,34 @@ ROUTE_RADIX_ONE_CORE = 2
 ROUTE_RADIX_MORE_CORE = 3
 ROUTE_TWO_STAGE_INVERSE = 4
 ROUTE_TWO_STAGE_GROUPED = 5
+ROUTE_MERGE_ONE_CORE = 6
 
 
-def validate_route(route, groups):
-    """在 Python/编译期拒绝未知编号，避免静默生成空调用或错误路线。"""
+def validate_route(route, groups, width=0, is_float=False):
+    """在 Python/编译期拒绝未知编号、越界参数与不支持的 dtype。"""
     if route not in (
         ROUTE_INSERTION,
         ROUTE_RADIX_ONE_CORE,
         ROUTE_RADIX_MORE_CORE,
         ROUTE_TWO_STAGE_INVERSE,
         ROUTE_TWO_STAGE_GROUPED,
+        ROUTE_MERGE_ONE_CORE,
     ):
         raise ValueError(f"unknown Sort route: {route}")
+    if route == ROUTE_MERGE_ONE_CORE and not is_float:
+        raise ValueError("single-core merge requires floating dtype")
     if route == ROUTE_RADIX_MORE_CORE and groups < 0:
         raise ValueError("active row capacity must be nonnegative")
     if route == ROUTE_RADIX_ONE_CORE and groups != 1:
         raise ValueError("single-core Radix requires groups == 1")
+    if route == ROUTE_MERGE_ONE_CORE:
+        # width 为单行容量，按 64 条记录对齐且不超过归并树容量。
+        if groups != 1:
+            raise ValueError("single-core merge requires groups == 1")
+        if width <= 0 or width % MERGE_RECORD_ALIGN:
+            raise ValueError("single-core merge width must be a multiple of 64 records")
+        if width > MERGE_ONE_MAX_LENGTH:
+            raise ValueError("single-core merge width exceeds the merge tree capacity")
 
 
 @cb.host
@@ -60,8 +74,14 @@ def sort_entry(
     width: cb.Constexpr[int],
     groups: cb.Constexpr[int],
     descending: cb.Constexpr[bool],
+    ordered_keys: cb.Constexpr[bool],
 ):
-    validate_route(route, groups)
+    validate_route(
+        route,
+        groups,
+        width,
+        x.dtype in (cb.dtypes.float16, cb.dtypes.bfloat16, cb.dtypes.float32),
+    )
     if route == ROUTE_INSERTION:
         InsertionSort(x.dtype, width, groups, descending)[blocks](
             x, values, indices, rows, length, inner, blocks
@@ -94,4 +114,8 @@ def sort_entry(
             length,
             inner,
             blocks,
+        )
+    elif route == ROUTE_MERGE_ONE_CORE:
+        MergeOneCore(x.dtype, width, descending, ordered_keys)[blocks](
+            x, values, indices, rows, length, inner, blocks
         )

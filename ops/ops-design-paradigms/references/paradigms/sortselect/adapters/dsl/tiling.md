@@ -1,15 +1,16 @@
 # SortSelect DSL 选路与容量
 
-本页记录 DSL Sort 参考模板的选路策略，依据 [entry.py](example/sort/entry.py) 的 `INSERTION_TIERS`、`TWO_STAGE_TIERS`、`two_stage_batch` 与 `PreparedSort`。表中路由阈值是本例策略；位宽和容量约束取决于当前数据表示，均不是语言中立定律。
+本页记录 DSL Sort 参考模板的选路策略，全部在 [entry.py](example/sort/entry.py) 中落实：插入与两阶段档位取 `INSERTION_TIERS`、`TWO_STAGE_TIERS` 与 `two_stage_batch`（各 dtype 的档位表：轴长上限加每核行数门槛），归并取 `ub_merge_plan`（单核形态），Radix 取 `PreparedSort` 的容量检查。表中路由阈值是本例策略；位宽和容量约束取决于当前数据表示，均不是语言中立定律。
 
 ## 全局规划与模板入口
 
 ```text
 校验 dtype / axis / 连续输入，推导 M、N、I 及输出 shape
-空输出直接返回；非空时查询 C 与 UB，扣除 SIMT 保留
+空输出直接返回；非空时查询 C 与 UB，扣除所选路线实际占用的保留区
 先按两阶段档位求候选 B，核对局部容量和行号范围
 未选中时尝试插入，按 Ncap 计算行宽和 UB 批次
-再检查完整单行的 W=align256(N)、uint16 计数域和局部 Radix 容量
+未选中时浮点键检查单核 UB 归并容量：按 UB 求解单行容量
+未选中或放不下时检查完整单行的 W=align256(N)、uint16 计数域和局部 Radix 容量
 仍不可行则按多核块长候选规划 T、K、blocks 和活跃行 workspace
 仅对需要改变排列的布局分配转置区，选择编译配置并启动
 ```
@@ -18,16 +19,17 @@
 |---|---|---|
 | 插入 | [Tiling](templates/insertion/tiling.md) | 行宽为 dtype 插入上限 Ncap；每批最多 1024 行 |
 | 两阶段 | [Tiling](templates/two-stage/tiling.md) | 物理宽度 align256(BN)，仅枚举 B≥2 |
+| UB 归并 | [Tiling](templates/ub-merge/tiling.md) | 原生 vbitsort+vmrgsort4，排序与归并在 UB 内完成；单行容量由 UB 求解，每遍比较一段 f32 可精确表示的键 |
 | 单核 Radix | [Tiling](templates/radix-one-core/tiling.md) | groups=1；完整一行与 W≤65280 的计数域 |
 | 多核 Radix | [Tiling](templates/radix-more-core/tiling.md) | 两轮任务偏好、块长选择、活跃行 workspace 与单次 launch |
 
 各模板配套的 Kernel 与 Buffer 见[模板导航](index.md#按模板读取)。这些文档展开下列汇总规则的公式、阶段、地址和算例，example 是实现核对来源。
 
-记 N 为轴长、M=O×I 为独立序列数、C 为设备向量核数、B 为每批行数、U 为扣除 SIMT 保留区后的可用 UB。多核全局计数/前缀和中间原轴索引按轴长选编译变体：N<2^30 用 int32，否则 int64；地址和最终输出索引始终 int64；局部 uint16 桶计数、uint32 排列编码仍由 tile 容量约束。先处理空输出；非空输入按以下优先级选路：满足条件的 two-stage → 小轴插入 → UB 可容纳的单核 Radix → 多核 Radix。输入在 N>1 且 I>1 时通过共用 DSL 转置将排序轴变为连续末轴，否则直接使用或 reshape。排序后，各输出字段独立按 L>1 且 I>1 判断是否需要物理逆转置，否则直接 reshape；Sort 示例的 L=N，派生接口须按各自输出长度判断。该布局包装不改变本页算法路由条件。
+记 N 为轴长、M=O×I 为独立序列数（即行数 rows；公开入口 inner=1），C 为设备向量核数、B 为每批行数、U 为扣除所选路线保留区后的可用 UB。形状 [M, N] 表示 M 条长度为 N 的独立序列，每行在 length=N 内独立排序，不跨行合并；仅一条独立序列称为单序列。多核全局计数/前缀和中间原轴索引按轴长选编译变体：N<2^30 用 int32，否则 int64；地址和最终输出索引始终 int64；局部 uint16 桶计数、uint32 排列编码由 tile 容量约束。空输出直接返回；非空输入按以下顺序选路：满足条件的 two-stage → 小轴插入 → 浮点键可驻留 UB 的单核归并 → 单核 Radix → 多核 Radix。排序工作集放不下或键超出归并表示范围时按回退规则处理。选路依据是比较遍数与计算量：Merge 仅用于浮点键，比较键是 fp32，fp16/bf16 1 遍、fp32 有序键 2 遍（内部 `ordered_keys=False` 数值比较 1 遍）；每遍是 `vbitsort` 分组加 4 路归并树，只有比较与线性合并。Radix 每遍需要直方图、桶前缀和散射，按字节 2/4/8 遍。整行可驻留 UB 时浮点键走单核归并，其余键走单核 Radix。整条序列超出单核容量或跨独立序列时由 Radix 承担。各阈值由平台 UB 与键宽推导，不写固定数值；细节见 [UB 归并模板](templates/ub-merge/tiling.md#3-选路依据)。输入在 N>1 且 I>1 时通过共用 DSL 转置将排序轴变为连续末轴，否则直接使用或 reshape。排序后，各输出字段独立按 L>1 且 I>1 判断是否需要物理逆转置，否则直接 reshape；Sort 示例的 L=N，派生接口须按各自输出长度判断。该布局包装不改变本页算法路由条件。
 
 ## 路线覆盖与验收
 
-Sort、Argsort、TopK、KthValue 使用同一选路基线：insertion、two-stage、单核 Radix、多核 Radix。按规格合法域纳入可达路线，two-stage 包括逆映射与稳定行号分组；每条可达路线记录进入条件、资源依据、实现与至少一个真实命中的边界用例。输出区间不构成删除排序路线的依据。
+Sort、Argsort、TopK、KthValue 使用同一选路基线：insertion、two-stage、UB 归并、单核 Radix、多核 Radix。按规格合法域纳入可达路线，two-stage 包括逆映射与稳定行号分组；每条可达路线记录进入条件、资源依据、实现与至少一个真实命中的边界用例。输出区间不构成删除排序路线的依据。example 公开入口按上述优先级接入全部五条路线。
 
 阈值可依据资源或性能证据调整，保留变更依据和替代路径；仅在用户限定范围、合法域无交集或有实际能力/资源证据时排除路线。能力未验证保留缺口，不以任意调阈值使路线不可达。设计与验收共同核对实际原语、完整排序/恢复、统一布局及批次复用，不以读取资料或数值输出正确代替路线命中证据。
 
@@ -46,7 +48,7 @@ Sort、Argsort、TopK、KthValue 使用同一选路基线：insertion、two-stag
 
 浮点插入的门槛 1 沿用参考基线，**尚未确定性能拐点，属于待调优策略**。生成算子时应按目标 dtype、N、P 比较插入与 Radix，确定适用门槛；当前门槛不作为插入更快的性能保证。具体测量与个案结果保留在库外。
 
-浮点 two-stage 候选扩展至 N≤256，整数和浮点统一按下节阈值选择恢复分支。归并路线尚未适配，小轴路线未选中后依次尝试单核和多核 Radix。
+浮点 two-stage 候选扩展至 N≤256，整数和浮点统一按下节阈值选择恢复分支。小轴路线未选中后，浮点键整行可驻留 UB 时走单核归并（进入条件见[UB 归并容量求解](#ub-归并容量求解)），其余键走单核 Radix；单核归并由各核按独立序列分工，支持多条独立序列。整条序列放不进单核容量或跨独立序列排序时由多核 Radix 承担。
 
 ## 两阶段恢复：硬约束与实现策略
 
@@ -58,6 +60,31 @@ Sort、Argsort、TopK、KthValue 使用同一选路基线：insertion、two-stag
 
 24/54/256 是候选路线的轴长门槛，32 是进入 two-stage 后的恢复策略门槛，256 是公开入口使用一字节行号的批次限制。
 
+## UB 归并容量求解
+
+UB 归并（`vbitsort` 分组排序 + 4 路归并树 `vmrgsort4`）是否进入选路，由单行工作集 `live`（记录双缓冲、当前顺序、键与原值的存活字节之和）对可用 UB 的求解决定；单行容量与字节系数随平台 UB 与 buffer 清单变化，由求解结果给出。
+
+记 `U` 为扣除保留区后的可用 UB（与本页选路段的定义一致），`N` 为排序轴长。example 的归并在跨步输入时用 SIMT 构键与写回，所以统一扣除 SIMT 保留区。
+
+归并只采用**单核**形态，按 `N` 与 API 上限选：
+
+- **单核**：`width=align(N,64)` 是单行容量，受归并树容量 `4×2048` 约束（段长按 32 → 128 → 512 → 2048 放大，末级合成不超过 4 段，每路源都不超过单源上限 4095）。一次 `vbitsort(repeat=width/32)` 后按 `merge_tree_plan` 生成的逐级操作执行 `vmrgsort4`，等长的 4 路组用一条 `repeat` 指令完成。
+
+```text
+width      = align(N, 64)                  # 单核：单行容量
+load_width = align(width, 256) 或 width     # fp16/bf16 按解交织粒度对齐
+live_one   = 16·width                      # 记录双缓冲 recA/recB
+           + 4·load_width                  # 当前顺序 ord（uint32）
+           + 4·load_width                  # 有序键 key（uint32）
+           + elem_bytes·load_width         # 原值
+           + 1024                          # 固定对齐与余量
+可行 ⇔ live_one ≤ U 且 width ≤ 4 × 2048
+```
+
+- **比较遍数与计算量**：Merge 的比较键是 fp32，fp16/bf16 1 遍；fp32 有序键 2 遍（内部 `ordered_keys=False` 数值比较 1 遍）；每遍是 `vbitsort` 分组加 4 路归并树，只有比较与线性合并。Radix 每遍需要直方图、桶前缀和散射，按字节 2/4/8 遍。整行可驻留 UB 时，浮点键走单核归并，其余键走单核 Radix。
+- 归并树由 `merge_tree_plan` 生成，每路源 ≤ 4095 的约束在生成时检查；超出 `4×2048` 的 `N` 不能整行驻留单核归并。
+- 单核归并按 `row = c + k×blocks` 把独立序列分给各核、每核在 UB 内逐条处理，多条独立序列可直接由各核并行分担。整条序列超出单核 UB 容量或跨独立序列时由多核 Radix 按序列×tile 分核承担。
+
 ## 容量预算
 
 统一使用输出轴长 L，输出索引为 int64。仅实际需要物理布局转换时分配对应缓冲：输入转置为 `M×N×D`，各输出字段的尾轴布局区在两字段时为 `M×L×(D+8)`；分别按 N、L 和 I 判断，见 [布局判定](../../generic/shape-preprocessing.md#物理转置的判定与验收)。连续尾轴和等价 reshape 不额外分配转置区。最终输出另计。转置优先采用 NDDMA 输入和 DMA 输出，分为普通二维 tile 与完整短行的紧凑写回；小容量 64 位短行保留 SIMT。方块基准 T_tr 在短边≥128 时取 64，否则 32；矩形块、方向差异和回退门槛见 [转置映射](toolkit-transpose-port.md)。静态 UB 为 `max(T_tr×(T_tr+1),128×65)×D`，64 位配置使用 uint32 根参数与两个字组成的末维，物理字节数不变。Host 按最大 D=8 核对容量；独立转置 kernel 的 UB 不与排序模板相加。实际存活与复用按 [统一内存要求](../../generic/liveness-fusion.md#统一批次内存) 核算。
@@ -66,8 +93,9 @@ Sort、Argsort、TopK、KthValue 使用同一选路基线：insertion、two-stag
 
 | 路线或资源 | 预算 / 上限 | 含义 |
 |---|---|---|
-| SIMT 保留区 | 32768 字节；`U=cb.get_mem_size("ub")−32768` | 先扣除，不能重复用于模板缓冲 |
+| 保留区 | 使用 SIMT VF 的路线扣 32768 字节：`U=cb.get_mem_size("ub")−32768`；UB 归并在跨步输入时走 SIMT，example 统一扣除 | 先扣除，不能重复用于模板缓冲 |
 | 插入 | `B×Ncap×(D+S+4)≤U`，Ncap 为 dtype 插入上限 | value、key、uint32 index；B≤1024 |
+| UB 归并 | `live_one≤U`（含 1024 字节固定余量），见[UB 归并容量求解](#ub-归并容量求解) | 归并记录双缓冲、当前顺序、键、原值 |
 | 单核 Radix | `W×b+1024≤U`，W=align256(N)；输入 1/2 字节时 b=6/12，其余 b=2S+14 | 窄类型局部排列，或键/索引双缓冲 |
 | two-stage | `W×(2S+14)+1024≤U`，W=align256(B×N) | 键/索引双缓冲、排列、digit、byte_order 和桶起点 |
 | 局部计数域 | W≤65280 | uint16 计数上限 65535 内最大的 256 整数倍 |

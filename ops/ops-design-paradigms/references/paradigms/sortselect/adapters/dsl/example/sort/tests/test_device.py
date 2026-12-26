@@ -35,7 +35,9 @@ from sort_host import (
     ROUTE_RADIX_MORE_CORE,
     ROUTE_TWO_STAGE_INVERSE,
     ROUTE_TWO_STAGE_GROUPED,
+    ROUTE_MERGE_ONE_CORE,
 )
+from merge import ub_merge_plan
 
 
 @cb.kernel
@@ -100,12 +102,12 @@ class DeviceTests(unittest.TestCase):
                 values = torch.empty_like(x)
                 indices = torch.empty(x.shape, dtype=torch.int64, device=x.device)
                 active_rows = min(rows, groups) if groups > 0 else rows
-                count = active_rows * length if route == ROUTE_RADIX_MORE_CORE else 1
-                bins = (
-                    active_rows * ((length + width - 1) // width) * RADIX_BINS
-                    if route == ROUTE_RADIX_MORE_CORE
-                    else 1
-                )
+                if route == ROUTE_RADIX_MORE_CORE:
+                    count = active_rows * length
+                    bins = active_rows * ((length + width - 1) // width) * RADIX_BINS
+                else:
+                    count = 1
+                    bins = 1
                 key_dtype = (
                     dtype
                     if route == ROUTE_RADIX_MORE_CORE
@@ -113,14 +115,15 @@ class DeviceTests(unittest.TestCase):
                     if dtype in (torch.int64, torch.uint64)
                     else torch.uint32
                 )
+                index_dtype = torch.int64
                 workspace = [
                     torch.empty(n, dtype=d, device=x.device)
                     for n, d in [
                         (count, key_dtype),
-                        (count, torch.int64),
+                        (count, index_dtype),
                         (count, key_dtype),
-                        (count, torch.int64),
-                        (bins, torch.int64),
+                        (count, index_dtype),
+                        (bins, index_dtype),
                         (
                             active_rows
                             * (((length + width - 1) // width) + 1)
@@ -128,7 +131,7 @@ class DeviceTests(unittest.TestCase):
                             * cpu.element_size()
                             if route == ROUTE_RADIX_MORE_CORE
                             else 1,
-                            torch.int64,
+                            index_dtype,
                         ),
                     ]
                 ]
@@ -175,9 +178,90 @@ class DeviceTests(unittest.TestCase):
                     torch.npu.synchronize()
                     program.close()
 
+    def run_public(self, cpu, descending):
+        # 公开入口按当前选路执行并返回 (values, indices)，程序随返回关闭。
+        prepared = PreparedSort(cpu.npu(), descending=descending)
+        try:
+            results = prepared.run()
+            torch.npu.synchronize()
+            return results
+        finally:
+            torch.npu.synchronize()
+            prepared.close()
+
+    def run_direct(
+        self, route, cpu, width, groups, descending, inner=1, ordered_keys=False
+    ):
+        # 直接编译并启动单核路线（工作区仅占位），用于绕过公开选路核对指定模板。
+        x = cpu.npu()
+        values = torch.empty_like(x)
+        indices = torch.empty(x.shape, dtype=torch.int64, device=x.device)
+        key_dtype = (
+            torch.uint64 if cpu.dtype in (torch.int64, torch.uint64) else torch.uint32
+        )
+        workspace = [
+            torch.empty(1, dtype=dtype, device=x.device)
+            for dtype in (key_dtype, torch.int64, key_dtype, torch.int64)
+        ] + [torch.empty(1, dtype=torch.int64, device=x.device)] * 2
+        program = build_program(
+            cpu.dtype, route, width, groups, descending, ordered_keys=ordered_keys
+        )
+        try:
+            info = cb.get_platform_info(stream=torch.npu.current_stream(x.device))
+            rows = cpu.numel() // cpu.shape[-1]
+            program(
+                x.reshape(-1),
+                values.reshape(-1),
+                indices.reshape(-1),
+                *workspace,
+                rows,
+                cpu.shape[-1],
+                inner,
+                min(2, int(info.vector_core_num)),
+            )
+            torch.npu.synchronize()
+            return values, indices
+        finally:
+            torch.npu.synchronize()
+            program.close()
+
+    def test_merge_one_core_rejects_invalid_width(self):
+        # 单行容量是编译常量：按 64 条记录对齐且不超过归并树容量，groups 恒为 1，越界都在编译前拒绝。
+        with mock.patch("entry.cb.compile") as compile_program:
+            for groups in (0, 2):
+                with (
+                    self.subTest(groups=groups),
+                    self.assertRaisesRegex(ValueError, "groups == 1"),
+                ):
+                    build_program(
+                        torch.float32, ROUTE_MERGE_ONE_CORE, 256, groups, False
+                    )
+            for width, message in (
+                (224, "multiple of 64"),
+                (8192 + 64, "merge tree capacity"),
+            ):
+                with (
+                    self.subTest(width=width),
+                    self.assertRaisesRegex(ValueError, message),
+                ):
+                    build_program(torch.float32, ROUTE_MERGE_ONE_CORE, width, 1, False)
+            for dtype in (
+                torch.int8,
+                torch.uint8,
+                torch.int16,
+                torch.uint16,
+                torch.int32,
+                torch.uint32,
+                torch.int64,
+                torch.uint64,
+            ):
+                with self.assertRaisesRegex(ValueError, "floating dtype"):
+                    build_program(dtype, ROUTE_MERGE_ONE_CORE, 256, 1, False)
+            compile_program.assert_not_called()
+
     def test_unknown_route_rejected_before_compile(self):
         with mock.patch("entry.cb.compile") as compile_program:
-            for route in (-1, 0, 6):
+            for route in (-1, 0, 7, 8):
                 with (
                     self.subTest(route=route),
                     self.assertRaisesRegex(ValueError, "unknown Sort route"),
@@ -189,7 +273,7 @@ class DeviceTests(unittest.TestCase):
 
         def compile_unknown_route(*args):
             args = list(args)
-            args[-4] = 6
+            args[-5] = 8
             return original_compile(*args)
 
         with mock.patch("entry.cb.compile", side_effect=compile_unknown_route):
@@ -212,7 +296,7 @@ class DeviceTests(unittest.TestCase):
 
         def compile_multiple_rows(*args):
             args = list(args)
-            args[-2] = 2
+            args[-3] = 2
             return original_compile(*args)
 
         with mock.patch("entry.cb.compile", side_effect=compile_multiple_rows):
@@ -269,6 +353,10 @@ class DeviceTests(unittest.TestCase):
             (ROUTE_RADIX_ONE_CORE, torch.uint16, 3, 513, 768, 1),
             (ROUTE_TWO_STAGE_INVERSE, torch.float32, 149, 17, 1280, 74),
             (ROUTE_TWO_STAGE_GROUPED, torch.int32, 51, 65, 1792, 25),
+            # width 为单行容量、groups 恒为 1：覆盖尾块、16 位展开与浮点路径。
+            (ROUTE_MERGE_ONE_CORE, torch.float32, 3, 513, 576, 1),
+            (ROUTE_MERGE_ONE_CORE, torch.float16, 3, 1000, 1024, 1),
+            (ROUTE_MERGE_ONE_CORE, torch.bfloat16, 3, 300, 512, 1),
             (ROUTE_RADIX_MORE_CORE, torch.uint64, 2, 16385, 1024, 0),
             # 覆盖多个 tile、单元素尾块与宽计数 lookback 直调。
             (ROUTE_RADIX_MORE_CORE, torch.uint64, 1, 1025, 1024, 0),
@@ -286,6 +374,9 @@ class DeviceTests(unittest.TestCase):
             (ROUTE_RADIX_ONE_CORE, torch.uint16, 9, 513, 768, 1),
             (ROUTE_TWO_STAGE_INVERSE, torch.float32, 447, 17, 1280, 74),
             (ROUTE_TWO_STAGE_GROUPED, torch.int32, 153, 65, 1792, 25),
+            (ROUTE_MERGE_ONE_CORE, torch.float32, 9, 513, 576, 1),
+            (ROUTE_MERGE_ONE_CORE, torch.float16, 9, 513, 576, 1),
+            (ROUTE_MERGE_ONE_CORE, torch.bfloat16, 9, 513, 576, 1),
             (ROUTE_RADIX_MORE_CORE, torch.uint64, 6, 16385, 1024, 0),
             # 跨越原布局 outer 边界的批次、尾批一行及 Prefix 分支切换。
             (ROUTE_RADIX_MORE_CORE, torch.uint64, 9, 1025, 1024, 2),
@@ -299,8 +390,8 @@ class DeviceTests(unittest.TestCase):
             self.check_direct_schedule(ROUTE_TWO_STAGE_GROUPED, dtype, 7, 65, 512, 5)
 
     def test_local_lsd_float_payloads(self):
-        # 尾块和重复特殊值；按位检查 NaN payload、零符号与稳定原索引。
-        bits = torch.tensor(
+        # 尾块与重复特殊值；按位检查 NaN payload、零符号与稳定原索引；fp32 含 NaN 时用有序键方案。
+        nan_bits = torch.tensor(
             [
                 0,
                 -2147483648,
@@ -313,15 +404,58 @@ class DeviceTests(unittest.TestCase):
             ],
             dtype=torch.int32,
         ).repeat(65)[:513]
-        cpu = bits.view(torch.float32).reshape(1, -1)
+        finite_bits = torch.tensor(
+            [
+                0,
+                -2147483648,
+                0x7F800000,
+                -8388608,
+                0x7F7FFFFF,
+                -8388609,
+                1,
+                0x3F800000,
+            ],
+            dtype=torch.int32,
+        ).repeat(65)[:513]
+        for tag, bits in (("nan", nan_bits), ("finite", finite_bits)):
+            cpu = bits.view(torch.float32).reshape(1, -1)
+            for descending in (False, True):
+                expected_values, expected_ids = torch.sort(
+                    cpu, stable=True, descending=descending
+                )
+                for route, results in (
+                    (
+                        "merge",
+                        self.run_public(cpu, descending),
+                    ),
+                    (
+                        "radix",
+                        self.run_direct(
+                            ROUTE_RADIX_ONE_CORE, cpu, 768, 1, descending
+                        ),
+                    ),
+                ):
+                    with self.subTest(tag=tag, route=route, descending=descending):
+                        values, indices = results
+                        torch.npu.synchronize()
+                        self.assertTrue(torch.equal(indices.cpu(), expected_ids))
+                        self.assertTrue(
+                            torch.equal(
+                                values.cpu().view(torch.int32),
+                                expected_values.view(torch.int32),
+                            )
+                        )
+
+        # 内部数值比较方案（ordered_keys=False，不含 NaN，一遍完成）。
+        cpu = finite_bits.view(torch.float32).reshape(1, -1)
         for descending in (False, True):
             expected_values, expected_ids = torch.sort(
                 cpu, stable=True, descending=descending
             )
-            prepared = PreparedSort(cpu.npu(), descending=descending)
-            try:
-                self.assertEqual(prepared.route, "radix_one_core")
-                values, indices = prepared.run()
+            with self.subTest(tag="numeric", descending=descending):
+                values, indices = self.run_direct(
+                    ROUTE_MERGE_ONE_CORE, cpu, 576, 1, descending
+                )
                 torch.npu.synchronize()
                 self.assertTrue(torch.equal(indices.cpu(), expected_ids))
                 self.assertTrue(
@@ -330,9 +464,6 @@ class DeviceTests(unittest.TestCase):
                         expected_values.view(torch.int32),
                     )
                 )
-            finally:
-                torch.npu.synchronize()
-                prepared.close()
 
     def test_dma_key32_extrema(self):
         # DMA 原位构键必须按无符号位模式处理符号位和最大值。
@@ -344,6 +475,7 @@ class DeviceTests(unittest.TestCase):
             ]
             cpu = torch.tensor((numbers * 147)[:1025], dtype=dtype).reshape(1, -1)
             for descending in (False, True):
+                # 公开入口与单核 Radix 都经 load_keys32 构键，两条路径都要覆盖极值。
                 prepared = PreparedSort(cpu.npu(), descending=descending)
                 try:
                     self.assertEqual(prepared.route, "radix_one_core")
@@ -353,6 +485,11 @@ class DeviceTests(unittest.TestCase):
                 finally:
                     torch.npu.synchronize()
                     prepared.close()
+                values, indices = self.run_direct(
+                    ROUTE_RADIX_ONE_CORE, cpu, 1280, 1, descending
+                )
+                torch.npu.synchronize()
+                self.assert_result(cpu, values, indices, descending)
 
     def test_public_policy_boundaries(self):
         info = cb.get_platform_info(stream=torch.npu.current_stream())
@@ -367,15 +504,44 @@ class DeviceTests(unittest.TestCase):
             ((torch.int8, torch.uint8), 3, 2, 8),
         ]:
             for dtype in dtypes:
+                # 整数键走单核 Radix。
                 for per_core, route in [
                     (insertion_gate - 1, "radix_one_core"),
                     (insertion_gate, "insertion"),
                     (two_stage_gate, "two_stage"),
                 ]:
                     cases.append((dtype, length, (per_core - 1) * cores + 1, route))
-        # 浮点档位保留语言差异：DSL 尚无 MergeSort 回退。
+        # 浮点键整行可驻留 UB 时走单核归并；其余走 Radix。
+        usable = cb.get_mem_size("ub") - SIMT_SCRATCH_BYTES
+        f32_fallback = next(
+            length
+            for length in range(1024, 65281, 32)
+            if ub_merge_plan(length, 4, usable) is None
+        )
+        i32_fallback = f32_fallback
         for dtype, length, rows, route in [
             (torch.float32, 8, 1, "insertion"),
+            (torch.float32, 4352, 3, "merge_one_core"),
+            (torch.float32, f32_fallback - 32, 1, "merge_one_core"),
+            (torch.float32, f32_fallback, 1, "radix_one_core"),
+            (torch.float32, f32_fallback, 2, "radix_one_core"),
+            (torch.int64, 4352, 1, "radix_one_core"),
+            # 整数键走 Radix。
+            (torch.int32, i32_fallback - 32, 1, "radix_one_core"),
+            (torch.int32, i32_fallback, 1, "radix_one_core"),
+            (torch.int32, i32_fallback, 2, "radix_one_core"),
+            (torch.int32, 12288, 1, "radix_more_core"),
+            (torch.int32, 12288, 2, "radix_more_core"),
+            (torch.int32, 12288, 8, "radix_more_core"),
+            (torch.int32, 9000, 2, "radix_one_core"),
+            (torch.int64, 12288, 1, "radix_more_core"),
+            (torch.int16, 4096, 3, "radix_one_core"),
+            (torch.int16, 12288, 1, "radix_one_core"),
+            (torch.int16, 12288, 2, "radix_one_core"),
+            (torch.int16, 16368, 1, "radix_one_core"),
+            (torch.float16, 2048, 2, "merge_one_core"),
+            (torch.bfloat16, 2048, 2, "merge_one_core"),
+            (torch.int8, 4096, 3, "radix_one_core"),
             (torch.float32, 25, cores * 64, "two_stage"),
             (torch.float32, 256, cores * 64, "two_stage"),
             (torch.float16, 33, cores * 64, "two_stage"),
@@ -710,12 +876,15 @@ class DeviceTests(unittest.TestCase):
             program.close()
 
     def test_int64_uint64_boundaries(self):
-        self.check_int64_uint64_boundaries(1025, "radix_one_core")
+        # 公开入口走 UB 归并；另直调单核 Radix。
+        self.check_int64_uint64_boundaries(
+            1025, "radix_one_core", direct_radix_width=1280
+        )
 
     def test_more_core_dma_int64_uint64_boundaries(self):
         self.check_int64_uint64_boundaries(8193, "radix_more_core")
 
-    def check_int64_uint64_boundaries(self, length, route):
+    def check_int64_uint64_boundaries(self, length, route, direct_radix_width=None):
         words = [
             0,
             1,
@@ -748,6 +917,12 @@ class DeviceTests(unittest.TestCase):
                 finally:
                     torch.npu.synchronize()
                     prepared.close()
+                if direct_radix_width:
+                    values, indices = self.run_direct(
+                        ROUTE_RADIX_ONE_CORE, cpu, direct_radix_width, 1, descending
+                    )
+                    torch.npu.synchronize()
+                    self.assert_result(cpu, values, indices, descending)
 
     def test_rectangular_transpose_boundaries(self):
         # NDDMA、紧凑写回、SIMT 回退及长块门槛；同一编译程序复用不同形状。
@@ -942,6 +1117,7 @@ class DeviceTests(unittest.TestCase):
             torch.int64,
             torch.uint64,
         }
+        # 浮点 16 位命中插入；其余走单核 Radix。
         for dtype in SUPPORTED_DTYPES:
             pattern = patterns.get(dtype)
             if pattern is None:

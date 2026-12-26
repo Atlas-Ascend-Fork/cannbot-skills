@@ -38,6 +38,8 @@
 | `sort_small_axis_two_stage.py` | `SmallAxisTwoStage.__call__` | 合批键/索引 LSD、inverse 计秩或稳定行号分组（公开单字节，低层 B>256 为两字节）、SIMT 原值回读 |
 | `sort_radix_one_core.py` | `RadixOneCore.__call__`、`NarrowRadixOneCore.__call__` | 32/64 位键/索引双缓冲，以及 1/2 字节局部排列与原值恢复 |
 | `sort_radix_more_core.py` | `clear_states`、`prepare_digits`、`load_value_tile`、`extract_value_digit`、`load_digit_word`、`histogram`、`scatter` | DMA/SIMD 构键、统计、无等待 lookback、稳定散射与同步 |
+| `merge.py` | `ub_merge_plan`、`merge_tree_plan`/`run_merge_tree`、`build_keys` | `vbitsort`/`vmrgsort4` 接口上限、按 4 路归并逐层生成每级操作（等长 4 路组用 repeat 打包）、向量构键与单行容量求解 |
+| `sort_merge_one_core.py` | `MergeOneCore` | 浮点键逐遍 `vbitsort` + 4 路归并树 `vmrgsort4`，记录的 index 保存元素在原序列中的位置，向量构键与写回；fp32 有序键 2 遍，内部 `ordered_keys=False` 可走数值比较 1 遍 |
 | `sort_transpose.py` | `SortTranspose`、`transpose_entry` | 调用层输入布局规范化和输出还原 |
 
 模板组织见 [实现指南](adapters/dsl/implementation-guide.md)，dtype 档位、恢复策略与容量公式见 [Tiling](adapters/dsl/tiling.md)。Sort、Argsort、TopK、KthValue 按 [统一输出映射](generic/output-mapping.md) 配置输出字段和名次区间。

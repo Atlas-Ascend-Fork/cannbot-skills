@@ -10,7 +10,8 @@
 """块内稳定 Radix：按 toolkit Sort 的阶段组织 DSL 实现。
 
 源码映射与语义差异见 ../../toolkit-radix-port.md。
-这里是组合式 DSL 原语，不依赖尚未提供的高阶 Sort API。
+这里是组合式 DSL 原语，不调用原生 Sort API（`vbitsort`/`vmrgsort4`）；
+原生 Sort 的 UB 归并用法见 merge.py 与 sort_merge_one_core.py。
 """
 
 import cannbotdsl as cb
@@ -72,6 +73,7 @@ def eight_bits_sort(digits, byte_order, length):
     with cb.vf(mode="simd"):
         for step in cb.range_constexpr(BYTE_PARTITION_PASSES):
             mask8 = reg.create_mask(pattern="all", elem_bits=8)
+            # 每轮由 init 初始化本轮压缩写入，返回参数传给本轮每个 vsqueeze 调用，finalize 结束本轮写入。
             cursor = reg.vsqueeze_and_storeunalign_init(byte_order)
             for chunk in range((length + VECTOR_BYTES - 1) // VECTOR_BYTES):
                 source = reg.vload(digits, chunk * VECTOR_BYTES)

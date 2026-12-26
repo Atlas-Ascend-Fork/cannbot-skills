@@ -11,13 +11,13 @@
 | two-stage rank-inverse | [两阶段 Kernel](templates/two-stage/kernel-template.md#2-逆映射恢复)：批次 LSD → inverse → 行内秩 | 按原输入恢复 value/index，无第二次排序；门槛与[两阶段 Tiling](templates/two-stage/tiling.md)配套 |
 | two-stage stable row grouping | [同一模板的行号分组分支](templates/two-stage/kernel-template.md#3-稳定行号分组)：批次 LSD → 行号键 → 稳定分组 → 恢复 | 第二次始终升序；键的表示范围与载体 S 分开 |
 | radix more-core | [多核 Kernel](templates/radix-more-core/kernel-template.md)：Histogram → 局部排列/lookback/Scatter → 末轮恢复 | 单次 launch 的全核阶段屏障，按活跃行容量复用 GM scratch |
-| MergeSort（内部 Sort32/MrgSort 原语） | 尚未适配 | 无归并模板；指定归并路线时报告缺口，不静默替换算法 |
+| UB 归并（vbitsort 分组 + 4 路归并树 vmrgsort4） | [UB 归并 Kernel](templates/ub-merge/kernel-template.md)：向量构键 → 浮点键按 16 位比较段逐遍 `vbitsort` + 4 路归并树 `vmrgsort4`（等值保持输入次序，记录的 index 保存元素在原序列中的位置）→ 抽出顺序 → 向量写回；整行驻留 UB 时单核 | 使用原生 Sort32/MrgSort（`vbitsort`/`vmrgsort4`），排序与归并在 UB 内完成；单行容量按 [容量求解](tiling.md#ub-归并容量求解) 求得 |
 
 Host 选路顺序、完整 dtype 档位、恢复分支和批次均衡集中见 [选路与容量](tiling.md)。算法的位宽/容量硬约束与本例实现策略分开使用。
 
 ## 模板组织与读取
 
-通用算法见 [compute-flow](../../generic/compute-flow.md)；本层按四类算法分别维护 `templates/<算法>/tiling.md`、`dag-buffers.md`、`kernel-template.md`。先按文档计算批次、块长、索引与资源，再在实现中核对绑定。`entry.py` 对应公开接口与 Tiling，`sort_host.py` 对应 Host 分派，`sort_common.py`/`radix.py` 对应[保序键与局部 Radix](local-radix.md)。文件和函数定位见[实现导航](../../source-map.md#cannbotdsl)。
+通用算法见 [compute-flow](../../generic/compute-flow.md)；本层按各类算法（含 UB 归并）分别维护 `templates/<算法>/tiling.md`、`dag-buffers.md`、`kernel-template.md`。先按文档计算批次、块长、索引与资源，再在实现中核对绑定。`entry.py` 对应公开接口与 Tiling，`sort_host.py` 对应 Host 分派，`sort_common.py`/`radix.py` 对应[保序键与局部 Radix](local-radix.md)。文件和函数定位见[实现导航](../../source-map.md#cannbotdsl)。UB 归并路线：[merge.py](example/sort/merge.py) 的 `ub_merge_plan` 求单行容量，`merge.py` 另提供生成 4 路归并逐级操作的 `merge_tree_plan`、`run_merge_tree` 与向量构键 `build_keys`，[sort_merge_one_core.py](example/sort/sort_merge_one_core.py) 的 `MergeOneCore` 为 Kernel。
 
 32/64 位单核 Radix 与 two-stage 复用 `sort_local_keys`；1/2 字节单核 `NarrowRadixOneCore` 直接调用一/两次 `radix_permutation` 并组合排列，不分配该 helper 的键/索引双缓冲。two-stage 的逆映射与稳定行号分组在同一模板中编译期选型；多核 Radix 在同一文件中组织批首清零、Histogram，以及融合局部排列/lookback 的 Scatter；没有独立 Prefix 调用。
 
@@ -31,14 +31,15 @@ Host 选路顺序、完整 dtype 档位、恢复分支和批次均衡集中见 [
 | 2 单核 Radix | align256(N) / 1 | row=c+k×blocks | D=1：SIMT digit→一次排列→整数反变换；D=2：原始 UB 值→两次排列组合；D=4/8：连续 32 位 DMA+SIMD / 其余 SIMT 构键→逐字节键/索引双缓冲→SIMT 按最终索引回读 GM |
 | 4/5 两阶段 | align256(BN) / B | batch=c+k×blocks | 连续 32 位 DMA+SIMD / 其余 SIMT 构键→共用局部 SIMD LSD；4 以 inverse 计秩，5 以行号键做单字节 LSD；两者都用 SIMT 回读原输入并恢复输出 |
 | 3 多核 Radix | T / P_act，0 表示全 M 行直调 | 每批 task=c+k×blocks，task=row×K+tile | 清零全部 digit 状态并汇合；每轮 Histogram 后汇合，局部排列/lookback/Scatter 融合；非末轮与批次复用前汇合 |
+| 6 单核 UB 归并 | 单行容量 width | row=c+k×blocks，每核逐行 | DMA+向量构键（跨步输入用 SIMT）→ 浮点键比较（fp16/bf16 1 遍；fp32 有序键 2 遍，内部 `ordered_keys=False` 可走数值比较 1 遍）：vbitsort + 4 路归并树 vmrgsort4 → vload_deinterleave 抽出顺序 → 向量收集原值并交织 int64 索引，DMA 写回 |
 
-1/4/5 的 blocks=min(C,ceil(M/B))，2 为 min(C,M)，3 为 min(C,MK)，每批仅处理有效行。公开入口一律传 inner=1；低层 strided 调用按各模板的原布局地址公式处理。公开输出索引为 int64 原轴坐标，不能加入行基址。
+1/4/5 的 blocks=min(C,ceil(M/B))，2 和 6 为 min(C,M)，3 为 min(C,MK)，每批仅处理有效行。公开入口一律传 inner=1；低层 strided 调用按各模板的原布局地址公式处理。公开输出索引为 int64 原轴坐标，不能加入行基址。
 
-这四类模板均没有调用原生高阶 Sort。AscendC 的原生 Sort、Queue/DMA 原值侧或 Gather/Cast 不能仅凭算法名直接映射成本例机制；具体原语、缓冲和同步分别沿上述模板核对。
+只有 UB 归并模板调用原生 Sort32/MrgSort（`vbitsort`/`vmrgsort4`），其余模板组合下层原语；AscendC 原生 Sort、Queue/DMA 原值侧或 Gather/Cast 不能仅凭算法名直接映射成本例机制，具体原语、缓冲和同步沿上述模板核对。插入与两阶段路线未选中后，浮点键整行可驻留 UB 时默认走单核归并，其余键走 Radix；整条序列超出单核容量或跨独立序列由 Radix 承担，回退规则见[选路与容量](tiling.md)。
 
 ## 路线命名与非末轴布局
 
-所有输出配置共用四类排序主体，不提供独立 Sort32 或按长轴/短轴划分的非末轴模板。布局按 [统一判定](../../generic/shape-preprocessing.md#物理转置的判定与验收) 处理：连续尾轴直接使用，等价布局必须 reshape，仅 N>1 且 I>1 时通过 [SortTranspose](example/sort/sort_transpose.py) 将输入 `[O,N,I]` 物化为 `[O,I,N]`，主体按 I=1 处理。输出 `[O,I,L]` 仅 L>1 且 I>1 时物理转回 `[O,L,I]`，否则 reshape，再按接口处理 keepdim。索引值仍为原轴坐标。
+所有输出配置共用各排序主体（插入/两阶段/UB 归并/单核与多核 Radix），不提供独立 Sort32 或按长轴/短轴划分的非末轴模板。布局按 [统一判定](../../generic/shape-preprocessing.md#物理转置的判定与验收) 处理：连续尾轴直接使用，等价布局必须 reshape，仅 N>1 且 I>1 时通过 [SortTranspose](example/sort/sort_transpose.py) 将输入 `[O,N,I]` 物化为 `[O,I,N]`，主体按 I=1 处理。输出 `[O,I,L]` 仅 L>1 且 I>1 时物理转回 `[O,L,I]`，否则 reshape，再按接口处理 keepdim。索引值仍为原轴坐标。
 
 Sort example 的 L=N，`PreparedSort.needs_transpose` 控制输入及两份输出；生成其他输出区间时分别判断 N 与 L，不能把 example 的同一布尔标志直接用于全部输出。设计、编码与验收核对实际布局转置次数，尾轴和等价布局必须为零，不能只检查结果精度。
 
@@ -68,7 +69,7 @@ with cb.vf(mode="simt", thread=256):
 
 L=1 时，上述线程在行间分工；B=1 也使用同一表达。对原本合批的路线，不在外层添加 row 循环逐行执行这段 VF，也不为迁就单行写回而把 Host 批次改为 1；必要分块及例外依据见 [通用批处理约束](../../generic/output-mapping.md#保持批处理粒度)。保留原模板的 VF/UB 消费者完成依赖，按批次或容量块复用缓冲，不改成逐行等待。
 
-该片段适用于已有最终 UB 索引的路线。插入可直接写出对应原值；two-stage 先恢复行归属和行内 rank，逆映射建表与必要比较仍覆盖完整 N，不能将其循环上限换成 L。已有恢复与 GM 写回融合的模板保留融合，在确定行内 rank 后应用区间，不为套用该片段额外落盘完整结果。32/64 位单核 Radix 按轮次奇偶选择最终索引 buffer；1/2 字节使用局部排列，最终原位置分别为 A[p] 或 A[B[p]]；归并尚未适配。多核最后 Scatter 使用相同映射，其他轮不裁剪：
+该片段适用于已有最终 UB 索引的路线。插入可直接写出对应原值；two-stage 先恢复行归属和行内 rank，逆映射建表与必要比较仍覆盖完整 N，不能将其循环上限换成 L。已有恢复与 GM 写回融合的模板保留融合，在确定行内 rank 后应用区间，不为套用该片段额外落盘完整结果。32/64 位单核 Radix 按轮次奇偶选择最终索引 buffer；1/2 字节使用局部排列，最终原位置分别为 A[p] 或 A[B[p]]；UB 归并由 `vload_deinterleave` 从 8B 记录抽出最终索引，按同一区间映射写回。多核最后 Scatter 使用相同映射，其他轮不裁剪：
 
 ```python
 if final_pass:
@@ -94,7 +95,7 @@ workspace 按批内行号 r 寻址，输入/输出按 `row_start+r` 寻址；每
 
 全部 UB 公式、对齐和位宽上限见 [容量预算](tiling.md#容量预算)，行号分组与恢复分支的约束见同页。
 
-四类模板和转置均用显式 Layout 分配 UB：`cb.Buffer(cb.MemLoc.UB, dtype, cb.make_layout((elements,)))`。构造参数顺序为内存位置、dtype、Layout；shape 元组须先经 `make_layout`，不能作为 dtype 参数或直接替代 Layout。Tensor 的逻辑长度、实际 stride 与存储 dtype 一并核对，分配表达变化不改变原有容量公式和同步。
+各排序模板和转置均用显式 Layout 分配 UB：`cb.Buffer(cb.MemLoc.UB, dtype, cb.make_layout((elements,)))`。构造参数顺序为内存位置、dtype、Layout；shape 元组须先经 `make_layout`，不能作为 dtype 参数或直接替代 Layout。Tensor 的逻辑长度、实际 stride 与存储 dtype 一并核对，分配表达变化不改变原有容量公式和同步。
 
 键保留原 dtype 的排序语义，LSD 只处理有效字节宽度。浮点正负零等键、NaN 同键；32/64 位单核和 two-stage 按索引回读原输入，多核逐轮搬移原值并直接输出，16 位单核从原始 UB 值恢复，均保留 payload；全局地址使用 int64，前缀按单行 N 选择 int32/int64。本例的 uint64 字节提取使用 32 位分字实现，SIMT 路径见 `radix_digit`，多核连续 SIMD 路径见 `load_digit_word`。
 

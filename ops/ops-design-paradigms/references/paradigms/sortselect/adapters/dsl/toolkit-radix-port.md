@@ -7,6 +7,8 @@ toolkit 的 `asc/impl/adv_api/detail/sort/sort/sort_impl.h` 中，带输出索�
 局部排列更新值和索引。该文件是内部实现，只用于阅读算法，不作为生成工程的直接 include。
 入口为 `asc/include/adv_api/sort/sort.h`。
 
+> **选路提示**：插入与两阶段路线未选中时，浮点键整行可驻留 UB 时默认采用 `vbitsort`+`vmrgsort4` UB 归并，其余键默认走 Radix（依据见[选路与容量](tiling.md#ub-归并容量求解)）。本文 Radix 阶段映射是 Radix 各路线的实现参照。
+
 [radix.py](example/sort/radix.py) 按下面的阶段组织 DSL 组合原语；它不是 DSL
 提供的原生高阶 Sort API。共用 `sort_local_keys` 的字节提取、字节排列及 key/index
 重排均使用 SIMD；连续 32 位输入的构键采用 DMA+SIMD，其余构键、输出恢复和窄类型特化仍含 SIMT。阶段对应不代表指令、缓冲布局或性能已与 toolkit 等价。

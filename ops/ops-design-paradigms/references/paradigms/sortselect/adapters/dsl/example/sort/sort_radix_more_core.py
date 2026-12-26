@@ -71,6 +71,9 @@ class RadixMoreCore:
         self.scatter_bases = cb.Buffer(
             cb.MemLoc.UB, counter_type, cb.make_layout((RADIX_BINS,))
         )
+        # 全核阶段屏障：先用 vec_pipe_barrier 等本核全部流水，
+        # 再由所有参与核各 arrive 一次、wait 一次；空闲核同样参加。
+        self.sync = cb.BlockSync("all_vec_to_vec", flag_id=0)
 
     def __call__(
         self,
@@ -99,7 +102,9 @@ class RadixMoreCore:
             # 屏障位于任务分支之外，空闲核也必须参加；末轮直接写最终输出。
             tiles = (length + self.tile_size - 1) // self.tile_size
             self.clear_states(states, valid_rows, tiles, blocks)
-            cb.global_sync_all()
+            cb.vec_pipe_barrier(cb.PIPE.ALL)
+            self.sync.arrive(cb.PIPE.V)
+            self.sync.wait(cb.PIPE.S)
             for byte_index in cb.range_constexpr(dtype_bytes(self.dtype)):
                 if byte_index % 2 == 0:
                     self.histogram(
@@ -130,7 +135,9 @@ class RadixMoreCore:
                         False,
                     )
                 # lookback 的回退读取与全局桶起点都依赖完整统计。
-                cb.global_sync_all()
+                cb.vec_pipe_barrier(cb.PIPE.ALL)
+                self.sync.arrive(cb.PIPE.V)
+                self.sync.wait(cb.PIPE.S)
                 if byte_index % 2 == 0:
                     self.scatter(
                         x,
@@ -171,10 +178,14 @@ class RadixMoreCore:
                     )
                 if byte_index + 1 < dtype_bytes(self.dtype):
                     # 下一字节开始读取前，所有散射目标必须写入完成。
-                    cb.global_sync_all()
+                    cb.vec_pipe_barrier(cb.PIPE.ALL)
+                    self.sync.arrive(cb.PIPE.V)
+                    self.sync.wait(cb.PIPE.S)
             # 最后 Scatter 仍读取共享 hist/states，全部核完成后才复用。
             if row_start + batch_rows < rows:
-                cb.global_sync_all()
+                cb.vec_pipe_barrier(cb.PIPE.ALL)
+                self.sync.arrive(cb.PIPE.V)
+                self.sync.wait(cb.PIPE.S)
 
     @cb.jit
     def load_value_tile(

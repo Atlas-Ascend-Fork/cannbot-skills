@@ -20,6 +20,7 @@ from sort_common import (
     LOCAL_RADIX_COUNT_MAX,
     RADIX_BINS,
     DEFAULT_RADIX_TILE,
+    dtype_bytes,
     INSERTION_MAX_BATCH_ROWS,
     LOCAL_RADIX_ALIGNMENT,
     SIMT_SCRATCH_BYTES,
@@ -31,6 +32,7 @@ from sort_host import (
     ROUTE_RADIX_MORE_CORE,
     ROUTE_TWO_STAGE_INVERSE,
     ROUTE_TWO_STAGE_GROUPED,
+    ROUTE_MERGE_ONE_CORE,
     sort_entry,
     validate_route,
 )
@@ -40,6 +42,7 @@ from sort_transpose import (
     transpose_entry,
     transpose_buffer_elements,
 )
+from merge import ub_merge_plan
 
 SUPPORTED_DTYPES = (
     torch.float16,
@@ -75,7 +78,7 @@ INSERTION_TIERS = {
 INSERTION_LIMIT = {dtype: tiers[-1][0] for dtype, tiers in INSERTION_TIERS.items()}
 
 
-# 整数档位与 AscendC 的 kSmallAxisRules 对齐；DSL 尚未适配 MergeSort，浮点类型沿用本实现的两阶段档位。
+# 整数档位与 AscendC 的 kSmallAxisRules 对齐；浮点类型沿用本实现的两阶段档位。
 # 先选择首个匹配轴长的档位，再检查并发门槛；缓冲容量约束由各语言实现分别检查。
 TWO_STAGE_TIERS = {
     torch.int64: ((15, 8), (128, 4), (512, 8)),
@@ -146,21 +149,34 @@ def two_stage_batch(dtype, length, rows, cores, usable):
     return best
 
 
-def build_program(dtype, route, width, groups, descending, narrow_counts=False):
-    """编译排序；直接调用默认 int64 工作区，受限轴长可显式选择 int32。"""
-    validate_route(route, groups)
+def build_program(
+    dtype, route, width, groups, descending, narrow_counts=False, ordered_keys=False
+):
+    """编译排序；直接调用默认 int64 工作区，受限轴长可显式选择 int32。
+
+    ordered_keys 仅作用于 fp32 MergeOneCore：False 走数值比较 1 遍（输入不含 NaN 的内部方案），
+    公开 Sort 对 fp32 传入 True 走有序键 2 遍（±0 与 NaN 同键）；其他路线忽略该内部开关。
+    """
+    validate_route(
+        route,
+        groups,
+        width,
+        dtype in (torch.float16, torch.bfloat16, torch.float32),
+    )
+    ordered_keys = bool(ordered_keys) and (
+        route == ROUTE_MERGE_ONE_CORE and dtype == torch.float32
+    )
     elements = cb.Dim("elements", min=1, max=2**63 - 1)
     scratch = cb.Dim("scratch", min=1, max=2**63 - 1)
     bins = cb.Dim("bins", min=1, max=2**63 - 1)
     states = cb.Dim("states", min=1, max=2**63 - 1)
     value_spec = cb.TensorSpec((elements,), DSL_DTYPES[dtype])
     output_indices = cb.TensorSpec((elements,), cb.dtypes.int64)
-    key_spec = cb.TensorSpec(
-        (scratch,),
-        DSL_DTYPES[dtype]
-        if route == ROUTE_RADIX_MORE_CORE
-        else key_dtype(DSL_DTYPES[dtype]),
-    )
+    if route == ROUTE_RADIX_MORE_CORE:
+        workspace_dtype = DSL_DTYPES[dtype]
+    else:
+        workspace_dtype = key_dtype(DSL_DTYPES[dtype])
+    key_spec = cb.TensorSpec((scratch,), workspace_dtype)
     counter_dtype = cb.dtypes.int32 if narrow_counts else cb.dtypes.int64
     index_spec = cb.TensorSpec((scratch,), counter_dtype)
     bin_spec = cb.TensorSpec((bins,), counter_dtype)
@@ -183,11 +199,12 @@ def build_program(dtype, route, width, groups, descending, narrow_counts=False):
         cb.dtypes.int64,
         cb.dtypes.int64,
         cb.dtypes.int64,
-        # 编译参数：路线、局部宽度、批次行数、方向。
+        # 编译参数：路线、局部宽度、批次行数、方向、浮点数值比较方案。
         route,
         width,
         groups,
         descending,
+        ordered_keys,
     )
 
 
@@ -305,6 +322,7 @@ class PreparedSort:
                 raise RuntimeError("insufficient UB for insertion Sort")
             tasks = (rows + groups - 1) // groups
         else:
+            # 浮点键整条序列可驻留 UB 时走单核归并；其余走 Radix。
             width = (
                 (length + LOCAL_RADIX_ALIGNMENT - 1) // LOCAL_RADIX_ALIGNMENT
             ) * LOCAL_RADIX_ALIGNMENT
@@ -317,7 +335,25 @@ class PreparedSort:
                 else 2 * key_bytes + 14
             )
             required = width * local_bytes + 1024
-            if width <= LOCAL_RADIX_COUNT_MAX and required <= usable:
+            radix_one_feasible = (
+                width <= LOCAL_RADIX_COUNT_MAX and required <= usable
+            )
+            merge_float = x.dtype in (
+                torch.float16,
+                torch.bfloat16,
+                torch.float32,
+            )
+            merge_one = (
+                ub_merge_plan(length, x.element_size(), usable)
+                if merge_float
+                else None
+            )
+            if merge_one is not None:
+                route = ROUTE_MERGE_ONE_CORE
+                self.route = "merge_one_core"
+                width, groups = merge_one
+                tasks = rows
+            elif radix_one_feasible:
                 route = ROUTE_RADIX_ONE_CORE
                 self.route = "radix_one_core"
                 groups = 1
@@ -329,7 +365,9 @@ class PreparedSort:
                 # UB 包含局部排列、digit、原值和索引 tile。
                 # 固定预算覆盖桶偏移、scatter bases 和对齐；两波任务是并发策略门槛。
                 # 候选升序排列，覆盖赋值后留下满足容量与并发门槛的最大块。
-                radix_tile_bytes = 6 + x.element_size() + (4 if length < 2**30 else 8)
+                radix_tile_bytes = (
+                    6 + x.element_size() + (4 if length < 2**30 else 8)
+                )
                 for candidate in GLOBAL_RADIX_TILES:
                     candidate_tasks = rows * ((length + candidate - 1) // candidate)
                     if (
@@ -360,24 +398,20 @@ class PreparedSort:
             if rows >= 2 * target_rows:
                 self.active_rows = target_rows
                 groups = target_rows
-        count = self.active_rows * length if route == ROUTE_RADIX_MORE_CORE else 1
-        bins = (
-            self.active_rows * tiles * RADIX_BINS
-            if route == ROUTE_RADIX_MORE_CORE
-            else 1
-        )
-        states_count = (
-            self.active_rows * (tiles + 1) * RADIX_BINS * x.element_size()
-            if route == ROUTE_RADIX_MORE_CORE
-            else 1
-        )
-        torch_key_dtype = (
-            x.dtype
-            if route == ROUTE_RADIX_MORE_CORE
-            else torch.uint64
-            if key_bytes == 8
-            else torch.uint32
-        )
+        if route == ROUTE_RADIX_MORE_CORE:
+            count = self.active_rows * length
+            bins = self.active_rows * tiles * RADIX_BINS
+            states_count = (
+                self.active_rows * (tiles + 1) * RADIX_BINS * x.element_size()
+            )
+            torch_key_dtype = x.dtype
+        else:
+            count = 1
+            bins = 1
+            states_count = 1
+            torch_key_dtype = (
+                torch.uint64 if key_bytes == 8 else torch.uint32
+            )
         # 计数、前缀和原轴索引均限制在单行 N 内，保留 int32 累加余量。
         # 行号、GM 地址和最终输出索引仍为 int64；大轴保留宽工作区。
         narrow_counts = route == ROUTE_RADIX_MORE_CORE and length < 2**30
@@ -426,8 +460,9 @@ class PreparedSort:
             )
         # 公开入口经布局规范化后始终传 inner=1；低层 Kernel 的跨步寻址仅供直接调用。
         self.runtime_shape = rows, length, 1, blocks
+        ordered_keys = x.dtype == torch.float32 and route == ROUTE_MERGE_ONE_CORE
         self.program = build_program(
-            x.dtype, route, width, groups, descending, narrow_counts
+            x.dtype, route, width, groups, descending, narrow_counts, ordered_keys
         )
 
     def run(self):
@@ -486,6 +521,8 @@ def export_sort_example():
     with build_program(torch.int32, ROUTE_TWO_STAGE_GROUPED, 1792, 25, False):
         pass
     with build_program(torch.float32, ROUTE_RADIX_MORE_CORE, 8192, 224, True, True):
+        pass
+    with build_program(torch.float32, ROUTE_MERGE_ONE_CORE, 2048, 1, False):
         pass
 
 

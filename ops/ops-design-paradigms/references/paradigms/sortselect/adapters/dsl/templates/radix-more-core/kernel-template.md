@@ -7,14 +7,16 @@
 ```text
 for row_start in [0,M), step=P_act:
   clear 本批全部 D 轮的 lookback 状态与全局桶起点
-  global_sync_all
+  block_sync
   for byte in [0,D):
     Histogram：构造 digit → SIMD histogram → 发布频数、原子累加桶起点
-    global_sync_all
+    block_sync
     Scatter：重载 digit → 稳定局部 permutation → lookback → 成对散射原值/id
-    若有下一 digit：global_sync_all
-  若有下一批：global_sync_all
+    若有下一 digit：block_sync
+  若有下一批：block_sync
 ```
+
+`block_sync` 先 `vec_pipe_barrier(PIPE.ALL)` 等本核全部流水，再执行 `BlockSync("all_vec_to_vec")` 的 `arrive(PIPE.V)` 与 `wait(PIPE.S)`，每个参与核各一次。
 
 每批 digit 内为 `2D−1` 次全核屏障，另有一次批首初始化屏障；批间复用另计。屏障在任务分支外，所有启动核以相同次数参加。最后一轮直接恢复最终值和 int64 原轴索引，不增加恢复 kernel。
 
