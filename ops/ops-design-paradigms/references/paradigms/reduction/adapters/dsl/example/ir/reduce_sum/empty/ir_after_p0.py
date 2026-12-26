@@ -1,0 +1,127 @@
+# -----------------------------------------------------------------------------------------------------------
+# Copyright (c) 2026 Huawei Technologies Co., Ltd.
+# This program is free software, you can redistribute it and/or modify it under the terms and conditions of
+# CANN Open Software License Agreement Version 2.0 (the "License").
+# Please refer to the License for details. You may not use this file except in compliance with the License.
+# THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED,
+# INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
+# See LICENSE in the root of the software repository for the full text of the License.
+# -----------------------------------------------------------------------------------------------------------
+
+"""ReduceSum empty P0 IR（ir_after_p0）。
+
+P0 参考：0。
+"""
+
+from dataclasses import dataclass
+
+import numpy as np
+
+MAX_RANK = 8
+SUPPORTED_DTYPES = (np.float32, np.float16)
+UB_SIZE = 256 * 1024
+UB_RESERVED = 16 * 1024
+VECTOR_CORE_NUM = 56
+
+
+def host(fn):
+    return fn
+
+
+def kernel(fn):
+    return fn
+
+
+def reduce_sum_dag(x, axes):
+    return np.sum(x, axis=tuple(axes))
+
+
+@dataclass
+class Meta:
+    shape: tuple
+    axes: tuple
+    pattern: str
+    a_axes: tuple
+    r_axes: tuple
+    a_shape: tuple
+    r_shape: tuple
+    out_shape: tuple
+    a_total: int
+    r_total: int
+    is_empty_a: bool
+    is_empty_r: bool
+
+
+def _prod(values):
+    result = 1
+    for value in values:
+        result *= int(value)
+    return result
+
+
+def _axes_tuple(shape, axes):
+    ndim = len(shape)
+    for axis in axes:
+        if not -ndim <= int(axis) < ndim:
+            raise ValueError(f"axis 越界: {axis}, rank={ndim}")
+    normalized = tuple(sorted({int(axis) % ndim for axis in axes}))
+    if not normalized:
+        raise ValueError("至少需要一个归约轴")
+    return normalized
+
+
+@host
+def preprocess(x, axes):
+    shape = tuple(int(size) for size in x.shape)
+    if not 1 <= len(shape) <= MAX_RANK:
+        raise ValueError(f"rank 必须在 [1, {MAX_RANK}]")
+    if np.dtype(x.dtype) not in SUPPORTED_DTYPES:
+        raise ValueError(f"不支持的 dtype: {x.dtype}")
+    normalized = _axes_tuple(shape, axes)
+    pattern = "".join("R" if i in normalized else "A" for i in range(len(shape)))
+    a_axes = tuple(i for i, p in enumerate(pattern) if p == "A")
+    r_axes = tuple(i for i, p in enumerate(pattern) if p == "R")
+    a_shape = tuple(shape[i] for i in a_axes)
+    r_shape = tuple(shape[i] for i in r_axes)
+    out_shape = tuple(shape[i] for i in a_axes)
+    a_total = _prod(a_shape)
+    r_total = _prod(r_shape)
+    return Meta(
+        shape,
+        normalized,
+        pattern,
+        a_axes,
+        r_axes,
+        a_shape,
+        r_shape,
+        out_shape,
+        a_total,
+        r_total,
+        a_total == 0,
+        r_total == 0,
+    )
+
+
+@dataclass
+class TilingData:
+    used_core_num: int
+    a_total: int
+    r_total: int
+
+
+@host
+def compute_tiling(meta):
+    if not (meta.is_empty_a or meta.is_empty_r):
+        raise ValueError("非空 tensor 不进入 empty 模板")
+    return TilingData(0 if meta.is_empty_a else 1, meta.a_total, meta.r_total)
+
+
+@kernel
+def init_buffer(td, dtype):
+    return ()
+
+
+@kernel
+def simulate_kernel(x, meta, td, dtype):
+    _ = x, td
+    return np.zeros(meta.out_shape, dtype=dtype)
