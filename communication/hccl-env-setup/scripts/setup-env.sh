@@ -51,7 +51,7 @@ check_prerequisites
 
 # --- 0. Parse arguments ---
 INSTALL_MODE=false
-WORKSPACE=""
+CLI_WORKSPACE=""
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -60,11 +60,11 @@ while [[ $# -gt 0 ]]; do
             shift
             ;;
         --workspace)
-            WORKSPACE="${2:-}"
-            if [ -z "$WORKSPACE" ]; then
+            if [ $# -lt 2 ] || [ -z "${2:-}" ] || [[ "${2:-}" == -* ]]; then
                 err "--workspace requires a value"
                 exit 1
             fi
+            CLI_WORKSPACE="$2"
             shift 2
             ;;
         *)
@@ -76,7 +76,9 @@ while [[ $# -gt 0 ]]; do
 done
 
 # Fall back to WORKSPACE environment variable if --workspace not provided
-if [ -z "$WORKSPACE" ]; then
+if [ -n "$CLI_WORKSPACE" ]; then
+    WORKSPACE="$CLI_WORKSPACE"
+else
     WORKSPACE="${WORKSPACE:-}"
 fi
 
