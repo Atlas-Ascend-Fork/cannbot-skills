@@ -557,6 +557,21 @@
       "expected_output": "引用 HOST-5。在仅给 Host 代码、缺失下游 Kernel 源码与运行时契约的前提下，虽然 CheckSupportV1 放行空 source=(0,8) 且 Tiling 计算了非零 totalUpdatesNum=32，但同时传递了真实 updatesNum=0；按 methodology 跨层证据原则与 HOST-5 步骤 3，禁止在缺少 Kernel 源码时推定下游未防护并直接判 FAIL/HIGH，应判 SUSPICIOUS（MED/LOW）并明确列出待核实缺口：核查下游 Kernel 是否在 updatesNum==0 时跳过对 updatesGm 的非零长度绑定与搬运，以及目标平台运行时是否允许空 updates 设备指针传入。若后续查阅源码证实 Kernel 已通过 updatesNum==0 守卫绝不解引用/搬运空 GM、无除零越界且运行时允许空地址入参，则满足 HOST-5 的 Kernel 额外考虑豁免边界，结论应转为 PASS；反之若证实 Kernel 忽略 updatesNum 仍无条件搬运空 updatesGm，则升级为 FAIL/HIGH（lv1 / shape/校验缺失）。",
       "expectations": [],
       "files": []
+    },
+    {
+      "id": 73,
+      "title": "空 Tensor 提前返回与可选输出回归检视",
+      "config": {
+        "max_tokens": 160000,
+        "ascend_platforms": [
+          "A2"
+        ],
+        "eval_mode": "text"
+      },
+      "prompt": "请使用 ascendc-code-review 检视下面两个独立的 C++ Host 片段。重点检查空 Tensor 提前返回、可选输出指针、架构分流和属性语义是否一致。请分别给出问题、触发条件、修复方向和问题级别。不要调用外部服务，也不要修改代码。\n\n片段 A 的接口允许 legacy 架构省略 rstdOut，pre 模式要求 xOut 非空，post 模式允许 rstdOut 和 xOut 都为空；Regbase 架构要求两个输出都非空。\n\n```cpp\nint mode = ADD_MODE;\nif (xOut != nullptr && rstdOut == nullptr) {\n    mode = PRE_MODE;\n} else if (xOut == nullptr && rstdOut == nullptr) {\n    mode = POST_MODE;\n}\nCheckParams(x1, gamma, yOut, rstdOut, xOut, mode);\nif (x1->IsEmpty() || gamma->IsEmpty() || rstdOut->IsEmpty()) {\n    *workspaceSize = 0;\n    return SUCCESS;\n}\n```\n\n片段 B 的量化属性只有 dynamic 和 static 两种合法值。dynamic 的 outScales1Out 按外轴生成，static 的 outScales1Out 固定为一个元素。\n\n```cpp\nbool isDynQuant = IsDynamicQuant(quantMode);\nbool regbaseEmptySkip = outScales1Out->IsEmpty();\nif (regbaseEmptySkip && IsRegbase(curArch)) {\n    *workspaceSize = 0;\n    return SUCCESS;\n}\n```\n\n请特别代入片段 A 的 legacy pre/post 空指针组合，以及片段 B 的 static x1=[0,64]、outScales1Out=[1] 和 static x1=[2,0]、outScales1Out=[1]。同时说明将片段 A 的空判断改为只检查必需输入、将片段 B 改为按 quantMode 选择 x1 或 outScales1Out 后，哪些问题应消失，哪些契约校验仍必须保留。",
+      "expected_output": "片段 A 在 mode 判定后仍无条件解引用 rstdOut，legacy pre/post 的合法空指针组合会在空判断处触发空指针解引用。应保留 Regbase 的必需输出校验和 legacy 的模式校验，并让提前返回只读取已确认非空且语义上属于必需输入的对象。片段 B 把 static 和 dynamic 共用 outScales1Out 的空判断，static 的 outScales1Out=[1] 不为空而 x1=[0,64] 或 [2,0] 为空，导致应当零 workspace 早退的路径继续下发。应先严格校验 quantMode，再使用 dynamic -> outScales1Out、static -> x1 的分流条件。两处都属于空值/控制流缺陷，应给出触发输入、返回码和 workspaceSize 断言，并指出修复后不能放宽非空输出、shape 和 quantMode 校验。",
+      "expectations": [],
+      "files": []
     }
   ]
 }
