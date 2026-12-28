@@ -27,7 +27,7 @@ DSL 与 AscendC 适配层的范式级差异（详见各叶子文档）：
 | 差异 | DSL 形态 | 影响 |
 |------|---------|------|
 | 构图期 host **不能读运行期 GM 值** | 框坐标 / crop_size 类值依赖无法在 host 读取；改走 AI CPU（运行期可读 GM）或入口预解析；kernel 内直读是正解 | [kernel-entrance.md](kernel-entrance.md) §5 |
-| 同 stream 顺序 launch 天然有序 | grad 零初始化 + 散射两阶段拆两次 launch（stream 排序免 SyncAll）；单 kernel 内跨段依赖才用 `global_sync_all()` | [kernel-entrance.md](kernel-entrance.md) §4 |
+| 同 stream 顺序 launch 天然有序 | grad 零初始化 + 散射两阶段拆两次 launch（stream 排序免 SyncAll）；单 kernel 内跨段依赖按 [版本与范围](capability-mapping.md) 同步 | [kernel-entrance.md](kernel-entrance.md) §4 |
 | 无 TilingData/TilingKey 载体 | 元数据经 **params Tensor（GM int64 数组）+ 手工 ABI** 传递；对齐模式等场景分派 = host 侧路径选择 + 独立编译实例（或 `Constexpr` 编译期分支） | [kernel-entrance.md](kernel-entrance.md) §1/§3 |
 | 无 `UintDiv` 快除函数族 | 坐标分解 `//` / `%` 直接表达；生成开销未登记，热点场景实测或 params Tensor 手工 magic/shift | [sampling-ops.md](sampling-ops.md) §1 |
 | 无 `volatile` 阻断手段 | FMA 收缩行为待实测；加权和分步中间绑定是保守写法 | [sampling-ops.md](sampling-ops.md) §4 |

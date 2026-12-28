@@ -8,6 +8,8 @@
 
 from __future__ import annotations
 
+import sys
+
 import yaml
 import pytest
 
@@ -122,3 +124,61 @@ def test_generated_candidates_are_not_executable_guarantees(paradigms):
     assert data["extreme_inputs"] == []
     assert data["op"].get("error_codes", []) == []
     assert "raises_error" not in spec
+
+
+@pytest.mark.parametrize(
+    "options, expected",
+    [
+        ([], ["Ascend950PR", "Ascend950DT", "Ascend960DT"]),
+        (["--chips", "Ascend960DT"], ["Ascend960DT"]),
+        (["--chips", "Ascend910B"], None),
+        (["--chips", "Ascend310,Ascend950DT"], None),
+        (["--chips", "unknown"], None),
+        (
+            ["--supported-formats", "input.x:FRACTAL_NZ_C0_16"],
+            ["Ascend950PR", "Ascend950DT"],
+        ),
+        (
+            [
+                "--chips",
+                "Ascend960DT",
+                "--supported-formats",
+                "input.x:FRACTAL_NZ_C0_16",
+            ],
+            None,
+        ),
+    ],
+)
+def test_cli_filters_dsl_targets(options, expected, tmp_path, monkeypatch):
+    argv = [
+        "generate_spec.py",
+        "--op-name",
+        "reduce_sum",
+        "--category",
+        "Reduction",
+        "--paradigms",
+        "Reduction",
+        "--inputs",
+        "x:float32",
+        "--output-dir",
+        str(tmp_path),
+    ]
+    monkeypatch.setattr(sys, "argv", argv + options)
+    output = tmp_path / "spec.yaml"
+    if expected is None:
+        with pytest.raises(SystemExit):
+            generate_spec.main()
+        assert not output.exists()
+    else:
+        assert generate_spec.main() == 0
+        spec = yaml.safe_load(output.read_text(encoding="utf-8"))
+        assert spec["op"]["platform_constraints"]["supported_chips"] == expected
+
+
+def test_dsl_targets_still_require_all_input_types():
+    chips = generate_spec.load_registries()["chips"]
+    assert generate_spec.narrow_chips_by_dtypes(chips, {"float32", "float6_e3m2"}) == [
+        "Ascend950PR",
+        "Ascend950DT",
+    ]
+    assert generate_spec.narrow_chips_by_dtypes(chips, {"not_a_dtype"}) == []

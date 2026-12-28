@@ -49,16 +49,26 @@ _BASE_ADD = (SKILL_ROOT / "examples" / "add" / "spec.yaml").read_text(encoding="
 
 class TestSupportedChips:
     def test_baseline_passes(self, tmp_path):
-        # add example 已声明 supported_chips=[Ascend910B]，本身 PASS
+        # add example 已声明 supported_chips=[Ascend950PR]，本身 PASS
         rc, out = _run(_BASE_ADD, tmp_path)
         assert rc == 0
         s2 = next(s for s in out["stages"] if s["stage_id"] == 2)
         assert s2["status"] == "PASS"
 
+    def test_legacy_chip_is_not_a_dsl_target(self, tmp_path):
+        rc, out = _run(_BASE_ADD.replace("Ascend950PR", "Ascend910B"), tmp_path)
+        assert rc == 0
+        stage = next(s for s in out["stages"] if s["stage_id"] == 2)
+        warnings = set()
+        for item in stage["findings"]:
+            if item["severity"] == "warning":
+                warnings.add(item["rule_id"])
+        assert "paradigm_constraint.no_dsl_target" in warnings
+
     def test_unknown_chip(self, tmp_path):
         bad = _BASE_ADD.replace(
-            "supported_chips: [Ascend910B]",
-            "supported_chips: [atlas_unicorn, Ascend910B]",
+            "supported_chips: [Ascend950PR]",
+            "supported_chips: [atlas_unicorn, Ascend950PR]",
         )
         rc, out = _run(bad, tmp_path)
         # stage 1 schema enum 也会报，但 stage 2 也独立报 unknown_chip
@@ -70,7 +80,7 @@ class TestSupportedChips:
     def test_dtype_chip_mismatch(self, tmp_path):
         # 把 supported_chips 收窄到不支持 bfloat16 的 Ascend310，应该报 dtype_chip_mismatch
         bad = _BASE_ADD.replace(
-            "supported_chips: [Ascend910B]",
+            "supported_chips: [Ascend950PR]",
             "supported_chips: [Ascend310]",
         )
         rc, out = _run(bad, tmp_path)

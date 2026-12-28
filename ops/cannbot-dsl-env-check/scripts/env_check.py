@@ -126,7 +126,7 @@ def check_l0() -> tuple[dict[str, Any], dict[str, Any]]:
                 "wheel 与当前 Python ABI、系统架构或依赖不匹配",
             ],
             actions=[
-                "使用当前解释器执行 python -m pip show cannbotdsl",
+                "使用当前解释器执行 python -m pip show cannbot-dsl",
                 "使用当前解释器执行 python -m pip check",
                 "为当前解释器安装匹配的 CANNBotDSL wheel",
             ],

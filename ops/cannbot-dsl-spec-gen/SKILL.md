@@ -114,8 +114,9 @@ python3 scripts/generate_spec.py \
 - 只使用官方全集内的规范名称。接受 `DT_FLOAT` 等官方 dtype 名称及 `FORMAT_` 前缀；
   保存时使用现有 spec 拼写，如 float32 / float64 / bfloat16。`NZ` 统一为 `FRACTAL_NZ`。
   旧的 uint4 / CSR / COO / BSR 不在这份官方全集中，只能用于旧契约。
-- 枚举边界/状态标记也计入全集，并固定归入不支持项；芯片专属类型/格式只允许在对应
-  950PR/950DT 范围内声明支持。IR 构图输入限制只适用于该上下文，不可套用到所有 kernel I/O。
+- 枚举边界/状态标记也计入全集，并固定归入不支持项；按 [芯片表](registries/chip_registry.yaml) 的 `dsl_arch` 和 `supported_dtypes` 筛选编译候选。
+  DSL 0.8.5 的 950PR/950DT 对应 `dav-3510`，960DT 对应 `dav-9201`。旧型号的算子记录仅供核对历史规格。
+  受限格式仍按 Schema 的 `restricted_chips` 约束，新增编译目标不会自动放开格式。IR 构图输入限制只适用于该上下文，不可套用到所有 kernel I/O。
 - dtype 和 format 是分别完整分类，不代表两者的笛卡尔积、所有输入组合都受支持。
   属性、芯片或组合条件继续在对应契约和边界说明中表达；不编造运行时拒绝错误码。
 

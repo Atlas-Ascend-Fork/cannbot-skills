@@ -62,9 +62,10 @@ See LICENSE in the root of the software repository for the full text of the Lice
 - **规避**：旋钮是**线程数**（SIMD 侧是 VF 长度）；分档实测（512 惯例起步，行级状态类降档）
 
 ### 2.4 栅栏进内层循环
-- **现象**：`global_sync_all()` 后性能崩塌
+
+- **现象**　旧版代码在内层循环反复调用 `global_sync_all()`，性能下降
 - **根因**：一次调用 = 模式2→0→0→2 四次同步，代价高
-- **规避**：两阶段优先拆**顺序双 launch**（stream 排序免栅栏）；必须单 kernel 时栅栏放循环外、按轮批量同步
+- **规避**　DSL 0.8.5 按 [参与范围](capability-mapping.md) 选择 `BlockSync`。仅在依赖允许时将同步移到循环外。
 
 ## 3 工程类
 

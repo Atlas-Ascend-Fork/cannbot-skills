@@ -71,5 +71,5 @@ See LICENSE in the root of the software repository for the full text of the Lice
 ## 4 工程类
 
 - **空输出**：`totalOut = 0` 时不 launch（`dim3(0)` 非法）——与 AscendC"下限 1 核短路"不同，DSL 直接不发起
-- **散射原子 dtype 越界**：fp16/bf16 直调 `cb.simt.atomic_add` 不支持——升 fp32 或批量轨
+- **散射原子返回值**　DSL 0.8.5 允许 fp16/bf16 标量点加，不依赖返回的旧值。按精度要求选择是否升 fp32。
 - **缓存键漂移**：`lru_cache` 键漏掉影响代码生成的 Constexpr → 复用错实例；键设计对照 [kernel-entrance.md](kernel-entrance.md) §3

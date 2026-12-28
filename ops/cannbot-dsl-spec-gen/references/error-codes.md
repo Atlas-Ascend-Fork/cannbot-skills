@@ -29,6 +29,7 @@
 - `paradigm_constraint.fused_composite_composition_missing`
 - `paradigm_constraint.fused_composite_min_primitives`
 - `paradigm_constraint.intermediate_leak`
+- `paradigm_constraint.no_dsl_target`
 - `paradigm_constraint.numerical_stable`
 - `paradigm_constraint.primitive_not_whitelisted`
 - `paradigm_constraint.quantization_attrs`

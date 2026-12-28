@@ -79,8 +79,8 @@ See LICENSE in the root of the software repository for the full text of the Lice
 ### 2.6 分支 C 同步形态错位
 
 - **现象**：散射结果偶发数据错乱，或多余栅栏拖慢
-- **根因**：把 AscendC「SyncAll + SetScheduleMode(1) 成对」错题直接搬进 DSL——两段顺序 launch 本不需要栅栏（stream 排序）；反之把两段并进单 kernel 又漏 `global_sync_all()`
-- **规避**：分支 C 首选两段顺序 launch（[kernel-entrance.md](kernel-entrance.md) §4）；确需单 kernel 跨段依赖才用 `global_sync_all()`（代价高、禁内层循环、占 flag id 0/1/2，手写 block 同步协议须避开）
+- **根因**：把 AscendC「SyncAll + SetScheduleMode(1) 成对」错题直接搬进 DSL——两段顺序 launch 本不需要栅栏（stream 排序）；反之把两段并进单 kernel 又漏掉核间依赖
+- **规避**：分支 C 首选两段顺序 launch（[kernel-entrance.md](kernel-entrance.md) §4）；单 kernel 内的交接按 [参与核和版本](capability-mapping.md) 选择同步场景。
 
 ### 2.7 高层专用接口数值缺陷（跨范式先例）
 
@@ -111,6 +111,6 @@ See LICENSE in the root of the software repository for the full text of the Lice
 ## 4 工程类
 
 - **空输出**：`totalOut = 0` 时不 launch（`dim3(0)` 非法）——与 AscendC「下限 1 核短路」不同，DSL 直接不发起；反向分支 C 的零初始化段对空输出同理不发起
-- **散射原子 dtype/返回值**：`atomic_add` 的 fp16/bf16 返回值文档明示不准确——勿消费返回值；跨范式登记口径不一致（Interpolation/Sparse 记「无 fp16/bf16」），以 cannbot-dsl atomic-add.md 主源为准并在设计文档声明所选口径
+- **散射原子 dtype/返回值**：`atomic_add` 的 fp16/bf16 返回值文档明示不准确——勿消费返回值。类型和存储范围见 [能力表](capability-mapping.md)。
 - **缓存键漂移**：`lru_cache` 键漏掉影响代码生成的 Constexpr → 复用错实例；键设计对照 [kernel-entrance.md](kernel-entrance.md) §3
 - **params Tensor 跨 stream 复用**：缓存的 params 张量被另一 stream 复用前，须保证一次性 host-to-device 初始化已完成（scatter_elements `_cached_params` 的 `torch.npu.synchronize` 先例）

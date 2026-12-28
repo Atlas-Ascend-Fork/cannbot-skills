@@ -70,7 +70,7 @@ metadata:
 
 Golden 准备阶段只检查接口、元数据、输出数量/结构及已声明的 shape/dtype。交付时报告生成的文件和结构校验结果。此阶段禁止另写脚本或临时 Python 命令自造输入后检查输出数值，即使只是验证一个普通值或 NaN 传播。后续既定参考缓存准备及目标算子的正式精度比较照常执行，数值与设备验证结果由正式测试报告。
 
-若 spec 声明了 `op.aicpu_kernel`，算子实现模块须提供 `_aicpu_preprocess(inputs)` 钩子：NPU 测试时固定入口自动调用该钩子对输入做 AICPU 前置处理，再执行主算子；CPU Golden 不感知此流程，保持纯 CPU 实现。
+若 spec 声明了 `op.aicpu_kernel`，算子实现模块须提供 `_aicpu_preprocess(inputs)` 钩子：生成的设备测试入口从 `CANNBOTDSL_OP_MODULE` 加载钩子，缺失或不可调用时直接报告失败。每次调用主算子前先用钩子处理已搬到设备的输入。未声明时跳过钩子，CPU 路径与 Golden 保持独立。
 
 ## 白盒
 

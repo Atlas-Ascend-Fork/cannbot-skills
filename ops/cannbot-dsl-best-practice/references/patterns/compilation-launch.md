@@ -104,7 +104,11 @@ def row_specs(column_count: int, max_rows: int, max_row_stride: int):
 
 只有 Kernel 真正支持该 stride 范围时才声明此契约。`TensorSpec(storage_format="nz")` 使用逻辑 shape 与紧凑逻辑 stride，要求受支持的 dtype、rank 2/3 和正维度；不能把物理 NZ 字节布局直接填成逻辑 stride。
 
-列表输入按需使用 `TensorListSpec(element_spec, length)`：列表非空，元素模板仅支持 ND，各位置的动态维度独立绑定，同 dtype/rank 不代表不同元素 shape 必然相等。`Constexpr[T]` 是形参注解，调用时传原始 Python 值，不构造 `Constexpr(...)` 对象。
+列表输入按需使用 `TensorListSpec(element_spec, length)`。列表非空，各位置的动态维度独立绑定，同 dtype/rank 不代表不同元素 shape 必然相等。
+
+DSL 0.8.5 除 ND 外还支持只读 GM 输入的 FRACTAL_NZ 元素，例如 `TensorListSpec(TensorSpec((16, 16), dtypes.float16, storage_format="nz"), 2)`。元素须为支持的 dtype、二阶或三阶，逻辑步长紧凑。传入符合物理布局、填充与容量要求的完整分配，逐项核实打包类型和搬运约束，不能把普通 ND 存储直接标成 NZ。
+
+`Constexpr[T]` 是形参注解，调用时传原始 Python 值，不构造 `Constexpr(...)` 对象。
 
 ## 参数多时按连续区间分组
 

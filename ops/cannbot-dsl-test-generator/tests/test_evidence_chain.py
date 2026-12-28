@@ -18,9 +18,10 @@ import os
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from test_skills import fixture, run_script, write_rows
 
@@ -451,30 +452,30 @@ class EvidenceChainTests(unittest.TestCase):
             x.add_(1)
             return x.clone()
 
+        module = types.ModuleType("test_target")
+        module.run = preserve
+        preprocess = Mock(side_effect=lambda values: {"x": values["x"] + 1})
         with (
+            patch.object(module, "_aicpu_preprocess", preprocess, create=True),
             patch.object(
                 runner, "_to_device", side_effect=lambda values, device: values
             ),
-            patch.object(
-                sys.modules[__name__],
-                "_aicpu_preprocess",
-                side_effect=lambda values: {"x": values["x"] + 1},
-                create=True,
-            ) as preprocess,
+            patch.object(runner, "AICPU_KERNEL", "prepare_add"),
         ):
             for device, expected in (("cpu", 1.0), ("npu", 2.0)):
                 with self.subTest(device=device):
                     result = runner._invoke(
-                        runner.Invocation(preserve, None, device),
+                        runner.Invocation.from_module(module, None, device),
                         original,
                         {},
                         unchanged=["x"],
                     )
                     self.assertEqual(result.item(), expected)
             preprocess.assert_called_once()
+            module.run = mutate
             with self.assertRaisesRegex(AssertionError, "input_unchanged failed: x"):
                 runner._invoke(
-                    runner.Invocation(mutate, None, "npu"),
+                    runner.Invocation.from_module(module, None, "npu"),
                     original,
                     {},
                     unchanged=["x"],

@@ -24,7 +24,7 @@ op:
   lifecycle: stable
   error_codes: [null_input, shape_mismatch]
   platform_constraints:
-    supported_chips: [Ascend910B]
+    supported_chips: [Ascend950PR]
     requires_hccl: false
 
 inputs:

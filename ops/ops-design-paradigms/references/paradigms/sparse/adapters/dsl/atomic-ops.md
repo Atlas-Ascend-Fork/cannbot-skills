@@ -18,16 +18,15 @@ DSL 提供**两条互不等价**的原子轨，dtype 集合不同（与 AscendC 
 
 | 轨 | 接口 | dtype 集 | 适用 |
 |----|------|---------|------|
-| 标量点加 | `cb.simt.atomic_add(ptr, value)`（SIMT VF 内，`ptr = tensor.ptr(offset)`） | `{int32, uint32, float32, int64, uint64}`——**无 fp16/bf16/double** | 离散散射点加（scatter_elements `_scatter_direct_add_simt` 先例） |
+| 标量点加 | `cb.simt.atomic_add(ptr, value)`（SIMT VF 内，`ptr = tensor.ptr(offset)`） | [0.8.5 类型及存储范围](capability-mapping.md)，fp16/bf16 不使用返回值 | 离散散射点加（scatter_elements `_scatter_direct_add_simt` 先例） |
 | 批量随路 | `mem_copy(dst_gm, src_ub, options=copy_options(atomic="add"))` | `{int8, int16, int32, bf16, fp16, fp32}`，仅 UB/L0C → GM | 片上整块累积写回（部分和先聚 UB 再一次搬出） |
 
 选型流程（接 access-model §3 决策树）：
 
 ```
-目标 dtype ∈ 标量集？ ── 是 ── 离散写？ ── 是 ── cb.simt.atomic_add
-   │                              └─ 否（整块）── mem_copy(dst_gm, src_ub, options=copy_options(atomic="add"))
-   └─ fp16/bf16 → 整块：mem_copy(dst_gm, src_ub, options=copy_options(atomic="add"))；离散：fp32 累积域 + 出口 cast，或属主写去原子
-       double  → CAS 模拟（待验证）或分桶/属主路线
+离散点加 → 检查目标存储与标量类型。半精度需要更高累积精度时，升 fp32 再转换。
+整块写回 → 检查批量原子接口的方向、类型和对齐。
+不满足原子约束 → 分桶或由唯一属主写回。
 ```
 
 ## 2 分路径分发模式
@@ -43,8 +42,8 @@ elif has_flat_axis_coordinates and unique:
 ...
 ```
 
-- fp16/bf16 散射累积：`"fp32_accum_cast"` 型路径（散射进 fp32 中间张量 → 出口 `vcast`/SIMT cast），或属主写
-- int64 点加原生支持（AscendC 需 `asc_atomic_add_int64` 专用接口，DSL 无此差异）
+- fp16/bf16 需要更高累积精度时可选 `"fp32_accum_cast"` 型路径（散射进 fp32 中间张量 → 出口 `vcast`/SIMT cast），或属主写
+- int64 点加仅限 GM（AscendC 需 `asc_atomic_add_int64` 专用接口，DSL 无此差异）
 
 ## 3 double 的 CAS 模拟（待验证路线）
 

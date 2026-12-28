@@ -42,6 +42,8 @@ description: 当需要设计或修订 Broadcast、Reduction、ArgReduce、Contra
 | 缺少专用范式或语言适配层 | [Ascend C 通用方法](references/paradigms/general-methodology.md)、[DSL 通用方法](references/paradigms/general-methodology-dsl.md) |
 | 选择现有 Ascend C 实现作为参考 | [开源算子表](references/reference-ops/open_source_operator_table.md) |
 
+使用 DSL 0.8.5 时，先按 [跨版本说明](references/paradigms/general-methodology-dsl.md#dsl-085) 核对旧范式中的原子类型和同步写法，再查具体适配层。
+
 `knowledge/` 与 `reference-ops/` 是 Ascend C regbase 资料，DSL 问题仅使用相关通用层和 DSL 适配资料。
 
 ## 使用约束

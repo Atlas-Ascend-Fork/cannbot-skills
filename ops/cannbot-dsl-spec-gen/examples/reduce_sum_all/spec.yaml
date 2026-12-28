@@ -24,7 +24,7 @@ op:
   error_codes:
     - null_input
   platform_constraints:
-    supported_chips: [Ascend910B]
+    supported_chips: [Ascend950PR]
     requires_hccl: false
 
 inputs:

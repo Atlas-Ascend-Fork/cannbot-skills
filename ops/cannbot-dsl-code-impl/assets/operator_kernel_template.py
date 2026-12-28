@@ -13,6 +13,7 @@
 from dataclasses import dataclass
 
 import cannbotdsl as cb
+from cannbotdsl.aot import export
 from cannbotdsl.ops.arch import get_block_idx, get_block_num, get_subblock_id
 from cannbotdsl.ops.memcpy import mem_copy
 from cannbotdsl.ops.matmul import matmul
@@ -37,13 +38,13 @@ def make_tiling(input_metadata) -> Tiling:
     # 只改变块形且计算流相同的方案共用代码，传入各自的 tile 参数。
     # 改变任务归属或归并结构时在 Kernel 用 const_expr 选路。
     # 仅在设备上可知的长度或元数据留给运行时判断。
-    # 示例规则名应替换为 §2 的真实谓词。同一规格多路适用时沿用设计优先级。
+    # AVAILABLE_GROUPS 按当前设备、流与核型查询。示例规则名应替换为 §2 的真实谓词。同一规格多路适用时沿用设计优先级。
     if USE_SPLIT_K_FOR(input_metadata):
         parts = SPLIT_COUNT_FROM_DESIGN(input_metadata)
         return Tiling(
             True,
             parts,
-            SPLIT_GROUPS,
+            min(SPLIT_GROUPS, AVAILABLE_GROUPS),
             OUTPUT_TILE_COUNT * parts,
             SPLIT_INPUT_SLOTS,
             SPLIT_PREFETCH_DISTANCE,
@@ -51,7 +52,7 @@ def make_tiling(input_metadata) -> Tiling:
     return Tiling(
         False,
         1,
-        DIRECT_GROUPS,
+        min(DIRECT_GROUPS, AVAILABLE_GROUPS),
         OUTPUT_TILE_COUNT,
         DIRECT_INPUT_SLOTS,
         DIRECT_PREFETCH_DISTANCE,
@@ -142,39 +143,45 @@ def launch_kernel(
     split_parts: cb.Constexpr[int],
     input_slots: cb.Constexpr[int],
     ahead: cb.Constexpr[int],
-    groups: cb.Constexpr[int],
+    groups: int,
 ):
-    # 展开 device_arguments 为实际 Tensor 形参。静态值用于构造核和确定启动规模。
+    # 展开 device_arguments 为实际 Tensor 形参。按设备容量和任务量传入运行时启动组数。
     OpKernel(split_k, split_parts, input_slots, ahead)[groups](
         device_arguments, task_count
     )
 
 
-def op_name(public_arguments):
-    # §1–2：公开签名与冻结 runner 匹配。在输入设备准备输出与工作空间。
-    VALIDATE_PUBLIC_CONTRACT
-    tiling = make_tiling(INPUT_METADATA)
-    # 按所选分支准备实参、TensorSpec 和实际需要的工作空间，保持 ABI 一致。
-    # 若缓存编译结果，键覆盖策略及影响生成代码的 tiling、规格、dtype、布局和目标。
-    PREPARE_OUTPUT_WORKSPACE_AND_TENSOR_SPECS
-    # 编译时按 Host 签名顺序传入 TensorSpec、运行时标量的类型、各特化参数的值。
-    launch = cb.compile(
+def build_program(tiling, tensor_specs):
+    # 运行与导出共用 Host 签名。只特化改变生成代码的参数。
+    return cb.compile(
         launch_kernel,
-        *TENSOR_SPECS,
-        cb.dtypes.int32,
+        *tensor_specs,
+        cb.dtypes.int32,  # task_count
         tiling.split_k,
         tiling.split_parts,
         tiling.input_slots,
         tiling.ahead,
-        tiling.groups,
+        cb.dtypes.int64,  # groups
     )
-    # 显式编译的产物只接收 Tensor 和运行时标量；当前逻辑任务数可逐次变化。
-    launch(*RUNTIME_TENSORS, tiling.task_count)
+
+
+def op_name(public_arguments):
+    # §1–2：在输入设备准备输出与工作空间。make_tiling 根据当前设备可用核数限制 groups。
+    VALIDATE_PUBLIC_CONTRACT
+    tiling = make_tiling(INPUT_METADATA)
+    PREPARE_OUTPUT_WORKSPACE_AND_TENSOR_SPECS
+    # 单次调用持有句柄。跨调用复用时由外层持有者在最后一次使用后释放。
+    with build_program(tiling, TENSOR_SPECS) as launch:
+        launch(*RUNTIME_TENSORS, tiling.task_count, tiling.groups)
     return PUBLIC_RESULT
 
 
-# 对照本轮 DSL 参考仓 docs/zh/guide/programming/：
-# model/model-overview.md、model/tiling-parameters.md：入口、Tiling、Host 与 Kernel。
-# model/matrix/matrix-accumulation.md：跨 K 块的累加器作用域与首次初始化。
-# advanced/onchip-memory.md、model/cube-and-mix.md：槽位推进、跨单元分区与同步。
-# compilation/staging.md：const_expr 选择编译期路径，设备值用普通 if 分派。
+@export("op_name")
+def export_operator():
+    # 枚举支持的编译变体，不捕获某次调用的 Tensor、工作空间或设备核数。
+    for tiling, tensor_specs in SUPPORTED_COMPILE_VARIANTS:
+        with build_program(tiling, tensor_specs):
+            pass
+
+
+# 参考仓文档与样例入口见 references/steps/接入实现输入.md。

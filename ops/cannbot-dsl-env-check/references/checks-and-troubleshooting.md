@@ -20,7 +20,7 @@
 
 处理方法：
 
-- 使用同一解释器执行 `python -m pip show cannbotdsl`；
+- 使用同一解释器执行 `python -m pip show cannbot-dsl`；
 - 使用同一解释器执行 `python -m pip check`；
 - 检查 wheel 是否安装到当前解释器；
 - 检查 wheel 的 Python ABI、系统架构和依赖是否匹配；

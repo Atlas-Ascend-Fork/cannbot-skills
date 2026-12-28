@@ -10,7 +10,7 @@
 #
 # 作用：
 #   * spec.op.platform_constraints.supported_chips 字段的合法取值集合
-#   * spec.op.platform_constraints.dav_macros 字段的合法取值集合
+#   * dsl_arch 对应 CANNBotDSL 0.8.5 的编译目标。未标注的芯片仅保留算子能力记录。
 #   * stage 2 校验 dtype_set 与 supported_chips 兼容性——若 spec 声明 dtype_set 含
 #     fp8/fp4/hf8/int4/bf16 等芯片敏感类型，但 supported_chips 包含不支持该 dtype
 #     的型号，触发 paradigm_constraint.dtype_chip_mismatch
@@ -18,7 +18,7 @@
 # 维护：
 #   * 新增芯片：登记到本文件 + schemas/op-spec.json 的 supported_chips.enum
 #   * 新增 dtype：同步更新各芯片的 supported_dtypes 列表
-#   * 新增 DAV 宏：登记到本文件 dav_macros + schemas 的 dav_macros.enum
+#   * 变更 dsl_arch 时对照 cannbotdsl/core/toolchain/ascendc.py 的目标能力表
 #   * registry/schema 同步由 scripts/check_registry_schema_sync.py 守门
 
 schema_version: 1
@@ -57,6 +57,7 @@ chips:
   - id: Ascend950PR
     name: "Atlas 950PR（昇腾 950 推理）"
     dav_macros: [DAV_3510]
+    dsl_arch: dav-3510
     supported_dtypes:
       [float4_e2m1, float4_e1m2, float6_e3m2, float6_e2m3, float8_e8m0, float8_e4m3fn, float8_e5m2, hifloat8,
        float16, bfloat16, float32, float64,
@@ -67,12 +68,22 @@ chips:
   - id: Ascend950DT
     name: "Atlas 950DT（昇腾 950 训练）"
     dav_macros: [DAV_3510]
+    dsl_arch: dav-3510
     supported_dtypes:
       [float4_e2m1, float4_e1m2, float6_e3m2, float6_e2m3, float8_e8m0, float8_e4m3fn, float8_e5m2, hifloat8,
        float16, bfloat16, float32, float64,
        int4, int8, int16, int32, int64,
        uint4, uint8, uint16, uint32, uint64,
        bool, complex64, complex128]
+
+  # 按 CANNBotDSL 0.8.5 test/arch92 的已覆盖类型登记。具体指令和打包约束另查。
+  - id: Ascend960DT
+    name: "Ascend 960DT"
+    dav_macros: [DAV_9201]
+    dsl_arch: dav-9201
+    supported_dtypes:
+      [float16, bfloat16, float32, int8, int32, int64, uint8, uint32, uint64,
+       int4, float4_e2m1, float8_e4m3fn, float8_e8m0, hifloat8]
 
   - id: KirinX90
     name: "Kirin X90（鸿蒙端侧，SocVersion::KIRINX90，dav-l300，NpuArch=3003）"
@@ -85,4 +96,5 @@ dav_macro_to_chips:
   DAV_2002: [Ascend310P, Ascend910, Ascend310B]
   DAV_2201: [Ascend910B]
   DAV_3510: [Ascend950PR, Ascend950DT]
+  DAV_9201: [Ascend960DT]
   DAV_3003: [KirinX90]

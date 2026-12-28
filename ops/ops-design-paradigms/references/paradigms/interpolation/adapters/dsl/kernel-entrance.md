@@ -66,7 +66,7 @@ def _compiled(path, bs, ns, cs, ms, idx_dtype, w_dtype, out_dtype):
 | 路线 | 写法 | 适用 |
 |------|------|------|
 | **顺序双 launch（首选）** | 同一 `@host` 内先 launch 零初始化 kernel、再 launch 散射 kernel——同 stream 排序天然有序，零栅栏 | 标准形态（scatter_elements `_copy_simt` → `_scatter_*` 先例） |
-| 单 kernel + 栅栏 | kernel 内段间 `global_sync_all()`（代价高，禁内层循环） | 两段共享片上状态时 |
+| 单 kernel + 栅栏 | DSL 0.8.5 在纯 Vector 阶段间使用 `BlockSync("all_vec_to_vec", flag_id=...)`，见 [同步范围](capability-mapping.md) | 两段共享片上状态时 |
 
 - 散射项 `g × w` 乘积先独立舍入再 `cb.simt.atomic_add`（FMA 收缩未判定前分步绑定，[capability-mapping.md](capability-mapping.md) §1）
 - fp16/bf16 grad_output 升 fp32 原子；贡献丢弃类越界在散射前过滤

@@ -303,6 +303,9 @@ def main():
     tests.mkdir(parents=True, exist_ok=True)
     runner = (ROOT / "assets" / "test.py").read_text(encoding="utf-8")
     runner = runner.replace('"__CANNBOTDSL_OP_NAME__"', repr(op))
+    if runner.count("AICPU_KERNEL = None") != 1:
+        fail("fixed runner needs exactly one AICPU kernel binding")
+    runner = runner.replace("AICPU_KERNEL = None", f"AICPU_KERNEL = {aicpu_kernel!r}")
     if args.primary:
         runner = runner.replace("PRIMARY_ONLY = False", "PRIMARY_ONLY = True")
         reference = (ROOT / "assets" / "deferred_reference.py").read_bytes()

@@ -26,7 +26,7 @@ op:
     - shape_mismatch
     - attribute_value_out_of_range
   platform_constraints:
-    supported_chips: [Ascend910B]
+    supported_chips: [Ascend950PR]
     requires_hccl: false
 
 inputs:

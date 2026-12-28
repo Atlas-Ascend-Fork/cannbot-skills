@@ -97,6 +97,11 @@
         "name": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"},
         "version": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+(\\.[0-9]+)?$"},
         "description": {"type": "string", "minLength": 1},
+        "aicpu_kernel": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "description": "可选的 AICPU 前处理核名。声明后设备测试要求算子模块提供 _aicpu_preprocess(inputs)。"
+        },
         "lifecycle": {
           "enum": ["experimental", "beta", "stable", "deprecated"],
           "description": "算子生命周期阶段；缺失时下游应视为 stable"
@@ -190,7 +195,7 @@
                   "Ascend310", "Ascend310P", "Ascend910",
                   "Ascend310B",
                   "Ascend910B",
-                  "Ascend950PR", "Ascend950DT",
+                  "Ascend950PR", "Ascend950DT", "Ascend960DT",
                   "KirinX90"
                 ]
               },

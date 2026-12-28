@@ -12,6 +12,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
 from unittest import mock
 
@@ -249,7 +250,51 @@ class JointRelativeTests(unittest.TestCase):
             })
 
 
+def prepare_add_runner(work, declared):
+    fixture(work)
+    if declared:
+        spec_path = work / "design/doc/spec.yaml"
+        spec = yaml.safe_load(spec_path.read_text(encoding="utf-8"))
+        spec["op"]["aicpu_kernel"] = "prepare_add"
+        spec_path.write_text(yaml.safe_dump(spec), encoding="utf-8")
+    prepared = run_script("prepare_golden.py", work)
+    if prepared.returncode:
+        raise AssertionError(prepared.stderr)
+    helpers = {
+        "cannbotdsl_case_contract": CONTRACT,
+        "cannbotdsl_case_cache": CACHE,
+    }
+    with mock.patch.dict(sys.modules, helpers):
+        return load_module("add_runner", work / "operators/add/test/test_add.py")
+
+
 class PackagingTests(unittest.TestCase):
+    def test_generated_runner_binds_aicpu_to_spec_and_selected_module(self):
+        target = types.ModuleType("test_target")
+        target.run = mock.Mock()
+        for declared in (False, True):
+            with self.subTest(declared=declared), tempfile.TemporaryDirectory() as tmp:
+                runner = prepare_add_runner(Path(tmp), declared)
+                hook = mock.Mock(return_value={"x": 2})
+                with mock.patch.object(target, "_aicpu_preprocess", hook, create=True):
+                    bind = runner.Invocation.from_module
+                    self.assertIsNone(bind(target, None, "cpu").preprocess)
+                    call = bind(target, None, "npu:0")
+                    self.assertIs(call.preprocess, hook if declared else None)
+
+    def test_generated_runner_rejects_missing_or_noncallable_aicpu_hook(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            runner = prepare_add_runner(Path(tmp), True)
+        target = types.ModuleType("test_target")
+        target.run = mock.Mock()
+        bind = runner.Invocation.from_module
+        self.assertIsNone(bind(target, None, "cpu").preprocess)
+        with self.assertRaisesRegex(RuntimeError, "test_target._aicpu_preprocess"):
+            bind(target, None, "npu:0")
+        with mock.patch.object(target, "_aicpu_preprocess", None, create=True):
+            with self.assertRaisesRegex(RuntimeError, "test_target._aicpu_preprocess"):
+                bind(target, None, "npu:0")
+
     def test_preflight_needs_only_spec_and_does_not_rewrite_it(self):
         with tempfile.TemporaryDirectory(prefix="tolerance spec spaces ") as tmp:
             spec = Path(tmp) / "spec.yaml"

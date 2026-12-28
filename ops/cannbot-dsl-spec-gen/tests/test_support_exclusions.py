@@ -813,9 +813,16 @@ def test_enum_markers_cannot_be_supported(kind, marker):
 
 
 @pytest.mark.parametrize(
-    "kind,value", [("dtypes", "float6_e3m2"), ("formats", "FRACTAL_NZ_C0_16")]
+    "kind,value,allowed_on_960",
+    [
+        ("dtypes", "float6_e3m2", False),
+        ("dtypes", "float8_e4m3fn", True),
+        ("formats", "FRACTAL_NZ_C0_16", False),
+    ],
 )
-def test_950_only_types_and_formats_require_correct_chip_scope(kind, value):
+def test_restricted_types_and_formats_require_correct_chip_scope(
+    kind, value, allowed_on_960
+):
     spec = full_spec()
     for tensor in spec["inputs"] + spec["outputs"]:
         positive, negative = (
@@ -839,6 +846,12 @@ def test_950_only_types_and_formats_require_correct_chip_scope(kind, value):
         "Ascend950DT",
     ]
     assert findings(spec).status == "PASS"
+    spec["op"]["platform_constraints"]["supported_chips"] = ["Ascend960DT"]
+    result = findings(spec)
+    if allowed_on_960:
+        assert result.status == "PASS"
+    else:
+        assert any(f.rule_id == "support_partition.chip_scope" for f in result.findings)
 
 
 def test_ir_input_restrictions_are_not_blanket_kernel_restrictions():

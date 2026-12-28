@@ -27,7 +27,7 @@ DSL 与 AscendC 适配层的三个范式级差异（详见各叶子文档）：
 | 差异 | DSL 形态 | 影响 |
 |------|---------|------|
 | 构图期 host **不能读运行期 GM 值** | 值依赖输入（shape/new_shape 类）无法在 host tiling 读取；改走 AI CPU（运行期可读 GM）或设备侧自算 | [kernel-entrance.md](kernel-entrance.md) §5 |
-| 同 stream 顺序 launch 天然有序 | 零初始化 + 散射两阶段可拆两次 launch（stream 排序免 SyncAll）；单 kernel 内跨段依赖才用 `global_sync_all()` | [kernel-entrance.md](kernel-entrance.md) §4 |
+| 同 stream 顺序 launch 天然有序 | 零初始化 + 散射两阶段可拆两次 launch（stream 排序免 SyncAll）；单 kernel 内跨段依赖按 [版本与范围](capability-mapping.md) 同步 | [kernel-entrance.md](kernel-entrance.md) §4 |
 | 无 TilingData/TilingKey 载体 | 元数据经 **params Tensor（GM int64 数组）+ 手工 ABI** 传递；路径分派 = host 侧 Python 选择 + 独立编译实例 | [kernel-entrance.md](kernel-entrance.md) §2/§3 |
 
 ## 2 能力映射

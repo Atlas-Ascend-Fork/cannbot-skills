@@ -59,21 +59,21 @@ vec_sync_wait(PIPE.MTE2, PIPE.V, LOAD_TO_VECTOR_EVENT)
 
 ## 集体同步与资源复用
 
-```text
-from cannbotdsl import global_sync_all, onchip_rewind
+DSL 0.8.5 已弃用 `global_sync_all()`。按生产核、消费核和作用域选择 `BlockSync`。下例仅用于纯 Vector 阶段，各 AIV 经 MTE3 写完 GM 后，全部 AIV 才能经 MTE2 读取下一阶段的输入。
 
-if 本核有任务:
-    完成本核当前阶段
-# 所有参与核均到达，不能放在“有任务”分支内
-global_sync_all()
-# 只有下一阶段显式复用片上地址时才需要，且旧存储已无后续访问
-onchip_rewind()
-进入下一阶段
+```python
+from cannbotdsl import BlockSync, PIPE
+
+ready = BlockSync("all_vec_to_vec", flag_id=0)
+# 本阶段有任务的 AIV 已提交 GM 写入。以下两步放在任务分支外。
+ready.arrive(PIPE.MTE3)
+ready.wait(PIPE.MTE2)
+# 现在可在 MTE2 上发起依赖这些写入的读取。
 ```
 
-`global_sync_all()` 用于整个 launch 的屏障。launch 必须满足单驻留波次要求：参与同步的核型有足够有效核数容纳全部 block；否则可能等待尚未被调度的 block。核数查询与选择规则见 [编译与启动](compilation-launch.md)。
-
-默认屏障使用固定的三个 flag ID；有重叠的手工协议时，使用 `flag_ids=(FUNNEL_IN, CROSS_BLOCK, FUNNEL_OUT)` 明确规划三个互不相同、位于 `[0, 15]` 的 ID，避免冲突。手工 block arrive/wait 配对必须保持相同 mode。
+- 同一 MIX block 内用 `block_cube_to_vec` 或 `block_vec_to_cube`。跨 block 按方向选 `all_cube_to_vec` 或 `all_vec_to_cube`。每对收发使用相同场景和 `flag_id`，核对代次与通知、等待次数。双向依赖要分别建立顺序，单向交接不能覆盖整个 MIX launch。
+- `all_` 场景要让参与核在单个波次内同时驻留，空任务参与者也必须到达。核数查询见 [编译与启动](compilation-launch.md)。按实际目标选择子核，`dav-3510` 的两路 AIV 定向场景不能照搬到单 AIV 的 `dav-9201`。
+- 只需要本核所有流水完成时，按核型选 `vec_pipe_barrier(PIPE.ALL)` 或 `cube_pipe_barrier(PIPE.ALL)`。复用片上地址前还须确认旧存储的最后一次访问已完成。
 
 `onchip_rewind(reset_sync_id=True)` 声明地址、Buffer ID 和计数器分配阶段边界；它不插入硬件屏障、不释放仍被使用的存储，也不重置 RingBuffer 的读写游标。`reset_sync_id=False` 保留计数器分配阶段，也不能替代同步。普通阶段衔接仅需建立实际依赖，无需机械调用 rewind。
 

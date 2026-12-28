@@ -70,7 +70,7 @@ def _compiled_scatter(path, data_numel, indices_numel, ..., axis_size=0, ...):
 | 路线 | 写法 | 适用 |
 |------|------|------|
 | **顺序双 launch（首选）** | 同一 `@host` 内先 launch 初始化 kernel、再 launch 散射 kernel——**同 stream 排序天然有序，零栅栏** | 两段可独立成 kernel（scatter_elements：`_copy_simt` → `_scatter_*` 实测形态） |
-| 单 kernel + 栅栏 | kernel 内段间 `global_sync_all()`（代价高，禁内层循环；细粒度用 `vec_sync_block_arrive/wait` 模式 0） | 两段共享片上状态、拆 launch 不经济时 |
+| 单 kernel + 栅栏 | DSL 0.8.5 在纯 Vector 阶段间使用 `BlockSync("all_vec_to_vec", flag_id=...)`，见 [同步范围](capability-mapping.md) | 两段共享片上状态、拆 launch 不经济时 |
 
 `CAP_SYNC_SCHEDULE_MODE` 在 DSL 语义下退化为"顺序 launch 即有序"（[capability-mapping.md](capability-mapping.md) §1）；通用层"SetScheduleMode 前提"检查项在 DSL 侧改查"两段是否同一 stream"。
 

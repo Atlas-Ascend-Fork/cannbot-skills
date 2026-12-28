@@ -342,6 +342,17 @@ def _check_support_exclusions(spec: dict, findings: list[Finding]) -> None:
                 )
 
 
+def _allowed_chips(kind: str, restricted: set, catalog: dict) -> set[str]:
+    """Restricted layouts use the schema list, dtypes use the compilation targets."""
+    if kind == "formats":
+        return set(catalog["restricted_chips"])
+    allowed = set()
+    for name, chip in _load_chip_registry().items():
+        if chip["dsl_arch"] and restricted <= chip["dtypes"]:
+            allowed.add(name)
+    return allowed
+
+
 def _check_support_partition(spec: dict, findings: list[Finding]) -> None:
     """New contracts partition the pinned official universe for every interface."""
     if "support_universe" not in spec:
@@ -419,15 +430,16 @@ def _check_support_partition(spec: dict, findings: list[Finding]) -> None:
                         "枚举边界或状态标记不能声明为 Tensor 支持项。",
                         f"从 {positive} 移除 schemas/op-spec.json 中 non_tensor_{kind} 列出的标记，并将它们保留在 {negative}。",
                     )
-                if supported & set(catalog[f"restricted_{kind}"]) and (
-                    not chips or not chips.issubset(catalog["restricted_chips"])
-                ):
+                restricted = supported & set(catalog[f"restricted_{kind}"])
+                allowed = (
+                    _allowed_chips(kind, restricted, catalog) if restricted else None
+                )
+                if allowed is not None and (not chips or not chips.issubset(allowed)):
                     error(
                         "support_partition.chip_scope",
                         path,
-                        f"受限 {kind} 只允许在显式声明的 Ascend950PR / Ascend950DT 范围内支持。",
-                        "依据真实需求显式设置 op.platform_constraints.supported_chips "
-                        "为受支持的 Ascend950PR / Ascend950DT 子集，"
+                        f"受限 {kind} {sorted(restricted)} 要求显式声明适用芯片 {sorted(allowed)} 的子集。",
+                        "核对 op.platform_constraints.supported_chips，"
                         f"或从 {positive} 移除受限值并加入 {negative}。",
                     )
                 if kind == "dtypes":
@@ -1886,6 +1898,16 @@ def _check_supported_chips(spec, registries, findings):
                 )
             )
             continue
+        if not chip.get("dsl_arch"):
+            findings.append(
+                Finding(
+                    severity="warning",
+                    rule_id="paradigm_constraint.no_dsl_target",
+                    field_path="op.platform_constraints.supported_chips",
+                    message=f"芯片 {chip_id!r} 有算子类型记录，但当前 DSL 无对应编译目标。",
+                    suggested_fix="生成 DSL 实现前，请选择 chip_registry.yaml 中有 dsl_arch 的兼容芯片。",
+                )
+            )
         unsupported = declared_dtypes - chip["dtypes"]
         if unsupported:
             findings.append(
@@ -2423,8 +2445,9 @@ def _load_anti_pattern_registry() -> set:
     return {x["id"] for x in data.get("anti_patterns") or []}
 
 
+@functools.lru_cache(maxsize=1)
 def _load_chip_registry() -> dict:
-    """加载 chip_registry.yaml；返回 {chip_id: {dtypes: set}}。"""
+    """加载 chip_registry.yaml；保留芯片类型集合和可用的 DSL 编译目标。"""
     path = REGISTRIES / "chip_registry.yaml"
     if not path.exists():
         return {}
@@ -2433,6 +2456,7 @@ def _load_chip_registry() -> dict:
     for c in data.get("chips") or []:
         out[c["id"]] = {
             "dtypes": set(c.get("supported_dtypes") or []),
+            "dsl_arch": c.get("dsl_arch"),
         }
     return out
 

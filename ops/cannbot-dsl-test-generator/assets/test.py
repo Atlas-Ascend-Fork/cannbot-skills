@@ -36,6 +36,7 @@ from cannbotdsl_case_contract import (
 TEST_DIR = Path(__file__).resolve().parent
 OP_NAME = "__CANNBOTDSL_OP_NAME__"  # Bound from spec.op.name by prepare_golden.py.
 CASEBOOK = TEST_DIR / "testcase.csv"
+AICPU_KERNEL = None  # Bound from spec.op.aicpu_kernel by prepare_golden.py.
 PRIMARY_ONLY = False
 
 
@@ -227,6 +228,20 @@ class Invocation(NamedTuple):
     run: Any
     golden: Any
     device: str
+    preprocess: Any = None
+
+    @classmethod
+    def from_module(cls, module, golden, device):
+        run = getattr(module, os.environ.get("CANNBOTDSL_OP_ENTRY", "run"))
+        preprocess = None
+        if AICPU_KERNEL is not None and device.split(":", 1)[0] != "cpu":
+            preprocess = getattr(module, "_aicpu_preprocess", None)
+            if not callable(preprocess):
+                raise RuntimeError(
+                    f"spec.op.aicpu_kernel={AICPU_KERNEL!r} requires callable "
+                    f"{module.__name__}._aicpu_preprocess(inputs)"
+                )
+        return cls(run, golden, device, preprocess)
 
 
 def _invoke(
@@ -239,12 +254,10 @@ def _invoke(
     output_spec=None,
     dst_args=False,
 ):
-    run, golden, device = invocation
+    run, golden, device, preprocess = invocation
     inputs = _to_device(inputs, device)
-    if device != "cpu":
-        module = sys.modules.get(run.__module__)
-        if module and hasattr(module, "_aicpu_preprocess"):
-            inputs = module._aicpu_preprocess(inputs)
+    if preprocess is not None:
+        inputs = preprocess(inputs)
     snapshots = {}
     for name in unchanged:
         value = inputs.get(name)
@@ -334,8 +347,7 @@ def _run_rows(rows, golden, device):
             identity = reference.identity(
                 TEST_DIR.parent, OP_NAME, Path(module.__file__)
             )
-        run = getattr(module, os.environ.get("CANNBOTDSL_OP_ENTRY", "run"))
-        invocation = Invocation(run, golden, device)
+        invocation = Invocation.from_module(module, golden, device)
     except Exception as exc:
         load_error = str(exc)
     return [
@@ -873,7 +885,7 @@ def _check_call_output(actual, data, cache, row, output_map, device, bitwise):
 
 
 def _run_case(row, invocation, cache):
-    _, golden, device = invocation
+    golden, device = invocation.golden, invocation.device
     spec_map = json.loads(row["inputs_json"])
     if not isinstance(spec_map, dict):
         raise ValueError("inputs_json must be a mapping")

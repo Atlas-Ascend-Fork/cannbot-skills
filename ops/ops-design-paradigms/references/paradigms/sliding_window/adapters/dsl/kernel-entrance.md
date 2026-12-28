@@ -70,7 +70,7 @@ def _compiled(path, n, c, h, w, out_h, out_w, x_dtype, idx_dtype, cores):
 | 正向 WindowAggregate | **单段 kernel 逐位直写**（y + argmax 双输出一次写完）——无零初始化段、无原子、无核间协调 | [../../generic/splitting.md](../../generic/splitting.md) §1；草稿实例 |
 | 反向分支 A/B（反窗口枚举 / argmax 路由） | **单段 kernel 直写**（输入驱动，写侧无冲突，零原子）——mask 命中检查是 kernel 内运行期直读 | [../../generic/grad-routing.md](../../generic/grad-routing.md) §3/§4 |
 | 反向分支 C（原子散射） | **零初始化 + 散射两段顺序 launch**：同一 `@host` 内先 launch 初始化 kernel、再 launch 散射 kernel——同 stream 排序天然有序，**免 SyncAll/SetScheduleMode**（scatter_elements `_copy_simt` → `_scatter_*` 先例）；初始化段不可省 | grad-routing §5；[capability-mapping.md](capability-mapping.md) §1 `CAP_SYNC_SCHEDULE_MODE` 行 |
-| 单 kernel 内跨段依赖（不推荐） | 段间 `global_sync_all()`（模式 2→0→0→2 四次同步，代价高，禁内层循环；占用 flag id 0/1/2） | synchronization.md |
+| 单 kernel 内跨段依赖（不推荐） | DSL 0.8.5 在纯 Vector 阶段间使用 `BlockSync("all_vec_to_vec", flag_id=...)`，见 [同步范围](capability-mapping.md) | synchronization.md |
 
 **反向与正向 argmax 语义契约的依赖关系**（反向设计前必读）：
 

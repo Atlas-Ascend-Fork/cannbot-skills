@@ -64,21 +64,13 @@ def load_registries() -> dict:
     }
 
 
-def _chip_dtype_table(chips: list[dict]) -> dict[str, set[str]]:
-    """chip_id → supported_dtypes set（从 registry 抽出来的查表）。"""
-    return {c["id"]: set(c.get("supported_dtypes") or []) for c in chips}
-
-
 def narrow_chips_by_dtypes(chips: list[dict], dtypes: set[str]) -> list[str]:
-    """返回能覆盖所有 dtypes 的芯片 id 列表；dtypes 为空时返回全部 chip id。"""
-    if not dtypes:
-        return [c["id"] for c in chips]
-    out: list[str] = []
-    for c in chips:
-        supported = set(c.get("supported_dtypes") or [])
-        if dtypes.issubset(supported):
-            out.append(c["id"])
-    return out
+    """只返回有 DSL 编译目标且能覆盖全部输入和输出类型的芯片。"""
+    candidates = []
+    for chip in chips:
+        if chip.get("dsl_arch") and dtypes.issubset(chip.get("supported_dtypes") or []):
+            candidates.append(chip["id"])
+    return candidates
 
 
 def _load_tolerance_defaults() -> dict:
@@ -890,16 +882,12 @@ def interactive_collect(reg: dict) -> GenInput:
         default="none",
     )
 
-    # supported_chips: 按 inputs.dtype_set 收窄候选
-    declared_dtypes: set[str] = set()
-    for t in inputs:
-        declared_dtypes.update(t.dtype_set)
+    declared_dtypes = _target_dtypes(inputs, outputs, promotion, axis_source)
     candidates = narrow_chips_by_dtypes(reg["chips"], declared_dtypes)
     if not candidates:
-        # 没有任一芯片覆盖全部 dtype（典型：dtype_set 横跨 fp4 + 老芯片）
-        print(f"\n  ⚠ 没有芯片同时支持所有 dtype {sorted(declared_dtypes)}；")
-        print("    请手动从全集挑选并在生成后修正 dtype_set / supported_combinations")
-        candidates = [c["id"] for c in reg["chips"]]
+        raise SystemExit(
+            f"没有 DSL 编译目标覆盖输入和输出类型 {sorted(declared_dtypes)}"
+        )
     supported_chips = prompt_multi_choice(
         f"\nsupported_chips（按 dtype_set {sorted(declared_dtypes)} 自动收窄；多选）",
         candidates,
@@ -1873,6 +1861,48 @@ def build_format_variants_block(variants: list[dict]) -> str:
     return "\n".join(lines)
 
 
+def _target_dtypes(inputs, outputs, promotion, axis_source) -> set[str]:
+    """Include promoted outputs even when only input dtype sets were supplied."""
+    dtypes = set()
+    for tensor in inputs:
+        dtypes.update(tensor.dtype_set)
+    combinations = build_supported_combinations_block(
+        inputs, _output_names(outputs), promotion, axis_source
+    )
+    for row in yaml.safe_load(combinations):
+        dtypes.update(row["outputs"].values())
+    return dtypes
+
+
+def _resolve_target_chips(gi: GenInput, chips, requested, non_interactive) -> list[str]:
+    """Apply the final layout constraints after interactive input and CLI overrides."""
+    candidates = gi.supported_chips
+    if non_interactive:
+        dtypes = _target_dtypes(gi.inputs, gi.outputs, gi.promotion, gi.axis_source)
+        candidates = narrow_chips_by_dtypes(chips, dtypes)
+        if not candidates:
+            raise ValueError(f"No DSL compilation target supports {sorted(dtypes)}")
+
+    catalog = load_catalog()
+    formats = {variant["format"] for variant in gi.format_variants}
+    for tensor in gi.inputs + gi.outputs:
+        formats.update(tensor.supported_layouts)
+    if formats.intersection(catalog["restricted_formats"]):
+        allowed = set(catalog["restricted_chips"])
+        candidates = [chip for chip in candidates if chip in allowed]
+        if not candidates:
+            raise ValueError(
+                f"No selected DSL compilation target supports {sorted(formats)}"
+            )
+
+    if not requested:
+        return candidates
+    selected = [chip.strip() for chip in requested.split(",") if chip.strip()]
+    if not selected or not set(selected).issubset(candidates):
+        raise ValueError(f"Invalid --chips for this contract. Allowed: {candidates}")
+    return selected
+
+
 def render(gi: GenInput) -> str:
     text = TEMPLATE.read_text(encoding="utf-8")
     first_input = gi.inputs[0].name
@@ -2065,8 +2095,8 @@ def main() -> int:
     ap.add_argument(
         "--chips",
         default="",
-        help="Comma-separated chip ids（如 Ascend910B,Ascend950PR）；"
-        "省略时按 inputs.dtype_set 自动收窄到全部兼容芯片",
+        help="Comma-separated DSL chip ids（如 Ascend950PR,Ascend960DT）；"
+        "省略时按输入和输出类型筛选当前 DSL 可编译的芯片",
     )
     ap.add_argument(
         "--axis-source",
@@ -2128,26 +2158,6 @@ def main() -> int:
             attributes = []
             semantic_cases = []
 
-        # supported_chips: CLI 显式给 → 直接用；否则按 dtype_set 自动收窄
-        declared_dtypes: set[str] = set()
-        for t in inputs:
-            declared_dtypes.update(t.dtype_set)
-        all_chip_ids = [c["id"] for c in reg["chips"]]
-        if args.chips:
-            supported_chips = [c.strip() for c in args.chips.split(",") if c.strip()]
-            unknown = [c for c in supported_chips if c not in all_chip_ids]
-            if unknown:
-                raise SystemExit(
-                    f"Unknown chip id(s): {unknown}. Allowed: {all_chip_ids}"
-                )
-        else:
-            supported_chips = narrow_chips_by_dtypes(reg["chips"], declared_dtypes)
-            if not supported_chips:
-                raise SystemExit(
-                    f"No chip in registry supports all of dtype_set "
-                    f"{sorted(declared_dtypes)}; pass --chips explicitly."
-                )
-
         gi = GenInput(
             op_name=args.op_name,
             description=args.description or f"TODO: describe {args.op_name} operator",
@@ -2158,7 +2168,6 @@ def main() -> int:
             promotion=args.promotion,
             accumulation_order=args.accumulation_order,
             numerical_stability_required=("NumericalStable" in paradigms),
-            supported_chips=supported_chips,
             axis_source=args.axis_source,
             paradigm_groups_mode=pg_mode,
             format_variants=parse_format_variants(
@@ -2245,6 +2254,9 @@ def main() -> int:
             tensor.supported_layouts = normalized_layouts
         for variant in gi.format_variants:
             variant["format"] = canonical(variant["format"], "formats")
+        gi.supported_chips = _resolve_target_chips(
+            gi, reg["chips"], args.chips, non_interactive
+        )
         rendered = render(gi)
     except ValueError as exc:
         ap.error(str(exc))
