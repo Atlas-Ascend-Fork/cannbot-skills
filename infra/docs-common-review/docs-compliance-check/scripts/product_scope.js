@@ -4,9 +4,9 @@
  *
  * 供以下检查脚本复用：
  * - product_model_naming_checker.js（产品型号命名合规检查）
- * - product_tag_wrapping_checker.js（产品定制点标签覆盖检查）
- * - index_sync_checker.js（增删文件索引同步检查）
- * - index_file_checker.js（索引文件规范检查）
+ * - product_delta_checker.js（产品定制点标签覆盖检查）
+ * - product_delta_checker.js（增删文件索引同步检查）
+ * - product_delta_checker.js（索引文件规范检查）
  *
  * 产品文档判定依据（cann/docs specification/comterms.md）：
  * comterms.md 中链接到的 md 文件即"产品文档索引文件"；被这些索引文件直接链接到的
@@ -28,7 +28,7 @@ const CONFIG_PATH = path.join(__dirname, '..', 'references', 'npus.json');
  * @returns {object} {canonical, npu_mapping, source}
  */
 function loadProductModelConfig() {
-  return JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8'));
+  return JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8').replace(/^\uFEFF/, ''));
 }
 
 /**
@@ -180,7 +180,8 @@ function buildVariantDetectors(config) {
     // 裸 A2/A3 系列（如"A2系列产品"）
     { re: /\bA[23]系列(?:产品)?/g, family: 'Atlas', suggest: atlasFamilySuggest },
     // Kirin / 麒麟
-    { re: /\bKirin\s*(?:X90|9\d{3}|Dev0{3}\d)\b[^，。；、）)\s]*(?:\s*系列)?(?:\s*产品)?/gi, family: 'Kirin', suggest: kirinSuggest },
+    { re: /\bKirin\s*(?:X90|9\d{3}|Dev0{3}\d)\b[^，。；、）)\s]*(?:\s*系列)?(?:\s*产品)?/gi,
+      family: 'Kirin', suggest: kirinSuggest },
     { re: /麒麟\s*(?:X90|9\d{3}|Dev0{3}\d)/g, family: 'Kirin', suggest: kirinSuggest },
     // IPV350 / 5162A
     { re: /\bIPV\s*350\b/gi, family: 'IPV350', suggest: () => '请使用规范命名"IPV350"' },
@@ -528,7 +529,8 @@ function fetchRemoteText(url, ttlMs) {
   const rawUrl = toRawUrl(url);
   try {
     fs.mkdirSync(cacheDir, { recursive: true });
-    execFileSync('curl', ['-fsSL', '--connect-timeout', '10', '--max-time', '30', rawUrl, '-o', cachePath], { stdio: 'pipe' });
+    const curlArgs = ['-fsSL', '--connect-timeout', '10', '--max-time', '30', rawUrl, '-o', cachePath];
+    execFileSync('curl', curlArgs, { stdio: 'pipe' });
     const head = fs.readFileSync(cachePath, 'utf8').slice(0, 300);
     if (/^\s*<(!DOCTYPE|html)/i.test(head)) {
       console.error('[WARN] 远端返回 HTML 页面而非文本内容，按获取失败处理: ' + rawUrl);

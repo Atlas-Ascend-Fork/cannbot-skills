@@ -16,6 +16,7 @@
 const fs = require('fs');
 const path = require('path');
 const scope = require('./product_scope.js');
+const { writeOk, writeError } = require('./intermediate_writer');
 
 class ProductModelNamingChecker {
   /**
@@ -97,29 +98,12 @@ class ProductModelNamingChecker {
   }
 
   /**
-   * 结果汇总输出 — 仅当发现问题时合并追加到总JSON文件（与既有脚本约定一致）
+   * 结果落盘 — 单写者中间文件（状态信封＋原子发布）
+   * 零检出也写入 findings:[]，"文件存在"即"检查完成"；异常感知由合并器基于文件系统事实执行
    */
   writeResults() {
     const results = this.formatResults();
-    {
-      // 零问题时也落盘（写入/保持 []），保证聚合方不将本检查误判为未执行
-      const parentDir = path.dirname(this.totalJsonPath);
-      if (!fs.existsSync(parentDir)) {
-        fs.mkdirSync(parentDir, { recursive: true });
-      }
-      let existingResults = [];
-      if (fs.existsSync(this.totalJsonPath)) {
-        const fileContent = fs.readFileSync(this.totalJsonPath, 'utf8').trim();
-        if (fileContent) {
-          try {
-            existingResults = JSON.parse(fileContent);
-          } catch (e) {
-            existingResults = [];
-          }
-        }
-      }
-      fs.writeFileSync(this.totalJsonPath, JSON.stringify([...existingResults, ...results], null, 2), 'utf8');
-    }
+    writeOk(this.totalJsonPath, 'product_model_naming_checker', results);
   }
 
   formatResults() {
@@ -188,12 +172,18 @@ function main() {
     fs.mkdirSync(parentDir, { recursive: true });
   }
 
-  const checker = new ProductModelNamingChecker(normalizedInput, normalizedJsonPath);
-  checker.checkFile();
-  checker.printReport();
+  try {
+    const checker = new ProductModelNamingChecker(normalizedInput, normalizedJsonPath);
+    checker.checkFile();
+    checker.printReport();
 
-  if (checker.errors.length > 0) {
-    process.exit(1);
+    if (checker.errors.length > 0) {
+      process.exit(1);
+    }
+  } catch (e) {
+    writeError(normalizedJsonPath, 'product_model_naming_checker', e.message || String(e));
+    console.error(`检查执行异常：${e.message}`);
+    process.exit(2);
   }
 }
 

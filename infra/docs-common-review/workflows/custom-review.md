@@ -10,7 +10,7 @@
 
 ## 产物
 
-同 full-review：最终产物 `<产物目录>/docs-common-review-result.json`（+可选 csv/md），产物目录 = 待检文档同级 `output/`；中间产物在 `<项目根>/output/`（含 `timing/` 计时目录），收尾清理（见 SKILL.md 通用收尾）。
+同 full-review：最终产物 `<skill_base>/output/docs-common-review-result.json`（+可选 csv/md，单槽覆盖，规则见 SKILL.md 输出节）；中间产物在会话工作区 `$WORKSPACE`（含 `timing/` 计时目录），收尾整体删除（见 SKILL.md 通用收尾）。
 
 ## 执行流程
 
@@ -18,14 +18,14 @@
 
 ### 第 1 步：输入解析
 
-同门禁模式第 1 步（四种形态；工作区预清理与预创建命令见门禁模式第 1 步，先于 auto_temp.md 落盘执行；内容先落盘 `<项目根>/output/temp/auto_temp.md`；目录展开排除 `output/`；确定项目根目录与产物目录）。
+同门禁模式第 1 步（四种形态；会话工作区创建命令见门禁模式第 1 步，先于 auto_temp.md 落盘执行；内容先落盘 `$WORKSPACE/temp/auto_temp.md`；目录展开排除 `output/`；确定项目根目录与产物位置）。
 
 - 输出 `[CHECKPOINT: 输入解析完成]`
 
 ### 第 2 步：检查项清单确定（硬约束：先问后执行）
 
 - 用户已在对话中给出检查项 → 逐项按 SKILL.md 的别名映射表转换为 canonical 名。
-- **未给出 → 必须先以可勾选（多选）选项形式向用户发出询问并等待回复**：勾选项为 9 项 canonical 检查项（各附一句话功能说明，取 SKILL.md"质检能力项"表）。**禁止**未经用户勾选反馈就自行确定检查项集合（含全选 9 项）并开始执行，**禁止**"先全选执行、再告知可重跑指定子集"的补救式交互——正确行为是先问、收到勾选后再执行。单轮问答等无法获得用户回复的场景，同样**必须先输出该多选询问并以询问结束本轮回复**，禁止判定"无法等待用户输入"而自行确定检查项并执行任何检查；未收到勾选/明确跳过前，`[CHECKPOINT: 检查项确定完成]` 禁止输出。
+- **未给出 → 必须先以可勾选（多选）选项形式向用户发出询问并等待回复**：勾选项为 9 项 canonical 检查项（各附一句话功能说明，取 SKILL.md"质检能力项"表）。**禁止**未经用户勾选反馈就自行确定检查项集合（含全选 9 项）并开始执行，**禁止**"先全选执行、再告知可重跑指定子集"的补救式交互——正确行为是先问、收到勾选后再执行。
 - 用户明确跳过选择（明确回复"跳过 / 全部 / 默认"等）→ 按全选 9 项执行，并在继续执行前告知用户本次为全选。
 - 出现无法映射的名称 → 停止执行，向用户列出全部 9 项合法名，待修正后重试；禁止模糊猜测或静默忽略。
 
@@ -62,9 +62,9 @@
 
 ### 第 6 步：聚合
 
-`--inputs` 只传本次实际执行项的结果文件，`--mode=custom`，`--timing=<项目根>/output/timing`，`--output=<产物目录>/docs-common-review-result.json`，其余同 full-review 第 6 步。**存在失败检查项时**：先把失败清单写入 `<项目根>/output/failed_checks.json`（格式见 full-review 第 6 步），聚合命令**必须**追加 `--failed-file=<项目根>/output/failed_checks.json`（写入 summary.failed_check；无失败时不传、字段不出现）。
+`--inputs` 只传本次实际执行项的结果文件，`--mode=custom`，`--timing=$WORKSPACE/timing`，`--output=<skill_base>/output/docs-common-review-result.json`，其余同 full-review 第 6 步。**存在失败检查项时**：先把失败清单写入 `$WORKSPACE/failed_checks.json`（格式见 full-review 第 6 步），聚合命令**必须**追加 `--failed-file=$WORKSPACE/failed_checks.json`（写入 summary.failed_check；无失败时不传、字段不出现）。
 
-注意：第 1 步的预清理命令已移除历史运行遗留的全部已知产物文件，正常情况下不存在本次未执行项的旧结果文件；聚合前仍逐项核对 `--inputs` 清单与本次勾选项一一对应，发现清单外文件立即剔除。
+注意：会话工作区每次运行独立创建，正常情况下不存在历史运行的遗留文件；聚合前仍逐项核对 `--inputs` 清单与本次勾选项一一对应，发现清单外文件立即剔除。
 
 - 输出 `[CHECKPOINT: 聚合完成]`
 
@@ -80,7 +80,7 @@
 
 1. 询问是否导出 csv/md（多选：CSV / Markdown / 两者都要 / 不导出；用户明确跳过询问视同不导出）。
 2. 按用户选择导出（如需）。
-3. **清理中间产物（必做，不可跳过）**：删除 `<项目根>/output/` 下本次分项结果文件（`tool-based-*-result.json`、`filename-check-result.json`、`punctuation-markdown-check-result.json`、`compliance-markdown-check-result.json`、`general-markdown-check-result.json`）、`filename-*/`、`timing/`、`temp/`、`failed_checks.json`（失败清单），以及产物目录中本次未生成的历史 csv/md（聚合失败时保留现场供排查）。
+3. **清理中间产物（必做，不可跳过）**：整体删除本次会话工作区（`rm -rf "$WORKSPACE"`；聚合失败时保留工作区现场供排查）。csv/md 为单槽同名覆盖（与 JSON 同目录同名异扩展名），无历史产物残留需额外清理。
 4. 输出 `[CHECKPOINT: 收尾完成]`。
 
 ## 约束

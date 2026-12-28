@@ -20,12 +20,12 @@
 
 - 工具 5 项（各自一条 Bash）与合规脚本块（一条 Bash）**并发执行**，禁止串行排队。
 - markdownlint 先行单独执行：首次运行需将内置脚本复制到固定缓存路径，并发复制同一文件可能互踩；其返回后其余 4 项与合规脚本块在同一条消息中并发发出（缓存确认已存在时，5 项工具 + 合规块全部同时发出）。
-- tag/encoding 两脚本为"读-合并-写"语义，多文件在其循环内**串行**追加同一结果文件（不能拆开并发），但该块整体与工具项并发。
+- tag/encoding 两脚本为"读-累积-写"语义，多文件在其循环内**串行**累积到各自独立结果文件（tag 与 encoding 不共用文件，不能拆开并发），但该块整体与工具项并发。
 
 ## 产物
 
-- 最终产物：`<产物目录>/docs-common-review-result.json`（+用户选择导出的 csv/md）。产物目录 = 待检文档同级 `output/`（规则见 SKILL.md 输出节）。
-- 中间产物：`<项目根>/output/` 下的分项结果文件与 `timing/` 计时目录，收尾时清理（见 SKILL.md 通用收尾）。
+- 最终产物：`<skill_base>/output/docs-common-review-result.json`（+用户选择导出的 csv/md；单槽覆盖，规则见 SKILL.md 输出节）。
+- 中间产物：会话工作区 `$WORKSPACE`（分项结果文件、`timing/`），收尾时整体删除（见 SKILL.md 通用收尾）。
 
 ## 执行流程
 
@@ -33,32 +33,17 @@
 
 ### 第 1 步：输入解析
 
-- 工作区准备（先于一切写入执行，含 auto_temp.md 落盘）：按下方命令预清理 `<项目根>/output/` 历史中间产物并重建目录。
-- 解析检查对象（单文件 / 多文件 / 目录 / 粘贴内容；内容形态先写入 `<项目根>/output/temp/auto_temp.md`）。
+- 会话工作区创建（先于一切写入执行，含 auto_temp.md 落盘）：按下方命令创建本次运行的独立工作区 `$WORKSPACE`（`<系统临时目录>/docs-common-review/<会话标识>/`），全程复用；与历史运行天然隔离，中断残留仅位于系统临时目录，不污染用户项目与技能目录。
+- 解析检查对象（单文件 / 多文件 / 目录 / 粘贴内容；内容形态先写入 `$WORKSPACE/temp/auto_temp.md`）。
 - 目录目标先展开为 `.md` 文件清单（排除任何 `output/` 目录下的文件）。
 - 确定项目根目录（通常为当前工作目录）与仓名（项目根最后一级目录名，供标签检查使用）。
-- 确定产物目录（按 SKILL.md 输出规则）。
+- 确定产物位置（`<skill_base>/output/`，只读降级规则见 SKILL.md 输出节）。
 - 输出 `[CHECKPOINT: 输入解析完成]`
 
-**工作区准备命令**（清理集合＝本家族在 `output/` 下的全部已知产物名：分项结果文件、各 spoke 的中间文件与临时目录、`timing/`、`temp/`；目的：上次运行中断的遗留文件不污染本次聚合，也排除陈旧中间文件干扰并发运行）：
+**会话工作区创建命令**：
 
 ```bash
-rm -rf "<项目根>/output/"tool-based-*-result.json \
-  "<项目根>/output/"filename-* \
-  "<项目根>/output/punctuation-markdown-check-result.json" \
-  "<项目根>/output/compliance-markdown-check-result.json" \
-  "<项目根>/output/compliance-gate-result.json" \
-  "<项目根>/output/general-markdown-check-result.json" \
-  "<项目根>/output/"tag_check_result.json \
-  "<项目根>/output/"encoding_format_check_result.json \
-  "<项目根>/output/"prohibited_words_check_result.json \
-  "<项目根>/output/"null_cell_check_result.json \
-  "<项目根>/output/"catalog_num_check_result.json \
-  "<项目根>/output/"mix_language_check_result.json \
-  "<项目根>/output/timing" "<项目根>/output/temp" \
-  "<项目根>/output/failed_checks.json" \
-  "<项目根>/output/punctuation" "<项目根>/output/compliance" "<项目根>/output/general"
-mkdir -p "<项目根>/output" "<项目根>/output/timing"
+WORKSPACE="$(node -e "const os=require('os'),p=require('path'),f=require('fs');const d=p.join(os.tmpdir(),'docs-common-review',String(Date.now()));f.mkdirSync(p.join(d,'temp'),{recursive:true});console.log(d)")"
 ```
 
 ### 第 2 步：并发执行全部脚本检查
@@ -72,26 +57,26 @@ T0=$(date +%s%3N)
 node <skill_base>/docs-tool-based-check/scripts/run_check.js \
   --targets="<目标清单>" \
   --checks=<检查项> \
-  --output="<项目根>/output/tool-based-<检查项>-result.json"
+  --output="$WORKSPACE/tool-based-<检查项>-result.json"
 T1=$(date +%s%3N)
-mkdir -p "<项目根>/output/timing" && echo "<检查项> $((T1-T0))" > "<项目根>/output/timing/<检查项>.txt"
+mkdir -p "$WORKSPACE/timing" && echo "<检查项> $((T1-T0))" > "$WORKSPACE/timing/<检查项>.txt"
 ```
 
 **合规脚本块**（一条 Bash，块整体与工具项并发）：
 
 ```bash
-mkdir -p "<项目根>/output/timing"
+mkdir -p "$WORKSPACE/timing"
 T0=$(date +%s%3N)
 for f in <文件清单>; do
-  node <skill_base>/docs-compliance-check/scripts/tag_checker.js "$f" "<项目根>/output/compliance-gate-result.json" <仓名>
+  node <skill_base>/docs-compliance-check/scripts/tag_checker.js "$f" "$WORKSPACE/compliance-gate-tag.json" <仓名>
 done
-T1=$(date +%s%3N); echo "compliance-tag-check $((T1-T0))" > "<项目根>/output/timing/compliance-tag-check.txt"
+T1=$(date +%s%3N); echo "compliance-tag-check $((T1-T0))" > "$WORKSPACE/timing/compliance-tag-check.txt"
 
 T0=$(date +%s%3N)
 for f in <文件清单>; do
-  node <skill_base>/docs-compliance-check/scripts/encoding_format_checker.js "$f" "<项目根>/output/compliance-gate-result.json"
+  node <skill_base>/docs-compliance-check/scripts/encoding_format_checker.js "$f" "$WORKSPACE/compliance-gate-encoding.json"
 done
-T1=$(date +%s%3N); echo "compliance-encoding-check $((T1-T0))" > "<项目根>/output/timing/compliance-encoding-check.txt"
+T1=$(date +%s%3N); echo "compliance-encoding-check $((T1-T0))" > "$WORKSPACE/timing/compliance-encoding-check.txt"
 ```
 
 **执行编排**（互不依赖的调用必须放在同一条消息中并发发出）：
@@ -101,22 +86,22 @@ T1=$(date +%s%3N); echo "compliance-encoding-check $((T1-T0))" > "<项目根>/ou
 - 社区脚本缓存确认已存在（此前运行过）时：5 个工具项 + 合规脚本块全部并入消息 1 并发
 
 - 内网/无外网环境为 run_check.js 追加 `--disable-external`；需代理时 `--proxy=<地址>`；文件多可调 `--concurrency`。检查脚本为技能内置本地直调，运行不依赖网络。
-- 全部返回后核对：命令成功但结果文件缺失的工具项创建内容为 `[]` 的同名文件（0 问题也必须落盘）；命令失败的项禁止伪造空结果——**记录为失败检查项**（canonical 检查项名 + 错误输出摘要），保留缺失状态进聚合（计为 skipped，门禁判定按未通过/不可信处理，并经第 3 步写入 summary.failed_check）；**失败只影响该项，禁止因此中止其余检查项**。合规两脚本（tag_checker.js、encoding_format_checker.js）零问题时亦自行写入 `[]`，compliance-gate-result.json 在合规块整体成功后必然存在，无需补写。
+- 全部返回后核对：命令成功但结果文件缺失的工具项创建内容为 `[]` 的同名文件（0 问题也必须落盘）；命令失败的项禁止伪造空结果——**记录为失败检查项**（canonical 检查项名 + 错误输出摘要），保留缺失状态进聚合（计为 skipped，门禁判定按未通过/不可信处理，并经第 3 步写入 summary.failed_check）；**失败只影响该项，禁止因此中止其余检查项**。合规两脚本（tag_checker.js、encoding_format_checker.js）零问题时亦自行写入 ok 状态信封（findings:[]）；`compliance-gate-tag.json`、`compliance-gate-encoding.json` 在各自循环整体成功后必然存在，无需补写；脚本异常退出（exit 2）会写 error 状态信封，聚合按不可信处理。
 - 输出 `[CHECKPOINT: 脚本检查完成]`
 
 ### 第 3 步：聚合
 
-**失败清单落盘（仅当存在失败检查项时）**：把全部失败检查项（命令失败、环境缺失跳过如 cspell 词典无法安装）写入 `<项目根>/output/failed_checks.json`（格式与写盘命令见 full-review 第 6 步）。
+**失败清单落盘（仅当存在失败检查项时）**：把全部失败检查项（命令失败、环境缺失跳过如 cspell 词典无法安装）写入 `$WORKSPACE/failed_checks.json`（格式与写盘命令见 full-review 第 6 步）。
 
 ```bash
 node <skill_base>/scripts/aggregate.js \
-  --inputs=<项目根>/output/tool-based-markdownlint-result.json,<项目根>/output/tool-based-tag-closed-check-result.json,<项目根>/output/tool-based-link-validity-check-result.json,<项目根>/output/tool-based-resource-existence-check-result.json,<项目根>/output/tool-based-codespell-check-result.json,<项目根>/output/compliance-gate-result.json \
+  --inputs=$WORKSPACE/tool-based-markdownlint-result.json,$WORKSPACE/tool-based-tag-closed-check-result.json,$WORKSPACE/tool-based-link-validity-check-result.json,$WORKSPACE/tool-based-resource-existence-check-result.json,$WORKSPACE/tool-based-codespell-check-result.json,$WORKSPACE/compliance-gate-tag.json,$WORKSPACE/compliance-gate-encoding.json \
   --mode=ci-gated \
-  --timing=<项目根>/output/timing \
-  --output=<产物目录>/docs-common-review-result.json
+  --timing=$WORKSPACE/timing \
+  --output=<skill_base>/output/docs-common-review-result.json
 ```
 
-- 失败项的缺失文件照常列入 `--inputs`（聚合计为 skipped）；失败清单存在时聚合命令**必须**追加 `--failed-file=<项目根>/output/failed_checks.json`（写入 summary.failed_check，aggregate.js 同步把 gate.passed 置为不可信）；聚合整体失败（无任何可用输入）时停止并如实报告，禁止给出"通过"。
+- 失败项的缺失文件照常列入 `--inputs`（聚合计为 skipped）；失败清单存在时聚合命令**必须**追加 `--failed-file=$WORKSPACE/failed_checks.json`（写入 summary.failed_check，aggregate.js 同步把 gate.passed 置为不可信）；聚合整体失败（无任何可用输入）时停止并如实报告，禁止给出"通过"。
 - 输出 `[CHECKPOINT: 聚合完成]`
 
 ### 第 4 步：汇总输出

@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: CANN-2.0
 const fs = require('fs');
 const path = require('path');
+const { appendOk, writeError } = require('./intermediate_writer');
+const scope = require('./product_scope.js');
 
 class TagChecker {
   constructor(configPath, mdFilePath, totalJsonPath, repoName) {
-    this.config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+    this.config = JSON.parse(fs.readFileSync(configPath, 'utf8').replace(/^\uFEFF/, ''));
     // npu 取值单源化：唯一数据源为 references/npus.json（npu_mapping 的取值集合），
     // 兼容保留 this.config.npus 数组形态供校验逻辑使用
     if (!this.config.npus && this.config.npu_mapping) {
@@ -31,10 +33,15 @@ class TagChecker {
       invalid_ref_repo: '请确保位置标签中的仓名与文档所在仓一致',
       invalid_ref_path: '请确保位置标签中的路径以/res/开头，不包含相对路径".."，文件名以_res.md结尾',
       invalid_ref_anchor: '请确保位置标签中锚点存在且符合id+数字格式（如id00001、id123）',
-      invalid_spacing: '开始标记的严格格式为 <!-- npu="值" idXXX -->，各部分间距规则：<!--与npu之间1个空格，npu与=之间无空格，=与左引号之间无空格，右引号与id之间1个空格，id与-->之间1个空格',
+      invalid_spacing: '开始标记的严格格式为 <!-- npu="值" idXXX -->，各部分间距规则：'
+        + '<!--与npu之间1个空格，npu与=之间无空格，=与左引号之间无空格，'
+        + '右引号与id之间1个空格，id与-->之间1个空格',
       invalid_end_spacing: '结束标记的严格格式为 <!-- end idXXX -->，各部分间距规则：<!--与end之间1个空格，end与id之间1个空格，id与-->之间1个空格',
-      invalid_id_format: '请确保标记的ID为id+数字格式（如id001、id123）'
+      invalid_id_format: '请确保标记的ID为id+数字格式（如id001、id123）',
+      tag_value_mismatch: '将该取值补入最近一层标签，或确认该产品行是否误写/应移出本标签块',
+      tag_value_uncovered: '从 npu 列表中移除该取值，或在块内补充该取值对应产品型号的产品行'
     };
+    this.canonicalList = this.config.canonical || [];
   }
 
   /**
@@ -100,6 +107,7 @@ class TagChecker {
 
       this.parseTags();
       this.validateTags();
+      this.checkTagValueConsistency(filePath);
 
       // 仅为本次新增的错误附加文件路径
       for (let i = prevErrorCount; i < this.errors.length; i++) {
@@ -109,30 +117,8 @@ class TagChecker {
 
     const results = this.formatResults();
 
-    // 无论是否有问题都落盘：零问题时写入 []（或保持既有内容），
-    // 保证"检查成功"与"结果文件存在"一致，聚合方不至将清洁文档误判为 skipped
-    // 确保总JSON文件的父目录存在
-    const parentDir = path.dirname(this.totalJsonPath);
-    if (!fs.existsSync(parentDir)) {
-      fs.mkdirSync(parentDir, { recursive: true });
-    }
-
-    // 读取总JSON文件：文件存在且非空 → 解析为数组；否则从空数组开始
-    let existingResults = [];
-    if (fs.existsSync(this.totalJsonPath)) {
-      const fileContent = fs.readFileSync(this.totalJsonPath, 'utf8').trim();
-      if (fileContent) {
-        try {
-          existingResults = JSON.parse(fileContent);
-        } catch (e) {
-          existingResults = [];
-        }
-      }
-    }
-
-    // 合并：追加本次检查结果
-    const merged = [...existingResults, ...results];
-    fs.writeFileSync(this.totalJsonPath, JSON.stringify(merged, null, 2), 'utf8');
+    // 结果落盘：单写者中间文件（状态信封＋累积原子发布）；零检出也写入 findings:[]
+    appendOk(this.totalJsonPath, 'tag_checker', results);
 
     return results;
   }
@@ -160,7 +146,8 @@ class TagChecker {
         if (!strictStartRe.test(line)) {
           this.errors.push({
             type: 'invalid_spacing',
-            message: `芯片标签格式错误：开始标记间距不符合规范，标签 "${line.trim()}" 间距不正确，正确格式为 <!-- npu="${startMatch[1]}" ${startMatch[2]} -->`,
+            message: `芯片标签格式错误：开始标记间距不符合规范，标签 "${line.trim()}" 间距不正确，`
+              + `正确格式为 <!-- npu="${startMatch[1]}" ${startMatch[2]} -->`,
             line: lineNum + 1
           });
         }
@@ -384,7 +371,8 @@ class TagChecker {
         if (missingInParent.length > 0) {
           this.errors.push({
             type: 'npu_hierarchy',
-            message: `芯片标签格式错误：NPU值不匹配，子标记包含 ${missingInParent.join(',')}，但父标记(第 ${node.line} 行)的npu="${node.npu}"中不包含这些值`,
+            message: `芯片标签格式错误：NPU值不匹配，子标记包含 ${missingInParent.join(',')}，`
+              + `但父标记(第 ${node.line} 行)的npu="${node.npu}"中不包含这些值`,
             line: child.line
           });
         }
@@ -461,6 +449,72 @@ class TagChecker {
     });
   }
 
+  /**
+   * 取值一致性检查（全部文档生效）：已打标块的取值与块内内容双向校验
+   * 正向：块内产品型号提及对应的取值，须包含于最近一层标签（嵌套取最内层）的 npu 取值列表（严重）
+   * 反向：标签取值列表中的每个取值，块内须有映射到该取值的产品型号提及（一般，检出取值冗余）
+   * 标签标记行本身不扫描；未正确闭合的标签块不参与（由格式合法性子项报告结构缺陷）
+   */
+  checkTagValueConsistency(filePath) {
+    const { npuByLine, closedBlocks } = scope.parseNpuTagSpans(this.lines);
+
+
+    // 正向：块内型号 → 取值须包含于标签列表
+    for (let i = 0; i < this.lines.length; i++) {
+      if (!npuByLine.has(i)) continue;
+      if (/<!--\s*npu\s*=|<!--\s*end\s/.test(this.lines[i])) continue;
+      const npuList = String(npuByLine.get(i)).split(',').map(s => s.trim()).filter(Boolean);
+      const mentions = scope.scanModelMentions(this.lines[i], this.config);
+      for (const mention of mentions) {
+        const canonical = mention.canonical || this.canonicalOf(mention.match);
+        const required = canonical ? this.config.npu_mapping[canonical] : null;
+        if (!required || npuList.includes(required)) continue;
+        this.errors.push({
+          type: 'tag_value_mismatch',
+          message: '标签块 npu="' + npuByLine.get(i) + '" 未包含块内产品"' + mention.match
+            + '"对应的取值"' + required + '"，按产品标签取值一致性要求须覆盖',
+          line: i + 1
+        });
+      }
+    }
+
+    // 反向：标签取值 → 块内须有对应产品型号
+    for (const blk of closedBlocks) {
+      const npuList = String(blk.npu).split(',').map(s => s.trim()).filter(Boolean);
+      if (npuList.length === 0) continue;
+      const claimed = new Set();
+      let hasMention = false;
+      for (let j = blk.startLine; j <= blk.endLine; j++) {
+        if (j === blk.startLine || j === blk.endLine) continue;
+        const mentions = scope.scanModelMentions(this.lines[j], this.config);
+        for (const mention of mentions) {
+          hasMention = true;
+          const canonical = mention.canonical || this.canonicalOf(mention.match);
+          const val = canonical ? this.config.npu_mapping[canonical] : null;
+          if (val && npuList.includes(val)) claimed.add(val);
+        }
+      }
+      if (!hasMention) continue;
+      const missing = npuList.filter(v => !claimed.has(v));
+      for (const v of missing) {
+        this.errors.push({
+          type: 'tag_value_uncovered',
+          message: '标签块取值"' + v + '"在块内无对应产品型号，标签取值与块内产品不匹配（id=' + blk.id + '，npu="' + blk.npu + '"）',
+          line: blk.startLine + 1
+        });
+      }
+    }
+  }
+
+  canonicalOf(variant) {
+    const hit = scope.scanModelVariants(variant, this.config);
+    for (const h of hit) {
+      const m = h.suggestion.match(/"([^"]+)"/);
+      if (m && this.canonicalList.includes(m[1])) return m[1];
+    }
+    return null;
+  }
+
   formatResults() {
     return this.errors.map(error => {
       const filePath = error.filePath || this.mdFilePath;
@@ -531,28 +585,25 @@ function main() {
   const repoName = args[2];
   const configPath = path.join(__dirname, '..', 'references', 'npus.json');
 
-  if (!fs.existsSync(mdPath)) {
-    console.log(`错误: 路径 ${mdPath} 不存在`);
-    process.exit(1);
-  }
+  try {
+    if (!fs.existsSync(mdPath)) {
+      throw new Error(`路径 ${mdPath} 不存在`);
+    }
+    if (!fs.existsSync(configPath)) {
+      throw new Error(`配置文件 ${configPath} 不存在`);
+    }
 
-  if (!fs.existsSync(configPath)) {
-    console.log(`错误: 配置文件 ${configPath} 不存在`);
-    process.exit(1);
-  }
+    const checker = new TagChecker(configPath, mdPath, totalJsonPath, repoName);
+    checker.checkFile();
+    checker.printReport();
 
-  // 确保总JSON文件的父目录存在
-  const parentDir = path.dirname(path.resolve(totalJsonPath));
-  if (!fs.existsSync(parentDir)) {
-    fs.mkdirSync(parentDir, { recursive: true });
-  }
-
-  const checker = new TagChecker(configPath, mdPath, totalJsonPath, repoName);
-  checker.checkFile();
-  checker.printReport();
-
-  if (checker.errors.length > 0) {
-    process.exit(1);
+    if (checker.errors.length > 0) {
+      process.exit(1);
+    }
+  } catch (e) {
+    writeError(path.resolve(totalJsonPath), 'tag_checker', e.message || String(e));
+    console.error(`检查执行异常：${e.message}`);
+    process.exit(2);
   }
 }
 

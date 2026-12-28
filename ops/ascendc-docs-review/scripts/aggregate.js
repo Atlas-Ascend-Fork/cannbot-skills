@@ -17,12 +17,12 @@
  *   --pr-base <ref>          diff 基线（默认 remotes/origin/master）
  *   --result-name <name>     汇总 JSON 文件名（默认：PR 模式 pr_<n>-docs-review-result.json；
  *                            多选模式 docs-review-result.json）
- *   --request-types <a,b>    用户请求的资料类型（readme/aclnn/torch/regop_comment/index），
+ *   --request-types <a,b>    用户请求的资料类型（readme/aclnn/torch/regop_comment），
  *                            hub 派发路径必传：给出的类型若无任何分项结果（子 skill 未调起
  *                            或未产出文件），按 fail 登记并在 stderr 输出错误日志
  *   --timing <目录>          计时目录（默认 <workspace>/timing，文件名=单元名，内容一行"单元名 毫秒数"）
  *   --failed-file <路径>     失败清单（默认 <workspace>/failed_checks.json，每项 {"unit","reason"}）
- *   --skipped-file <路径>    文件级跳过清单（默认 <workspace>/docs-review/skipped.json，每项 {"path","reason"}）
+ *   --skipped-file <路径>    文件级跳过清单（默认 <workspace>/skipped.json，每项 {"path","reason"}）
  *   --format csv,md          额外导出格式
  *
  * 异常显性化（禁止以 pass 冒充异常结果）：分项结果 JSON 解析失败/结构异常、result 保留
@@ -31,12 +31,13 @@
  * 固定原因；详细错误（含文件路径与修复建议）同步输出到 stderr。JSON 内只写固定文案，
  * 动态报错详情仅走 stderr，保证同输入产出逐字节一致。
  *
- * 输入布局（与 SKILL.md"输出与产物管理"一致）：
- *   <workspace>/docs-review/readme|aclnn|torch/<被检文档名>-qc-result.json   {"result","details","skipped"}
- *   <workspace>/docs-review/regop-comment/<文件名>-findings.json             同上（已映射八字段）
- *   <workspace>/docs-review/index/index-findings.json                        hub 配套索引核对结果
- *   <workspace>/docs-review/skipped.json                                     [{"path","reason"}]
- *   <workspace>/failed_checks.json                                           [{"unit","reason"}]
+ * 输入布局（与 SKILL.md"输出与产物管理"一致，workspace 即 hub 工作区）：
+ *   <workspace>/readme-review-result.json         {"result","details","skipped"}
+ *   <workspace>/aclnn-api-review-result.json       同上
+ *   <workspace>/torch-api-review-result.json      同上
+ *   <workspace>/regop-comment-review-result.json   同上（已映射八字段）
+ *   <workspace>/skipped.json                       [{"path","reason"}]
+ *   <workspace>/failed_checks.json                [{"unit","reason"}]
  *   <workspace>/timing/<单元名>.txt
  */
 
@@ -76,19 +77,18 @@ function parseArgs(argv) {
 
 // ---------- 常量 ----------
 
-// 工作区子目录 → doc_type / sub_skill（目录名固定，保证确定性）
-const DOC_TYPE_DIRS = [
-  { dir: 'readme', docType: 'readme', subSkill: 'docs-readme-review' },
-  { dir: 'aclnn', docType: 'aclnn', subSkill: 'docs-aclnn-api-review' },
-  { dir: 'torch', docType: 'torch', subSkill: 'docs-torch-api-review' },
-  { dir: 'regop-comment', docType: 'regop_comment', subSkill: 'docs-regop-comment-review' },
-  { dir: 'index', docType: 'index', subSkill: 'ascendc-docs-review' },
+// 工作区分项结果文件 → doc_type / sub_skill（固定名，保证确定性）
+const TYPE_RESULTS = [
+  { file: 'readme-review-result.json', docType: 'readme', subSkill: 'docs-readme-review' },
+  { file: 'aclnn-api-review-result.json', docType: 'aclnn', subSkill: 'docs-aclnn-api-review' },
+  { file: 'torch-api-review-result.json', docType: 'torch', subSkill: 'docs-torch-api-review' },
+  { file: 'regop-comment-review-result.json', docType: 'regop_comment', subSkill: 'docs-regop-comment-review' },
 ];
 
 // 失败清单 unit → doc_type 归属关键词（按序首个命中；不命中记 failed_units）
 const UNIT_KEYWORDS = [
   ['readme', 'readme'], ['aclnn', 'aclnn'], ['torch', 'torch'],
-  ['regop', 'regop_comment'], ['index', 'index'],
+  ['regop', 'regop_comment'],
 ];
 
 const EIGHT_FIELDS = [
@@ -201,7 +201,7 @@ function readItemResult(fp, f, docType, subSkill, skipped) {
 }
 
 // result 字段显性校验：pending 占位（执行未完成）/异常值/fail 无明细，一律 fail 且给出可读原因
-// ctx 携带报错上下文：{ file, stem, docType, subSkill }
+// ctx 携带报错上下文：{ file, docType, subSkill }
 function checkResultField(data, ctx, d, s, skipped) {
   const r = data.result;
   if (r === 'pending') {
@@ -209,7 +209,7 @@ function checkResultField(data, ctx, d, s, skipped) {
       `[aggregate] 错误：${ctx.docType} 分项结果 ${ctx.file} 仍为 pending 占位` +
         `——子 skill ${ctx.subSkill} 执行未完成、未回填最终结果，按 fail 计入，建议重派该子 skill`
     );
-    skipped.push({ reason: '子 skill 执行未完成（结果保留 pending 未回填）', path: ctx.stem });
+    skipped.push({ reason: '子 skill 执行未完成（结果保留 pending 未回填）', path: ctx.file });
     return false;
   }
   if (r !== 'pass' && r !== 'fail') {
@@ -217,7 +217,7 @@ function checkResultField(data, ctx, d, s, skipped) {
       `[aggregate] 错误：${ctx.docType} 分项结果 ${ctx.file} 的 result 字段异常：${String(r)}` +
         `（合法值 pass/fail）——按 fail 计入`
     );
-    skipped.push({ reason: `分项结果 result 字段异常（${String(r)}）`, path: ctx.stem });
+    skipped.push({ reason: `分项结果 result 字段异常（${String(r)}）`, path: ctx.file });
     return false;
   }
   if (r === 'fail' && d.length === 0 && s.length === 0) {
@@ -225,54 +225,47 @@ function checkResultField(data, ctx, d, s, skipped) {
       `[aggregate] 警告：${ctx.docType} 分项结果 ${ctx.file} 报告 fail 但未给出任何问题明细` +
         `——按 fail 计入，请人工核查子 skill ${ctx.subSkill} 的输出`
     );
-    skipped.push({ reason: '子 skill 报告 fail 但未给出问题明细（结果可疑）', path: ctx.stem });
+    skipped.push({ reason: '子 skill 报告 fail 但未给出问题明细（结果可疑）', path: ctx.file });
     return false;
   }
   return true;
 }
 
-// 收集单个 doc_type 目录的分项结果；目录存在且有结果文件时必登记条目（即使全部解析失败也不静默吞掉）
-function collectDocType(typeDir, docType, subSkill) {
-  const files = fs.readdirSync(typeDir).filter(f => f.endsWith('.json')).sort();
-  if (files.length === 0) return null;
+// 收集单个类型的分项结果（固定名文件）；文件存在即登记条目（即使解析失败也不静默吞掉）
+function collectTypeResult(fp, file, docType, subSkill) {
   const details = [];
   const skipped = [];
-  const docFiles = new Set();
-  let allPass = true;
-  let parsed = 0;
-  for (const f of files) {
-    const fp = path.join(typeDir, f);
-    const stem = f.replace(/-qc-result\.json$|-findings\.json$|\.json$/, '');
-    const data = readItemResult(fp, f, docType, subSkill, skipped);
-    if (data === null) {
-      allPass = false;
-      continue;
-    }
-    parsed++;
-    docFiles.add(stem);
-    const d = Array.isArray(data.details) ? data.details : [];
-    for (const item of d) details.push(normDetail(item, docType));
-    const s = Array.isArray(data.skipped) ? data.skipped : [];
-    for (const item of s) {
-      if (item && typeof item === 'object') {
-        skipped.push({
-          reason: String(item.reason || item.category || ''),
-          path: String(item.path || stem),
-        });
-      } else {
-        skipped.push({ reason: String(item), path: stem });
-      }
-    }
-    const msgCtx = { file: f, stem, docType, subSkill };
-    if (!checkResultField(data, msgCtx, d, s, skipped)) allPass = false;
-    if (d.length > 0 || s.length > 0) allPass = false;
+  const data = readItemResult(fp, file, docType, subSkill, skipped);
+  if (data === null) {
+    return {
+      parsed: 0,
+      entry: { doc_type: docType, sub_skill: subSkill, files: [], result: 'fail', details: [], skipped },
+    };
   }
+  const d = Array.isArray(data.details) ? data.details : [];
+  const s = Array.isArray(data.skipped) ? data.skipped : [];
+  for (const item of d) details.push(normDetail(item, docType));
+  for (const item of s) {
+    if (item && typeof item === 'object') {
+      skipped.push({
+        reason: String(item.reason || item.category || ''),
+        path: String(item.path || item.file_name || ''),
+      });
+    } else {
+      skipped.push({ reason: String(item), path: '' });
+    }
+  }
+  let allPass = true;
+  const msgCtx = { file, docType, subSkill };
+  if (!checkResultField(data, msgCtx, d, s, skipped)) allPass = false;
+  if (d.length > 0 || s.length > 0) allPass = false;
+  const files = [...new Set(d.map((x) => String(x.file_name || '').trim()).filter(Boolean))].sort();
   return {
-    parsed,
+    parsed: 1,
     entry: {
       doc_type: docType,
       sub_skill: subSkill,
-      files: [...docFiles].sort(),
+      files,
       result: allPass ? 'pass' : 'fail',
       details: details.sort(cmpDetails).map(stripSortField),
       skipped,
@@ -294,7 +287,7 @@ function applyFailedChecks(docReviews, failedChecks) {
     } else {
       docReviews.push({
         doc_type: docType,
-        sub_skill: (DOC_TYPE_DIRS.find(d => d.docType === docType) || {}).subSkill,
+        sub_skill: (TYPE_RESULTS.find(d => d.docType === docType) || {}).subSkill,
         files: [],
         result: 'fail',
         details: [],
@@ -308,10 +301,10 @@ function applyFailedChecks(docReviews, failedChecks) {
 function addMissingRequestedTypes(docReviews, requested) {
   const missingTypes = requested.filter(t => !docReviews.some(e => e.doc_type === t));
   for (const t of missingTypes) {
-    const meta = DOC_TYPE_DIRS.find(d => d.docType === t);
+    const meta = TYPE_RESULTS.find(d => d.docType === t);
     if (!meta) {
       console.error(
-        `[aggregate] 错误：请求的资料类型 ${t} 不在已支持列表（readme/aclnn/torch/regop_comment/index）` +
+        `[aggregate] 错误：请求的资料类型 ${t} 不在已支持列表（readme/aclnn/torch/regop_comment）` +
           `——已按 fail 登记，请核对 --request-types 取值`
       );
     } else {
@@ -360,25 +353,23 @@ function aggregate(args) {
     console.error('必须提供 --workspace 与 --mode（--help 查看用法）');
     process.exit(2);
   }
-  const docsDir = path.join(workspace, 'docs-review');
-  if (!fs.existsSync(docsDir)) {
-    console.error(`错误：工作区分项结果目录不存在 ${docsDir}——无输入禁止产出空汇总`);
+  if (!fs.existsSync(workspace)) {
+    console.error(`错误：工作区目录不存在 ${workspace}——无输入禁止产出空汇总`);
     process.exit(1);
   }
 
-  // 1. 逐 doc_type 收集分项结果（异常显性化，禁止静默跳过或以 pass 冒充）
+  // 1. 逐类型读取固定名分项结果（异常显性化，禁止静默跳过或以 pass 冒充）
   const docReviews = [];
   let inputCount = 0;
-  for (const { dir, docType, subSkill } of DOC_TYPE_DIRS) {
-    const typeDir = path.join(docsDir, dir);
-    if (!fs.existsSync(typeDir)) continue;
-    const collected = collectDocType(typeDir, docType, subSkill);
-    if (!collected) continue;
+  for (const { file, docType, subSkill } of TYPE_RESULTS) {
+    const fp = path.join(workspace, file);
+    if (!fs.existsSync(fp)) continue;
+    const collected = collectTypeResult(fp, file, docType, subSkill);
     inputCount += collected.parsed;
     docReviews.push(collected.entry);
   }
   if (inputCount === 0) {
-    console.error('错误：docs-review/ 下未读到任何有效分项结果 JSON——无输入禁止产出空汇总');
+    console.error('错误：工作区未读到任何有效分项结果 JSON（四个固定名 *-review-result.json 均缺失或损坏）——无输入禁止产出空汇总');
     process.exit(1);
   }
 
@@ -399,7 +390,7 @@ function aggregate(args) {
   }
 
   // 4. 顶层 skipped（文件级排除）
-  const skippedFile = args.skippedFile || path.join(docsDir, 'skipped.json');
+  const skippedFile = args.skippedFile || path.join(workspace, 'skipped.json');
   const topSkipped = readJsonIfExists(skippedFile) || [];
 
   // 5. 汇总

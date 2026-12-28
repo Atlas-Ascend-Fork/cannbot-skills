@@ -9,7 +9,7 @@ description: |
   - 检查 torch 文档产品标签（npu/id 配对）、芯片差异化描述、确定性/Batch一致性说明
   - 检查 torch 文档函数原型与就近算子目录下 torch_extension/<算子名>.py 代码一致性
   - 审查/检查 torchapi_xxx.md 文档、torch_extension 扩展接口文档
-version: 1.0.0
+version: 1.1.0
 metadata:
   author: Huawei Technologies Co., Ltd.
   category: utility-doc
@@ -89,26 +89,33 @@ metadata:
    - 混入非法值（如 `4`、粘连数字、无法识别的词）：忽略非法值，仅执行其中的合法类别，并在报告"质检类别"处注明被忽略的值；本 skill 无正确性检查类别，`4` 同样按非法值忽略。
    - 解析后有效类别为空（如仅传入 `4`）：按默认 `all`（即 1,2,3）执行，并在报告中注明回退原因。
 
+### 索引核对模式（被检对象为配套索引文件）
+
+配套索引记录一致性核对由 `references/torch-rules-2.md`"配套索引文件记录不一致"规则承载（仅 zh 版，`*_en.md` 英文版暂不纳入，中英文一致性由其他手段保证，先保证 zh 一致），三种场景执行：
+
+- **本地检查模式（被检对象为 Torch API 文档）**：由近及远搜索待检 md 附近目录（只找 zh 目录，如各级 `docs/zh/`）的 `menu_torch_api.md`、`torch_api_list.md`；均未找到则不检查（不报告、不记 skipped）；找到任一即核对——待检文档**是否包含**且有**跳转 link**（跳转文字为该 API 名、link 指向该文档）；`torch_api_list.md` 另核对**“确定性说明”列**（仅覆盖列头产品）：`-` 与文档 `## 产品支持情况` 支持度一致、非 `-` 与 `## 确定性计算`/`## 确定性/Batch一致性` 章节确定性说法语义类似；**产品支持度变更同步**——支持→×/不支持须同步改 `-`、新增支持产品须增对应确定性说明（变更信息以 git diff / PR 变更为准，无法获取时记待确认）
+- **PR 检查模式（整仓可得，如家族 hub PR-review-mode 派发）**：读取仓根 `docs/zh/menu_torch_api.md`、`docs/zh/torch_api_list.md`，检查规则与本地检查一样
+- **索引核对模式（被检对象为索引文件本身，按文件名识别，家族 hub 派发）**：仅执行上述规则，对本次变更涉及的条目核对（无变更信息时对全文件条目核对）；**跳过全部文档结构类检查**（章节、参数表、函数原型等文档规则不适用于索引文件），`-type` 参数忽略；英文版（`*_en.md`）被传入时跳过检查，在结果 `skipped` 中记录原因（"英文版索引暂不纳入检查"），不虚构问题
+- 同一次检查同时包含文档与索引文件时（如家族 hub 派发）：文档按标准流程、索引文件按索引核对模式检查，结果合并落盘同一结果文件，`details[].file_name` 区分；输出目录、命名与 JSON 格式约定不变
+
 ## 输出
 
-输出两个文件（同目录，位于本 skill 目录下 `evals/results/`；目录不存在则先创建）：
+输出两个文件（同目录；默认位于**本 skill 目录**下 `output/`，目录不存在则先创建。被显式指定输出目录时——家族 hub 派发等场景——以指定目录为准，文件命名规则不变）：
 
 1. **质检结果 JSON 文件**（机器可读）
-   - 默认输出目录：本 skill 目录下 `evals/results/`
-   - 文件命名规则：`{被检查文档名}-qc-result.json`
+   - 默认输出目录：本 skill 目录下 `output/`
+   - 文件命名规则：`torch-api-review-result.json`（固定名；多文档输入时合并为一个结果文件，`details[].file_name` 区分）
 2. **质检报告 MD 文件**（人读报告）
-   - 同目录输出：`{被检查文档名}-qc-report.md`
+   - 同目录输出：`torch-api-review-result.md`（与结果 JSON 同名）
    - 内容：质检概要、问题分布、按类别分组的问题明细（含行号定位链接与修改建议）、配套文件同步提示
 
-> 运行产物默认不入库：建议为 `evals/` 配置 `.gitignore` 忽略 `results/` 产物（可参照 [docs-aclnn-api-review/evals/.gitignore](../docs-aclnn-api-review/evals/.gitignore)）。
-
-**输出目录定位**：skill 目录为 SKILL.md 所在目录（`references/` 的同级目录），执行时以本 skill 文件的绝对路径为基准解析 `evals/results/`；若运行环境无法定位 skill 目录，降级输出到被检文档所在目录的 `qc-results/` 子目录；被家族 hub [ascendc-docs-review](../SKILL.md) 派发并显式指定输出目录时，以指定目录为准（优先级最高），文件命名规则不变，并在报告"质检概要"处注明实际输出位置。
+**输出目录定位与重置**：skill 目录为 SKILL.md 所在目录（`references/` 的同级目录），执行时以本 skill 文件的绝对路径为基准解析 `output/`；若运行环境无法定位 skill 目录，降级输出到被检文档所在目录的 `output/` 子目录。**每次运行开始时将结果文件重置为初始内容**（`{"result": "pending", "details": [], "skipped": []}`），覆盖历史产物，禁止与上一轮结果合并。与家族统一：四个子 skill 与 hub 的产物路径与命名遵循同一约定（见家族入口 [ascendc-docs-review](../SKILL.md) 的"输出与产物管理"）。
 
 ### 示例
 
 - 待检查的文档 -doc：`/Users/torch/docs/torchapi_add.md`
-- 输出质检结果JSON文件到：`<skill目录>/evals/results/torchapi_add-qc-result.json`
-- 输出质检报告MD文件到：`<skill目录>/evals/results/torchapi_add-qc-report.md`
+- 输出质检结果JSON文件到：`<skill目录>/output/torch-api-review-result.json`
+- 输出质检报告MD文件到：`<skill目录>/output/torch-api-review-result.md`
 
 ## 执行流程
 
@@ -156,7 +163,7 @@ metadata:
 
 - Task #1 规范性检查
   a. 打印进度：`[CHECKPOINT: 开始规范性检查]`
-  b. **此时读取**规则文件 `references/torch-rules-1.md`，以及规则中引用的参考资料（如 [产品名称列表](./references/aclProductList.md)、[文档结构参考](./references/torch-doc-structure.md) 相关节，仅在规则需要时读取）
+   b. **此时读取**规则文件 `references/torch-rules-1.md`，以及规则中引用的参考资料（如 [产品名称列表](./references/aclProductList.md)、[文档结构参考](./references/torch-doc-structure.md) 相关节，仅在规则需要时读取）。其中"API 参数描述用语不规范"规则按其执行方式先运行 `scripts/scan_usage_terms.js`（或等价关键词检索，大小写不区分）收集候选行，再做语义判定。
   c. 基于已读取的文档和规则，执行全面规范性检查
   d. 将检查结果追加写入 JSON 文件：读取当前文件内容，合并新发现的问题后重新写入
   e. 打印进度：`[CHECKPOINT: 完成规范性检查]`
@@ -262,7 +269,7 @@ metadata:
 
 ### 质检报告 MD 格式
 
-基于最终 JSON 结果生成 `{被检查文档名}-qc-report.md`，结构如下：
+基于最终 JSON 结果生成 `torch-api-review-result.md`，结构如下：
 
 ```markdown
 # {被检查文档名} 质检报告
@@ -327,6 +334,7 @@ metadata:
 | 输出多余内容         | 输出总结、表格、解释                           | 仅输出 JSON 结果文件与质检报告 MD 文件，不在对话中输出总结、表格、解释 |
 | 合并多子项问题       | 将同一规则的多处问题合并为一个问题项        | 每个问题位置独立报告，使用独立的行号     |
 | 遗漏其他位置的错误   | 只报告第一处错误，忽略同一规则的后续错误       | 全面检查文档，同一规则的所有问题都要独立报告         |
+| 用语字眼漏检/误报     | 只凭阅读印象检查用语，漏掉大小写变体（kirin/ACL_DTYPE/acltensor）；或将 TorchAir 图模式合法概念、`nullable` 等子串误命中报为违规 | 先运行 `scripts/scan_usage_terms.js`（或等价关键词检索，大小写不区分）全量收集候选，再语义判定：Null/nullptr/指针→Python 规范违规报；麒麟/Kirin/GE图/算子原型/acl_dtype/aclTensor→非 torch 层报；子串误命中与 TorchAir 图模式→不报 |
 
 ## 注意事项
 
@@ -340,3 +348,4 @@ metadata:
 ## 变更记录
 
 - **1.0.0**：初始版本。规则来源 `torch-api.xlsx`（规范性 15 条、完备性 8 条、可读性 5 条，共 28 条）及 ops-transformer 仓 PyTorch API 文档模板，补齐模板「文档质量标准」缺口后规则总数 32 条（新增：可读性"函数原型一致性"（严重）——函数原型章节各接口代码段的参数名、参数顺序、默认值须与就近算子目录下 `torch_extension/<算子名>.py` 函数定义一致，找不到代码时报告问题并说明原因，为当前唯一需读代码的规则，启用 `references/torch-code-structure.md` 作为代码定位参考；规范性"代码段规范"（一般）——全文代码段须标注语言类型，代码段内语法须与语言类型匹配；完备性"约束说明为无"（严重）——约束说明章节不允许为"无"等占位表述；可读性"操作指导性"（提示）——新用户按文档操作无断点、demo 满足主流场景）。结构参考 `references/torch-doc-structure.md`、产品名称列表 `references/aclProductList.md`；与 aclnn skill 的主要差异：无正确性检查类别（唯一涉代码的规则归可读性类别）、参数表 6 列、确定性/Batch一致性开关为 torch 侧接口、报告附配套文件同步提示。执行健壮性：输入异常处理（`-doc` 不存在时终止不产物；`-type` 非法值忽略策略与空类别回退 `all`）；输出目录定位方法与降级策略（skill 目录无法定位时输出到被检文档旁 `qc-results/`）；"函数原型一致性"算子名提取优先级（文件名优先、一级标题兜底、冲突时以文件名为准并注明）、双仓布局定位（ops-nn 主路径 + `torch_extension/` 向上检索备用路径）与常量默认值解析边界（限算子/包目录内，不跨仓不联网）；`rule_type` 取值与规则文件的映射显式化（rules-1/2/3 → 规范性/完备性/可读性）；JSON 写入术语统一为读-改-写合并。
+- **1.1.0**：产物路径与命名对齐家族统一约定：默认输出目录由本 skill 目录下 `evals/results/` 改为本 skill 目录下 `output/`；结果 JSON 与报告 MD 统一固定名 `torch-api-review-result.json` / `torch-api-review-result.md`（多文档输入合并为一个结果文件，每次运行开始重置结果文件）；无法定位 skill 目录时的降级目录由 `qc-results/` 改为被检文档旁 `output/`。新增**配套索引一致性核对**（配套索引核对由 hub 下沉，仅 zh 版、`_en` 英文版暂不纳入）：本地检查文档时由近及远搜索就近 `menu_torch_api.md`/`torch_api_list.md`（只找 zh 目录，未找到不检查），核对待检文档是否包含且有跳转 link（文字为 API 名、指向该文档）；`torch_api_list.md` 确定性说明列逐列核对（仅覆盖列头产品）——`-` 与文档产品支持情况一致、非 `-` 与确定性章节说法语义类似；PR 模式读仓根 `docs/zh/` 同口径；被检对象为索引文件本身时进入索引核对模式，跳过文档结构类检查；experimental 算子已登记进公共清单时反向报告（社区贡献试验算子无需刷新公共清单）；「API 参数描述用语不规范」规则重构为"机械收集+语义判定"两级检查：新增 `scripts/scan_usage_terms.js` 候选扫描脚本（麒麟/Kirin/GE图/算子原型/acl_dtype/aclTensor 全量命中，大小写不区分，Null/nullptr/指针 一并收集），命中后语义判定（Null/nullptr/指针→Python 规范违规；麒麟/Kirin/GE图/算子原型/acl_dtype/aclTensor→非 torch 层用语；nullable 子串误命中与 TorchAir 图模式不报）。配套索引一致性核对新增**产品支持度变更同步**检查：md 产品支持情况中产品由支持改为×/不支持 → list 该产品确定性说明须同步改 `-`（仍为确定性说法即报）；新增产品且支持 → list 须增对应确定性说明（无列或为 `-` 即报，提示增加公共信息）。

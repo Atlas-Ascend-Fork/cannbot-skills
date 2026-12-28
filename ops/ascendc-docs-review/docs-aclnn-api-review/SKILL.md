@@ -9,7 +9,7 @@ description: |
   - aclnn 文档规范性、完备性、可读性、正确性检查
   - 检查 aclnn 文档产品标签（npu/id 配对）、芯片差异化描述、Batch一致性说明
   - 审查/检查 aclnnxxx.md 文档
-version: 1.0.0
+version: 1.1.0
 metadata:
   author: Huawei Technologies Co., Ltd.
   category: utility-doc
@@ -78,24 +78,35 @@ metadata:
 /docs-aclnn-api-review -doc "doc.md" -type 1,2
 ```
 
+### 索引核对模式（被检对象为配套索引文件）
+
+配套索引记录一致性核对由 `references/aclnn-rules-2.md`"配套索引文件记录不一致"规则承载（仅 zh 版，`*_en.md` 英文版暂不纳入，中英文一致性由其他手段保证，先保证 zh 一致），三种场景执行：
+
+- **本地检查模式（被检对象为 ACLNN API 文档）**：由近及远搜索待检 md 附近目录（只找 zh 目录，如各级 `docs/zh/`）的 `menu_aclnn_api.md`、`op_api_list.md`；均未找到则不检查（不报告、不记 skipped）；找到任一即核对——待检 acl*.md **是否包含**且有**跳转 link**（跳转文字为该 API 名、link 指向该文档）；`op_api_list.md` 另核对**“确定性说明”列**：`-` 与文档 `## 产品支持情况` 支持度一致、非 `-` 与 `## 约束说明` 确定性说法语义类似；**产品支持度变更同步**——支持→×/不支持须同步改 `-`、新增支持产品须增对应确定性说明（变更信息以 git diff / PR 变更为准，无法获取时记待确认）
+- **PR 检查模式（整仓可得，如家族 hub PR-review-mode 派发）**：读取仓根 `docs/zh/menu_aclnn_api.md`、`docs/zh/op_api_list.md`，检查规则与本地检查一样
+- **索引核对模式（被检对象为索引文件本身，按文件名识别，家族 hub 派发）**：仅执行上述规则，对本次变更涉及的条目核对（无变更信息时对全文件条目核对）；**跳过全部文档结构类检查**（章节、参数表、函数原型等文档规则不适用于索引文件），`-type` 参数忽略；英文版（`*_en.md`）被传入时跳过检查，在结果 `skipped` 中记录原因（"英文版索引暂不纳入检查"），不虚构问题
+- 同一次检查同时包含文档与索引文件时（如家族 hub 派发）：文档按标准流程、索引文件按索引核对模式检查，结果合并落盘同一结果文件，`details[].file_name` 区分；输出目录、命名与 JSON 格式约定不变
+
 ## 输出
 
-输出两个文件（同目录；默认位于本 skill 目录下 `evals/results/`，与 `evals/dataset/` 平级，目录不存在则先创建。被家族 hub [ascendc-docs-review](../SKILL.md) 派发并显式指定输出目录时，以指定目录为准，文件命名规则不变）：
+输出两个文件（同目录；默认位于**本 skill 目录**下 `output/`，目录不存在则先创建。被显式指定输出目录时——家族 hub 派发、bench 验收盲跑等场景——以指定目录为准，文件命名规则不变）：
 
 1. **质检结果 JSON 文件**（机器可读）
-   - 默认输出目录：本 skill 目录下 `evals/results/` （运行产物与评测数据集同域，不随执行目录散落）
-   - 文件命名规则：`{被检查文档名}-qc-result.json`
+   - 默认输出目录：本 skill 目录下 `output/`
+   - 文件命名规则：`aclnn-api-review-result.json`（固定名；多文档输入时合并为一个结果文件，`details[].file_name` 区分）
 2. **质检报告 MD 文件**（人读报告）
-   - 同目录输出：`{被检查文档名}-qc-report.md`
+   - 同目录输出：`aclnn-api-review-result.md`（与结果 JSON 同名）
    - 内容：质检概要、问题分布、按类别分组的问题明细（含行号定位链接与修改建议）
 
-> 运行产物默认不入库：`evals/results/` 及 bench 报告由 `evals/.gitignore` 忽略；首次基线能力数据报告存档于 [evals/baseline/](./evals/baseline/README.md)。
+**输出目录定位与重置**：skill 目录为 SKILL.md 所在目录（`references/` 的同级目录），执行时以本 skill 文件的绝对路径为基准解析 `output/`；若运行环境无法定位 skill 目录，降级输出到被检文档所在目录的 `output/` 子目录。**每次运行开始时将结果文件重置为初始内容**（`{"result": "pending", "details": [], "skipped": []}`），覆盖历史产物，禁止与上一轮结果合并。与家族统一：四个子 skill 与 hub 的产物路径与命名遵循同一约定（见家族入口 [ascendc-docs-review](../SKILL.md) 的"输出与产物管理"）。
+
+> 运行产物默认不入库：`output/` 已由仓库根 `.gitignore`（`**/output/`）忽略；历史基线能力数据报告存档于 [evals/baseline/](./evals/baseline/README.md)（仅历史参考）。
 
 ### 示例
 
 - 待检查的文档 -doc：`/Users/aclnn/docs/aclnnAbs.md`
-- 输出质检结果JSON文件到：`<skill目录>/evals/results/aclnnAbs-qc-result.json`
-- 输出质检报告MD文件到：`<skill目录>/evals/results/aclnnAbs-qc-report.md`
+- 输出质检结果JSON文件到：`<skill目录>/output/aclnn-api-review-result.json`
+- 输出质检报告MD文件到：`<skill目录>/output/aclnn-api-review-result.md`
 
 ## 执行流程
 
@@ -144,7 +155,7 @@ metadata:
 
 - Task #1 规范性检查
   a. 打印进度：`[CHECKPOINT: 开始规范性检查]`
-  b. **此时读取**规则文件 `references/aclnn-rules-1.md`，以及规则中引用的参考资料（如 `aclProductList.md` 等，仅在规则需要时读取）。数据类型和数据格式分别按需读取 ops-math 官方[数据类型](https://gitcode.com/cann/ops-math/blob/master/docs/zh/context/data_type.md)和[数据格式](https://gitcode.com/cann/ops-math/blob/master/docs/zh/context/data_format.md)源文件。错误码按需读取 opbase 官方头文件 [op_errno.h](https://gitcode.com/cann/opbase/blob/master/include/nnopbase/opdev/op_errno.h)。
+   b. **此时读取**规则文件 `references/aclnn-rules-1.md`，以及规则中引用的参考资料（如 `aclProductList.md` 等，仅在规则需要时读取）。数据类型和数据格式分别按需读取 ops-math 官方[数据类型](https://gitcode.com/cann/ops-math/blob/master/docs/zh/context/data_type.md)和[数据格式](https://gitcode.com/cann/ops-math/blob/master/docs/zh/context/data_format.md)源文件。错误码按需读取 opbase 官方头文件 [op_errno.h](https://gitcode.com/cann/opbase/blob/master/include/nnopbase/opdev/op_errno.h)。其中"API 参数用语不规范"规则按其执行方式先运行 `scripts/scan_usage_terms.js`（或等价关键词检索）收集候选行，再做语义判定。
   c. 基于已读取的文档和规则，执行全面规范性检查
   d. 将检查结果追加写入 JSON 文件：读取当前文件内容，合并新发现的问题后重新写入
   e. 打印进度：`[CHECKPOINT: 完成规范性检查]`
@@ -262,7 +273,7 @@ metadata:
 
 ### 质检报告 MD 格式
 
-基于最终 JSON 结果生成 `{被检查文档名}-qc-report.md`，结构如下：
+基于最终 JSON 结果生成 `aclnn-api-review-result.md`，结构如下：
 
 ```markdown
 # {被检查文档名} 质检报告
@@ -301,94 +312,15 @@ metadata:
 - 提示：可选修复，属于优化建议
 ```
 
-## Bench 验证（能力变更后必须执行）
+## Bench 验收（能力变更后由用户验收）
 
-**触发条件**：任何对**本 skill 能力**的修改，完成后必须提示用户执行 bench 验证，量化确认能力未劣化。修改范围包括：
+任何对**本 skill 能力**的修改（`references/aclnn-rules-{1,2,3,4}.md` 规则文件、`references/aclnn-doc-structure.md`、`references/aclnn-code-structure.md` 结构参考、本 `SKILL.md` 执行流程/输入输出/判定逻辑、`evals/dataset/` 数据集、`evals/aclnn_bench.md` golden）完成后，**本 skill 不自动比对检测结果与答案集**——比对与结论由用户自行验收，防止 skill 自测自证及答案集污染检测上下文。
 
-- `references/aclnn-rules-{1,2,3,4}.md` 规则文件（新增/修改/删除规则、调整规则级别）
-- `references/aclnn-doc-structure.md`、`references/aclnn-code-structure.md` 结构参考文件
-- 本 `SKILL.md` 的执行流程、输入输出、判定逻辑
-- `evals/dataset/` 待测数据集、`evals/aclnn_bench.md` golden 数据
+验收方法与**答案隔离盲跑协议**见 [evals/BENCH.md](./evals/BENCH.md)，要点：
 
-**验证维度**：① golden 问题命中率（skill 是否查得全、查得准）；② skill 执行耗时。
-
-### 数据说明
-
-| 数据 | 路径 | 说明 |
-| ---- | ---- | ---- |
-| 待测试数据集 | `evals/dataset/` | 缺陷注入样例集。核心样例：`evals/dataset/random/drop_out_v3/docs/aclnnDropoutV3.md`，其算子目录（含 `op_host/`）与 `docs/zh/context/` 参考资料随数据集提供 |
-| golden 数据 | `evals/aclnn_bench.md` | 已知问题清单（问题总数与分布见文件开头"问题分布"表），每条问题含：问题类型、位置行号、问题上下文、问题描述、严重程度 |
-
-### 执行步骤
-
-1. **记录开始时间**：打印 `[CHECKPOINT: 开始质检]` 时记录时间戳
-2. **按标准质检流程执行**（不改变任何检查逻辑）：
-
-   ```bash
-   /docs-aclnn-api-review -doc "evals/dataset/random/drop_out_v3/docs/aclnnDropoutV3.md" -type all
-   ```
-
-   输出质检报告：`evals/results/aclnnDropoutV3-qc-result.json`
-3. **记录结束时间**：`[CHECKPOINT: 质检结束]` 时记录时间戳，计算总耗时及各类别耗时（各类别 CHECKPOINT 时间差）
-4. **读取 golden 数据**：逐条解析 `evals/aclnn_bench.md` 中每个"问题N"块的问题类型、位置行号、问题上下文、问题描述、严重程度
-5. **命中比对**：对每条 golden 问题，在质检报告 `details` 中按"命中判定标准"查找是否存在命中条目
-6. **计算指标，输出命中报告**
-
-**顺序约束**：必须先执行质检、后读取 golden 数据，防止针对 golden 调整检查行为；禁止为提高命中率对数据集内容做任何特判或硬编码。
-
-### 命中判定标准
-
-一条 golden 问题记为**命中**，当且仅当质检报告 `details` 中存在一条问题**同时满足**以下三条：
-
-1. **问题类型一致**：`rule_type` 与 golden 的问题类型一致（规范性/完备性/正确性/可读性）
-2. **行号一致**：`line_number` 与 golden 的位置行号一致
-3. **上下文匹配**：`snippet` 与 golden 的问题上下文在去除首尾空白与缩进后完全相同，或互为子串
-
-任一条不满足即记为**未命中**，并标注未命中原因（无该行号问题/问题类型不符/上下文不符）。`rule_level`（严重程度）不参与命中判定，但单独统计命中条目的级别一致数。
-
-反向统计**误报**：质检报告 `details` 中不能对应任何一条 golden 问题的问题，记为误报（衡量"查得准"）。若某类别被跳过（记录在 `skipped`），该类别 golden 问题记为"类别跳过未命中"，单独标注，不计入检出能力缺陷。
-
-### 指标计算
-
-| 指标 | 公式 | 参考基线 |
-| ---- | ---- | ---- |
-| 命中率（查全） | 命中 golden 问题数 / golden 总数 | ≥ 90% 通过，低于需逐条分析 misses |
-| 精准率（查准） | 命中 golden 问题数 / 质检报告问题总数 | ≥ 70% 通过，误报过多需检查规则误判 |
-| 执行耗时 | 总耗时（秒），及规范性/完备性/可读性/正确性各类别耗时 | 与上一次 bench 结果对比，无显著劣化 |
-
-> **附加观察项**（不列入核心指标）：级别一致率 = 命中条目中 rule_level 与 golden 严重程度一致的条数 / 命中条数（≥ 80% 视为健康），衡量定级准确性，不参与命中判定，在报告中以附加观察形式呈现。
-
-### 命中报告
-
-报告输出到 `evals/bench-hit-report.json`，并向用户返回摘要：
-
-```json
-{
-  "run_at": "2026-11-26 10:00:00",
-  "dataset": "evals/dataset/random/drop_out_v3/docs/aclnnDropoutV3.md",
-  "golden": "evals/aclnn_bench.md",
-  "duration_seconds": 300,
-  "category_duration_seconds": {"规范性": 90, "完备性": 60, "可读性": 50, "正确性": 100},
-  "golden_total": 52,
-  "hit_count": 47,
-  "hit_rate": 0.90,
-  "report_total": 50,
-  "false_positive_count": 3,
-  "precision": 0.94,
-  "level_consistency": 0.96,
-  "hits": [
-    {"bench_issue": 1, "rule_type": "规范性", "line_number": 1, "issue": "一级标题不规范", "matched": {"rule_name": "xxx", "line_number": 1, "snippet": "# aclnndropoutV3"}, "level_match": true}
-  ],
-  "misses": [
-    {"bench_issue": 33, "rule_type": "规范性", "line_number": 14, "issue": "产品差异化描述未被产品标签包裹", "miss_reason": "报告中无行号14的问题"}
-  ],
-  "false_positives": [
-    {"rule_name": "xxx", "rule_type": "规范性", "line_number": 100, "description": "xxx"}
-  ]
-}
-```
-
-报告完成后向用户汇报核心指标：**命中率、精准率、总耗时与各类别耗时**；级别一致率作为附加观察项一并呈现（不列入核心指标）。并列出未命中（misses）与误报（false_positives）清单及原因，作为规则修复或流程优化的输入；本次 bench 验证结果（命中率、耗时）需写入变更记录。历史基线存档见 [evals/baseline/](./evals/baseline/README.md)，**命中率不得低于基线、耗时不得显著劣化**方可合入能力变更。**运行产物（`evals/results/`、`evals/bench-hit-report.*`）已由 `evals/.gitignore` 忽略，禁止提交入库**；如需更新基线存档，须先与基线对比并经确认后复制至 `evals/baseline/`。
+- 检测执行必须**盲跑**：新会话/全新 subagent + 数据集隔离副本 + 隔离输出目录，执行方上下文不得含 golden（`evals/aclnn_bench.md`）；在已接触答案集的会话中执行的检测结果一律作废；
+- 用户按命中判定标准（问题类型 + 行号 + 上下文）手动比对，关注**漏检**（golden 有而报告无）、**误报**（报告有而 golden 无）与**耗时**；
+- 历史基线 [evals/baseline/](./evals/baseline/README.md) 产生于旧同会话协议，仅作历史参考，不作为合入门槛。
 
 ## 常见幻觉陷阱（避免！）
 
@@ -400,7 +332,8 @@ metadata:
 | 输出多余内容         | 输出总结、表格、解释                           | 仅输出 JSON 结果文件与质检报告 MD 文件，不在对话中输出总结、表格、解释 |
 | 合并多子项问题       | 将同一规则的多处问题合并为一个问题项        | 每个问题位置独立报告，使用独立的行号     |
 | 遗漏其他位置的错误   | 只报告第一处错误，忽略同一规则的后续错误       | 全面检查文档，同一规则的所有问题都要独立报告         |
-| 针对 bench 特判       | 为提高命中率对数据集内容硬编码、先读 golden 再调整检查行为 | 按标准流程先执行质检后比对 golden，规则保持通用       |
+| 针对 bench 特判       | 为提高命中率对数据集内容硬编码、先读 golden 再调整检查行为 | 按标准流程执行质检，规则保持通用；bench 验收按 [evals/BENCH.md](./evals/BENCH.md) 盲跑协议由用户比对，执行方不读 golden |
+| 用语字眼漏检/误报     | 只匹配"默认值"字样，漏掉"默认0"/"缺省为"变体；或将"默认确定性实现"固定话术误报为默认值问题 | 先运行 `scripts/scan_usage_terms.js`（或等价关键词检索，大小写不区分）全量收集"默认/缺省/None/麒麟/Kirin/GE图/图模式/算子原型/ACL Graph/aclGraph"候选，再语义判定：参数取值默认说明→报，确定性/Batch固定话术、框架行为、空指针语义→不报 |
 
 ## 注意事项
 
@@ -413,3 +346,4 @@ metadata:
 ## 变更记录
 
 - **1.0.0**：初始版本。规则：类别1含"芯片标签规范"（严重）与"芯片差异化描述规范"分档定级（键值对格式=一般，表格/代码段内=严重）；类别2含"Batch一致性说明缺失"（可选），确定性说明为必选、话术含义类似即可，拦截表字段为"返回码或者错误码、码值、描述"；类别3固定话术按语义相似度≥70%匹配，`aclrtSetSysParamOpt` 须逐字精确；规则类别统一为"完备性"。评测：含"Bench 验证"流程（命中判定=问题类型+行号+上下文；核心指标：命中率/精准率/耗时），golden 52 条；质检报告 MD 输出、`evals/results/` 输出目录与 `evals/baseline/` 基线存档，运行产物经 `.gitignore` 不入库。bench 基线：命中率 100%（52/52）、精准率 77.6%、耗时 584s。
+- **1.1.0**：「API 参数用语不规范」规则升级为"机械收集 + 语义判定"两级检查（修复 ops-nn#21450 类漏报："仅支持0和1，默认0。"不含"默认值"字样，原字面匹配必然漏检）：新增 `scripts/scan_usage_terms.js` 候选扫描脚本（默认/缺省/None/麒麟/Kirin/GE图/图模式/算子原型/ACL Graph/aclGraph/default 全量命中，大小写不区分）；"默认"/"缺省"命中后语义判定是否为参数取值默认说明，豁免确定性/Batch一致性固定话术、框架行为描述（"默认转换成ND格式"等）、指针参数空指针语义；规则位置新增 `## 功能说明`。golden 由 52 条扩至 54 条（新增"缺省为0""默认0"两个注入缺陷），数据集同步注入豁免陷阱（maskOut"默认转换成ND格式"框架行为描述，不计数）。Bench 机制重构为**用户验收制**：skill 不自动比对检测结果与 `evals/aclnn_bench.md`（旧"先质检后读 golden"同会话协议存在答案污染，结果不可信），改为按 [evals/BENCH.md](./evals/BENCH.md) 答案隔离盲跑协议（新会话/全新 subagent + 数据集隔离副本）由用户手动比对验收检出率；`evals/baseline/` 旧基线仅作历史参考，不作为合入门槛，基线存档本版本未变更。产物路径与命名对齐家族统一约定：默认输出目录由本 skill 目录下 `evals/results/` 改为本 skill 目录下 `output/`，结果 JSON 与报告 MD 统一固定名 `aclnn-api-review-result.json` / `aclnn-api-review-result.md`（多文档输入合并为一个结果文件，每次运行开始重置结果文件；bench 盲跑使用默认输出目录即满足隔离；无法定位 skill 目录时降级到被检文档旁 `output/`）。新增**配套索引一致性核对**（配套索引核对由 hub 下沉，仅 zh 版、`_en` 英文版暂不纳入）：本地检查 API 文档时由近及远搜索就近 `menu_aclnn_api.md`/`op_api_list.md`（只找 zh 目录，未找到不检查），核对待检 acl*.md 是否包含且有跳转 link（文字为 API 名、指向该文档）；`op_api_list.md` 确定性说明列逐列核对——`-` 与文档产品支持情况一致、非 `-` 与约束说明确定性说法语义类似；PR 模式读仓根 `docs/zh/` 同口径；被检对象为索引文件本身时进入索引核对模式，跳过文档结构类检查；experimental 算子已登记进公共清单时反向报告（社区贡献试验算子无需刷新公共清单）。配套索引一致性核对新增**产品支持度变更同步**检查：md 产品支持情况中产品由支持改为×/不支持 → list 该产品确定性说明须同步改 `-`（仍为确定性说法即报）；新增产品且支持 → list 须增对应确定性说明（无列或为 `-` 即报，提示增加公共信息）。

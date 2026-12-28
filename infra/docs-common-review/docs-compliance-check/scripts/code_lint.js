@@ -18,44 +18,198 @@
 
 const fs = require('fs');
 const path = require('path');
+const { writeOk, writeError } = require('./intermediate_writer');
 
 // ============================================================
 // 辅助函数
 // ============================================================
 
 /**
- * 移除字符串和注释，使括号统计更准确
- */
-function cleanForBracketCheck(code, lang) {
-    let result = code;
-    if (lang === 'python') {
-        // 移除三引号字符串
-        result = result.replace(/"""[\s\S]*?"""/g, '""');
-        result = result.replace(/'''[\s\S]*?'''/g, "''");
-        // 移除单行注释
-        result = result.replace(/#.*/g, '');
-    } else if (lang === 'cpp') {
-        // 移除块注释
-        result = result.replace(/\/\*[\s\S]*?\*\//g, '');
-        // 移除单行注释
-        result = result.replace(/\/\/.*/g, '');
-    } else if (lang === 'shell') {
-        // 移除注释（# 后面的内容，但 # 不在行首时不一定是注释）
-        result = result.replace(/^#.*$/gm, '');
-        result = result.replace(/\s#.*(?=\n?$)/g, '');
-    }
-    // 移除双引号字符串
-    result = result.replace(/"[^"]*"/g, '""');
-    // 移除单引号字符串
-    result = result.replace(/'[^']*'/g, "''");
-    return result;
-}
-
-/**
  * 获取行首空白字符
  */
 function getLeadingWhitespace(line) {
     return line.slice(0, line.length - line.replace(/^\s+/, '').length);
+}
+
+/**
+ * 代码行分析器（单一状态机，一次遍历产出三类结果，下标 = 行号-1）：
+ * 1. skip[i]：缩进 %4 检查的豁免行——续行（对齐列合法，PEP 8 续行规则）与数据行
+ *    （Python 括号内隐式续行 / 反斜杠续行 / C++ 表达式中途换行；前一行以 { ; } 收尾不豁免）
+ * 2. dataLine[i]：行首处于多行数据结构内部（Python 三引号字符串、C++ 块注释与
+ *    原始字符串 R"(...)"、Shell heredoc）——行内容是数据本身
+ * 3. masked[i]：代码视图行——字符串与注释内容替换为等长空格（列号保真），
+ *    供行内 token 间距规则与括号配对规则使用：字符串/注释/heredoc 内容中的
+ *    , = ; : ( ) 等不再被当代码检查（消除"帮助文本/块注释/heredoc 内容误报"）
+ */
+let _analysisCache = null;
+
+function analyzeCodeLines(code, lang) {
+    if (_analysisCache && _analysisCache.code === code && _analysisCache.lang === lang) {
+        return _analysisCache.result;
+    }
+    const lines = code.split('\n');
+    const n = lines.length;
+    const skip = new Array(n).fill(false);
+    const dataLine = new Array(n).fill(false);
+    const masked = new Array(n).fill('');
+
+    let depth = 0;                // 未闭合括号深度（仅代码部分，跨行累计）
+    let lastCodeChar = '';        // 最近一次代码字符（跨行累计，跳过空行）
+    let inTriple = null;          // Python 三引号字符串（'"""' 或 "'''"）
+    let inBlockComment = false;   // C++ /* */ 块注释
+    let inRawString = false;      // C++ 原始字符串 R"(...)"
+    let rawEnd = '';              // 原始字符串结束序列（')' + delimiter + '"'）
+    let inHeredoc = false;        // Shell heredoc 数据态（下一行起为输出数据）
+    let heredocTerm = '';        // heredoc 结束定界符
+    let inArith = false;         // Shell $(( )) 算术上下文（其中的 << 是左移，不是 heredoc）
+    let arithBase = 0;           // 进入 $(( 前的括号深度基准
+    let tripleStart = 0;        // 各未闭合结构的起始行（相对代码块行号），供 EOF 显性诊断
+    let blockCommentStart = 0;
+    let rawStart = 0;
+    let heredocStart = 0;
+    let maskFixes = 0;           // 掩码列号保真自愈次数（不变量破坏计数；selftest 断言为 0）
+
+    for (let i = 0; i < n; i++) {
+        const line = lines[i];
+
+        // —— Shell heredoc 数据行：整行为输出数据，仅识别结束定界符行 ——
+        if (lang === 'shell' && inHeredoc) {
+            if (new RegExp('^\\t*' + heredocTerm + '[ \\t]*$').test(line)) {
+                inHeredoc = false;   // 定界符行本身无待查 token，同样按数据处理
+            }
+            skip[i] = true;
+            dataLine[i] = true;
+            masked[i] = ' '.repeat(line.length);
+            continue;
+        }
+
+        const startsInData = inTriple !== null || inBlockComment || inRawString;
+        let isContinuation = false;
+        if (!startsInData) {
+            if (lastCodeChar === '\\') {
+                isContinuation = true;              // 反斜杠显式续行
+            } else if (lang === 'python' && depth > 0) {
+                isContinuation = true;              // 括号内隐式续行（PEP 8 对齐续行）
+            } else if (lang === 'cpp' && depth > 0 && ';{}'.indexOf(lastCodeChar) === -1) {
+                isContinuation = true;              // 括号内且表达式未终结 → 对齐续行
+            }
+        }
+        skip[i] = startsInData || isContinuation;
+        dataLine[i] = startsInData;
+
+        let m = '';                // 本行代码视图（字符串/注释内容 → 等长空格）
+        let j = 0;
+        while (j < line.length) {
+            const ch = line[j];
+
+            // —— 多行结构内部：内容掩码为空格，定界标记保留原字符（防止掩码空格与真实空格连缀）——
+            if (inTriple !== null) {
+                if (line.startsWith(inTriple, j)) {
+                    inTriple = null; m += line.substr(j, 3); j += 3;
+                } else { m += ' '; j += 1; }
+                continue;
+            }
+            if (inBlockComment) {
+                if (ch === '*' && line[j + 1] === '/') {
+                    inBlockComment = false; m += '*/'; j += 2;
+                } else { m += ' '; j += 1; }
+                continue;
+            }
+            if (inRawString) {
+                if (line.startsWith(rawEnd, j)) {
+                    inRawString = false; m += rawEnd; j += rawEnd.length;
+                } else { m += ' '; j += 1; }
+                continue;
+            }
+
+            // —— 行注释：注释标记保留，内容掩码为空格（Shell 仅词首 # 是注释，排除 ${#var}）——
+            const isLineComment =
+                (lang === 'python' && ch === '#') ||
+                (lang === 'shell' && ch === '#' && (j === 0 || /\s/.test(line[j - 1]))) ||
+                (lang === 'cpp' && ch === '/' && line[j + 1] === '/');
+            if (isLineComment) {
+                const markerLen = (lang === 'cpp') ? 2 : 1;
+                m += line.substr(j, markerLen);
+                m += ' '.repeat(line.length - j - markerLen);
+                break;
+            }
+
+            // —— 语言专属结构（定界标记保留原字符）——
+            if (lang === 'python') {
+                if ((ch === '"' && line.startsWith('"""', j)) || (ch === "'" && line.startsWith("'''", j))) {
+                    inTriple = line.substr(j, 3); tripleStart = i + 1; m += inTriple; j += 3; continue;
+                }
+            } else if (lang === 'cpp') {
+                if (ch === '/' && line[j + 1] === '*') {
+                    inBlockComment = true; blockCommentStart = i + 1; m += '/*'; j += 2; continue;
+                }
+                const prevChar = j > 0 ? line[j - 1] : '';
+                if ((ch === 'R' || ch === 'r') && line[j + 1] === '"' && !/[A-Za-z0-9_]/.test(prevChar)) {
+                    const rm = /^R"([^(\s\\]*)\(/.exec(line.slice(j));
+                    if (rm) {
+                        rawEnd = ')' + rm[1] + '"'; inRawString = true;
+                        rawStart = i + 1; m += rm[0]; j += rm[0].length; continue;
+                    }
+                }
+            } else if (lang === 'shell') {
+                // heredoc 检测：<< / <<- 后跟可选引号定界符（<<< herestring 除外；
+                // $(( )) 算术上下文内的 << 是左移运算符，不判 heredoc）
+                if (ch === '<' && line[j + 1] === '<' && line[j + 2] !== '<' && !inArith) {
+                    const hm = /^<<-?\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\1/.exec(line.slice(j));
+                    if (hm) {
+                        heredocTerm = hm[2]; inHeredoc = true;
+                        heredocStart = i + 1; m += hm[0]; j += hm[0].length; continue;
+                    }
+                }
+            }
+
+            // —— 单行字符串字面量：引号保留原字符、内容掩码为空格（处理转义；shell 单引号内无转义）——
+            if (ch === '"' || ch === "'") {
+                const quote = ch;
+                const hasEscape = !(lang === 'shell' && quote === "'");
+                m += quote; j += 1;
+                while (j < line.length) {
+                    if (hasEscape && line[j] === '\\') { m += '  '; j += 2; continue; }
+                    if (line[j] === quote) { m += quote; j += 1; break; }
+                    m += ' ';
+                    j += 1;
+                }
+                continue;
+            }
+
+            // —— 代码字符：括号统计 ——
+            if (lang === 'shell' && ch === '$' && line.startsWith('$((', j)) {
+                inArith = true;          // 算术展开：其内的 << 是左移运算符，不判 heredoc
+                arithBase = depth;
+            }
+            if (ch === '(' || ch === '[' || ch === '{') depth += 1;
+            else if (ch === ')' || ch === ']' || ch === '}') {
+                depth = Math.max(0, depth - 1);
+                if (inArith && depth <= arithBase) inArith = false;
+            }
+            lastCodeChar = ch;
+            m += ch;
+            j += 1;
+        }
+
+        if (m.length !== line.length) {
+            // 不变量自愈：掩码列号保真（selftest 断言 maskFixes===0，正常路径永不触发）
+            maskFixes += 1;
+            m = m.length < line.length ? m.padEnd(line.length, ' ') : m.slice(0, line.length);
+        }
+        masked[i] = m;
+    }
+
+    // —— EOF 仍未闭合的结构：显性诊断（防止静默吞掉后续检查）——
+    const unclosed = [];
+    if (inTriple !== null) unclosed.push({ type: '三引号字符串', startLine: tripleStart });
+    if (inBlockComment) unclosed.push({ type: '块注释', startLine: blockCommentStart });
+    if (inRawString) unclosed.push({ type: '原始字符串', startLine: rawStart });
+    if (inHeredoc) unclosed.push({ type: `heredoc（定界符 "${heredocTerm}"）`, startLine: heredocStart });
+
+    const result = { skip, dataLine, masked, unclosed, maskFixes };
+    _analysisCache = { code, lang, result };
+    return result;
 }
 
 /**
@@ -101,6 +255,12 @@ class MarkdownParser {
             'python': 'python', 'py': 'python', 'python3': 'python',
             'cpp': 'cpp', 'c++': 'cpp', 'c': 'cpp', 'cxx': 'cpp', 'hpp': 'cpp', 'cc': 'cpp',
             'bash': 'shell', 'sh': 'shell', 'shell': 'shell', 'zsh': 'shell',
+            'cmake': 'cmake', 'makefile': 'makefile', 'make': 'makefile',
+            'java': 'java',
+            'javascript': 'javascript', 'js': 'javascript',
+            'typescript': 'typescript', 'ts': 'typescript',
+            'go': 'go', 'golang': 'go',
+            'rust': 'rust', 'rs': 'rust',
         };
     }
 
@@ -221,23 +381,34 @@ class TabMixedSpaceRule extends RuleBase {
 }
 
 class LineTooLongRule extends RuleBase {
-    constructor(maxLength = 100) {
+    constructor(limits = null) {
         super();
         this.name = 'line-too-long';
-        this.max_length = maxLength;
+        // 各语言行宽上限（按语言可差异化调整；未列出的语言用 default）
+        this.limits = limits || {
+            'python': 120,
+            'cpp': 120,
+            'shell': 120,
+            'default': 120,
+        };
+    }
+
+    getLimit(lang) {
+        return this.limits[lang] ?? this.limits['default'];
     }
 
     check(code, lang = '') {
         const issues = [];
+        const limit = this.getLimit(lang);
         const lines = code.split('\n');
         for (let i = 0; i < lines.length; i++) {
             const line = lines[i];
             const lineNum = i + 1;
-            if (line.length > this.max_length) {
+            if (line.length > limit) {
                 issues.push(new Issue(
-                    lineNum, this.max_length + 1,
+                    lineNum, limit + 1,
                     this.name,
-                    `行长度 ${line.length} 超过 ${this.max_length} 字符`,
+                    `行长度 ${line.length} 超过 ${limit} 字符（${lang || 'default'}）`,
                     this.severity, line,
                 ));
             }
@@ -255,7 +426,10 @@ class BracketMismatchRule extends RuleBase {
 
     check(code, lang = '') {
         const issues = [];
-        const cleaned = cleanForBracketCheck(code, lang);
+        // 代码视图：字符串/注释/heredoc 内容已掩码为等长空格（列号与行号均保真，
+        // 修复旧清洗的两个缺陷：# 在字符串内被误当注释截断；三引号压缩跨行导致行号漂移）
+        const analysis = analyzeCodeLines(code, lang);
+        const cleaned = analysis.masked.join('\n');
         const pairs = { '(': ')', '[': ']', '{': '}' };
         const opens = new Set(['(', '[', '{']);
         const closes = new Set([')', ']', '}']);
@@ -347,6 +521,28 @@ class ConsecutiveBlankLinesRule extends RuleBase {
     }
 }
 
+class UnclosedStructureRule extends RuleBase {
+    constructor() {
+        super();
+        this.name = 'unclosed-structure';
+        this.severity = 'error';
+    }
+
+    check(code, lang = '') {
+        const issues = [];
+        const analysis = analyzeCodeLines(code, lang);
+        for (const u of analysis.unclosed) {
+            issues.push(new Issue(
+                u.startLine, 1,
+                this.name,
+                `未闭合的${u.type}（起始于第 ${u.startLine} 行）——其后内容被按数据跳过、相关检查未执行；请修复未闭合结构后重查`,
+                this.severity, '',
+            ));
+        }
+        return issues;
+    }
+}
+
 // ============================================================
 // Python 专属规则
 // ============================================================
@@ -360,9 +556,13 @@ class PyIndentNot4SpaceRule extends RuleBase {
     check(code, lang = '') {
         const issues = [];
         const lines = code.split('\n');
+        const skip = analyzeCodeLines(code, 'python').skip;
         for (let i = 0; i < lines.length; i++) {
             const line = lines[i];
             const lineNum = i + 1;
+            if (skip[i]) {
+                continue;  // 续行（对齐列合法）或三引号字符串内容行（空格是数据），行首空格不构成缩进层级
+            }
             if (line.trim() === '') {
                 continue;
             }
@@ -419,14 +619,14 @@ class PyMultipleStatementsRule extends RuleBase {
     check(code, lang = '') {
         const issues = [];
         const lines = code.split('\n');
+        const analysis = analyzeCodeLines(code, 'python');
         for (let i = 0; i < lines.length; i++) {
             const line = lines[i];
             const lineNum = i + 1;
-            // 移除字符串
-            let cleaned = line.replace(/"[^"]*"/g, '""');
-            cleaned = cleaned.replace(/'[^']*'/g, "''");
-            // 移除注释
-            cleaned = cleaned.split('#')[0];
+            if (analysis.dataLine[i]) {
+                continue;  // 三引号字符串内容行：分号是数据不是语句分隔
+            }
+            const cleaned = analysis.masked[i];
             // 排除 for 循环
             if (/^\s*for\s/.test(cleaned)) {
                 continue;
@@ -455,16 +655,16 @@ class PyMissingSpaceAfterCommaRule extends RuleBase {
     check(code, lang = '') {
         const issues = [];
         const lines = code.split('\n');
+        const analysis = analyzeCodeLines(code, 'python');
         for (let i = 0; i < lines.length; i++) {
             const line = lines[i];
             const lineNum = i + 1;
-            // 移除字符串
-            let cleaned = line.replace(/"[^"]*"/g, '""');
-            cleaned = cleaned.replace(/'[^']*'/g, "''");
-            // 移除注释
-            cleaned = cleaned.split('#')[0];
-            // 查找逗号后紧跟非空格字符（排除 ), ], } 和行尾）
-            for (const m of cleaned.matchAll(/,(?![\s)\]\}\n])/g)) {
+            if (analysis.dataLine[i]) {
+                continue;  // 三引号字符串内容行：逗号是数据
+            }
+            const cleaned = analysis.masked[i];
+            // 查找逗号后紧跟非空格字符（排除 )、]、} 与行尾——行尾尾随逗号为合法风格）
+            for (const m of cleaned.matchAll(/,(?![\s)\]\}]|$)/g)) {
                 const col = m.index + 2;
                 issues.push(new Issue(
                     lineNum, col,
@@ -491,17 +691,22 @@ class PyMissingSpaceAfterColonRule extends RuleBase {
     check(code, lang = '') {
         const issues = [];
         const lines = code.split('\n');
+        const analysis = analyzeCodeLines(code, 'python');
         for (let i = 0; i < lines.length; i++) {
             const line = lines[i];
             const lineNum = i + 1;
+            if (analysis.dataLine[i]) {
+                continue;  // 三引号字符串内容行：冒号与关键字均是数据
+            }
+            const cleaned = analysis.masked[i];
             // 检查是否包含关键字
-            const words = [...line.matchAll(/\b(\w+)\b/g)].map(m => m[1]);
+            const words = [...cleaned.matchAll(/\b(\w+)\b/g)].map(m => m[1]);
             const hasKeyword = words.some(w => this.KEYWORDS.has(w));
             if (!hasKeyword) {
                 continue;
             }
-            // 找最后一个冒号
-            const colonIdx = line.lastIndexOf(':');
+            // 找最后一个冒号（代码视图：字符串/注释中的冒号已掩码）
+            const colonIdx = cleaned.lastIndexOf(':');
             if (colonIdx === -1) {
                 continue;
             }
@@ -532,12 +737,14 @@ class PyExtraSpaceBeforeParenRule extends RuleBase {
     check(code, lang = '') {
         const issues = [];
         const lines = code.split('\n');
+        const analysis = analyzeCodeLines(code, 'python');
         for (let i = 0; i < lines.length; i++) {
             const line = lines[i];
             const lineNum = i + 1;
-            // 移除字符串
-            let cleaned = line.replace(/"[^"]*"/g, '""');
-            cleaned = cleaned.replace(/'[^']*'/g, "''");
+            if (analysis.dataLine[i]) {
+                continue;  // 三引号字符串内容行
+            }
+            const cleaned = analysis.masked[i];
             for (const m of cleaned.matchAll(/\b(\w+)\s+\(/g)) {
                 const word = m[1];
                 if (!this.KEYWORDS.has(word)) {
@@ -564,14 +771,14 @@ class PyExtraSpaceAfterAssignmentRule extends RuleBase {
     check(code, lang = '') {
         const issues = [];
         const lines = code.split('\n');
+        const analysis = analyzeCodeLines(code, 'python');
         for (let i = 0; i < lines.length; i++) {
             const line = lines[i];
             const lineNum = i + 1;
-            // 移除字符串
-            let cleaned = line.replace(/"[^"]*"/g, '""');
-            cleaned = cleaned.replace(/'[^']*'/g, "''");
-            // 移除注释
-            cleaned = cleaned.split('#')[0];
+            if (analysis.dataLine[i]) {
+                continue;  // 三引号字符串内容行
+            }
+            const cleaned = analysis.masked[i];
             // 查找 = 后面有多个连续空格（排除 ==, !=, <=, >=, +=, -= 等）
             for (const m of cleaned.matchAll(/(?<![=!<>+\-*/%&|^])=(?![=])/g)) {
                 const afterPos = m.index + m[0].length;
@@ -602,14 +809,14 @@ class PySpaceAfterDotRule extends RuleBase {
     check(code, lang = '') {
         const issues = [];
         const lines = code.split('\n');
+        const analysis = analyzeCodeLines(code, 'python');
         for (let i = 0; i < lines.length; i++) {
             const line = lines[i];
             const lineNum = i + 1;
-            // 移除字符串
-            let cleaned = line.replace(/"[^"]*"/g, '""');
-            cleaned = cleaned.replace(/'[^']*'/g, "''");
-            // 移除注释
-            cleaned = cleaned.split('#')[0];
+            if (analysis.dataLine[i]) {
+                continue;  // 三引号字符串内容行
+            }
+            const cleaned = analysis.masked[i];
             // 查找 . 后面紧跟空格再跟标识符
             for (const m of cleaned.matchAll(/\.\s+\w/g)) {
                 const col = m.index + 2;
@@ -634,14 +841,14 @@ class PyMultipleSpacesAfterCommaRule extends RuleBase {
     check(code, lang = '') {
         const issues = [];
         const lines = code.split('\n');
+        const analysis = analyzeCodeLines(code, 'python');
         for (let i = 0; i < lines.length; i++) {
             const line = lines[i];
             const lineNum = i + 1;
-            // 移除字符串
-            let cleaned = line.replace(/"[^"]*"/g, '""');
-            cleaned = cleaned.replace(/'[^']*'/g, "''");
-            // 移除注释
-            cleaned = cleaned.split('#')[0];
+            if (analysis.dataLine[i]) {
+                continue;  // 三引号字符串内容行：对齐排版是数据
+            }
+            const cleaned = analysis.masked[i];
             // 查找逗号后有2个或更多空格
             for (const m of cleaned.matchAll(/,\s{2,}/g)) {
                 const col = m.index + 2;
@@ -667,14 +874,14 @@ class PyMissingSpaceBeforeAssignmentRule extends RuleBase {
         const issues = [];
         let baseDepth = 0;  // 前面行累积的括号深度
         const lines = code.split('\n');
+        const analysis = analyzeCodeLines(code, 'python');
         for (let i = 0; i < lines.length; i++) {
             const line = lines[i];
             const lineNum = i + 1;
-            // 移除字符串
-            let cleaned = line.replace(/"[^"]*"/g, '""');
-            cleaned = cleaned.replace(/'[^']*'/g, "''");
-            // 移除注释
-            cleaned = cleaned.split('#')[0];
+            if (analysis.dataLine[i]) {
+                continue;  // 三引号字符串内容行
+            }
+            const cleaned = analysis.masked[i];
             // 查找 = 前面没有空格（排除 ==, !=, <=, >=, +=, -= 等）
             for (const m of cleaned.matchAll(/(?<![=!<>+\-*/%&|^])=(?![=])/g)) {
                 // 计算到 = 位置为止的括号深度（当前行前缀 + 前面行累积）
@@ -750,13 +957,14 @@ class CppSpaceInParenRule extends RuleBase {
     check(code, lang = '') {
         const issues = [];
         const lines = code.split('\n');
+        const analysis = analyzeCodeLines(code, 'cpp');
         for (let i = 0; i < lines.length; i++) {
             const line = lines[i];
             const lineNum = i + 1;
-            // 移除字符串和注释
-            let cleaned = line.replace(/"[^"]*"/g, '""');
-            cleaned = cleaned.replace(/'[^']*'/g, "''");
-            cleaned = cleaned.replace(/\/\/.*/g, '');
+            if (analysis.dataLine[i]) {
+                continue;  // 块注释/原始字符串内容行
+            }
+            const cleaned = analysis.masked[i];
             // 左括号后紧跟空格再跟非空格
             for (const m of cleaned.matchAll(/\(\s+\S/g)) {
                 const col = m.index + 1;
@@ -791,13 +999,14 @@ class CppExtraSpaceAroundOperatorRule extends RuleBase {
     check(code, lang = '') {
         const issues = [];
         const lines = code.split('\n');
+        const analysis = analyzeCodeLines(code, 'cpp');
         for (let i = 0; i < lines.length; i++) {
             const line = lines[i];
             const lineNum = i + 1;
-            // 移除字符串和注释
-            let cleaned = line.replace(/"[^"]*"/g, '""');
-            cleaned = cleaned.replace(/'[^']*'/g, "''");
-            cleaned = cleaned.replace(/\/\/.*/g, '');
+            if (analysis.dataLine[i]) {
+                continue;  // 块注释/原始字符串内容行
+            }
+            const cleaned = analysis.masked[i];
             // 检查 = 周围缺少空格（排除 ==, !=, <=, >=, +=, -= 等）
             for (const m of cleaned.matchAll(/(?<![=!<>+\-*/%&|^])=(?![=])/g)) {
                 const col = m.index + 1;
@@ -827,13 +1036,14 @@ class CppExtraSpaceAfterAssignmentRule extends RuleBase {
     check(code, lang = '') {
         const issues = [];
         const lines = code.split('\n');
+        const analysis = analyzeCodeLines(code, 'cpp');
         for (let i = 0; i < lines.length; i++) {
             const line = lines[i];
             const lineNum = i + 1;
-            // 移除字符串和注释
-            let cleaned = line.replace(/"[^"]*"/g, '""');
-            cleaned = cleaned.replace(/'[^']*'/g, "''");
-            cleaned = cleaned.replace(/\/\/.*/g, '');
+            if (analysis.dataLine[i]) {
+                continue;  // 块注释/原始字符串内容行
+            }
+            const cleaned = analysis.masked[i];
             // 查找 = 后面有多个连续空格（排除 ==, !=, <=, >=, +=, -= 等）
             for (const m of cleaned.matchAll(/(?<![=!<>+\-*/%&|^])=(?![=])/g)) {
                 const afterPos = m.index + m[0].length;
@@ -864,13 +1074,14 @@ class CppSpaceAfterDotRule extends RuleBase {
     check(code, lang = '') {
         const issues = [];
         const lines = code.split('\n');
+        const analysis = analyzeCodeLines(code, 'cpp');
         for (let i = 0; i < lines.length; i++) {
             const line = lines[i];
             const lineNum = i + 1;
-            // 移除字符串和注释
-            let cleaned = line.replace(/"[^"]*"/g, '""');
-            cleaned = cleaned.replace(/'[^']*'/g, "''");
-            cleaned = cleaned.replace(/\/\/.*/g, '');
+            if (analysis.dataLine[i]) {
+                continue;  // 块注释/原始字符串内容行
+            }
+            const cleaned = analysis.masked[i];
             // 查找 . 后面紧跟空格再跟标识符（排除浮点数如 3.14 和省略号 ...）
             for (const m of cleaned.matchAll(/(?<![\d.])\.\s+\w/g)) {
                 const col = m.index + 2;
@@ -895,13 +1106,14 @@ class CppSpaceInArrowOperatorRule extends RuleBase {
     check(code, lang = '') {
         const issues = [];
         const lines = code.split('\n');
+        const analysis = analyzeCodeLines(code, 'cpp');
         for (let i = 0; i < lines.length; i++) {
             const line = lines[i];
             const lineNum = i + 1;
-            // 移除字符串和注释
-            let cleaned = line.replace(/"[^"]*"/g, '""');
-            cleaned = cleaned.replace(/'[^']*'/g, "''");
-            cleaned = cleaned.replace(/\/\/.*/g, '');
+            if (analysis.dataLine[i]) {
+                continue;  // 块注释/原始字符串内容行
+            }
+            const cleaned = analysis.masked[i];
             // 检测 - 和 > 之间有空格（破坏了 -> 运算符）
             for (const m of cleaned.matchAll(/(?<![-])-\s+>(?![-])/g)) {
                 const col = m.index + 1;
@@ -936,9 +1148,13 @@ class CppIndentNot4SpaceRule extends RuleBase {
     check(code, lang = '') {
         const issues = [];
         const lines = code.split('\n');
+        const skip = analyzeCodeLines(code, 'cpp').skip;
         for (let i = 0; i < lines.length; i++) {
             const line = lines[i];
             const lineNum = i + 1;
+            if (skip[i]) {
+                continue;  // 续行（对齐列合法）、块注释或原始字符串内容行，行首空格不构成缩进层级
+            }
             if (line.trim() === '') {
                 continue;
             }
@@ -973,13 +1189,14 @@ class ShSpaceAroundPipeRule extends RuleBase {
     check(code, lang = '') {
         const issues = [];
         const lines = code.split('\n');
+        const analysis = analyzeCodeLines(code, 'shell');
         for (let i = 0; i < lines.length; i++) {
             const line = lines[i];
             const lineNum = i + 1;
-            // 移除字符串和注释
-            let cleaned = line.replace(/"[^"]*"/g, '""');
-            cleaned = cleaned.replace(/'[^']*'/g, "''");
-            cleaned = cleaned.replace(/#.*/g, '');
+            if (analysis.dataLine[i]) {
+                continue;  // heredoc 内容行：管道符是输出数据
+            }
+            const cleaned = analysis.masked[i];
             // 查找 | 前面或后面缺少空格（排除 ||）
             for (const m of cleaned.matchAll(/(?<!\|)\|(?!\|)/g)) {
                 const col = m.index + 1;
@@ -1034,13 +1251,14 @@ class ShSpaceAroundRedirectRule extends RuleBase {
     check(code, lang = '') {
         const issues = [];
         const lines = code.split('\n');
+        const analysis = analyzeCodeLines(code, 'shell');
         for (let i = 0; i < lines.length; i++) {
             const line = lines[i];
             const lineNum = i + 1;
-            // 移除字符串和注释
-            let cleaned = line.replace(/"[^"]*"/g, '""');
-            cleaned = cleaned.replace(/'[^']*'/g, "''");
-            cleaned = cleaned.replace(/#.*/g, '');
+            if (analysis.dataLine[i]) {
+                continue;  // heredoc 内容行：> 是输出数据
+            }
+            const cleaned = analysis.masked[i];
             // 检查 > 前面缺少空格（排除 >>, 2>, 1> 等变体）
             for (const m of cleaned.matchAll(/(?<![<>0-9])>(?![>])/g)) {
                 const col = m.index + 1;
@@ -1069,14 +1287,14 @@ class ShMultipleSpacesRule extends RuleBase {
     check(code, lang = '') {
         const issues = [];
         const lines = code.split('\n');
+        const analysis = analyzeCodeLines(code, 'shell');
         for (let i = 0; i < lines.length; i++) {
             const line = lines[i];
             const lineNum = i + 1;
-            // 移除字符串
-            let cleaned = line.replace(/"[^"]*"/g, '""');
-            cleaned = cleaned.replace(/'[^']*'/g, "''");
-            // 移除注释
-            cleaned = cleaned.replace(/#.*/g, '');
+            if (analysis.dataLine[i]) {
+                continue;  // heredoc 内容行：对齐空格是输出数据
+            }
+            const cleaned = analysis.masked[i];
             // 去除行首空白（缩进不在此规则检查范围）
             const leadingLen = cleaned.length - cleaned.replace(/^\s+/, '').length;
             const stripped = cleaned.replace(/^\s+/, '');
@@ -1100,17 +1318,18 @@ class ShMultipleSpacesRule extends RuleBase {
 // ============================================================
 
 class Linter {
-    constructor(maxLineLength = 100, langFilter = null) {
-        this.max_line_length = maxLineLength;
+    constructor(lineLimits = null, langFilter = null) {
+        this.line_limits = lineLimits;
         this.lang_filter = langFilter ? new Set(langFilter) : null;
 
         // 通用规则（所有语言都执行）
         this.common_rules = [
             new TrailingWhitespaceRule(),
             new TabMixedSpaceRule(),
-            new LineTooLongRule(maxLineLength),
+            new LineTooLongRule(lineLimits),
             new BracketMismatchRule(),
             new ConsecutiveBlankLinesRule(),
+            new UnclosedStructureRule(),
         ];
 
         // 语言专属规则
@@ -1219,8 +1438,65 @@ function getMdFiles(dirPath) {
 // CLI 入口
 // ============================================================
 
+/**
+ * 状态机金丝雀自检：语料回放（误报归零/真违规精确命中）＋掩码列号保真不变量断言。
+ * 改动 analyzeCodeLines 后必须跑通：node code_lint.js --selftest
+ */
+function runSelftest() {
+    const corpusPath = path.join(__dirname, 'selftest_corpus.json');
+    if (!fs.existsSync(corpusPath)) {
+        console.error(`错误: selftest 语料文件缺失 ${corpusPath}`);
+        process.exit(1);
+    }
+    let cases;
+    try {
+        cases = JSON.parse(fs.readFileSync(corpusPath, 'utf8'));
+    } catch (e) {
+        console.error(`错误: selftest 语料解析失败: ${e.message}`);
+        process.exit(1);
+    }
+    let failed = 0;
+    for (const c of cases) {
+        const parser = new MarkdownParser();
+        const blocks = parser.parse(c.markdown);
+        const linter = new Linter(null, null);
+        linter.lint(blocks);
+        const actual = [];
+        for (const b of blocks) {
+            for (const iss of b.issues) actual.push(`${iss.rule}@${iss.line}`);
+        }
+        // 不变量断言：掩码列号保真（maskFixes 必须为 0）
+        let maskFixes = 0;
+        for (const b of blocks) {
+            maskFixes += analyzeCodeLines(b.code, b.language).maskFixes;
+        }
+        const expected = (c.expect || []).map(e => `${e.rule}@${e.line}`);
+        const norm = a => [...a].sort().join('|');
+        if (maskFixes === 0 && norm(actual) === norm(expected)) {
+            console.log(`  [PASS] ${c.name}`);
+        } else {
+            failed += 1;
+            console.log(`  [FAIL] ${c.name}`);
+            console.log(`      期望: ${JSON.stringify(expected)}`);
+            console.log(`      实际: ${JSON.stringify(actual)}`);
+            if (maskFixes > 0) console.log(`      掩码不变量破坏: ${maskFixes} 处（已由自愈兜底，但状态机存在列号 bug）`);
+        }
+    }
+    if (failed === 0) {
+        console.log(`selftest 通过: ${cases.length}/${cases.length}`);
+        process.exit(0);
+    }
+    console.log(`selftest 失败: ${failed}/${cases.length}`);
+    process.exit(1);
+}
+
 function main() {
     const argv = process.argv.slice(2);
+
+    if (argv[0] === '--selftest') {
+        runSelftest();
+        return;
+    }
 
     // 第一步：参数校验
     if (argv.length < 2) {
@@ -1285,7 +1561,7 @@ function main() {
         }
 
         // 校验
-        const linter = new Linter(100, null);
+        const linter = new Linter(null, null);  // 行宽上限用 LineTooLongRule 内置默认值（当前各语言统一 120）
         linter.lint(blocks);
 
         // 收集问题并转换为新格式
@@ -1296,7 +1572,7 @@ function main() {
             for (const issue of block.issues) {
                 allResults.push({
                     rule_group: '通用规则',
-                    rule_item: 'punctuation-check',
+                    rule_item: 'compliance-check',
                     rule_type: '规范性',
                     rule_name: '代码块格式检查',
                     snippet: issue.source,
@@ -1311,32 +1587,11 @@ function main() {
         }
     }
 
-    // 第三步：结果合并 — 仅当发现问题时才操作总JSON文件
+    // 第三步：结果落盘 — 单写者中间文件（状态信封＋原子发布）；零检出也写入 findings:[]
+    writeOk(path.resolve(totalJsonPath), 'code_lint', allResults);
+
     if (allResults.length > 0) {
-        // 确保总JSON文件的父目录存在
-        const parentDir = path.dirname(totalJsonPath);
-        if (!fs.existsSync(parentDir)) {
-            fs.mkdirSync(parentDir, { recursive: true });
-        }
-
-        // 读取总JSON文件：文件存在且非空 → 解析为数组；否则从空数组开始
-        let existingResults = [];
-        if (fs.existsSync(totalJsonPath)) {
-            const fileContent = fs.readFileSync(totalJsonPath, 'utf8').trim();
-            if (fileContent) {
-                try {
-                    existingResults = JSON.parse(fileContent);
-                } catch (e) {
-                    existingResults = [];
-                }
-            }
-        }
-
-        // 合并：追加本次检查结果
-        const merged = [...existingResults, ...allResults];
-        fs.writeFileSync(totalJsonPath, JSON.stringify(merged, null, 2), 'utf-8');
-
-        console.error(`校验完成，发现 ${allResults.length} 个格式问题，结果已追加到 ${totalJsonPath}`);
+        console.error(`校验完成，发现 ${allResults.length} 个格式问题，结果已写入 ${totalJsonPath}`);
         process.exit(1);
     } else {
         console.error('校验完成，未发现格式问题');
@@ -1344,4 +1599,13 @@ function main() {
     }
 }
 
-main();
+try {
+    main();
+} catch (e) {
+    const totalJsonArg = process.argv.slice(2)[1];
+    if (totalJsonArg) {
+        writeError(path.resolve(totalJsonArg), 'code_lint', e.message || String(e));
+    }
+    console.error(`检查执行异常：${e.message}`);
+    process.exit(2);
+}

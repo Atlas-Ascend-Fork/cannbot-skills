@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: CANN-2.0
 const fs = require('fs');
 const path = require('path');
+const { writeOk, writeError } = require('./intermediate_writer');
 
 /**
  * CaptionNumChecker - 表图编号连续性检查器
@@ -18,7 +19,7 @@ const path = require('path');
  * 例外（不检查）：代码块（```围栏）内的行；非行首的引用表述（如"详见表 3"不以表/图开头，
  * 天然不匹配行首模式）。
  *
- * 参考：docs-compliance-check/scripts/null_cell_checker.js (脚本骨架对齐)
+ * 参考：docs-compliance-check/scripts/table_checker.js (脚本骨架对齐)
  */
 class CaptionNumChecker {
   /**
@@ -65,29 +66,10 @@ class CaptionNumChecker {
       this.checkCaptions(filePath);
     });
 
-    // 结果汇总输出 — 仅当发现问题时合并追加到总JSON文件
+    // 结果落盘 — 单写者中间文件（状态信封＋原子发布）
+    // 零检出也写入 findings:[]，"文件存在"即"检查完成"；异常感知由合并器基于文件系统事实执行
     const results = this.formatResults();
-    if (results.length > 0) {
-      const parentDir = path.dirname(this.totalJsonPath);
-      if (!fs.existsSync(parentDir)) {
-        fs.mkdirSync(parentDir, { recursive: true });
-      }
-
-      let existingResults = [];
-      if (fs.existsSync(this.totalJsonPath)) {
-        const fileContent = fs.readFileSync(this.totalJsonPath, 'utf8').trim();
-        if (fileContent) {
-          try {
-            existingResults = JSON.parse(fileContent);
-          } catch (e) {
-            existingResults = [];
-          }
-        }
-      }
-
-      const merged = [...existingResults, ...results];
-      fs.writeFileSync(this.totalJsonPath, JSON.stringify(merged, null, 2), 'utf8');
-    }
+    writeOk(this.totalJsonPath, 'caption_num_checker', results);
 
     return results;
   }
@@ -363,12 +345,18 @@ function main() {
     fs.mkdirSync(parentDir, { recursive: true });
   }
 
-  const checker = new CaptionNumChecker(normalizedInput, normalizedJsonPath);
-  checker.checkFile();
-  checker.printReport();
+  try {
+    const checker = new CaptionNumChecker(normalizedInput, normalizedJsonPath);
+    checker.checkFile();
+    checker.printReport();
 
-  if (checker.errors.length > 0) {
-    process.exit(1);
+    if (checker.errors.length > 0) {
+      process.exit(1);
+    }
+  } catch (e) {
+    writeError(normalizedJsonPath, 'caption_num_checker', e.message || String(e));
+    console.error(`检查执行异常：${e.message}`);
+    process.exit(2);
   }
 }
 

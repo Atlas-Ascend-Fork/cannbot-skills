@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: CANN-2.0
 const fs = require('fs');
 const path = require('path');
+const { appendOk, writeError } = require('./intermediate_writer');
 
 /**
  * ExcessSpaceChecker - 多余空格检查器
@@ -17,7 +18,8 @@ const path = require('path');
  *
  * 依据《文档写作规范》"空格"：数值和单位、中文与英文、中文与数字之间均不加空格（如 50m、10kg、昇腾AI处理器、36ºC）。
  *
- * 例外（不检查）：代码段（```围栏代码块）、回显内容、命令行内容（以 `$` 或 `#` 开头的行）、行内代码（反引号包裹的内容）
+ * 例外（不检查）：代码段（```围栏代码块）、回显内容、命令行内容（以 `$` 或 `#` 开头的行）、行内代码（反引号包裹的内容）、
+ * markdown 表格列分隔符"|"两侧的空格（规则5~8 邻接字符排除竖线：`| :--- |` 对齐冒号、`单元格。 |` 末尾标点属表格语法而非行文）
  *
  * 参考：markdown-punctuation-quality-checker/scripts/miss_space_checker.js (MissSpaceChecker)
  *       markdown-punctuation-quality-checker/scripts/excess_punctuation_checker.js (ExcessPunctuationChecker)
@@ -80,32 +82,9 @@ class ExcessSpaceChecker {
       this.checkExcessSpace(filePath);
     });
 
-    // 步骤6: 结果汇总输出 — 仅当发现问题时合并追加到总JSON文件
+    // 步骤6: 结果汇总输出 — 单写者中间文件（状态信封＋原子发布＋累积语义，零检出也落盘）
     const results = this.formatResults();
-    if (results.length > 0) {
-      // 确保总JSON文件的父目录存在
-      const parentDir = path.dirname(this.totalJsonPath);
-      if (!fs.existsSync(parentDir)) {
-        fs.mkdirSync(parentDir, { recursive: true });
-      }
-
-      // 读取总JSON文件：文件存在且非空 → 解析为数组；否则从空数组开始
-      let existingResults = [];
-      if (fs.existsSync(this.totalJsonPath)) {
-        const fileContent = fs.readFileSync(this.totalJsonPath, 'utf8').trim();
-        if (fileContent) {
-          try {
-            existingResults = JSON.parse(fileContent);
-          } catch (e) {
-            existingResults = [];
-          }
-        }
-      }
-
-      // 合并：追加本次检查结果
-      const merged = [...existingResults, ...results];
-      fs.writeFileSync(this.totalJsonPath, JSON.stringify(merged, null, 2), 'utf8');
-    }
+    appendOk(this.totalJsonPath, 'excess_space_checker', results);
 
     return results;
   }
@@ -172,6 +151,22 @@ class ExcessSpaceChecker {
    * @param {string[]} lines
    * @returns {boolean[]} 每行是否在代码段内的布尔数组（与 lines 等长）
    */
+  isInFrontMatter(lines) {
+    const flags = new Array(lines.length).fill(false);
+    if (lines.length === 0 || lines[0].trim() !== '---') {
+      return flags;
+    }
+    flags[0] = true;
+    for (let i = 1; i < lines.length; i++) {
+      flags[i] = true;
+      const t = lines[i].trim();
+      if (t === '---' || t === '...') {
+        break;
+      }
+    }
+    return flags;
+  }
+
   isInCodeBlock(lines) {
     const flags = new Array(lines.length).fill(false);
     let inCodeBlock = false;
@@ -345,7 +340,9 @@ class ExcessSpaceChecker {
     // 仅单位词表命中才判定，避免 "图1 CI" 等编号+空格+普通单词的误报；
     // 仅作用于含中文的行（纯英文行按英文排版习惯不判）
     if (/[\u4e00-\u9fff]/.test(text)) {
-      const re5 = /(\d)(\s+)(m|s|g|ms|ns|us|ps|kg|km|cm|mm|nm|GB|KB|MB|TB|PB|EB|Hz|kHz|MHz|GHz|THz|bps|Kbps|Mbps|Gbps)\b/gi;
+      const unitAlt = 'm|s|g|ms|ns|us|ps|kg|km|cm|mm|nm|GB|KB|MB|TB|PB|EB'
+        + '|Hz|kHz|MHz|GHz|THz|bps|Kbps|Mbps|Gbps';
+      const re5 = new RegExp('(\\d)(\\s+)(' + unitAlt + ')\\b', 'gi');
       while ((match = re5.exec(text)) !== null) {
         const spaceStart = match.index + match[1].length;
         const spaceEnd = spaceStart + match[2].length;
@@ -355,7 +352,7 @@ class ExcessSpaceChecker {
         if (!this.isWhitelisted(text, spaceStart, beforeText, afterText)) {
           this.errors.push({
             type: 'digit_unit_space',
-            message: '数值与单位之间多余空格',
+            message: '数值与单位"' + match[3] + '"之间多余空格',
             line: lineNum,
             filePath: filePath,
             snippet: this.getSnippet(text, match)
@@ -368,6 +365,8 @@ class ExcessSpaceChecker {
   /**
    * 规则3：中文标点左侧空格检测
    * 正则检测中文标点符号左侧多余空格的情况（如 `我知道 。`）
+   * 邻接字符排除竖线"|"：markdown 表格列分隔符属文档语法而非行文内容，
+   * 表格行中 `| 中文标点` 的空格为列分隔语法（如 `| :--- |` 对齐冒号），不报
    * 对应 delta-spec.md 4.3 规则3、delta-design.md DD-004
    * @param {string} text
    * @param {number} lineNum
@@ -376,13 +375,13 @@ class ExcessSpaceChecker {
   checkChinesePunctuationLeftSpace(text, lineNum, filePath) {
     // 中文标点符号集合
     const cnPunct = '，。；：！？、（）《》【】\u201C\u201D\u2018\u2019';
-    // 匹配：非空格字符 + 空格+ + 中文标点（避免匹配行首缩进）
-    const re = new RegExp('(\\S)(\\s+)([' + cnPunct + '])', 'g');
+    // 匹配：非竖线非空格字符 + 空格+ + 中文标点（避免匹配行首缩进与表格列分隔符）
+    const re = new RegExp('([^|\\s])(\\s+)([' + cnPunct + '])', 'g');
     let match;
     while ((match = re.exec(text)) !== null) {
       this.errors.push({
         type: 'chinese_punct_left_space',
-        message: '中文标点符号左侧多余空格',
+        message: '中文标点符号"' + match[3] + '"左侧多余空格',
         line: lineNum,
         filePath: filePath,
         snippet: this.getSnippet(text, match)
@@ -400,8 +399,9 @@ class ExcessSpaceChecker {
    */
   checkChinesePunctuationRightSpace(text, lineNum, filePath) {
     const cnPunct = '，。；：！？、（）《》【】\u201C\u201D\u2018\u2019';
-    // 匹配：中文标点 + 空格+ + 非空格字符（避免匹配行尾空格被其他规则处理）
-    const re = new RegExp('([' + cnPunct + '])(\\s+)(\\S)', 'g');
+    // 匹配：中文标点 + 空格+ + 非竖线非空格字符（竖线为表格列分隔符：单元格末尾标点后的
+    // ` | ` 属表格语法而非行文空格错误，如 `对齐。 |`；行尾空格由其他规则处理）
+    const re = new RegExp('([' + cnPunct + '])(\\s+)([^|\\s])', 'g');
     let match;
     while ((match = re.exec(text)) !== null) {
       const punctEnd = match.index + 1;
@@ -420,7 +420,7 @@ class ExcessSpaceChecker {
       if (!isExempted) {
         this.errors.push({
           type: 'chinese_punct_right_space',
-          message: '中文标点符号右侧多余空格',
+          message: '中文标点符号"' + match[1] + '"右侧多余空格',
           line: lineNum,
           filePath: filePath,
           snippet: this.getSnippet(text, match)
@@ -440,13 +440,13 @@ class ExcessSpaceChecker {
    */
   checkEnglishPunctuationRightSpace(text, lineNum, filePath) {
     const enPunct = ',.;:!?';
-    // 情况1：英文标点 + 2个以上空格 + 非空格字符
-    const re1 = new RegExp('([' + enPunct + '])(\\s{2,})(\\S)', 'g');
+    // 情况1：英文标点 + 2个以上空格 + 非竖线非空格字符（竖线为表格列分隔符）
+    const re1 = new RegExp('([' + enPunct + '])(\\s{2,})([^|\\s])', 'g');
     let match;
     while ((match = re1.exec(text)) !== null) {
       this.errors.push({
         type: 'english_punct_right_space',
-        message: '英文标点符号右侧多余空格',
+        message: '英文标点符号"' + match[1] + '"右侧多余空格',
         line: lineNum,
         filePath: filePath,
         snippet: this.getSnippet(text, match)
@@ -458,7 +458,7 @@ class ExcessSpaceChecker {
     while ((match = re2.exec(text)) !== null) {
       this.errors.push({
         type: 'english_punct_right_space',
-        message: '英文标点符号末尾多余空格',
+        message: '英文标点符号"' + match[1] + '"末尾多余空格',
         line: lineNum,
         filePath: filePath,
         snippet: this.getSnippet(text, match)
@@ -476,13 +476,14 @@ class ExcessSpaceChecker {
    */
   checkEnglishPunctuationLeftSpace(text, lineNum, filePath) {
     const enPunct = ',.;:!?';
-    // 匹配：非空格字符 + 空格+ + 英文标点（避免匹配行首缩进）
-    const re = new RegExp('(\\S)(\\s+)([' + enPunct + '])', 'g');
+    // 匹配：非竖线非空格字符 + 空格+ + 英文标点（竖线为表格列分隔符：`| :--- |` 的
+    // 对齐冒号左侧空格属表格语法，如 `| :--- | :--- | :--- |`，不报）
+    const re = new RegExp('([^|\\s])(\\s+)([' + enPunct + '])', 'g');
     let match;
     while ((match = re.exec(text)) !== null) {
       this.errors.push({
         type: 'english_punct_left_space',
-        message: '英文标点符号左侧多余空格',
+        message: '英文标点符号"' + match[3] + '"左侧多余空格',
         line: lineNum,
         filePath: filePath,
         snippet: this.getSnippet(text, match)
@@ -529,9 +530,12 @@ class ExcessSpaceChecker {
    */
   checkShortcutKeySpacing(text, lineNum, filePath) {
     // 修饰键与常见键名词表（快捷键链的合法组成）
-    const keyWord = 'Ctrl|CTRL|Control|Shift|SHIFT|Alt|ALT|Option|OPT|Fn|FN|Cmd|CMD|Command|Win|WIN|Meta|Super|Esc|ESC|Enter|Tab|Space|Home|End|PgUp|PgDn|PageUp|PageDown|Ins|Del|Delete|Backspace|PrtSc|PrintScreen';
+    const keyWord = 'Ctrl|CTRL|Control|Shift|SHIFT|Alt|ALT|Option|OPT|Fn|FN|Cmd|CMD'
+      + '|Command|Win|WIN|Meta|Super|Esc|ESC|Enter|Tab|Space|Home|End|PgUp|PgDn'
+      + '|PageUp|PageDown|Ins|Del|Delete|Backspace|PrtSc|PrintScreen';
     // 快捷键链：修饰键开头，+ 连接 1~4 个键名（键名可为词表词、F 功能键或短字母数字）
-    const chainRe = new RegExp('\\b(?:' + keyWord + ')((?:\\s*\\+\\s*(?:' + keyWord + '|F\\d{1,2}|[A-Za-z0-9]{1,4}))){1,4}', 'g');
+    const chainBody = '(?:\\s*\\+\\s*(?:' + keyWord + '|F\\d{1,2}|[A-Za-z0-9]{1,4}))';
+    const chainRe = new RegExp('\\b(?:' + keyWord + ')(' + chainBody + '){1,4}', 'g');
     let match;
     while ((match = chainRe.exec(text)) !== null) {
       const chain = match[0];
@@ -560,12 +564,16 @@ class ExcessSpaceChecker {
       const content = fs.readFileSync(filePath, 'utf8');
       const lines = content.split(/\r?\n/);
       const codeBlockFlags = this.isInCodeBlock(lines);
+      const frontMatterFlags = this.isInFrontMatter(lines);
 
       lines.forEach((line, index) => {
         const lineNum = index + 1;
 
         // 跳过代码段内行（含围栏标记行）
         if (codeBlockFlags[index]) return;
+
+        // 跳过 YAML front matter 区间（文档元数据，非正文；口径见 rules.md 第 0 节）
+        if (frontMatterFlags[index]) return;
 
         // 跳过回显/命令行
         if (this.isEchoOrCommand(line)) return;
@@ -654,16 +662,17 @@ class ExcessSpaceChecker {
 /**
  * CLI 入口函数
  * 对应 delta-design.md 6.1.5 API接口设计、delta-spec.md Scenario 16
- * 调用方式：node excess_space_checker.js <Markdown文件/文件夹路径> <检查结果总JSON文件绝对路径>
+ * 调用方式：node excess_space_checker.js <Markdown文件/文件夹路径> <中间信封JSON文件绝对路径（<中间目录>/intermediate/excess_space_checker.json）>
  */
 function main() {
   const args = process.argv.slice(2);
 
   // 步骤1: 参数校验
   if (args.length < 2) {
-    console.log('使用方法: node excess_space_checker.js <Markdown文件/文件夹路径> <检查结果总JSON文件绝对路径>');
-    console.log('示例: node excess_space_checker.js ./docs ./output/total_result.json');
-    console.log('示例: node excess_space_checker.js ./README.md ./output/total_result.json');
+    console.log('使用方法: node excess_space_checker.js <Markdown文件/文件夹路径> '
+      + '<中间信封JSON文件绝对路径（<中间目录>/intermediate/excess_space_checker.json）>');
+    console.log('示例: node excess_space_checker.js ./docs ./intermediate/excess_space_checker.json');
+    console.log('示例: node excess_space_checker.js ./README.md ./intermediate/excess_space_checker.json');
     process.exit(1);
   }
 
@@ -692,12 +701,19 @@ function main() {
     fs.mkdirSync(parentDir, { recursive: true });
   }
 
-  const checker = new ExcessSpaceChecker(normalizedInput, normalizedJsonPath);
-  checker.checkFile();
-  checker.printReport();
+  try {
+    const checker = new ExcessSpaceChecker(normalizedInput, normalizedJsonPath);
+    checker.checkFile();
+    checker.printReport();
 
-  if (checker.errors.length > 0) {
-    process.exit(1);
+    if (checker.errors.length > 0) {
+      process.exit(1);
+    }
+  } catch (e) {
+    // 异常落信封（status=error），供合并器基于文件系统事实感知本来源失败
+    writeError(normalizedJsonPath, 'excess_space_checker', e.message || String(e));
+    console.error(`检查执行异常：${e.message}`);
+    process.exit(2);
   }
 }
 

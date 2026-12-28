@@ -30,12 +30,11 @@ git checkout pr_<pr_number>
 ## 阶段 2：获取变更清单
 
 ```bash
-# 预创建落盘目录：shell 重定向与脚本 open 均不创建父目录，缺目录时本阶段与阶段 3 的 filter 落盘都会失败
-# （本地模式的预创建在其第 1 步，晚于本阶段，且不含 temp/；PowerShell 等价：New-Item -ItemType Directory -Force -Path "<项目根>/output/temp"）
-mkdir -p "<项目根>/output/temp"
+# 创建会话工作区（命令同门禁模式第 1 步；本阶段创建后，阶段 3 执行本地模式时其第 1 步的工作区创建跳过、复用本 $WORKSPACE）
+WORKSPACE="$(node -e "const os=require('os'),p=require('path'),f=require('fs');const d=p.join(os.tmpdir(),'docs-common-review',String(Date.now()));f.mkdirSync(p.join(d,'temp'),{recursive:true});console.log(d)")"
 # 三个点(...) + 基于 upstream/<目标分支>；本地 master 可能落后，禁止用本地分支做基准
 git diff remotes/upstream/<目标分支>...pr_<pr_number> --name-only -- '*.md'
-git diff remotes/upstream/<目标分支>...pr_<pr_number> -U0 -- '*.md' > <项目根>/output/temp/pr_changes.diff
+git diff remotes/upstream/<目标分支>...pr_<pr_number> -U0 -- '*.md' > $WORKSPACE/temp/pr_changes.diff
 ```
 
 无 `.md` 变更则报告"PR 无文档变更"并结束。
@@ -46,15 +45,15 @@ git diff remotes/upstream/<目标分支>...pr_<pr_number> -U0 -- '*.md' > <项�
 
 ## 阶段 3：本地检查 + 红线过滤（只检视 PR 引入的问题）
 
-1. Read 所选本地模式的 workflow 文件并执行，仅两处适配：检查目标 = 阶段 2 的变更 `.md` 清单；目录展开跳过。其余步骤（环境前置、并发编排、完整性校验、聚合、失败隔离）原样执行，产物路径规则不变。
+1. Read 所选本地模式的 workflow 文件并执行，仅三处适配：检查目标 = 阶段 2 的变更 `.md` 清单；目录展开跳过；第 1 步的会话工作区创建跳过（复用阶段 2 已创建的 `$WORKSPACE`）。其余步骤（环境前置、并发编排、完整性校验、聚合、失败隔离）原样执行，产物路径规则不变。
 2. **红线过滤（确定性脚本，必做）**：
 
 ```bash
 python3 <skill_base>/scripts/pr_review_filter.py filter \
-  --diff "<项目根>/output/temp/pr_changes.diff" \
-  --result "<产物目录>/docs-common-review-result.json" \
-  --output "<项目根>/output/temp/pr-filtered-issues.json" \
-  --comments "<项目根>/output/temp/pr-comments.json"
+  --diff "$WORKSPACE/temp/pr_changes.diff" \
+  --result "<skill_base>/output/docs-common-review-result.json" \
+  --output "$WORKSPACE/temp/pr-filtered-issues.json" \
+  --comments "$WORKSPACE/temp/pr-comments.json"
 ```
 
    过滤规则：问题行号落在该文件变更行 ±3 行（`--context` 可调）→ 保留；行号在变更范围之外 → 存量问题剔除；无行号的文件级问题在文件属 PR 变更时保留。**例外（跨文件锚定）**：`索引文件同步检查`的问题以 diff 中新增/删除的文件为判定依据，其锚定行位于索引文件（应补/应删条目处）、通常不在变更 hunk 内——此类问题在 description/snippet 引用了本 PR 新增/删除的文件时视为 PR 引入并保留（stats 记入 `cross_file_kept`），引用文件为**新增文件**时锚定其首个变更行，引用文件为**删除文件**时锚定删除文件自身的旧侧行（`side: "LEFT"` + `old_line`，平台已实测支持）——两种情形正文首行均保留问题的索引锚定位置 `索引文件:行号`（避免修复位置与锚定位置混淆）。**评论提交清单仅含行级评论**（确保提交到 PR 的每条意见都在 diff 视图可见、可解决、并计入"全部讨论已解决才能合入"门禁）：行号严格落在变更 hunk 内的锚定该行；文件级（无行号）问题锚定所属变更文件的首个变更行（正文首行保留 文件）；跨文件锚定的索引同步问题按上述规则锚定（新增文件 RIGHT / 删除文件 LEFT）；**无法行级锚定的保留问题（±3 保留但 hunk 外的邻近存量行等）仅入报告、不进入评论提交清单**（stats 记入 `report_only`）。运行期唯一兜底例外：行内 POST 重试失败时按「阶段 5」降级为普通评论。
@@ -105,7 +104,7 @@ python3 <skill_base>/scripts/pr_review_filter.py filter \
 
 ```bash
 python3 <skill_base>/scripts/pr_review_filter.py submit \
-  --comments "<项目根>/output/temp/pr-comments.json" \
+  --comments "$WORKSPACE/temp/pr-comments.json" \
   --repo <owner>/<repo> --pr <pr_number> \
   [--expect-sha <阶段1记录的head_sha>] [--config <token配置.json>]
 ```
@@ -127,7 +126,7 @@ python3 <skill_base>/scripts/pr_review_filter.py submit \
 
 ## 收尾
 
-与所选本地模式一致（SKILL.md「通用收尾」）：询问是否导出 csv/md → 按选择重跑 aggregate → 清理中间产物（必做，额外包含 `temp/pr_changes.diff`、`temp/pr-filtered-issues.json`、`temp/pr-comments.json` 与发布记录 `<pr>_inline_comment_results.json`）→ 使用隔离 worktree 时一并 `git worktree remove`。
+与所选本地模式一致（SKILL.md「通用收尾」）：询问是否导出 csv/md → 按选择重跑 aggregate → 清理会话工作区（必做，`rm -rf "$WORKSPACE"` 已覆盖 `temp/` 下 diff/过滤/评论文件与发布记录 `<pr>_inline_comment_results.json`）→ 使用隔离 worktree 时一并 `git worktree remove`。
 
 ## 约束
 

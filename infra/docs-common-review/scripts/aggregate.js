@@ -12,7 +12,8 @@
  *   - 可选 csv / md 转换（--format=csv,md，与 JSON 同目录同名异扩展名）
  *
  * 用法：
- *   node aggregate.js --inputs=<f1,f2,...> --mode=<ci-gated|full|custom> --output=<file> [--timing=<file|dir>] [--failed-file=<file>] [--format=csv,md] [--stamp]
+ *   node aggregate.js --inputs=<f1,f2,...> --mode=<ci-gated|full|custom> --output=<file>
+ *              [--timing=<file|dir>] [--failed-file=<file>] [--format=csv,md] [--stamp]
  *
  * 退出码：0 成功；1 用法错误；2 无任何可用输入。
  */
@@ -38,7 +39,8 @@ const BLOCKING_ITEMS = [
 const WARNING_ITEMS = ['markdownlint', 'codespell-check'];
 
 function usage() {
-  console.error('用法: node aggregate.js --inputs=<f1,f2,...> --mode=<ci-gated|full|custom> --output=<file> [--timing=<file|dir>] [--failed-file=<file>] [--format=csv,md] [--stamp]');
+  console.error('用法: node aggregate.js --inputs=<f1,f2,...> --mode=<ci-gated|full|custom> --output=<file>'
+    + ' [--timing=<file|dir>] [--failed-file=<file>] [--format=csv,md] [--stamp]');
   process.exit(1);
 }
 
@@ -124,7 +126,8 @@ function compareIssues(a, b) {
   return cmpStr(a.description, b.description);
 }
 
-// 读取输入文件：JSON 数组 → 逐条规范化；不存在 / 解析失败 / 非数组 → 记入 skipped（判定保持可信）
+// 读取输入文件：JSON 数组或状态信封（{status, worker, findings, error}）→ 逐条规范化；
+// 不存在 / 解析失败 / 非数组且非信封 / status 非 ok → 记入 skipped（判定保持可信）
 function loadInputs(files) {
   const issues = [];
   const used = [];
@@ -138,11 +141,21 @@ function loadInputs(files) {
       skipped.push({ file: f, reason: '不存在或解析失败' });
       continue;
     }
-    if (!Array.isArray(data)) {
-      skipped.push({ file: f, reason: '非 JSON 数组' });
+    let records;
+    if (Array.isArray(data)) {
+      records = data;
+    } else if (data && typeof data === 'object' && Array.isArray(data.findings)) {
+      if (data.status !== 'ok') {
+        const detail = data.status === 'error' && data.error ? `：${data.error}` : '';
+        skipped.push({ file: f, reason: `信封状态 ${data.status || '未知'}${detail}` });
+        continue;
+      }
+      records = data.findings;
+    } else {
+      skipped.push({ file: f, reason: '非 JSON 数组或结果信封' });
       continue;
     }
-    for (const raw of data) issues.push(normalizeIssue(raw));
+    for (const raw of records) issues.push(normalizeIssue(raw));
     used.push(f);
   }
   return { issues: issues, used: used, skipped: skipped };
@@ -266,7 +279,8 @@ function buildSummary(mode, issues, used, skipped, stamp, timing, failed) {
       passed: blocking.length === 0 && skipped.length === 0 && failedCount === 0,
       blocking_issues: blocking.length,
       warning_issues: warnings.length,
-      note: '拦截项=link/resource/tag-closed/compliance(标签+编码)；markdownlint/codespell 为告警级；skipped 或 failed_check 非空时 passed 不可信。'
+      note: '拦截项=link/resource/tag-closed/compliance(标签+编码)；markdownlint/codespell 为告警级；'
+        + 'skipped 或 failed_check 非空时 passed 不可信。'
     };
   }
   if (stamp) summary.generated_at = new Date().toISOString();
@@ -345,7 +359,8 @@ function main() {
   }
   loaded.issues.sort(compareIssues);
   const failed = loadFailed(args.failedFile);
-  const summary = buildSummary(args.mode, loaded.issues, loaded.used, loaded.skipped, args.stamp, loadTiming(args.timing), failed);
+  const timingData = loadTiming(args.timing);
+  const summary = buildSummary(args.mode, loaded.issues, loaded.used, loaded.skipped, args.stamp, timingData, failed);
   const report = { summary: summary, issues: loaded.issues };
 
   fs.mkdirSync(path.dirname(args.output), { recursive: true });

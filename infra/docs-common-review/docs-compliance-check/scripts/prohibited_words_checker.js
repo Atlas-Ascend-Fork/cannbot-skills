@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: CANN-2.0
 const fs = require('fs');
 const path = require('path');
+const { writeOk, writeError } = require('./intermediate_writer');
 
 class ProhibitedWordsChecker {
   constructor(mdFilePath, totalJsonPath) {
@@ -12,14 +13,12 @@ class ProhibitedWordsChecker {
     // 加载 references/prohibited-words.json（相对于脚本所在目录的 ../references/）
     const prohibitedWordsPath = path.join(__dirname, '..', 'references', 'prohibited-words.json');
     if (!fs.existsSync(prohibitedWordsPath)) {
-      console.log(`错误: 配置文件 ${prohibitedWordsPath} 不存在`);
-      process.exit(1);
+      throw new Error(`配置文件 ${prohibitedWordsPath} 不存在`);
     }
     try {
       this.prohibitedWords = JSON.parse(fs.readFileSync(prohibitedWordsPath, 'utf8'));
     } catch (e) {
-      console.log(`错误: 无法解析配置文件 ${prohibitedWordsPath}`);
-      process.exit(1);
+      throw new Error(`无法解析配置文件 ${prohibitedWordsPath}`);
     }
 
     if (!this.prohibitedWords || this.prohibitedWords.length === 0) {
@@ -58,15 +57,36 @@ class ProhibitedWordsChecker {
 
   /**
    * 核心匹配逻辑：逐项检查 nonstandardTerm 是否在行中出现
+   * 代码块内容跳过（代码块注释由 LLM 在步骤 2.2 结合语境判定——
+   * 代码字段名如 confidential=True 不报、注释中的敏感词如"# 内部参数"须报，脚本无法区分故整体排除）
    * @param {string[]} lines
    * @param {string} filePath
    */
   matchProhibitedWords(lines, filePath) {
+    // 预计算代码块围栏状态（``` 或 ~~~ 围栏，跳过围栏内全部行）
+    const inCodeBlock = new Array(lines.length).fill(false);
+    let fence = false;
+    for (let i = 0; i < lines.length; i++) {
+      const trimmed = lines[i].trim();
+      if (trimmed.startsWith('```') || trimmed.startsWith('~~~')) {
+        inCodeBlock[i] = true; // 围栏标记行本身也算代码块
+        fence = !fence;
+        continue;
+      }
+      inCodeBlock[i] = fence;
+    }
+
     for (const item of this.prohibitedWords) {
       const term = item.nonstandardTerm;
       const exceptions = item.exceptions || [];
 
       for (let i = 0; i < lines.length; i++) {
+        // 跳过代码块内容行（围栏内全部跳过——代码与注释均不检查；
+        // 代码块注释中的敏感词由 LLM 在步骤 2.2 逐行判定）
+        if (inCodeBlock[i]) {
+          continue;
+        }
+
         const line = lines[i];
         const matchIndex = line.indexOf(term);
         if (matchIndex === -1) {
@@ -122,9 +142,6 @@ class ProhibitedWordsChecker {
    * @returns {string}
    */
   buildSuggestion(item) {
-    if (item.errorCategory === '错别字') {
-      return item.errorCategory + '：' + item.nonstandardTerm + '。' + item.correctionSuggestion + '应该为：' + item.standardTerm;
-    }
     return item.errorCategory + '：' + item.nonstandardTerm + '。' + item.correctionSuggestion;
   }
 
@@ -174,31 +191,9 @@ class ProhibitedWordsChecker {
     // 5. 格式化结果
     const results = this.formatResults();
 
-    // 6. 仅当发现问题时，合并追加到总JSON文件
-    if (results.length > 0) {
-      // 确保总JSON文件的父目录存在
-      const parentDir = path.dirname(this.totalJsonPath);
-      if (!fs.existsSync(parentDir)) {
-        fs.mkdirSync(parentDir, { recursive: true });
-      }
-
-      // 读取总JSON文件：文件存在且非空 → 解析为数组；否则从空数组开始
-      let existingResults = [];
-      if (fs.existsSync(this.totalJsonPath)) {
-        const fileContent = fs.readFileSync(this.totalJsonPath, 'utf8').trim();
-        if (fileContent) {
-          try {
-            existingResults = JSON.parse(fileContent);
-          } catch (e) {
-            existingResults = [];
-          }
-        }
-      }
-
-      // 合并：追加本次检查结果
-      const merged = [...existingResults, ...results];
-      fs.writeFileSync(this.totalJsonPath, JSON.stringify(merged, null, 2), 'utf8');
-    }
+    // 6. 结果落盘 — 单写者中间文件（状态信封＋原子发布）
+    // 零检出也写入 findings:[]，"文件存在"即"检查完成"；异常感知由合并器基于文件系统事实执行
+    writeOk(this.totalJsonPath, 'prohibited_words_checker', results);
 
     return results;
   }
@@ -277,23 +272,22 @@ function main() {
   const mdFilePath = args[0];
   const totalJsonPath = args[1];
 
-  if (!fs.existsSync(mdFilePath)) {
-    console.log(`错误: 路径 ${mdFilePath} 不存在`);
-    process.exit(1);
-  }
+  try {
+    if (!fs.existsSync(mdFilePath)) {
+      throw new Error(`路径 ${mdFilePath} 不存在`);
+    }
 
-  // 确保总JSON文件的父目录存在
-  const parentDir = path.dirname(path.resolve(totalJsonPath));
-  if (!fs.existsSync(parentDir)) {
-    fs.mkdirSync(parentDir, { recursive: true });
-  }
+    const checker = new ProhibitedWordsChecker(mdFilePath, totalJsonPath);
+    checker.checkFile();
+    checker.printReport();
 
-  const checker = new ProhibitedWordsChecker(mdFilePath, totalJsonPath);
-  checker.checkFile();
-  checker.printReport();
-
-  if (checker.errors.length > 0) {
-    process.exit(1);
+    if (checker.errors.length > 0) {
+      process.exit(1);
+    }
+  } catch (e) {
+    writeError(path.resolve(totalJsonPath), 'prohibited_words_checker', e.message || String(e));
+    console.error(`检查执行异常：${e.message}`);
+    process.exit(2);
   }
 }
 

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: CANN-2.0
 const fs = require('fs');
 const path = require('path');
+const { writeOk, writeError } = require('./intermediate_writer');
 
 /**
  * FormulaChecker - 公式格式检查器
@@ -22,7 +23,7 @@ const path = require('path');
  * HTML 标签、Markdown 链接 URL、裸 URL、公式块内部内容行
  *
  * 参考：markdown-punctuation-quality-checker/scripts/miss_space_checker.js (MissSpaceChecker)
- *       docs-compliance-check/scripts/null_cell_checker.js (NullCellChecker，本技能脚本骨架对齐)
+ *       docs-compliance-check/scripts/table_checker.js (NullCellChecker，本技能脚本骨架对齐)
  */
 class FormulaChecker {
   /**
@@ -69,32 +70,10 @@ class FormulaChecker {
       this.checkFormula(filePath);
     });
 
-    // 步骤6: 结果汇总输出 — 仅当发现问题时合并追加到总JSON文件
+    // 步骤6: 结果落盘 — 单写者中间文件（状态信封＋原子发布）
+    // 零检出也写入 findings:[]，"文件存在"即"检查完成"；异常感知由合并器基于文件系统事实执行
     const results = this.formatResults();
-    if (results.length > 0) {
-      // 确保总JSON文件的父目录存在
-      const parentDir = path.dirname(this.totalJsonPath);
-      if (!fs.existsSync(parentDir)) {
-        fs.mkdirSync(parentDir, { recursive: true });
-      }
-
-      // 读取总JSON文件：文件存在且非空 → 解析为数组；否则从空数组开始
-      let existingResults = [];
-      if (fs.existsSync(this.totalJsonPath)) {
-        const fileContent = fs.readFileSync(this.totalJsonPath, 'utf8').trim();
-        if (fileContent) {
-          try {
-            existingResults = JSON.parse(fileContent);
-          } catch (e) {
-            existingResults = [];
-          }
-        }
-      }
-
-      // 合并：追加本次检查结果
-      const merged = [...existingResults, ...results];
-      fs.writeFileSync(this.totalJsonPath, JSON.stringify(merged, null, 2), 'utf8');
-    }
+    writeOk(this.totalJsonPath, 'formula_checker', results);
 
     return results;
   }
@@ -236,7 +215,10 @@ class FormulaChecker {
 
         // 规则1：公式块之外出现 $$（如单行 $$x$$、行内混写）→ 定界符未单独成行
         // 先移除行内代码/删除线/HTML 标签/链接 URL，避免正文中以行内代码形式引用 `$$` 语法的误报
-        const checkText = this.extractMarkdownLinks(this.extractHtmlTags(this.extractStrikethrough(this.extractInlineCode(line))));
+        const noCode = this.extractInlineCode(line);
+        const noStrike = this.extractStrikethrough(noCode);
+        const noTags = this.extractHtmlTags(noStrike);
+        const checkText = this.extractMarkdownLinks(noTags);
         if (checkText.includes('$$')) {
           this.errors.push({
             type: 'block_not_alone',
@@ -399,12 +381,18 @@ function main() {
     fs.mkdirSync(parentDir, { recursive: true });
   }
 
-  const checker = new FormulaChecker(normalizedInput, normalizedJsonPath);
-  checker.checkFile();
-  checker.printReport();
+  try {
+    const checker = new FormulaChecker(normalizedInput, normalizedJsonPath);
+    checker.checkFile();
+    checker.printReport();
 
-  if (checker.errors.length > 0) {
-    process.exit(1);
+    if (checker.errors.length > 0) {
+      process.exit(1);
+    }
+  } catch (e) {
+    writeError(normalizedJsonPath, 'formula_checker', e.message || String(e));
+    console.error(`检查执行异常：${e.message}`);
+    process.exit(2);
   }
 }
 

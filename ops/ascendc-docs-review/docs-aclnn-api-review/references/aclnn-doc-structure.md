@@ -227,10 +227,10 @@ aclnnStatus：返回状态码，具体参见 [aclnn 返回码](链接)。
 
 **格式**:
 
-```markdown
+```text
 - <term>产品名 1</term>、<term>产品名 2</term>:
 
-  ```Cpp
+  ```cpp
   // 示例代码
   ```
 

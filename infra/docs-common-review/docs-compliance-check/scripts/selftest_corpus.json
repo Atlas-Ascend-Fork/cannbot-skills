@@ -1,0 +1,77 @@
+[
+  {
+    "name": "三引号字符串内容不误报（python）",
+    "markdown": "# c\n\n```python\nusage = \"\"\"\n提示信息 for 循环示例:见下文\nx=2\na;b; c\ncall (now)\nitems: [a,  b]\n\"\"\"\n```\n",
+    "expect": []
+  },
+  {
+    "name": "块注释内容不误报（cpp）",
+    "markdown": "# c\n\n```cpp\nint main() {\n    /* 旧接口 ( x ) -> y 早已废弃\n       a =  1 重置 */\n    return 0;\n}\n```\n",
+    "expect": []
+  },
+  {
+    "name": "heredoc 内容不误报（shell）",
+    "markdown": "# c\n\n```bash\ncat <<EOF\nname  |  value\na>b\nEOF\necho done\n```\n",
+    "expect": []
+  },
+  {
+    "name": "字符串内井号不误当注释截断（python）",
+    "markdown": "# c\n\n```python\nfoo(\"#\")  # 参数说明\nbar(1)\n```\n",
+    "expect": []
+  },
+  {
+    "name": "行尾尾随逗号与对齐续行合法（python）",
+    "markdown": "# c\n\n```python\nresult = some_function(a, b,\n                       c)\n```\n",
+    "expect": []
+  },
+  {
+    "name": "字符串旁真实违规仍检出（python E231）",
+    "markdown": "# c\n\n```python\nf(a,\"b\")\n```\n",
+    "expect": [{ "rule": "py-missing-space-after-comma", "line": 4 }]
+  },
+  {
+    "name": "逻辑行错位缩进仍检出（python）",
+    "markdown": "# c\n\n```python\nif flag:\n    x = 1\n     y = 2\n```\n",
+    "expect": [{ "rule": "py-indent-not-4-space", "line": 6 }]
+  },
+  {
+    "name": "逻辑行错位缩进仍检出（cpp）",
+    "markdown": "# c\n\n```cpp\nint main() {\n    int a = 1;\n   int b = 2;\n}\n```\n",
+    "expect": [{ "rule": "cpp-indent-not-4-space", "line": 6 }]
+  },
+  {
+    "name": "shell 管道真违规",
+    "markdown": "# c\n\n```bash\necho a|b\n```\n",
+    "expect": [{ "rule": "sh-space-around-pipe", "line": 4 }]
+  },
+  {
+    "name": "heredoc 数据跳过、其后代码恢复检查（shell）",
+    "markdown": "# c\n\n```bash\ncat <<EOF\ndata a|b\nEOF\necho a|b\n```\n",
+    "expect": [{ "rule": "sh-space-around-pipe", "line": 7 }]
+  },
+  {
+    "name": "算术左移不误判 heredoc（shell）",
+    "markdown": "# c\n\n```bash\nn=$((count << v))\necho a|b\n```\n",
+    "expect": [{ "rule": "sh-space-around-pipe", "line": 5 }]
+  },
+  {
+    "name": "未闭合三引号显性诊断（python）",
+    "markdown": "# c\n\n```python\ns = \"\"\"abc\nx = 1; y = 2\n     z = 3\n```\n",
+    "expect": [{ "rule": "unclosed-structure", "line": 4 }]
+  },
+  {
+    "name": "未闭合 heredoc 显性诊断（shell）",
+    "markdown": "# c\n\n```bash\ncat <<EOF\ndata a|b\nnever terminated\n```\n",
+    "expect": [{ "rule": "unclosed-structure", "line": 4 }]
+  },
+  {
+    "name": "cpp 对齐续行缩进豁免",
+    "markdown": "# c\n\n```cpp\n__simd_callee__ inline void asc_loadalign_brc_datablock(vector_<dtype>& dst,\n                                                        const __gm__ uint8_t* src) {\n    int a = 1;\n}\n```\n",
+    "expect": []
+  },
+  {
+    "name": "行尾空白物理行仍全查（python）",
+    "markdown": "# c\n\n```python\nx = 1   \n```\n",
+    "expect": [{ "rule": "trailing-whitespace", "line": 4 }]
+  }
+]

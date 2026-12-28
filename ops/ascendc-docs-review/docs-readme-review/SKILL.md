@@ -9,7 +9,7 @@ description: |
   - 检查 README 产品支持情况表格（√/×）、产品差异化描述、参数说明表格
   - 检查 README 参数说明与就近算子目录下 op_host/{op_name}_def.cpp 代码一致性
   - 审查/检查算子 README.md、算子目录文档
-version: 1.0.0
+version: 1.1.0
 metadata:
   author: Huawei Technologies Co., Ltd.
   category: utility-doc
@@ -89,26 +89,35 @@ metadata:
    - 混入非法值（如 `4`、粘连数字、无法识别的词）：忽略非法值，仅执行其中的合法类别，并在报告"质检类别"处注明被忽略的值；本 skill 无正确性检查类别，`4` 同样按非法值忽略。
    - 解析后有效类别为空（如仅传入 `4`）：按默认 `all`（即 1,2,3）执行，并在报告中注明回退原因。
 
+### 索引核对模式（被检对象为配套索引文件）
+
+**适用范围说明（examples 目录）**：仓根 `examples/` 目录下的 README（如 `examples/add_example/README.md`）为**调用示例/演示文档**而非正式交付的算子文档——家族 hub 在 PR/多选编排的路由阶段将其**文件级跳过**（记入汇总 JSON 的 `skipped`，原因"examples 目录为调用示例/演示文档，不做算子模板检查"），不派发本 skill；独立使用时用户**显式指定** examples 下的 README（如检查 ops-math 的 AddExample 演示文档），视为明确检查意图，照常执行**算子模板内容检查**（章节、参数表等），但**索引同步类规则对 examples 不适用**（不要求 op_list.md 登记、不做条目核对、已登记不报多余，见 `references/readme-rules-2.md` 两条索引规则的豁免边界）。
+
+配套索引（`op_list.md`，zh 版）记录一致性核对由 `references/readme-rules-2.md`"配套索引文件记录不一致"规则承载（`*_en.md` 英文版暂不纳入，中英文一致性由其他手段保证，先保证 zh 一致），三种场景执行：
+
+- **本地检查（被检对象为算子 README）**：由近及远搜索待检 README 附近目录（只找 zh 目录，如各级 `docs/zh/`）的 `op_list.md`；未找到则不检查（不报告、不记 skipped）；找到则核对该算子条目——**"算子分类"列**与 README 目录结构（一级分类目录）一致、**"算子目录"列**有跳转 link 且跳转文字为算子目录名、link 指向该 README
+- **PR 模式（整仓可得，如家族 hub PR-review-mode 派发）**：索引固定为仓根 `docs/zh/op_list.md`，无需搜索，对 PR 变更涉及的算子按同样口径核对
+- **索引核对模式（被检对象为 `op_list.md` 本身，按文件名识别，家族 hub 派发）**：仅执行上述规则，对本次变更涉及的条目核对（无变更信息时对全文件条目核对链接有效性）；**跳过全部文档结构类检查**（章节、参数表等文档规则不适用于索引文件），`-type` 参数忽略；英文版（`*_en.md`）被传入时跳过检查，在结果 `skipped` 中记录原因（"英文版索引暂不纳入检查"），不虚构问题
+- 同一次检查同时包含文档与索引文件时（如家族 hub 派发）：文档按标准流程、索引文件按索引核对模式检查，结果合并落盘同一结果文件，`details[].file_name` 区分；输出目录、命名与 JSON 格式约定不变
+
 ## 输出
 
-输出两个文件（同目录，位于本 skill 目录下 `evals/results/`；目录不存在则先创建）：
+输出两个文件（同目录；默认位于**本 skill 目录**下 `output/`，目录不存在则先创建。被显式指定输出目录时——家族 hub 派发等场景——以指定目录为准，文件命名规则不变）：
 
 1. **质检结果 JSON 文件**（机器可读）
-   - 默认输出目录：本 skill 目录下 `evals/results/`
-   - 文件命名规则：`{被检查文档名}-qc-result.json`（算子 README 固定名为 README.md，输出文件用算子目录名区分，如 `add_example-qc-result.json`）
+   - 默认输出目录：本 skill 目录下 `output/`
+   - 文件命名规则：`readme-review-result.json`（固定名；多文档输入时合并为一个结果文件，`details[].file_name` 区分各算子）
 2. **质检报告 MD 文件**（人读报告）
-   - 同目录输出：`{算子目录名}-qc-report.md`
+   - 同目录输出：`readme-review-result.md`（与结果 JSON 同名）
    - 内容：质检概要、问题分布、按类别分组的问题明细（含行号定位链接与修改建议）、配套文件同步提示
 
-**输出目录定位**：skill 目录为 SKILL.md 所在目录（`references/` 的同级目录），执行时以本 skill 文件的绝对路径为基准解析 `evals/results/`；若运行环境无法定位 skill 目录，降级输出到被检文档所在目录的 `qc-results/` 子目录；被家族 hub [ascendc-docs-review](../SKILL.md) 派发并显式指定输出目录时，以指定目录为准（优先级最高），文件命名规则不变，并在报告"质检概要"处注明实际输出位置。
-
-> 运行产物默认不入库：建议为 `evals/` 配置 `.gitignore` 忽略 `results/` 产物（可参照 [docs-aclnn-api-review/evals/.gitignore](../docs-aclnn-api-review/evals/.gitignore)）。
+**输出目录定位与重置**：skill 目录为 SKILL.md 所在目录（`references/` 的同级目录），执行时以本 skill 文件的绝对路径为基准解析 `output/`；若运行环境无法定位 skill 目录，降级输出到被检文档所在目录的 `output/` 子目录。**每次运行开始时将结果文件重置为初始内容**（`{"result": "pending", "details": [], "skipped": []}`），覆盖历史产物，禁止与上一轮结果合并。与家族统一：四个子 skill 与 hub 的产物路径与命名遵循同一约定（见家族入口 [ascendc-docs-review](../SKILL.md) 的"输出与产物管理"）。
 
 ### 示例
 
 - 待检查的文档 -doc：`/Users/cann/examples/add_example/README.md`
-- 输出质检结果JSON文件到：`<skill目录>/evals/results/add_example-qc-result.json`
-- 输出质检报告MD文件到：`<skill目录>/evals/results/add_example-qc-report.md`
+- 输出质检结果JSON文件到：`<skill目录>/output/readme-review-result.json`
+- 输出质检报告MD文件到：`<skill目录>/output/readme-review-result.md`
 
 ## 执行流程
 
@@ -262,7 +271,7 @@ metadata:
 
 ### 质检报告 MD 格式
 
-基于最终 JSON 结果生成 `{算子目录名}-qc-report.md`，结构如下：
+基于最终 JSON 结果生成 `readme-review-result.md`，结构如下：
 
 ```markdown
 # {算子目录名} README 质检报告
@@ -338,3 +347,4 @@ metadata:
 ## 变更记录
 
 - **1.0.0**：初始版本。规则来源 ops-transformer 仓算子README文档模板「文档质量标准」（规范性 13 条、完备性 6 条、可读性 5 条，共 24 条）；结构参考 `references/readme-doc-structure.md`、代码定位参考 `references/readme-code-structure.md`（`op_host/{op_name}_def.cpp` 参数规格取证）、产品名称列表 `references/aclProductList.md`（含麒麟产品）；与 aclnn/torch skill 的主要差异：产品支持情况为 √/× 表格（仅 term 标记、允许麒麟）、参数表 5 列（数据类型大写）、约束说明可选且可写"无"、不检查确定性/Batch一致性、调用说明 3 列表格（aclnn/GE图/PyTorch）、配套文件为 `docs/zh/op_list.md`。
+- **1.1.0**：产物路径与命名对齐家族统一约定：默认输出目录由本 skill 目录下 `evals/results/` 改为本 skill 目录下 `output/`；结果 JSON 与报告 MD 统一固定名 `readme-review-result.json` / `readme-review-result.md`（多文档输入合并为一个结果文件，每次运行开始重置结果文件）；无法定位 skill 目录时的降级目录由 `qc-results/` 改为被检文档旁 `output/`。新增**配套索引一致性核对**（配套索引核对由 hub 下沉，仅 zh 版、`_en` 英文版暂不纳入）：检查算子 README 时由近及远搜索就近 `op_list.md`（只找 zh 目录，未找到不检查），核对"算子分类"列与目录结构、"算子目录"列跳转 link（文字=算子目录名、指向该 README）；PR 模式读仓根 `docs/zh/op_list.md` 同口径；被检对象为 `op_list.md` 本身时进入索引核对模式，跳过文档结构类检查；experimental 算子已登记进 op_list.md 时反向报告（社区贡献试验算子无需刷新公共清单）；examples 目录 README 在编排路由阶段文件级跳过（独立使用时显式指定则照常检查）。

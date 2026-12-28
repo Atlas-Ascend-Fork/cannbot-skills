@@ -173,6 +173,12 @@ function canonEngine(name) {
   return Object.prototype.hasOwnProperty.call(ENGINE_ALIAS, k) ? ENGINE_ALIAS[k] : k;
 }
 
+// ai_inferred 自主检出（rule_name 带 _ai_inferred 后缀，docs-basic-aicheck references/rules.md 第 3 节机制产出）：
+// 投票制产出、非逐字节可复现，对齐比对时整体排除、单独计数，稳定性按"必检集召回＋误报上限"单独考核
+function isAiInferred(r) {
+  return typeof r.ruleName === 'string' && r.ruleName.endsWith('_ai_inferred');
+}
+
 function displayEngine(canon) {
   return Object.prototype.hasOwnProperty.call(ENGINE_DISPLAY, canon) ? ENGINE_DISPLAY[canon] : canon;
 }
@@ -200,6 +206,7 @@ function normalizeRecord(r) {
     description: normText(r.description),
     suggestion: normText(r.suggestion),
     severity: normText(r.severity),
+    ruleName: normText(r.ruleName),
     rawIndex: r.rawIndex
   };
 }
@@ -216,6 +223,7 @@ function recordFromIssue(i, idx) {
     description: i.description,
     suggestion: i.suggestion,
     severity: i.rule_level,
+    ruleName: i.rule_name,
     rawIndex: idx
   });
 }
@@ -298,6 +306,12 @@ function renderBenchMd(records, opts) {
       if (key === 'engine') v = displayEngine(r.engine);
       else if (key === 'line') v = String(r.line);
       else v = r[key];
+      // wrapCtx：按基线 --strict-ctx 版式包裹问题上下文（值含反引号时用双反引号定界）
+      if (key === 'context' && opts.wrapCtx && v !== undefined && v !== null && String(v) !== '') {
+        const s = String(v);
+        const fence = s.indexOf('`') >= 0 ? '``' : '`';
+        v = fence + s + fence;
+      }
       lines.push('- ' + pair[1] + '：' + (v === undefined || v === null ? '' : v));
     }
     lines.push('');
@@ -515,8 +529,9 @@ function compareRecords(golden, fresh, opts) {
 
   const gIn = golden.filter(r => scope.has(r.engine));
   const gOut = golden.filter(r => !scope.has(r.engine));
-  const nIn = fresh.filter(r => scope.has(r.engine));
-  const nOut = fresh.filter(r => !scope.has(r.engine));
+  const aiInferred = fresh.filter(isAiInferred);
+  const nIn = fresh.filter(r => scope.has(r.engine) && !isAiInferred(r));
+  const nOut = fresh.filter(r => !scope.has(r.engine) && !isAiInferred(r));
 
   const matched = matchRecords(gIn, nIn);
 
@@ -568,7 +583,8 @@ function compareRecords(golden, fresh, opts) {
   const stats = new Map();
   const stat = engine => {
     if (!stats.has(engine)) {
-      stats.set(engine, { golden: 0, fresh: 0, aligned: 0, missing: 0, added: 0, absorbed: 0, changed: 0, outOfScope: false });
+      stats.set(engine, { golden: 0, fresh: 0, aligned: 0, missing: 0, added: 0, absorbed: 0,
+        changed: 0, outOfScope: false });
     }
     return stats.get(engine);
   };
@@ -596,7 +612,7 @@ function compareRecords(golden, fresh, opts) {
 
   return {
     goldenTotal: golden.length, freshTotal: fresh.length,
-    scope: scope, gIn: gIn, gOut: gOut, nIn: nIn, nOut: nOut,
+    scope: scope, gIn: gIn, gOut: gOut, nIn: nIn, nOut: nOut, aiInferred: aiInferred,
     pairs: matched.pairs, sevPairs: matched.sevPairs, absorbed: matched.absorbed,
     lowConfidenceCount: matched.pairs.filter(p => p.lowConfidence).length,
     missing: matched.missing, added: matched.added,
@@ -800,6 +816,10 @@ function renderReport(res, meta) {
     L.push('- 基线未覆盖引擎（' + Array.from(new Set(res.nOut.map(r => displayEngine(r.engine)))).join('、') +
       '）检出 ' + res.nOut.length + ' 条，不参与对齐判定；如需纳入，请更新 common_bench.md 基线');
   }
+  if (res.aiInferred && res.aiInferred.length) {
+    L.push('- ai_inferred 自主检出 ' + res.aiInferred.length + ' 条（rule_name 带 `_ai_inferred` 后缀，投票制产出、非逐字节可复现），'
+      + '不参与对齐判定；稳定性按"必检集召回＋误报上限"单独考核');
+  }
   if (res.enginesNoResult.length) {
     L.push('- 检查项无结果：' + res.enginesNoResult.map(disp).join('、') +
       '（新结果中该引擎 0 条，基线问题全部计为漏检，请确认该检查项是否执行/结果是否缺失）');
@@ -816,12 +836,19 @@ function renderReport(res, meta) {
 
 function usage() {
   console.error('用法:');
-  console.error('  node bench.js convert --input=<result.json> --output=<bench.md>');
-  console.error('  node bench.js compare --golden=<common_bench.md> --new=<bench.md|result.json> [--report=<out.md>] [--strict] [--label=<标签>] [--engines=a,b]');
+  console.error('  node bench.js convert --input=<result.json> --output=<bench.md> [--wrap-ctx]');
+  console.error('  node bench.js adopt --source=<bench.md> --target=<common_bench.md> --pick=N1,N2,N3 [--dry-run]'
+    + '   （按"一类一个代表"收录，防同实例/同类重复）');
+  console.error('  node bench.js compare --golden=<common_bench.md> --new=<bench.md|result.json>'
+    + ' [--report=<out.md>] [--strict] [--label=<标签>] [--engines=a,b] [--allow-no-isolation]');
   console.error('  node bench.js perf convert --input=<result.json> --output=<runs/perf_bench_test.md> [--label=<标签>]');
-  console.error('  node bench.js perf compare --golden=<perf_bench.md> --new=<runs/perf_bench_test.md|result.json> [--report=<runs/perf_report.md>] [--label=<标签>]');
-  console.error('  node bench.js protect --old=<common_bench.md> --new=<runs/common_bench_test.md|result.json> [--reasons=<删除理由.json>] [--report=<runs/protect_report.md>] [--label=<标签>]');
+  console.error('  node bench.js perf compare --golden=<perf_bench.md> --new=<runs/perf_bench_test.md|result.json>'
+    + ' [--report=<runs/perf_report.md>] [--label=<标签>]');
+  console.error('  node bench.js protect --old=<common_bench.md> --new=<runs/common_bench_test.md|result.json>'
+    + ' [--reasons=<删除理由.json>] [--report=<runs/protect_report.md>] [--label=<标签>]');
   console.error('  node bench.js format-check --input=<bench.md> [--strict-ctx]');
+  console.error('  node bench.js isolate [--root=<benchmark根>]   （第 0 步防答案泄漏隔离，fail-closed）');
+  console.error('  node bench.js restore [--root=<benchmark根>]   （检查完成后恢复现场，凭证移入 runs/）');
   console.error('  node bench.js selftest');
   process.exit(2);
 }
@@ -897,6 +924,8 @@ function cmdConvert(args) {
   const md = renderBenchMd(records, {
     note: '由 bench.js convert 生成：源 ' + path.basename(args.input) + '，共 ' + records.length +
       ' 条；仅用于与 common_bench.md 基线对齐比对。'
+      + (args['wrap-ctx'] ? '（--wrap-ctx：上下文已按基线 --strict-ctx 版式包裹，可直接作为基线候选原料）' : ''),
+    wrapCtx: !!args['wrap-ctx']
   });
   fs.mkdirSync(path.dirname(path.resolve(args.output)), { recursive: true });
   fs.writeFileSync(args.output, md + '\n', 'utf8');
@@ -908,6 +937,23 @@ function cmdConvert(args) {
 
 function cmdCompare(args) {
   if (!args.golden || !args.new) usage();
+  // 前置校验 1：基线元数据（防跨模型比对；失败 = golden 不可用，exit 2）
+  const meta = checkBaselineMeta(args.golden);
+  if (!meta.ok) { console.error('基线元数据校验失败: ' + meta.reason); process.exit(2); }
+  // 前置校验 2：隔离凭证（防答案泄漏，fail-closed；失败 = 本轮结论 INVALID，exit 1）
+  // --allow-no-isolation 显式豁免（本地调试）：报告头仍标注审计痕，不作为回归判定依据
+  let isoInvalid = false;
+  const banners = [];
+  if (meta.warn) banners.push('⚠ ' + meta.warn);
+  if (args['allow-no-isolation']) {
+    banners.push('⚠ 隔离豁免（--allow-no-isolation）：本轮未经 bench.js isolate/restore 隔离验证，结论仅供本地调试，不可作为回归判定依据');
+  } else {
+    const iso = checkIsolation(BENCH_ROOT, args.new);
+    if (!iso.ok) {
+      isoInvalid = true;
+      banners.push('⚠ 隔离凭证未通过: ' + iso.reason + '\n\n**本轮对齐结论 INVALID**——存在答案泄漏风险，结果不可作为回归判定；须按 README 第 0 步隔离后重跑');
+    }
+  }
   const goldenText = readFileText(args.golden);
   const goldenParsed = parseBenchMd(goldenText);
   if (goldenParsed.skippedBlocks.length) {
@@ -921,7 +967,7 @@ function cmdCompare(args) {
   const engines = args.engines ? String(args.engines).split(',').map(s => s.trim()).filter(Boolean) : null;
   const res = compareRecords(goldenParsed.records, fresh.records, { strict: !!args.strict, engines: engines });
   if (fresh.failedCheck.length) applyCompletenessGate(res, fresh.failedCheck);
-  const report = renderReport(res, {
+  const report = (banners.length ? banners.join('\n\n') + '\n\n---\n\n' : '') + renderReport(res, {
     goldenPath: args.golden, newPath: args.new,
     label: args.label === true ? undefined : args.label
   });
@@ -931,7 +977,7 @@ function cmdCompare(args) {
     fs.writeFileSync(args.report, report + '\n', 'utf8');
     console.log('报告已写入: ' + args.report);
   }
-  process.exit(res.aligned ? 0 : 1);
+  process.exit(res.aligned && !isoInvalid ? 0 : 1);
 }
 
 // ---------- 耗时维度（perf，提示级） ----------
@@ -1212,6 +1258,297 @@ function cmdPerfCompare(args) {
   process.exit(0);
 }
 
+// ---------- 基线隔离（isolate/restore，防答案泄漏 fail-closed） ----------
+
+const BENCH_ROOT = path.join(__dirname, '..');
+
+// 隔离清单（rel/hold 均为相对 BENCH_ROOT 的路径）：
+//   restore —— 恢复时移回原位（可逆现场）；discard —— 恢复时丢弃（上轮答案快照无恢复价值，
+//   且第 1 步检查会重建该目录，rename 回原位会冲突）。
+//   hub output 的 hold 落在 benchmark 根（.hold_output）而非其原位旁——确保处于 subagent
+//   禁读条款覆盖区（docs-skills-benchmark/ 目录），隔离期间文件系统上不可被顺手读到。
+const ISOLATION_ITEMS = [
+  { rel: 'baseline', hold: 'baseline.hold', action: 'restore' },                              // 标准答案
+  { rel: 'runs', hold: 'runs.hold', action: 'restore' },                                      // 历史运行产物（含往轮检出，同样可泄漏答案）
+  { rel: path.join('..', 'output'), hold: '.hold_output', action: 'discard' }, // hub 聚合产物（上轮检出 ≈ 答案镜像）
+  // 私有盲测答案（存在才隔离）
+  { rel: path.join('private_holdout', 'expected'),
+    hold: path.join('private_holdout', 'expected.hold'), action: 'restore' }
+];
+
+function manifestPathOf(root) { return path.join(root, 'isolation_manifest.json'); }
+
+// 执行隔离：每项 存在→rename 到 hold(moved) / 不存在→not_present / 异常→failed；
+// 任一 failed 或 moved 项校验不过 → 自动回滚全部已 moved 项（fail-closed），凭证不写。
+// 幂等保护：根目录已存在凭证（上轮隔离未恢复）时拒绝执行。
+function performIsolation(root) {
+  const mp = manifestPathOf(root);
+  if (fs.existsSync(mp)) {
+    let st = null;
+    try { st = JSON.parse(fs.readFileSync(mp, 'utf8')); } catch (e) { /* 凭证损坏按残留处理 */ }
+    return { ok: false, error: '根目录已存在隔离凭证（状态: ' + ((st && st.status) || '损坏')
+      + '）——上一轮隔离未恢复，请先执行 restore；确认异常残留时人工核查 *.hold 后删除凭证再隔离' };
+  }
+  const items = [];
+  const moved = [];
+  for (const it of ISOLATION_ITEMS) {
+    const p = path.join(root, it.rel);
+    const hold = path.join(root, it.hold);
+    const entry = { path: it.rel, hold: it.hold, action: it.action, status: '' };
+    if (fs.existsSync(hold)) {
+      entry.status = 'failed';
+      entry.reason = 'hold 目录已存在，疑似上轮残留: ' + it.hold;
+      items.push(entry);
+      break;
+    }
+    if (!fs.existsSync(p)) {
+      entry.status = 'not_present';
+      items.push(entry);
+      continue;
+    }
+    try {
+      fs.renameSync(p, hold);
+      entry.status = 'moved';
+      moved.push({ p: p, hold: hold });
+    } catch (e) {
+      entry.status = 'failed';
+      entry.reason = e.message + '（Windows 常见原因：目录内文件被编辑器/进程占用）';
+    }
+    items.push(entry);
+  }
+  const failed = items.filter(i => i.status === 'failed');
+  const verifyFail = moved.filter(m => !fs.existsSync(m.hold) || fs.existsSync(m.p));
+  if (failed.length || verifyFail.length) {
+    const rolled = [];
+    for (const m of moved) {
+      try {
+        if (fs.existsSync(m.hold) && !fs.existsSync(m.p)) { fs.renameSync(m.hold, m.p); rolled.push(m.p); }
+      } catch (e) { /* 回滚失败需人工介入；凭证不写，hold 现场保留 */ }
+    }
+    return {
+      ok: false,
+      error: '隔离失败，已回滚 ' + rolled.length + '/' + moved.length + ' 项（fail-closed，凭证未写入）: ' +
+        failed.concat(verifyFail.length ? [{ path: 'moved 校验', reason: 'hold/原位状态校验不通过' }] : [])
+          .map(f => f.path + (f.reason ? '（' + f.reason + '）' : '')).join('；')
+    };
+  }
+  const manifest = { status: 'isolated', isolatedAt: new Date().toISOString(), restoredAt: null, items: items };
+  fs.writeFileSync(mp, JSON.stringify(manifest, null, 2) + '\n', 'utf8');
+  return { ok: true, manifest: manifest };
+}
+
+// 恢复：moved 项按 action 处理（restore=移回原位 / discard=删除 hold）；凭证置 restored 并移入 runs/。
+// 失败（hold 缺失/原位冲突/删除异常）→ 凭证置 restore_failed 保留在根目录（人工介入），返回失败。
+function performRestore(root) {
+  const mp = manifestPathOf(root);
+  if (!fs.existsSync(mp)) {
+    return { ok: false, error: '隔离凭证不存在——本轮未执行隔离或隔离已失败（fail-closed）：无法确认检查期间基线被隔离，须重新走 README 第 0~1 步' };
+  }
+  let manifest;
+  try { manifest = JSON.parse(fs.readFileSync(mp, 'utf8')); }
+  catch (e) { return { ok: false, error: '隔离凭证损坏: ' + e.message }; }
+  if (manifest.status !== 'isolated') {
+    return { ok: false, error: '隔离凭证状态为 ' + manifest.status + '（不可重复恢复）' };
+  }
+  const problems = [];
+  for (const it of (manifest.items || [])) {
+    if (it.status !== 'moved') continue;
+    const p = path.join(root, it.path);
+    const hold = path.join(root, it.hold);
+    if (!fs.existsSync(hold)) { problems.push('hold 缺失: ' + it.hold); continue; }
+    try {
+      if (it.action === 'discard') {
+        fs.rmSync(hold, { recursive: true, force: true }); // 上轮答案快照：丢弃（第 1 步检查期间已重建新产物于原位）
+      } else {
+        if (fs.existsSync(p)) { problems.push('原位已存在（恢复冲突）: ' + it.path); continue; }
+        fs.renameSync(hold, p);
+      }
+    } catch (e) { problems.push(it.path + ': ' + e.message); }
+  }
+  if (problems.length) {
+    manifest.status = 'restore_failed';
+    manifest.restoreProblems = problems;
+    fs.writeFileSync(mp, JSON.stringify(manifest, null, 2) + '\n', 'utf8');
+    return { ok: false, error: '恢复失败（凭证已置 restore_failed，人工核查处理）: ' + problems.join('；') };
+  }
+  manifest.status = 'restored';
+  manifest.restoredAt = new Date().toISOString();
+  const runsDir = path.join(root, 'runs');
+  fs.mkdirSync(runsDir, { recursive: true });
+  fs.writeFileSync(path.join(runsDir, 'isolation_manifest.json'), JSON.stringify(manifest, null, 2) + '\n', 'utf8');
+  fs.rmSync(mp, { force: true });
+  return { ok: true, manifest: manifest };
+}
+
+// 提取 baseline_meta.md 中"执行模型"字段值（兼容表格行 `| 执行模型 | 值 |` 与行式 `执行模型: 值`；
+// 优先取含竖线的表格数据行（标题/引用块说明行也含"执行模型"字样但不含竖线，须排除）；
+// 标准表格解析：行首/行尾的 | 是语法分隔符不构成列，取最后一个有效列——空值列返回空串而非字段名）
+function metaModelValue(text) {
+  const lines = text.split('\n');
+  let line = lines.find(l => l.indexOf('执行模型') >= 0 && l.indexOf('|') >= 0);
+  if (!line) line = lines.find(l => /^[\s>#*-]*执行模型/.test(l) && /[：:]/.test(l));
+  if (!line) return '';
+  const cells = line.split('|').map(s => s.trim());
+  if (cells.length > 1) {
+    const t = line.trim();
+    const from = t.startsWith('|') ? 1 : 0;
+    const to = cells.length - (t.endsWith('|') ? 1 : 0);
+    const meaningful = cells.slice(from, to);
+    return meaningful.length ? meaningful[meaningful.length - 1] : '';
+  }
+  const m = /[：:]\s*(.+)$/.exec(line);
+  return m ? m[1].trim() : '';
+}
+
+// compare 前置校验 1：基线元数据（防跨模型比对）。
+// 已废弃（meta 含"已废弃"标记）→ 不可作 golden（exit 2）；
+// 缺失 / 执行模型为空或"未知" → 不可作 golden（exit 2，输入错误）。
+function checkBaselineMeta(goldenPath) {
+  const metaPath = path.join(path.dirname(path.resolve(goldenPath)), 'baseline_meta.md');
+  if (!fs.existsSync(metaPath)) {
+    return { ok: false, reason: '基线目录缺 baseline_meta.md（模板见 baseline/baseline_meta_template.md）'
+      + '——不可考证的基线不得作为对齐 golden' };
+  }
+  const metaText = fs.readFileSync(metaPath, 'utf8');
+  if (metaText.indexOf('已废弃') >= 0) {
+    return { ok: false, reason: '该基线版本已废弃（过拟合污染/口径变更等，见其 baseline_meta.md 说明）——不得作为对齐 golden，请使用最新有效 vN 目录' };
+  }
+  const val = metaModelValue(metaText);
+  if (!val || val === '未知') {
+    return { ok: false, reason: 'baseline_meta.md"执行模型"字段为空或"未知"——不可考证的结果不能作为基准' };
+  }
+  return { ok: true, warn: null };
+}
+
+// compare 前置校验 2：隔离凭证（防答案泄漏，Runseal fail-closed）。
+// runs/isolation_manifest.json 须存在且 status=restored；
+// --new 为聚合 JSON 时附加防重放校验：凭证文件 mtime 须晚于本轮产物 mtime
+// （正常时序 isolate → 检查产物落盘 → restore 凭证入 runs；旧凭证重放时其 mtime 早于本轮产物）。
+function checkIsolation(root, newPath) {
+  const mp = path.join(root, 'runs', 'isolation_manifest.json');
+  if (!fs.existsSync(mp)) {
+    return { ok: false, reason: 'runs/isolation_manifest.json 不存在——本轮未经 bench.js isolate/restore 隔离验证' };
+  }
+  let m;
+  try { m = JSON.parse(fs.readFileSync(mp, 'utf8')); }
+  catch (e) { return { ok: false, reason: '隔离凭证损坏: ' + e.message }; }
+  if (m.status !== 'restored') {
+    return { ok: false, reason: '隔离凭证状态为 ' + m.status + '（须为 restored——隔离后未恢复或恢复失败）' };
+  }
+  if (newPath && path.extname(String(newPath)).toLowerCase() === '.json' && fs.existsSync(String(newPath))) {
+    const mTime = fs.statSync(mp).mtimeMs;
+    const nTime = fs.statSync(String(newPath)).mtimeMs;
+    if (mTime <= nTime) {
+      return { ok: false, reason: '隔离凭证时间不晚于本轮产物（疑似旧凭证重放，或恢复早于检查产物落盘）' };
+    }
+  }
+  return { ok: true, manifest: m };
+}
+
+function cmdIsolate(args) {
+  const root = args.root ? path.resolve(String(args.root)) : BENCH_ROOT;
+  const r = performIsolation(root);
+  if (!r.ok) { console.error('隔离失败（fail-closed）: ' + r.error); process.exit(1); }
+  console.log('隔离完成（fail-closed 已生效，检查期间 subagent/主会话无法接触以下答案载体）:');
+  for (const it of r.manifest.items) {
+    console.log('  ' + it.path + ' → ' + (it.status === 'moved' ? it.hold : '（' + it.status + '，跳过）') +
+      (it.action === 'discard' && it.status === 'moved' ? ' [恢复时丢弃：上轮答案快照]' : ''));
+  }
+  console.log('凭证: ' + manifestPathOf(root));
+  console.log('提示: 检查全部完成（含预热跑）、聚合产物落盘后执行 node bench.js restore');
+  process.exit(0);
+}
+
+function cmdRestore(args) {
+  const root = args.root ? path.resolve(String(args.root)) : BENCH_ROOT;
+  const r = performRestore(root);
+  if (!r.ok) { console.error('恢复失败: ' + r.error); process.exit(1); }
+  console.log('恢复完成:');
+  for (const it of r.manifest.items) {
+    if (it.status === 'moved') {
+      console.log('  ' + it.path + ' ← ' + it.hold + (it.action === 'discard' ? ' [已丢弃]' : ' [已恢复原位]'));
+    }
+  }
+  console.log('凭证（status=restored）: ' + path.join(root, 'runs', 'isolation_manifest.json'));
+  console.log('提示: 凭证是 compare 前置校验依据，勿手工删除或编辑');
+  process.exit(0);
+}
+
+// ---------- 基线收录（adopt：按"一类一个代表"机械化归并收录） ----------
+//
+// 从 bench 同构源文件（convert --wrap-ctx 产物）按编号挑条目收录进基线：
+//   - 防同实例重复：目标基线已有同引擎+同行号条目 → 硬拒（同实例重复收录）
+//   - 防同类重复：目标基线已有同引擎+同描述骨架（数字归一后前 24 字）条目 → 硬拒（高度疑似同类代表）
+//   - 通过者追加至基线尾部（重编号、上下文按 --strict-ctx 版式包裹）、更新头部"问题分布"表
+//   - 写入后自动跑 format 校验（--strict-ctx 口径），违规即回退不落盘
+//   - --dry-run 只报告采纳/拒绝清单，不写入
+// 提示：adopt 为纯新增（protect 应通过）；正式更新流程仍须跑 protect 与 selftest。
+function skeletonOf(text) {
+  return String(text || '').replace(/\d+/g, 'N').replace(/\s+/g, ' ').trim().slice(0, 24);
+}
+
+function cmdAdopt(args) {
+  if (!args.source || !args.target || !args.pick) usage();
+  const src = parseBenchMd(readFileText(args.source));
+  if (!src.records.length) { console.error('源文件未解析到任何问题块: ' + args.source); process.exit(2); }
+  const tgtText = readFileText(args.target);
+  const tgt = parseBenchMd(tgtText);
+  const idxByNum = {};
+  for (const r of src.records) idxByNum[r.rawIndex] = r;
+  const picks = String(args.pick).split(/[，,]/).map(s => parseInt(s.trim(), 10)).filter(n => n > 0);
+  if (!picks.length) { console.error('--pick 编号无效（应为形如 1,5,9 的问题编号）'); process.exit(2); }
+  const adopted = [];
+  const rejected = [];
+  for (const n of picks) {
+    const r = idxByNum[n];
+    if (!r) { rejected.push({ num: n, reason: '源文件无此编号' }); continue; }
+    const dupSame = tgt.records.find(t =>
+      canonEngine(t.engine) === canonEngine(r.engine) && String(t.line) === String(r.line));
+    if (dupSame) {
+      rejected.push({ num: n, reason: '目标基线已有同引擎+同行号条目（同实例重复收录）：'
+        + displayEngine(r.engine) + ' L' + r.line });
+      continue;
+    }
+    const sk = skeletonOf(r.description);
+    const dupKind = tgt.records.find(t =>
+      canonEngine(t.engine) === canonEngine(r.engine) && skeletonOf(t.description) === sk);
+    if (dupKind) { rejected.push({ num: n, reason: '目标基线已有同引擎+同描述骨架条目（疑似同类已有代表）：骨架「' + sk + '」' }); continue; }
+    adopted.push(r);
+  }
+  console.log('adopt 判定: 采纳 ' + adopted.length + ' 条 / 拒绝 ' + rejected.length + ' 条（共挑 ' + picks.length + '）');
+  for (const r of adopted) console.log('  采纳: 源#' + r.rawIndex + ' ' + displayEngine(r.engine) + ' L' + r.line);
+  for (const x of rejected) console.log('  拒绝: 源#' + x.num + ' — ' + x.reason);
+  if (!adopted.length) { console.log('无可收录条目，目标未改动'); process.exit(1); }
+  if (args['dry-run']) { console.log('（--dry-run：未写入）'); process.exit(0); }
+  // 追加渲染（上下文包裹 + 重编号）
+  const baseCount = (tgtText.match(/^## 问题\d+/gm) || []).length;
+  const extra = renderBenchMd(adopted, { wrapCtx: true }).slice(adopted.length ? 0 : 0)
+    .split(/(?=^## 问题\d+\n)/m).filter(s => s.startsWith('## 问题'))
+    .map((blk, i) => blk.replace(/^## 问题\d+/, '## 问题' + (baseCount + i + 1))).join('');
+  let out = tgtText.replace(/\n*$/, '\n') + extra;
+  // 重建头部"问题分布"表（如有）
+  const allRecs = tgt.records.concat(adopted);
+  const dist = {};
+  for (const r of allRecs) dist[displayEngine(r.engine)] = (dist[displayEngine(r.engine)] || 0) + 1;
+  const rows = Object.entries(dist).sort((a, b) => b[1] - a[1]).map(([k, v]) => '| ' + k + ' | ' + v + ' |').join('\n');
+  if (/^## 问题分布/m.test(out)) {
+    const distHead = '## 问题分布\n\n| 检查引擎 | 条数 |\n| --- | --- |\n';
+  out = out.replace(/## 问题分布[\s\S]*?(?=\n\n|\n>|\n## (?!问题))/, distHead + rows + '\n');
+  }
+  // 写入前 format 校验（违规即中止，不落盘）
+  const fmtIssues = checkBenchFormat(out, { requireCtxWrap: true });
+  if (fmtIssues.length) {
+    console.error('format 校验未通过（目标未改动），违规 ' + fmtIssues.length + ' 处：');
+    fmtIssues.slice(0, 8).forEach(s => console.error('  ' + s));
+    process.exit(1);
+  }
+  fs.writeFileSync(args.target, out, 'utf8');
+  console.log('已写入 ' + args.target + '（' + (baseCount + adopted.length) + ' 条，'
+    + '原 ' + baseCount + ' + 新 ' + adopted.length + '）');
+  console.log('提示: 收录为纯新增——正式更新流程仍须跑 protect（应通过）与 selftest');
+  process.exit(0);
+}
+
 // ---------- 测试集保护（protect） ----------
 
 // 删除理由文件（JSON 数组）加载与校验：每项必须含 engine/line/reason/evidence 四要素，
@@ -1479,7 +1816,7 @@ function findLatestBaseline(filename) {
   const versions = fs.readdirSync(baselineDir)
     .filter(d => /^v(\d+)_\d{4}-\d{2}-\d{2}$/.test(d))
     .map(d => ({ dir: d, n: parseInt(d.match(/^v(\d+)/)[1], 10) }))
-    .sort((a, b) => b.n - a.n);
+    .sort((a, b) => (b.n - a.n) || (b.dir > a.dir ? 1 : (b.dir < a.dir ? -1 : 0))); // 同 N 时取日期更新者
   if (versions.length === 0) return null;
   const fp = path.join(baselineDir, versions[0].dir, filename || 'common_bench.md');
   return fs.existsSync(fp) ? fp : null;
@@ -1529,7 +1866,8 @@ function cmdSelftest(args) {
   const compRaw = rawOf('compliance-check');       // 行号漂移
   const punctSecond = golden.find(x => x.engine === 'punctuation-check' && x.rawIndex !== dropPunct);
   // 文案差异目标：aicheck 第二条；不足时回退为任意未被其他变异占用的记录（排除重分类目标）
-  const reservedRaws = new Set([dropPunct, aiRaw, compRaw, punctSecond ? punctSecond.rawIndex : null].filter(r => r !== null));
+  const reservedInput = [dropPunct, aiRaw, compRaw, punctSecond ? punctSecond.rawIndex : null];
+  const reservedRaws = new Set(reservedInput.filter(r => r !== null));
   let dropLink = rawOf('link-validity-check');     // 漏检 1（link，含网络标注）
   const hasLink = dropLink !== null;
   if (dropLink === null) {
@@ -1537,7 +1875,8 @@ function cmdSelftest(args) {
     dropLink = other ? other.rawIndex : null;
   }
   reservedRaws.add(dropLink);
-  let rewordRec = golden.find(x => x.engine.toLowerCase() === 'aicheck' && x.rawIndex !== aiRaw && !reservedRaws.has(x.rawIndex));
+  let rewordRec = golden.find(x => x.engine.toLowerCase() === 'aicheck'
+    && x.rawIndex !== aiRaw && !reservedRaws.has(x.rawIndex));
   if (!rewordRec) rewordRec = golden.find(x => !reservedRaws.has(x.rawIndex));
   const rewordRaw = rewordRec ? rewordRec.rawIndex : null;
   for (const raw of [dropPunct, dropLink]) {
@@ -1606,15 +1945,16 @@ function cmdSelftest(args) {
   //      仍可配对（对齐），并标注低置信度供人工复核
   const lcBase = cloneAll(golden);
   const lcFresh = cloneAll(golden);
-  // 目标记录按引擎动态选择而非按位置硬编码（基线按引擎重排后顺序会变化）：
-  // filename-check 条目的描述与合成描述「文件名规范提示」有确定 bigram 重合，保证描述分有效；
-  // 基线无该引擎时回退取首条，并以原描述前缀构造部分重合
+  // 目标记录按引擎动态选择而非按位置硬编码（基线按引擎重排后顺序会变化）；基线无该引擎时回退取首条。
+  // 合成描述从目标记录自身描述派生（首个 ≥4 字 CJK 连续串取前 4 字 → 与原记录 3 个 bigram 重合，
+  // sDesc=1.5，总分 5.5 走 P2b）：固定字符串（"文件名规范提示"）与基线具体措辞耦合——v1 措辞可过、
+  // v2 真实输出（引擎措辞变化）重合不足即碎，换基线不可迁移；自身前缀派生对任意基线成立（意图不变）
   const lcTargetIdx = lcFresh.findIndex(r => r.engine.toLowerCase() === 'filename-check');
   const lcIdx = lcTargetIdx >= 0 ? lcTargetIdx : 0;
   const lcSrc = lcFresh[lcIdx];
-  const lcDesc = lcTargetIdx >= 0
-    ? '自检构造：文件名规范提示'
-    : '自检构造：' + String(lcSrc.description || '').slice(0, 4);
+  const lcCjkRuns = String(lcSrc.description || '').match(/[\u4e00-\u9fff]+/g) || [];
+  const lcCjkRun = lcCjkRuns.find(r => r.length >= 4) || lcCjkRuns[0] || '';
+  const lcDesc = '自检构造：' + (lcCjkRun ? lcCjkRun.slice(0, 4) : String(lcSrc.description || '').slice(0, 4));
   lcFresh[lcIdx] = normalizeRecord({
     engine: lcSrc.engine, type: lcSrc.type, file: lcSrc.file, line: lcSrc.line,
     context: '自检构造完全无关的上下文内容样例', description: lcDesc,
@@ -1712,8 +2052,10 @@ function cmdSelftest(args) {
     '解析 ' + perfParsed.timing.size + '/' + perfTiming.size + ' 项，失败项 ' + perfParsed.failedEngines.join('、'));
 
   // T7: 耗时对比判定（脚本项紧阈值 / 模型项宽阈值 / 缺失 / 未收录 / 改善）
-  const gPerf = new Map([['markdownlint', 10000], ['aicheck', 60000], ['codespell-check', 3000], ['tag-closed-check', 20000]]);
-  const nPerf = new Map([['markdownlint', 26000], ['aicheck', 65000], ['punctuation-check', 70000], ['tag-closed-check', 5000]]);
+  const gPerf = new Map([['markdownlint', 10000], ['aicheck', 60000],
+    ['codespell-check', 3000], ['tag-closed-check', 20000]]);
+  const nPerf = new Map([['markdownlint', 26000], ['aicheck', 65000],
+    ['punctuation-check', 70000], ['tag-closed-check', 5000]]);
   const perfRes = comparePerf(gPerf, nPerf);
   const perfReportText = renderPerfCompare(perfRes, {
     goldenPath: '(自检基线)', newPath: '(自检本次)', goldenCount: gPerf.size, newCount: nPerf.size,
@@ -1741,14 +2083,20 @@ function cmdSelftest(args) {
 
   // T9: 测试集保护判定（删除须逐条证据化；修改/新增放行）
   const oldP = [
-    normalizeRecord({ engine: 'aicheck', type: '正确性', file: 'a.md', line: 10, context: 'c1', description: 'd1', suggestion: 's1', severity: '严重' }),
-    normalizeRecord({ engine: 'punctuation-check', type: '规范性', file: 'a.md', line: 20, context: 'c2', description: 'd2', suggestion: 's2', severity: '提示' }),
-    normalizeRecord({ engine: 'compliance-check', type: '规范性', file: 'a.md', line: 30, context: 'c3', description: 'd3', suggestion: 's3', severity: '严重' })
+    normalizeRecord({ engine: 'aicheck', type: '正确性', file: 'a.md', line: 10,
+      context: 'c1', description: 'd1', suggestion: 's1', severity: '严重' }),
+    normalizeRecord({ engine: 'punctuation-check', type: '规范性', file: 'a.md', line: 20,
+      context: 'c2', description: 'd2', suggestion: 's2', severity: '提示' }),
+    normalizeRecord({ engine: 'compliance-check', type: '规范性', file: 'a.md', line: 30,
+      context: 'c3', description: 'd3', suggestion: 's3', severity: '严重' })
   ];
   const newP = [
-    normalizeRecord({ engine: 'aicheck', type: '正确性', file: 'a.md', line: 10, context: 'c1', description: 'd1（修改）', suggestion: 's1', severity: '严重' }),
-    normalizeRecord({ engine: 'punctuation-check', type: '规范性', file: 'a.md', line: 20, context: 'c2', description: 'd2', suggestion: 's2', severity: '提示' }),
-    normalizeRecord({ engine: 'aicheck', type: '正确性', file: 'a.md', line: 99, context: 'c9', description: 'd9', suggestion: 's9', severity: '提示' })
+    normalizeRecord({ engine: 'aicheck', type: '正确性', file: 'a.md', line: 10,
+      context: 'c1', description: 'd1（修改）', suggestion: 's1', severity: '严重' }),
+    normalizeRecord({ engine: 'punctuation-check', type: '规范性', file: 'a.md', line: 20,
+      context: 'c2', description: 'd2', suggestion: 's2', severity: '提示' }),
+    normalizeRecord({ engine: 'aicheck', type: '正确性', file: 'a.md', line: 99,
+      context: 'c9', description: 'd9', suggestion: 's9', severity: '提示' })
   ];
   const protRes = compareRecords(oldP, newP, {});
   const protNoReason = matchReasons(protRes.missing, []);
@@ -1764,7 +2112,8 @@ function cmdSelftest(args) {
     protWithReason.every(a => a.reason) &&
     protReportText.indexOf('保护违规') >= 0 && protReportText.indexOf('未证据化') >= 0,
     '删除 ' + protRes.missing.length + '、新增 ' + protRes.added.length + '、修改 ' + protRes.wordingChanges.length +
-    '；无理由=' + protNoReason.filter(a => !a.reason).length + '/1、带理由=' + protWithReason.filter(a => a.reason).length + '/1');
+    '；无理由=' + protNoReason.filter(a => !a.reason).length + '/1'
+    + '、带理由=' + protWithReason.filter(a => a.reason).length + '/1');
 
   // T10: 格式规范校验（合规样例通过，含行号区间；违规样例逐项检出）
   const fmtRangeBlock = ['## 问题4', '',
@@ -1793,6 +2142,182 @@ function cmdSelftest(args) {
     fmtBadIssues.some(s => s.indexOf('问题描述') >= 0 && s.indexOf('为空') >= 0),
     '合规 4/4 通过（含 287~289 区间）；违规检出 ' + fmtBadIssues.length + ' 处（期望 9，含重复字段）');
 
+  // T19~T24: 基线隔离（isolate/restore）与 compare 前置校验（防答案泄漏 fail-closed）
+  (function () {
+    const os = require('os');
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bench-iso-'));
+    try {
+      const root = path.join(tmp, 'benchroot');
+      fs.mkdirSync(path.join(root, 'baseline'), { recursive: true });
+      fs.mkdirSync(path.join(root, 'runs'), { recursive: true });
+      fs.mkdirSync(path.join(root, 'private_holdout'), { recursive: true });
+      fs.writeFileSync(path.join(root, 'baseline', 'g.md'), 'x', 'utf8');
+      fs.writeFileSync(path.join(root, 'runs', 'r.md'), 'x', 'utf8');
+      // hub output 位于 root 上一级（模拟 docs-common-review/output）
+      fs.mkdirSync(path.join(tmp, 'output'), { recursive: true });
+      fs.writeFileSync(path.join(tmp, 'output', 'result.json'), '{}', 'utf8');
+      const iso = performIsolation(root);
+      const okIso = iso.ok &&
+        fs.existsSync(path.join(root, 'baseline.hold')) &&
+        fs.existsSync(path.join(root, 'runs.hold')) &&
+        fs.existsSync(path.join(root, '.hold_output')) && // hub output 的 hold 落在 benchmark 根（禁读条款覆盖区）
+        !fs.existsSync(path.join(root, 'baseline')) &&
+        !fs.existsSync(path.join(tmp, 'output')) &&
+        fs.existsSync(manifestPathOf(root));
+      check('T19 隔离执行（mv+凭证+hold 落位）', okIso,
+        okIso ? 'moved 3 项 + not_present 1 项，凭证写入根目录' : '隔离结果异常: ' + JSON.stringify(iso).slice(0, 200));
+      // 模拟检查产物落盘后恢复（restore 原位 / discard 丢弃 / 凭证入 runs）
+      const rst = performRestore(root);
+      const okRst = rst.ok &&
+        fs.existsSync(path.join(root, 'baseline', 'g.md')) &&
+        fs.existsSync(path.join(root, 'runs', 'r.md')) &&
+        fs.existsSync(path.join(root, 'runs', 'isolation_manifest.json')) &&
+        !fs.existsSync(path.join(root, 'baseline.hold')) &&
+        !fs.existsSync(path.join(root, '.hold_output')) &&
+        !fs.existsSync(manifestPathOf(root)) &&
+        rst.manifest.status === 'restored';
+      check('T20 恢复执行（restore 原位 / discard 丢弃 / 凭证入 runs）', okRst, okRst ? '往返一致' : '恢复结果异常');
+      // 二次隔离（上轮凭证已随 runs 移回）应可行（新一轮隔离语义）
+      const iso2 = performIsolation(root);
+      const rst2 = iso2.ok ? performRestore(root) : { ok: false };
+      check('T21 隔离幂等（凭证已入 runs 后可再隔离-恢复）', iso2.ok && rst2.ok,
+        (iso2.ok && rst2.ok) ? '第二轮往返成功' : '第二轮失败: ' + JSON.stringify(iso2.error || rst2.error).slice(0, 120));
+    } finally { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (e) { /* 清理失败不影响判定 */ } }
+  })();
+
+  (function () {
+    const os = require('os');
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bench-iso2-'));
+    try {
+      // hold 残留 → fail-closed 拒绝，且原位不被隔离
+      const root = path.join(tmp, 'benchroot');
+      fs.mkdirSync(path.join(root, 'baseline'), { recursive: true });
+      fs.mkdirSync(path.join(root, 'baseline.hold'), { recursive: true });
+      const bad = performIsolation(root);
+      const okBad = !bad.ok && fs.existsSync(path.join(root, 'baseline'));
+      check('T22 隔离冲突拒绝（hold 残留 fail-closed，原位不动）', okBad,
+        okBad ? '已拒绝: ' + String(bad.error).slice(0, 80) : '冲突未被拒绝');
+    } finally { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (e) { } }
+  })();
+
+  (function () {
+    const os = require('os');
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bench-meta-'));
+    try {
+      // baseline_meta 校验：缺失 → 拒；空/未知 → 拒；已废弃 → 拒；正常 → 通过
+      const gp = path.join(tmp, 'common_bench.md');
+      fs.writeFileSync(gp, 'x', 'utf8');
+      const miss = checkBaselineMeta(gp);
+      const metaP = path.join(tmp, 'baseline_meta.md');
+      fs.writeFileSync(metaP, '# meta\n| 执行模型（名称+版本） |  |\n', 'utf8');
+      const empty = checkBaselineMeta(gp);
+      fs.writeFileSync(metaP, '# meta\n执行模型: 未知\n', 'utf8');
+      const unknown = checkBaselineMeta(gp);
+      fs.writeFileSync(metaP, '# meta\n| 执行模型（名称+版本） | glm-5.3 |\n', 'utf8');
+      const good = checkBaselineMeta(gp);
+      fs.writeFileSync(metaP, '# meta\n| 执行模型（名称+版本） | glm-5.3 |\n状态：已废弃（过拟合污染）\n', 'utf8');
+      const deprecated = checkBaselineMeta(gp);
+      check('T23 baseline_meta 校验（缺失/空/未知/已废弃→拒，正常→通过）',
+        !miss.ok && !empty.ok && !unknown.ok && !deprecated.ok && good.ok && !good.warn, '');
+      // 隔离凭证校验：缺失 → 拒；未恢复（isolated）→ 拒；restored → 通过；凭证早于产物 → 拒（防重放）
+      const root = path.join(tmp, 'benchroot2');
+      fs.mkdirSync(path.join(root, 'runs'), { recursive: true });
+      const noIso = checkIsolation(root, null);
+      const isoManifest = path.join(root, 'runs', 'isolation_manifest.json');
+      fs.writeFileSync(isoManifest, JSON.stringify({ status: 'isolated' }), 'utf8');
+      const badIso = checkIsolation(root, null);
+      const restManifest = path.join(root, 'runs', 'isolation_manifest.json');
+      fs.writeFileSync(restManifest,
+        JSON.stringify({ status: 'restored', restoredAt: new Date().toISOString() }), 'utf8');
+      const okIso = checkIsolation(root, null);
+      const prod = path.join(tmp, 'new.json');
+      fs.writeFileSync(prod, '{}', 'utf8');
+      fs.utimesSync(prod, new Date(), new Date(Date.now() + 60000)); // 产物晚于凭证 60s → 重放特征
+      const replay = checkIsolation(root, prod);
+      check('T24 隔离凭证校验（缺失/未恢复/凭证早于产物→拒，restored→通过）',
+        !noIso.ok && !badIso.ok && okIso.ok && !replay.ok,
+        '防重放: ' + (replay.ok ? '未检出' : '已检出'));
+    } finally { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (e) { } }
+  })();
+
+  // T25: convert --wrap-ctx 版式往返（上下文包裹后可解析、往返一致）
+  (function () {
+    const os = require('os');
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bench-wrap-'));
+    try {
+      const recs = cloneAll(golden.slice(0, 3));
+      const md = renderBenchMd(recs.slice(0, 3), { wrapCtx: true });
+      const re = parseBenchMd(md).records;
+      const okWrap = re.length === 3 &&
+        re.every(r => String(r.context).length > 0) &&
+        md.indexOf('`' + recs[0].context) >= 0; // 上下文已带反引号前缀
+      const fmtBad = checkBenchFormat(md, { requireCtxWrap: true });
+      check('T25 convert --wrap-ctx 版式往返（包裹可解析 + strict-ctx 合规）', okWrap && fmtBad.length === 0,
+        okWrap ? ('包裹前缀在, format 违规 ' + fmtBad.length) : '包裹失败');
+    } finally { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (e) { } }
+  })();
+
+  // T26: adopt 收录防护（同实例硬拒 / 同描述骨架硬拒 / 正常追加 + 分布表更新 + format 把关）
+  (function () {
+    const os = require('os');
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bench-adopt-'));
+    try {
+      // 构造目标基线（2 条：punct L10 / compliance L20）
+      const tgtRecs = [
+        { engine: 'punctuation-check', type: '规范性', file: 'a.md', line: '10',
+          context: '中文 内容', description: '中文与数字之间多余空格N处', suggestion: '删除空格', severity: '一般' },
+        { engine: 'compliance-check', type: '规范性', file: 'a.md', line: '20',
+          context: '术语 XX', description: '术语存在性：XX 未在术语库中', suggestion: '补全', severity: '提示' }
+      ];
+      const tgtPath = path.join(tmp, 'tgt.md');
+      fs.writeFileSync(tgtPath, renderBenchMd(tgtRecs, { wrapCtx: true }), 'utf8');
+      // 构造源（4 条：#1 与目标 punct L10 同实例；#2 同引擎同骨架不同行号（L11）；#3 新引擎新类；#4 再一条新类）
+      const srcRecs = [
+        tgtRecs[0], // 同实例（同引擎同行号 L10）
+        { engine: 'punctuation-check', type: '规范性', file: 'a.md', line: '11',
+          context: '另 内容', description: '中文与数字之间多余空格N处', suggestion: '删除空格', severity: '一般' },
+        { engine: 'AICheck', type: '可读性', file: 'a.md', line: '30',
+          context: '术语 AI', description: '术语首次出现未提供释义', suggestion: '补释义', severity: '提示' },
+        { engine: 'filename-check', type: '规范性', file: 'a.md', line: '40',
+          context: '图 x.png', description: '图片文件名超长', suggestion: '改名', severity: '提示' }
+      ];
+      const srcPath = path.join(tmp, 'src.md');
+      fs.writeFileSync(srcPath, renderBenchMd(srcRecs, { wrapCtx: false }), 'utf8');
+      const before = fs.readFileSync(tgtPath, 'utf8');
+      // 模拟 adopt 判定核心（不直接调 cmdAdopt 的 process.exit 流程，抽核验逻辑验证）
+      const tgtParsed = parseBenchMd(before);
+      const srcParsed = parseBenchMd(fs.readFileSync(srcPath, 'utf8'));
+      const picks = [1, 2, 3, 4];
+      const adopted = [], rejected = [];
+      for (const n of picks) {
+        const r = srcParsed.records.find(x => x.rawIndex === n);
+        if (!r) { rejected.push(n); continue; }
+        const dupA = tgtParsed.records.some(t =>
+          canonEngine(t.engine) === canonEngine(r.engine) && String(t.line) === String(r.line));
+        if (dupA) {
+          rejected.push(n); continue;
+        }
+        const sk = skeletonOf(r.description);
+        const dupK = tgtParsed.records.some(t =>
+          canonEngine(t.engine) === canonEngine(r.engine) && skeletonOf(t.description) === sk);
+        if (dupK) {
+          rejected.push(n); continue;
+        }
+        adopted.push(r);
+      }
+      const okLogic = rejected.includes(1) && rejected.includes(2) && !rejected.includes(3)
+        && !rejected.includes(4) && adopted.length === 2;
+      // 追加写入验证（采用与 cmdAdopt 相同的追加+format 路径）
+      let out = before.replace(/\n*$/, '\n') + renderBenchMd(adopted, { wrapCtx: true })
+        .split(/(?=^## 问题\d+\n)/m).filter(s => s.startsWith('## 问题'))
+        .map((blk, i) => blk.replace(/^## 问题\d+/, '## 问题' + (tgtParsed.records.length + i + 1))).join('');
+      const fmt = checkBenchFormat(out, { requireCtxWrap: true });
+      check('T26 adopt 收录防护（同实例/同类硬拒、新类追加、format 把关）',
+        okLogic && fmt.length === 0 && (out.match(/^## 问题\d+/gm) || []).length === 4,
+        okLogic ? ('拒绝 ' + rejected.length + ' / 采纳 ' + adopted.length) : '判定逻辑异常');
+    } finally { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (e) { } }
+  })();
+
   console.log('');
   if (failures.length) {
     console.error('自检失败: ' + failures.join('、'));
@@ -1817,8 +2342,11 @@ function main() {
   const rest = process.argv.slice(3);
   if (cmd === 'convert') return cmdConvert(parseKV(rest));
   if (cmd === 'compare') return cmdCompare(parseKV(rest));
+  if (cmd === 'adopt') return cmdAdopt(parseKV(rest));
   if (cmd === 'protect') return cmdProtect(parseKV(rest));
   if (cmd === 'format-check') return cmdFormatCheck(parseKV(rest));
+  if (cmd === 'isolate') return cmdIsolate(parseKV(rest));
+  if (cmd === 'restore') return cmdRestore(parseKV(rest));
   if (cmd === 'selftest') return cmdSelftest(parseKV(rest));
   usage();
 }
@@ -1830,6 +2358,8 @@ module.exports = {
   applyCompletenessGate, extractTiming, normalizeFailedCheck,
   renderPerfMd, parsePerfMd, comparePerf, renderPerfCompare,
   loadReasons, matchReasons, renderProtectReport, checkBenchFormat,
+  performIsolation, performRestore, checkIsolation, checkBaselineMeta,
+  manifestPathOf, metaModelValue, ISOLATION_ITEMS, skeletonOf,
   ENGINE_ALIAS, ENGINE_DISPLAY, FIELD_LABELS, MODEL_ENGINES, PERF_THRESHOLD
 };
 

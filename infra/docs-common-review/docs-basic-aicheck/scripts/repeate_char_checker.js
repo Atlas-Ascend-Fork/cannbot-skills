@@ -10,6 +10,9 @@ const path = require('path');
  * 2. 英文重复词检测：使用正则 /\b([a-zA-Z]+)\s+\1\b/gi 匹配连续重复英文单词（大小写不敏感）
  * 3. 例外场景过滤：排除 "……"、"——" 两个字符串（按 @ 分割，与 Java 代码一致）
  * 4. 代码段（``` 围栏）内容不检查
+ * 5. 本脚本仅产出**候选**（写入候选JSON文件），候选须经 SKILL.md 步骤 2.3.2 的 LLM 逐条复核
+ *    （合法叠词/语法合法英文重复剔除，[REPEAT-VERIFY] 留痕），仅采纳项进入复核信封
+ *    intermediate/repeat_char.json（零采纳也写空数组，由步骤 3 合并器单点合并入最终结果）
  *
  * 参考：markdown-punctuation-quality-checker/scripts/excess_punctuation_checker.js (ExcessPunctuationChecker)
  *       markdown-compliance-quality-checker/scripts/tag_checker.js (TagChecker, location 格式)
@@ -19,7 +22,7 @@ class RepeateCharChecker {
    * 构造函数：初始化检查器
    * 对应 delta-design.md DD-001 constructor 方法说明
    * @param {string} inputPath - 输入路径（文件或文件夹）
-   * @param {string} totalJsonPath - 检查结果JSON文件绝对路径
+   * @param {string} totalJsonPath - 候选JSON文件绝对路径（repeat_char_check_result.json，待 LLM 复核）
    */
   constructor(inputPath, totalJsonPath) {
     // G.NOD.02 安全规范：对外部输入路径进行规范化处理，防范目录遍历
@@ -38,7 +41,11 @@ class RepeateCharChecker {
     // 英文重复词正则：大小写不敏感匹配连续重复英文单词
     this.englishRegex = /\b([a-zA-Z]+)\s+\1\b/gi;
 
-    // 例外场景列表：按 @ 分割，与 Java 代码 ignoredWords.split("@") 一致
+    // 例外场景列表：仅保留"符号编码级事实"——省略号（U+2026×2）与破折号（U+2014×2）的
+    // 连续是符号的固有形态，不存在"多打"的语义场景，零漏检风险
+    // AA 叠词（渐渐/往往/偏偏等）**不做机器豁免**：其作为合法词形与作为真笔误的组成部分
+    // 字面不可区分（如"偏偏差"——想写"偏差"多打"偏"，与合法行文"偏偏差一个人"同形），
+    // 无条件豁免会漏检真错误——召回优先，合法性判定一律交 LLM 复核（SKILL.md 2.3.2 叠词条款）
     this.exceptions = ['……', '——'];
   }
 
@@ -71,32 +78,27 @@ class RepeateCharChecker {
       this.checkRepeatChar(filePath);
     });
 
-    // 步骤6: 结果汇总输出 — 仅当发现问题时合并追加到总JSON文件
+    // 步骤6: 候选落盘 — 始终写入（零候选也写空数组，与"未执行"区分）；
+    // 追加模式支持多路径调用（逗号分隔路径逐次调用同一脚本，候选不丢失）
     const results = this.formatResults();
-    if (results.length > 0) {
-      // 确保总JSON文件的父目录存在
-      const parentDir = path.dirname(this.totalJsonPath);
-      if (!fs.existsSync(parentDir)) {
-        fs.mkdirSync(parentDir, { recursive: true });
-      }
-
-      // 读取总JSON文件：文件存在且非空 → 解析为数组；否则从空数组开始
-      let existingResults = [];
-      if (fs.existsSync(this.totalJsonPath)) {
-        const fileContent = fs.readFileSync(this.totalJsonPath, 'utf8').trim();
-        if (fileContent) {
-          try {
-            existingResults = JSON.parse(fileContent);
-          } catch (e) {
-            existingResults = [];
-          }
+    const parentDir = path.dirname(this.totalJsonPath);
+    if (!fs.existsSync(parentDir)) {
+      fs.mkdirSync(parentDir, { recursive: true });
+    }
+    let existingResults = [];
+    if (fs.existsSync(this.totalJsonPath)) {
+      const fileContent = fs.readFileSync(this.totalJsonPath, 'utf8').trim();
+      if (fileContent) {
+        try {
+          existingResults = JSON.parse(fileContent);
+        } catch (e) {
+          console.error('[WARN] 候选文件损坏，重建：' + e.message);
+          existingResults = [];
         }
       }
-
-      // 合并：追加本次检查结果
-      const merged = [...existingResults, ...results];
-      fs.writeFileSync(this.totalJsonPath, JSON.stringify(merged, null, 2), 'utf8');
     }
+    const merged = [...existingResults, ...results];
+    fs.writeFileSync(this.totalJsonPath, JSON.stringify(merged, null, 2), 'utf8');
 
     return results;
   }
@@ -145,37 +147,58 @@ class RepeateCharChecker {
    * @param {string[]} lines
    * @returns {boolean[]} 每行是否在代码段内的布尔数组（与 lines 等长）
    */
- isInCodeBlock(lines) {
+  isInCodeBlock(lines) {
   const flags = new Array(lines.length).fill(false);
   let inCodeBlock = false;
-  let fenceChar = ''; // 当前开启围栏的字符：'' 或 '~'     
-  let fenceLen = 0;     // 当前开启围栏的长度     
+  let fenceChar = ''; // 当前开启围栏的字符：'' 或 '~'
+  let fenceLen = 0;     // 当前开启围栏的长度
+  let inHtmlPre = false; // HTML <pre> 代码块状态
   for (let i = 0; i < lines.length; i++) {
     const trimmed = lines[i].trim();
      // 围栏识别：行首为 3 个及以上连续的  或 ~
-    const fenceMatch = trimmed.match(/^(`{3,}|~{3,})/);
-    if (fenceMatch) {
-      const fence = fenceMatch[1];
-      const char = fence[0];
-      const len = fence.length;
-        if (inCodeBlock) {
-          // 闭合条件：同字符，且长度 >= 开围栏长度（符合 Markdown 规范）
-          if (char === fenceChar && len >= fenceLen) {
-            inCodeBlock = false;
-            fenceChar = '';
-            fenceLen = 0;
-          }
-          // 否则视为代码块内的普通行，不翻转状态
-        } else {
-          // 开启代码块，记录围栏字符与长度
-          inCodeBlock = true;
-          fenceChar = char;
-          fenceLen = len;
-        }
-        flags[i] = true; // 围栏标记行本身属于代码段（保留原行为）
-        continue;
-      }
-      flags[i] = inCodeBlock;
+     const fenceMatch = trimmed.match(/^(`{3,}|~{3,})/);
+     if (fenceMatch) {
+       // HTML <pre> 内的围栏不识别（避免状态冲突）
+       if (!inHtmlPre) {
+         const fence = fenceMatch[1];
+         const char = fence[0];
+         const len = fence.length;
+           if (inCodeBlock) {
+             // 闭合条件：同字符，且长度 >= 开围栏长度（符合 Markdown 规范）
+             if (char === fenceChar && len >= fenceLen) {
+               inCodeBlock = false;
+               fenceChar = '';
+               fenceLen = 0;
+             }
+             // 否则视为代码块内的普通行，不翻转状态
+           } else {
+             // 开启代码块，记录围栏字符与长度
+             inCodeBlock = true;
+             fenceChar = char;
+             fenceLen = len;
+           }
+         flags[i] = true; // 围栏标记行本身属于代码段（保留原行为）
+         continue;
+       }
+     }
+     // HTML <pre> 代码块状态机
+     if (!inCodeBlock) {
+       if (/<pre[\s>]/i.test(trimmed) && !inHtmlPre) {
+         inHtmlPre = true;
+         flags[i] = true;
+         continue;
+       }
+       if (inHtmlPre && /<\/pre>/i.test(trimmed)) {
+         inHtmlPre = false;
+         flags[i] = true;
+         continue;
+       }
+       if (inHtmlPre) {
+         flags[i] = true;
+         continue;
+       }
+     }
+      flags[i] = inCodeBlock || inHtmlPre;
     }
     return flags;
   }
@@ -199,10 +222,11 @@ class RepeateCharChecker {
       if (!this.filterExceptions(matchedText)) {
         this.errors.push({
           type: 'repeat_char',
-          message: '存在重复的字/词',
+          message: '存在重复的字/词"' + matchedText + '"',
           line: lineNum,
           filePath: filePath,
-          snippet: matchedText
+          snippet: matchedText,
+          match: matchedText
         });
       }
       // 避免零长度匹配导致死循环
@@ -218,10 +242,11 @@ class RepeateCharChecker {
       if (!this.filterExceptions(matchedText)) {
         this.errors.push({
           type: 'repeat_char',
-          message: '存在重复的字/词',
+          message: '存在重复的字/词"' + matchedText + '"',
           line: lineNum,
           filePath: filePath,
-          snippet: matchedText
+          snippet: matchedText,
+          match: matchedText
         });
       }
       // 避免零长度匹配导致死循环
@@ -242,9 +267,41 @@ class RepeateCharChecker {
   }
 
   /**
+   * 判断代码块内行是否为注释行
+   * 匹配常见注释前缀：# // /* * -- 以及 <!--
+   * @param {string} line
+   * @returns {boolean}
+   */
+   isCommentLine(line) {
+    // 行首注释
+    if (/^\s*(#|\/\/|\/\*|\*+|--|<!--)/.test(line)) return true;
+    // 行内注释：非空白内容后跟空格+# 或 //（排除 ${#...} 等模板语法）
+    if (/\S\s+(#|\/\/)\s/.test(line)) return true;
+    return false;
+  }
+
+  /**
+   * 提取代码块内行的注释文本部分
+   * 支持行首注释（前缀后全文本）和行内注释（# 或 // 后的文本）
+   * @param {string} line
+   * @returns {string} 提取后的注释文本
+   */
+  extractCommentText(line) {
+    // 行首注释：匹配前缀后的所有文本
+    const leadMatch = line.match(/^\s*(?:#|\/\/|\/\*+|\*+|--|<!--)\s?(.*)/);
+    if (leadMatch && leadMatch[1]) return leadMatch[1];
+    // 行内注释：匹配代码后 # 或 // 之后的文本
+    const inlineMatch = line.match(/\S\s+(?:#|\/\/)\s+(.*)/);
+    if (inlineMatch && inlineMatch[1]) return inlineMatch[1];
+    return '';
+  }
+
+  /**
    * 对单个文件执行重复字/词检查
-   * 读取文件内容，识别代码段状态，对非代码段行执行扫描
-   * 对应 delta-design.md DD-001 checkRepeatChar 方法说明
+   * 读取文件内容，识别代码段状态：
+   * - 非代码段行：全量扫描
+   * - 代码段内注释行：仅扫描注释文本（第二遍，供 LLM 复核判定是否真实重复）
+   * - 代码段内非注释行：跳过（代码内容不检查）
    * @param {string} filePath
    */
   checkRepeatChar(filePath) {
@@ -257,9 +314,18 @@ class RepeateCharChecker {
 
       lines.forEach((line, index) => {
         const lineNum = index + 1;
-        // 跳过代码段内行
-        if (codeBlockFlags[index]) return;
-        // 对非代码段行执行扫描
+
+        if (codeBlockFlags[index]) {
+          // 代码段内：仅检查注释行，非注释行（纯代码）跳过
+          if (this.isCommentLine(line)) {
+            const commentText = this.extractCommentText(line);
+            if (commentText) {
+              this.scanRepeatChar(commentText, lineNum, filePath);
+            }
+          }
+          return;
+        }
+        // 对非代码段行执行全量扫描
         this.scanRepeatChar(line, lineNum, filePath);
       });
     } catch (e) {
@@ -286,12 +352,12 @@ class RepeateCharChecker {
         rule_type: '正确性',
         rule_name: '重复字/单词检查',
         snippet: error.snippet || '',
-        description: '存在重复的字/词',
+        description: error.message || '存在重复的字/词',
         rule_level: '严重',
         file_name: fileName,
         line_number: error.line.toString(),
         location: location,
-        suggestion: this.suggestions[error.type] || '存在重复的字/词，请删除重复的字/词'
+        suggestion: '请删除重复的字/词"' + (error.match || error.snippet || '') + '"中多余的一个'
       };
     });
   }
@@ -325,7 +391,7 @@ class RepeateCharChecker {
       console.log('');
     });
 
-    console.log('检查结果已保存到: ' + this.totalJsonPath);
+    console.log('重复字候选已保存到: ' + this.totalJsonPath + '（待 LLM 逐条复核）');
   }
 }
 
@@ -333,16 +399,16 @@ class RepeateCharChecker {
  * CLI 入口函数
  * 对应 delta-spec.md UC010 执行步骤1-6
  * 对应 delta-design.md DD-001 main 方法说明
- * 调用方式：node repeate_char_checker.js <Markdown文件/文件夹路径> <检查结果总JSON文件绝对路径>
+ * 调用方式：node repeate_char_checker.js <Markdown文件/文件夹路径> <候选JSON文件绝对路径>
  */
 function main() {
   const args = process.argv.slice(2);
 
   // 步骤1: 参数校验 - 校验参数1和参数2是否存在
   if (args.length < 2) {
-    console.log('使用方法: node repeate_char_checker.js <Markdown文件/文件夹路径> <检查结果总JSON文件绝对路径>');
-    console.log('示例: node repeate_char_checker.js ./docs ./output/total_result.json');
-    console.log('示例: node repeate_char_checker.js ./README.md ./output/total_result.json');
+    console.log('使用方法: node repeate_char_checker.js <Markdown文件/文件夹路径> <候选JSON文件绝对路径>');
+    console.log('示例: node repeate_char_checker.js ./docs ./output/repeat_char_check_result.json');
+    console.log('示例: node repeate_char_checker.js ./README.md ./output/repeat_char_check_result.json');
     process.exit(1);
   }
 
@@ -365,7 +431,7 @@ function main() {
     process.exit(1);
   }
 
-  // 确保总JSON文件的父目录存在
+  // 确保候选JSON文件的父目录存在
   const parentDir = path.dirname(normalizedJsonPath);
   if (!fs.existsSync(parentDir)) {
     fs.mkdirSync(parentDir, { recursive: true });
@@ -375,10 +441,8 @@ function main() {
   const checker = new RepeateCharChecker(normalizedInput, normalizedJsonPath);
   checker.checkFile();
   checker.printReport();
-
-  if (checker.errors.length > 0) {
-    process.exit(1);
-  }
+  // 退出码语义与其他三个候选脚本统一：0=正常完成（候选有无由信封文件承载，不由退出码承载）；
+  // 有候选时若 exit 1 会被执行者误判为"脚本调用失败"而误写 error 信封，丢弃全部候选
 }
 
 if (require.main === module) {

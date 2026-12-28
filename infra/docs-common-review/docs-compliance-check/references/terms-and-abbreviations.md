@@ -1,5 +1,9 @@
 # 术语和缩略语
 
+## 在线术语源与降级策略
+
+在线获取失败时（JS 提示页 / 超时 / HTTP 非 200 / 无表格数据），按 SKILL.md 步骤 1.2 的降级策略读取本地备份 [terms-backup.md](./terms-backup.md) 对应章节。
+
 ## 昇腾术语
 
 **术语**从官方页面[昇腾术语表](https://www.hiascend.com/document/detail/zh/Glossary/gls/gls_0001.html)中**昇腾术语表**章节的表格内容里获取。

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: CANN-2.0
 const fs = require('fs');
 const path = require('path');
+const { appendOk, writeError } = require('./intermediate_writer');
 
 class EncodingFormatChecker {
   constructor(mdFilePath, totalJsonPath) {
@@ -152,7 +153,7 @@ class EncodingFormatChecker {
       return {
         filePath: filePath,
         snippet: 'UTF-8 BOM编码',
-        description: '编码格式错误，格式为：UTF-8 BOM'
+        description: '文件编码为UTF-8 BOM（带BOM头），应保存为无BOM的UTF-8编码'
       };
     }
 
@@ -161,7 +162,7 @@ class EncodingFormatChecker {
       return {
         filePath: filePath,
         snippet: '非UTF-8编码',
-        description: '编码格式错误，格式为：非UTF-8编码'
+        description: '文件含非UTF-8编码字节（如GBK编码），应转换为UTF-8编码'
       };
     }
 
@@ -210,31 +211,8 @@ class EncodingFormatChecker {
     // 5. 格式化结果
     const results = this.formatResults();
 
-    // 6. 结果汇总输出 — 无论是否有问题都合并追加到总JSON文件：
-    // 零问题时写入 []（或保持既有内容），保证"检查成功"与"结果文件存在"一致，
-    // 聚合方不至将清洁文档误判为 skipped
-    // 确保总JSON文件的父目录存在
-    const parentDir = path.dirname(this.totalJsonPath);
-    if (!fs.existsSync(parentDir)) {
-      fs.mkdirSync(parentDir, { recursive: true });
-    }
-
-    // 读取总JSON文件：文件存在且非空 → 解析为数组；否则从空数组开始
-    let existingResults = [];
-    if (fs.existsSync(this.totalJsonPath)) {
-      const fileContent = fs.readFileSync(this.totalJsonPath, 'utf8').trim();
-      if (fileContent) {
-        try {
-          existingResults = JSON.parse(fileContent);
-        } catch (e) {
-          existingResults = [];
-        }
-      }
-    }
-
-    // 合并：追加本次检查结果
-    const merged = [...existingResults, ...results];
-    fs.writeFileSync(this.totalJsonPath, JSON.stringify(merged, null, 2), 'utf8');
+    // 6. 结果落盘：单写者中间文件（状态信封＋累积原子发布）；零检出也写入 findings:[]
+    appendOk(this.totalJsonPath, 'encoding_format_checker', results);
 
     // 7. 打印报告
     this.printReport();
@@ -301,22 +279,21 @@ function main() {
   const mdFilePath = args[0];
   const totalJsonPath = args[1];
 
-  if (!fs.existsSync(mdFilePath)) {
-    console.log(`错误: 路径 ${mdFilePath} 不存在`);
-    process.exit(1);
-  }
+  try {
+    if (!fs.existsSync(mdFilePath)) {
+      throw new Error(`路径 ${mdFilePath} 不存在`);
+    }
 
-  // 确保总JSON文件的父目录存在
-  const parentDir = path.dirname(totalJsonPath);
-  if (!fs.existsSync(parentDir)) {
-    fs.mkdirSync(parentDir, { recursive: true });
-  }
+    const checker = new EncodingFormatChecker(mdFilePath, totalJsonPath);
+    checker.checkFile();
 
-  const checker = new EncodingFormatChecker(mdFilePath, totalJsonPath);
-  checker.checkFile();
-
-  if (checker.errors.length > 0) {
-    process.exit(1);
+    if (checker.errors.length > 0) {
+      process.exit(1);
+    }
+  } catch (e) {
+    writeError(path.resolve(totalJsonPath), 'encoding_format_checker', e.message || String(e));
+    console.error(`检查执行异常：${e.message}`);
+    process.exit(2);
   }
 }
 

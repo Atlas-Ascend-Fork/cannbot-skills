@@ -1,15 +1,18 @@
 // SPDX-License-Identifier: CANN-2.0
 const fs = require('fs');
 const path = require('path');
+const { appendOk, writeError } = require('./intermediate_writer');
 
 /**
  * PairPunctuationChecker - 成对标点符号完整性检查器
  *
  * 检查 Markdown 文档内容中成对标点符号是否只写了一半：
- * 1. 检查 10 类成对标点符号：() [] （）《》【】 "" "" '' <> {}
+ * 1. 检查 10 类成对标点符号：() [] （）《》【】 "" '' <> {}
  * 2. 栈式匹配：开始符号入栈，结束符号与栈顶匹配
  * 3. 计数法：直双引号 " 每行出现奇数次则不匹配
- * 4. 例外场景：编号格式、代码块内直双引号奇偶判定（回显例外）、围栏标记行、行内代码、取值范围、HTML标签、引用标记、连续恰好三个尖括号
+ * 4. 例外场景：编号格式、围栏代码块内容行（整体不检查，代码括号语法由 docs-compliance-check
+ *    的 code_lint.js 跨行整体栈承接）、行内代码、取值范围、HTML标签、HTML注释（<!-- ... -->，
+ *    含行首开启的跨行注释）、引用标记、连续恰好三个尖括号、版本号约束（>=9.1.0 等比较符+版本号结构串）
  *
  * 参考：markdown-punctuation-quality-checker/scripts/miss_punctuation_checker.js (MissPunctuationChecker)
  *       markdown-punctuation-quality-checker/scripts/path_checker.js (PathChecker)
@@ -84,32 +87,9 @@ class PairPunctuationChecker {
       this.checkPairPunctuation(filePath);
     });
 
-    // 步骤5: 结果汇总输出 — 仅当发现问题时合并追加到总JSON文件
+    // 步骤5: 结果汇总输出 — 单写者中间文件（状态信封＋原子发布＋累积语义，零检出也落盘）
     const results = this.formatResults();
-    if (results.length > 0) {
-      // 确保总JSON文件的父目录存在
-      const parentDir = path.dirname(this.totalJsonPath);
-      if (!fs.existsSync(parentDir)) {
-        fs.mkdirSync(parentDir, { recursive: true });
-      }
-
-      // 读取总JSON文件：文件存在且非空 → 解析为数组；否则从空数组开始
-      let existingResults = [];
-      if (fs.existsSync(this.totalJsonPath)) {
-        const fileContent = fs.readFileSync(this.totalJsonPath, 'utf8').trim();
-        if (fileContent) {
-          try {
-            existingResults = JSON.parse(fileContent);
-          } catch (e) {
-            existingResults = [];
-          }
-        }
-      }
-
-      // 合并：追加本次检查结果
-      const merged = [...existingResults, ...results];
-      fs.writeFileSync(this.totalJsonPath, JSON.stringify(merged, null, 2), 'utf8');
-    }
+    appendOk(this.totalJsonPath, 'pair_punctuation_checker', results);
 
     return results;
   }
@@ -158,6 +138,22 @@ class PairPunctuationChecker {
    * @param {string[]} lines
    * @returns {boolean[]} 每行是否在代码段内的布尔数组（与 lines 等长）
    */
+  isInFrontMatter(lines) {
+    const flags = new Array(lines.length).fill(false);
+    if (lines.length === 0 || lines[0].trim() !== '---') {
+      return flags;
+    }
+    flags[0] = true;
+    for (let i = 1; i < lines.length; i++) {
+      flags[i] = true;
+      const t = lines[i].trim();
+      if (t === '---' || t === '...') {
+        break;
+      }
+    }
+    return flags;
+  }
+
   isInCodeBlock(lines) {
     const flags = new Array(lines.length).fill(false);
     let inCodeBlock = false;
@@ -185,10 +181,27 @@ class PairPunctuationChecker {
     let processed = line;
     processed = this.removeTripleAngleBrackets(processed);
     processed = this.removeInlineCode(processed);
+    processed = this.removeHtmlComments(processed);
     processed = this.removeHtmlTags(processed);
     processed = this.removeBlockquoteMarker(processed);
     processed = this.removeRangePatterns(processed);
+    processed = this.removeVersionConstraints(processed);
     return processed;
+  }
+
+  /**
+   * 移除版本号约束表达式
+   * 匹配比较符号（>=、<=、>、<）后紧跟版本号（x.y[.z] 多段数字，如 >=9.1.0、<2.0）的结构串，
+   * 替换为等长空格以保持位置对齐（与 miss_space_checker 版本约束豁免口径一致）
+   * 依据：版本约束中的尖括号为比较语义而非成对标点，纳入配对检查会误报
+   * "结束符号">"缺少配对的开始符号"；单数字（如 >-20）非版本号不豁免
+   * @param {string} line
+   * @returns {string}
+   */
+  removeVersionConstraints(line) {
+    return line.replace(/(>=|<=|>|<)(\d+(?:\.\d+)+)/g, (match) => {
+      return ' '.repeat(match.length);
+    });
   }
 
   /**
@@ -233,6 +246,41 @@ class PairPunctuationChecker {
   }
 
   /**
+   * 移除单行 HTML 注释 <!-- ... -->
+   * 非贪婪匹配 <!-- 到 -->，替换为等长空格以保持位置对齐（与 excess_punctuation_checker 口径一致）
+   * 仅处理同一行内成对的注释；跨行注释由 checkPairPunctuation 的逐行状态机跳过
+   * 在 removeInlineCode 之后调用，确保行内代码中的 <!-- --> 不被误处理
+   * 依据：注释定界符中的 <、> 为标记语法，纳入尖括号配对检查会误报"成对标点符号不完整"
+   * @param {string} line
+   * @returns {string}
+   */
+  removeHtmlComments(line) {
+    return line.replace(/<!--.*?-->/g, (match) => {
+      return ' '.repeat(match.length);
+    });
+  }
+
+  /**
+   * 判断是否为 HTML 注释标签行
+   * 行首（trim 后）以 <!-- 开头视为注释标签行，整行跳过（标记语法中的尖括号不参与配对检查）
+   * @param {string} line
+   * @returns {boolean}
+   */
+  isHtmlCommentTag(line) {
+    return line.trim().startsWith('<!--');
+  }
+
+  /**
+   * 判断行内 HTML 注释是否已闭合
+   * 行首 <!-- 且本行含 --> 为单行闭合注释；未闭合则由调用方进入跨行注释状态
+   * @param {string} line
+   * @returns {boolean} true = 本行闭合（单行注释），false = 未闭合（跨行注释开启行）
+   */
+  isHtmlCommentClosed(line) {
+    return line.includes('-->');
+  }
+
+  /**
    * 移除行首引用标记
    * 匹配 ^\s*>+ 格式的引用标记，替换为等长占位符
    * 对应 delta-spec.md UC004 例外场景"引用标记"
@@ -260,14 +308,25 @@ class PairPunctuationChecker {
   }
 
   /**
-   * 栈式扫描成对标点符号
+   * 判断行是否疑似代码片段（正文裸写场景）
+   * 识别 C/C++ 等代码的高置信特征：作用域符 ::、流/移位运算符 << 与 >>、成员访问 ->
+   * 命中时按代码内容引导报错（建议用行内代码或代码块呈现），而非按行文标点配对引导
+   * @param {string} line
+   * @returns {boolean}
+   */
+  looksLikeCodeSnippet(line) {
+    return /::|<<|>>|->/.test(line);
+  }
+
+  /**
+   * 栈式扫描成对标点符号（正文行，按行独立扫描，行末残余报告为不匹配；
+   * 代码块内容行已在 checkPairPunctuation 整体跳过，由 code_lint.js 承接）
    * 对应 delta-spec.md UC004 匹配算法、delta-design.md DD-003
    * @param {string} line - 预处理后的行
    * @param {number} lineNum - 行号
    * @param {string} filePath - 文件路径
-   * @param {boolean} inCodeBlock - 是否为代码块内内容行（true 时跳过直双引号奇偶判定，回显例外）
    */
-  scanPairs(line, lineNum, filePath, inCodeBlock) {
+  scanPairs(line, lineNum, filePath) {
     // 维护当前行的栈（按行独立扫描，行末残余报告为不匹配）
     const stack = [];
     const openSymbols = Object.keys(this.pairs);
@@ -280,6 +339,9 @@ class PairPunctuationChecker {
     // 统计直引号出现次数（直双引号 U+0022、直单引号 U+0027）
     const straightQuoteCounts = {};
     this.sameCharPairs.forEach(c => straightQuoteCounts[c] = 0);
+
+    // 疑似代码片段（::、<<、>>、-> 特征）：按代码内容引导报错而非按行文标点引导
+    const codeLike = this.looksLikeCodeSnippet(line);
 
     for (let i = 0; i < line.length; i++) {
       const char = line[i];
@@ -311,10 +373,15 @@ class PairPunctuationChecker {
               this.errors.push({
                 type: 'mismatch_close',
                 symbol: char,
-                message: `结束符号 "${char}" 缺少配对的开始符号`,
+                message: codeLike
+                  ? `疑似代码内容：结束符号 "${char}" 缺少配对的开始符号`
+                  : `结束符号 "${char}" 缺少配对的开始符号`,
                 line: lineNum,
                 filePath: filePath,
-                snippet: this.extractSnippet(line, i, char)
+                snippet: this.extractSnippet(line, i, char),
+                suggestion: codeLike
+                  ? '正文中出现代码片段，建议用行内代码（反引号）或代码块呈现，包裹后此类报错自动消除'
+                  : undefined
               });
             }
             // 如果是编号格式，跳过不报告
@@ -325,10 +392,15 @@ class PairPunctuationChecker {
             this.errors.push({
               type: 'mismatch_close',
               symbol: char,
-              message: `结束符号 "${char}" 缺少配对的开始符号`,
+              message: codeLike
+                ? `疑似代码内容：结束符号 "${char}" 缺少配对的开始符号`
+                : `结束符号 "${char}" 缺少配对的开始符号`,
               line: lineNum,
               filePath: filePath,
-              snippet: this.extractSnippet(line, i, char)
+              snippet: this.extractSnippet(line, i, char),
+              suggestion: codeLike
+                ? '正文中出现代码片段，建议用行内代码（反引号）或代码块呈现，包裹后此类报错自动消除'
+                : undefined
             });
           }
         }
@@ -341,21 +413,26 @@ class PairPunctuationChecker {
       this.errors.push({
         type: 'mismatch_open',
         symbol: item.symbol,
-        message: `开始符号 "${item.symbol}" 缺少配对的结束符号`,
+        message: codeLike
+          ? `疑似代码内容：开始符号 "${item.symbol}" 缺少配对的结束符号`
+          : `开始符号 "${item.symbol}" 缺少配对的结束符号`,
         line: lineNum,
         filePath: filePath,
-        snippet: this.extractSnippet(line, item.position, item.symbol)
+        snippet: this.extractSnippet(line, item.position, item.symbol),
+        suggestion: codeLike
+          ? '正文中出现代码片段，建议用行内代码（反引号）或代码块呈现，包裹后此类报错自动消除'
+          : undefined
       });
     }
 
-    // 直双引号奇数次：报告不匹配（代码块内的行跳过——回显例外）
-    if (!inCodeBlock && straightQuoteCounts['"'] % 2 !== 0) {
+    // 直双引号奇数次：报告不匹配（代码块内容行已整体跳过，不在此列）
+    if (straightQuoteCounts['"'] % 2 !== 0) {
       // 找到最后一个直双引号的位置
       let lastQuotePos = line.lastIndexOf('"');
       this.errors.push({
         type: 'mismatch_straight_quote',
         symbol: '"',
-        message: '双引号没有成对出现，请修改',
+        message: '本行直双引号"出现' + straightQuoteCounts['"'] + '次（奇数）未成对，请修改',
         line: lineNum,
         filePath: filePath,
         snippet: this.extractSnippet(line, lastQuotePos, '"')
@@ -395,6 +472,11 @@ class PairPunctuationChecker {
   /**
    * 对单个文件执行成对标点符号完整性检查
    * 读取文件内容，识别代码段状态，对非代码段行执行预处理和栈式扫描
+   * 代码块内容行整体不检查（与其他 6 个标点脚本口径一致）：代码块内的括号属代码语法而非行文标点，
+   * 其配对与格式问题由 docs-compliance-check 的 code_lint.js（跨行整体栈 + 字符串/注释掩码，
+   * 仅查 () [] {}）承接——本脚本按行独立栈无法正确处理跨行函数签名等代码形态（误报源）
+   * HTML 注释跳过口径：行首 <!-- 的单行闭合注释行直接跳过；未闭合时进入跨行注释状态，
+   * 注释区间内的行（含闭合行 -->）全部跳过；行内嵌入的成对 <!-- ... --> 由 removeHtmlComments 移除
    * 对应 delta-design.md §6.1.2 checkPairPunctuation 方法说明
    * @param {string} filePath
    */
@@ -404,26 +486,45 @@ class PairPunctuationChecker {
       const lines = content.split('\n');
       this.fileLinesMap[filePath] = lines;
 
-      // 代码块状态：依据《文档写作规范》"标点符号"成对标点例外——回显里面的标点符号
-      // 不成对属合法场景。代码块内难以可靠区分代码与回显，采取折中策略：
-      // 括号类栈式配对仍检查（可发现示例代码的真实语法错误），仅跳过直双引号
-      // 奇偶判定（回显/字符串内容中的引号不成对是最常见误报源）
       const codeBlockFlags = this.isInCodeBlock(lines);
+      const frontMatterFlags = this.isInFrontMatter(lines);
+
+      // 跨行 HTML 注释状态：行首 <!-- 开启且本行未闭合时置位，遇到含 --> 的行闭合
+      let inHtmlComment = false;
 
       lines.forEach((line, index) => {
         const lineNum = index + 1;
 
-        // 跳过围栏标记行
-        if (lines[index].trim().startsWith('```')) return;
+        // 跳过代码段内行（含围栏标记行）——代码内容整体不检查，由 code_lint.js 承接
+        if (codeBlockFlags[index]) return;
+
+        // 跳过 YAML front matter 区间（文档元数据，非正文；口径见 rules.md 第 0 节）
+        if (frontMatterFlags[index]) return;
+
+        if (inHtmlComment) {
+          // 跨行注释区间内：本行含 --> 则注释闭合，本行作为注释闭合行整体跳过
+          if (this.isHtmlCommentClosed(line)) {
+            inHtmlComment = false;
+          }
+          return;
+        }
+
+        // 跳过 HTML 注释标签行；行首 <!-- 且本行未闭合 → 进入跨行注释状态
+        if (this.isHtmlCommentTag(line)) {
+          if (!this.isHtmlCommentClosed(line)) {
+            inHtmlComment = true;
+          }
+          return;
+        }
 
         // 预处理：标记例外场景
         const processedLine = this.preprocessLine(line);
 
-        // 栈式扫描（代码块内的行跳过直双引号奇偶判定）
-        this.scanPairs(processedLine, lineNum, filePath, codeBlockFlags[index]);
+        // 栈式扫描（正文行，按行独立栈）
+        this.scanPairs(processedLine, lineNum, filePath);
       });
     } catch (e) {
-      // 单文件读取失败，跳过该文件继续检查
+      // 单文件读取失败，跳过该文件继续检查其他文件
     }
   }
 
@@ -451,7 +552,7 @@ class PairPunctuationChecker {
         file_name: fileName,
         line_number: error.line.toString(),
         location: location,
-        suggestion: this.suggestions[error.type] || '请检查标点符号是否成对'
+        suggestion: error.suggestion || this.suggestions[error.type] || '请检查标点符号是否成对'
       };
     });
   }
@@ -492,16 +593,18 @@ class PairPunctuationChecker {
 /**
  * CLI 入口函数
  * 对应 delta-design.md §6.1.5 API接口设计
- * 调用方式：node pair_punctuation_checker.js <Markdown文件/文件夹路径> <检查结果总JSON文件绝对路径>
+ * 调用方式：node pair_punctuation_checker.js <Markdown文件/文件夹路径>
+ *            <中间信封JSON文件绝对路径（<中间目录>/intermediate/pair_punctuation_checker.json）
  */
 function main() {
   const args = process.argv.slice(2);
 
   // 参数校验：校验参数1和参数2是否存在
   if (args.length < 2) {
-    console.log('使用方法: node pair_punctuation_checker.js <Markdown文件/文件夹路径> <检查结果总JSON文件绝对路径>');
-    console.log('示例: node pair_punctuation_checker.js ./docs ./output/total_result.json');
-    console.log('示例: node pair_punctuation_checker.js ./README.md ./output/total_result.json');
+    console.log('使用方法: node pair_punctuation_checker.js <Markdown文件/文件夹路径> '
+      + '<中间信封JSON文件绝对路径（<中间目录>/intermediate/pair_punctuation_checker.json）>');
+    console.log('示例: node pair_punctuation_checker.js ./docs ./intermediate/pair_punctuation_checker.json');
+    console.log('示例: node pair_punctuation_checker.js ./README.md ./intermediate/pair_punctuation_checker.json');
     process.exit(1);
   }
 
@@ -524,12 +627,19 @@ function main() {
     fs.mkdirSync(parentDir, { recursive: true });
   }
 
-  const checker = new PairPunctuationChecker(normalizedInput, normalizedJsonPath);
-  checker.checkFile();
-  checker.printReport();
+  try {
+    const checker = new PairPunctuationChecker(normalizedInput, normalizedJsonPath);
+    checker.checkFile();
+    checker.printReport();
 
-  if (checker.errors.length > 0) {
-    process.exit(1);
+    if (checker.errors.length > 0) {
+      process.exit(1);
+    }
+  } catch (e) {
+    // 异常落信封（status=error），供合并器基于文件系统事实感知本来源失败
+    writeError(normalizedJsonPath, 'pair_punctuation_checker', e.message || String(e));
+    console.error(`检查执行异常：${e.message}`);
+    process.exit(2);
   }
 }
 

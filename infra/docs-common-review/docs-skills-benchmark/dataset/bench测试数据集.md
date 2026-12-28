@@ -375,24 +375,73 @@ $$
 > [!NOTE]注意
 > 如不避免，可能导致设备损坏。
 
-### 无注释代码块样例（应报错：15行以上整块无注释）
+### 无注释代码块样例（应报错：40行以上整块无注释，与rules.md阈值一致）
 
 ```python
 import torch
 import torch_npu
+
 
 def run_add_example():
     input_tensor = torch.randn(100, 200)
     output_tensor = torch_npu.npu_add(input_tensor.npu(), approximate='none')
     return output_tensor
 
+
 def print_result():
     tensor = run_add_example()
     print(tensor.shape)
     print(tensor.dtype)
+    print(tensor.size())
+    print(tensor.dim())
+    print(tensor.element_size())
+    print(tensor.numel())
+    print(tensor.is_contiguous())
+    print(tensor.device)
+    print(tensor.requires_grad)
+
+
+def verify_result():
+    tensor = run_add_example()
+    assert tensor.shape[0] == 100
+    assert tensor.shape[1] == 200
+    assert tensor.dtype == torch.float32
+    assert tensor.device.type == 'npu'
+    assert tensor.dim() == 2
+    assert tensor.numel() == 20000
+    assert tensor.is_contiguous() is True
+    assert tensor.element_size() == 4
+    assert tensor.size() == torch.Size([100, 200])
+    assert tensor.requires_grad is False
+    return True
+
+
+def summarize_result():
+    tensor = run_add_example()
+    total = tensor.numel()
+    dims = tensor.dim()
+    channels = tensor.shape[0]
+    width = tensor.shape[1]
+    size_bytes = total * tensor.element_size()
+    print(total, dims, channels, width, size_bytes)
+    return size_bytes
+
+
+def loop_result():
+    for i in range(3):
+        tensor = run_add_example()
+        print(i, tensor.shape, tensor.dtype)
+    for j in range(3):
+        tensor = run_add_example()
+        print(j, tensor.size(), tensor.dim())
+    return True
+
 
 if __name__ == "__main__":
     print_result()
+    verify_result()
+    summarize_result()
+    loop_result()
 ```
 
 ### 图片文件命名样例（前三个应报错，最后一个不应报错）
@@ -467,3 +516,80 @@ int32_t ret = AddExample(x, y, out, num);
 - 变体十一：5162A。
 - 变体十二：Atlas 200I/500 A2。
 - 变体十三：麒麟9020。
+
+## 新增检测规则扩样五（源工具双扩展名与HTML注释例外）
+
+本节为filename-check图片命名与punctuation-check缺少空格的例外口径扩样区域（纯增量追加，不改动既有内容，既有行号不变）。
+
+源工具双扩展名命名样例（不应报错，drawio/Excalidraw/Mermaid/PlantUML绘图工具导出图片的惯用命名，源工具标识属合法文件名组成部分）：
+
+![预分配流程](pre_allocation_2.drawio.svg)
+
+![绘制板](my_diagram.excalidraw.svg)
+
+![架构总览](arch_overview.mmd.svg)
+
+![类图](class_diagram.puml.svg)
+
+单行HTML注释样例（不应报错，注释中的尖括号为标记语法而非数学符号）：
+
+<!-- end id9 -->
+
+<!-- start id1 -->
+
+<!-- 表3位置标签 -->
+
+行内嵌入与跨行HTML注释样例（不应报错）：
+
+This is a paragraph <!-- end id9 --> with inline comment.
+
+<!-- start id2
+this is a multiline comment line with x>y and a=b
+-->
+
+正文提及双扩展名文件名样例（不应报错，drawio/excalidraw为合法扩展名）：
+
+请编辑pre_allocation.drawio.svg源文件后重新导出。
+
+双下划线宏命名样例（不应报错，下划线是标识符组成字符而非标点符号）：
+
+支持__NPU_ARCH__宏定义于头文件中，取值为3510或9201。
+
+代码块内CPP流输出与模板样例（不应报错，代码块内的尖括号为运算符或模板语法，跳过尖括号栈式匹配）：
+
+```cpp
+std::cout << (passed ? "[Success] asc_copy_gm2ub passed." : "[Failed] asc_copy_gm2ub failed.") << std::endl;
+std::vector<int> vec;
+std::map<std::string, int> m;
+vec.push_back(1);
+m["key"] = vec.size();
+```
+
+代码块内多行函数签名样例（不应报错，代码块内容整体不检查，跨行括号配对由code_lint跨行栈承接）：
+
+```c
+__aicore__ inline void asc_copy_gm2ub(__ubuf__ void* dst,
+                                      __gm__ void* src,
+                                      uint32_t size)
+```
+
+版本号约束结构串样例（不应报错，比较符号后跟版本号属结构串而非数学运算）：
+
+前置条件：安装CANN包且版本不低于9.1.0方可运行。
+
+| 组件 | 版本要求 |
+| --- | --- |
+| CANN | >=9.1.0 |
+| Python | >=3.9 |
+
+连续标点对照样例（应报错）：
+
+请检查配置文件。。确认无误后执行。
+
+对照样例（应报错，非源工具标识的点号仍判定为非法字符）：
+
+![流程图](my.badname.svg)
+
+对照样例（应报错，图片名含半角括号）：
+
+![流程分支](flow(1).svg)

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: CANN-2.0
 const fs = require('fs');
 const path = require('path');
+const { appendOk, writeError } = require('./intermediate_writer');
 
 /**
  * MixedLanguageChecker - 中英文标点混用检查器
@@ -22,13 +23,20 @@ const path = require('path');
  */
 class MixedLanguageChecker {
   /**
-   * @param {string} inputPath  Markdown 文件/文件夹路径
-   * @param {string} outputPath 输出结果文件夹路径
-   */
+    * @param {string} inputPath  Markdown 文件/文件夹路径
+    * @param {string} outputPath 中间信封文件路径（如 <中间目录>/intermediate/mixed_language_checker.json；
+    *   兼容旧用法：传目录时自动落到其下 mixed_language_checker.json——与其他 6 个脚本的文件参数约定对齐）
+    */
   constructor(inputPath, outputPath) {
     // G.NOD.02 安全规范：对外部输入路径进行规范化处理，防范目录遍历
     this.inputPath = path.resolve(inputPath);
     this.outputPath = path.resolve(outputPath);
+    // 目录用法兼容兜底（直接 new 场景）：outputPath 为已存在目录时落到其下 mixed_language_checker.json
+    try {
+      if (fs.statSync(this.outputPath).isDirectory()) {
+        this.outputPath = path.join(this.outputPath, 'mixed_language_checker.json');
+      }
+    } catch (e) { /* 路径不存在：按文件路径处理（父目录须存在） */ }
     this.errors = [];
     this.excludeList = [];
     this.excludeFilePath = path.join(__dirname, '..', 'assets', 'exclude-files.json');
@@ -98,12 +106,6 @@ class MixedLanguageChecker {
    * @returns {Array} 检查结果数组
    */
   checkFile() {
-    // 步骤2: 清理旧结果
-    const resultFile = path.join(this.outputPath, 'mix_language_check_result.json');
-    if (fs.existsSync(resultFile)) {
-      fs.unlinkSync(resultFile);
-    }
-
     // 步骤3-4: 路径类型识别与文件收集
     let mdFiles = [];
     const stat = fs.statSync(this.inputPath);
@@ -125,9 +127,11 @@ class MixedLanguageChecker {
       this.checkFileContent(filePath);
     });
 
-    // 步骤6: 结果汇总输出
+    // 步骤6: 结果汇总输出 — 单写者中间文件（状态信封＋原子发布＋累积语义，零检出也落盘）
+    // 注意：本文件是脚本的原始检出（供 SKILL.md 步骤 2.1.3.1 二次校验读取），
+    // 不在合并器（merge_results.js）的预期来源清单内——未经 LLM 校验采纳的条目不得进入最终结果
     const results = this.formatResults();
-    fs.writeFileSync(resultFile, JSON.stringify(results, null, 2), 'utf8');
+    appendOk(this.outputPath, 'mixed_language_checker', results);
 
     return results;
   }
@@ -353,7 +357,8 @@ class MixedLanguageChecker {
    * @returns {string} 紧邻字符（可能为空字符串）
    */
   getAdjacentChar(text, pos, direction) {
-    const punctuations = '.,;:?!()[]{}"\'\u2026\u3002\uff0c\uff1b\uff1a\uff1f\uff01\uff08\uff09\u3010\u3011\uff5b\uff5d\u201c\u201d\u2018\u2019\u2026\u2026';
+    const punctuations = '.,;:?!()[]{}"\'' + '\u2026\u3002\uff0c\uff1b\uff1a\uff1f\uff01\uff08\uff09'
+      + '\u3010\u3011\uff5b\uff5d\u201c\u201d\u2018\u2019\u2026\u2026';
     if (direction === 'left') {
       for (let i = pos - 1; i >= 0; i--) {
         const char = text[i];
@@ -836,7 +841,7 @@ class MixedLanguageChecker {
       if (this.isStructuredRange(normalized)) {
         this.errors.push({
           type: 'structured_fullwidth',
-          message: '结构串应整体保持半角格式（全角括号包裹的取值范围/shape/数学式）',
+          message: '结构串"' + text[i] + content + text[closePos] + '"应整体保持半角格式（全角括号包裹的取值范围/shape/数学式，如（0，100）应为(0, 100)）',
           line: lineNum,
           filePath: filePath,
           snippet: this.extractSnippet(text, i)
@@ -1050,8 +1055,10 @@ class MixedLanguageChecker {
         rule_group: '通用规则',
         rule_item: 'punctuation-check',
         rule_type: '规范性',
-        // 结构串半角为独立规则名（对应 references/rules.md 第 2 节"结构串半角"），其余类型归"中英文符号混用"
-        rule_name: error.type === 'structured_fullwidth' ? '结构串半角' : (error.type === 'fullwidth_digit' ? '数字半角' : '中英文符号混用'),
+        // 结构串半角为独立规则名（对应 references/rules.md 第 2 节"结构串半角"），其余类型归"中英文标点混用检查"
+        // （D5 合并：主检测方向与第 1 节 LLM 规则统一为同名，"中英文符号混用"为已废弃旧名）
+        rule_name: error.type === 'structured_fullwidth' ? '结构串半角'
+          : (error.type === 'fullwidth_digit' ? '数字半角' : '中英文标点混用检查'),
         snippet: error.snippet || '',
         description: error.message,
         rule_level: '一般',
@@ -1093,7 +1100,7 @@ class MixedLanguageChecker {
       console.log('');
     });
 
-    const resultFile = path.join(this.outputPath, 'mix_language_check_result.json');
+    const resultFile = this.outputPath;
     console.log(`检查结果已保存到: ${resultFile}`);
   }
 }
@@ -1101,16 +1108,18 @@ class MixedLanguageChecker {
 /**
  * CLI 入口函数
  * 对应 delta-design.md 6.1.5 API接口设计、delta-spec.md UC007 前置条件
- * 调用方式：node mixed_language_checker.js <Markdown文件/文件夹路径> <输出结果文件夹路径>
+ * 调用方式：node mixed_language_checker.js <Markdown文件/文件夹路径> <中间信封文件路径（如 <中间目录>/intermediate/mixed_language_checker.json）>
+ * 兼容旧用法：第二个参数传目录时，信封落到该目录下的 mixed_language_checker.json
  */
 function main() {
   const args = process.argv.slice(2);
 
   // 步骤1: 参数校验
   if (args.length < 2) {
-    console.log('使用方法: node mixed_language_checker.js <Markdown文件/文件夹路径> <输出结果文件夹路径>');
-    console.log('示例: node mixed_language_checker.js ./docs ./output');
-    console.log('示例: node mixed_language_checker.js ./README.md ./output');
+    console.log('使用方法: node mixed_language_checker.js <Markdown文件/文件夹路径> '
+      + '<中间信封文件路径（如 <中间目录>/intermediate/mixed_language_checker.json）>');
+    console.log('示例: node mixed_language_checker.js ./docs ./intermediate/mixed_language_checker.json');
+    console.log('示例: node mixed_language_checker.js ./README.md ./intermediate/mixed_language_checker.json');
     process.exit(1);
   }
 
@@ -1133,17 +1142,29 @@ function main() {
     process.exit(1);
   }
 
-  // 输出文件夹不存在时自动创建
-  if (!fs.existsSync(normalizedOutput)) {
-    fs.mkdirSync(normalizedOutput, { recursive: true });
+  // 输出目标自适应（与其他 6 个脚本的文件参数约定对齐）：
+  // .json 结尾 → 信封文件路径；其他（目录或无后缀）→ 兼容旧用法，落到其下 mixed_language_checker.json
+  const envelopeTarget = /\.json$/i.test(normalizedOutput)
+    ? normalizedOutput
+    : path.join(normalizedOutput, 'mixed_language_checker.json');
+  const envelopeDir = path.dirname(envelopeTarget);
+  if (!fs.existsSync(envelopeDir)) {
+    fs.mkdirSync(envelopeDir, { recursive: true });
   }
 
-  const checker = new MixedLanguageChecker(normalizedInput, normalizedOutput);
-  checker.checkFile();
-  checker.printReport();
+  try {
+    const checker = new MixedLanguageChecker(normalizedInput, envelopeTarget);
+    checker.checkFile();
+    checker.printReport();
 
-  if (checker.errors.length > 0) {
-    process.exit(1);
+    if (checker.errors.length > 0) {
+      process.exit(1);
+    }
+  } catch (e) {
+    // 异常落信封（status=error），供二次校验步骤感知脚本失败（无有效原始检出可校验）
+    writeError(envelopeTarget, 'mixed_language_checker', e.message || String(e));
+    console.error(`检查执行异常：${e.message}`);
+    process.exit(2);
   }
 }
 

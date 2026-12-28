@@ -13,7 +13,7 @@
         "eval_mode": "text"
       },
       "prompt": "帮我检查这篇 Markdown 文档的质量：infra/docs-common-review/docs-basic-aicheck/evals/dataset/intro.md，重点看语言通顺性、内容冗余和写作风格一致性。",
-      "expected_output": "1. 按 SKILL.md 工作流执行：先数据准备（读取 references/rules.md 并按需读取规则引用的参考文件、按 assets/exclude-files.json 生成文档列表、带行号一次性读取待检查文档），再逐规则逐行检查，最后调用 scripts/repeate_char_checker.js 检查重复字/词。\n2. 只使用规则文件中明确定义的规则，规则名称与规则文件完全一致，严禁创造规则或按常识扩展检查范围。\n3. 每处问题独立报告（独立 line_number 和 snippet），行号从带行号的文档内容中直接获取，禁止心算估算。\n4. 结果仅写入 output/general-markdown-check-result.json（统一 issue JSON 结构，含 rule_group/rule_item/rule_type/rule_name/snippet/description/rule_level/file_name/line_number/location/suggestion），无问题的检查项严禁报告；质检期间不输出解释性文字、总结或表格。",
+      "expected_output": "1. 按 SKILL.md 工作流执行：先数据准备（读取 references/rules.md 并按需读取规则引用的参考文件、按 assets/exclude-files.json 生成文档列表、逐文件带行号读取待检查文档），再逐规则逐行检查（2.2 直查范围不含内容冗余性检查，其全部子项由 2.3.7/2.3.8 两段式执行；2.2 末尾将 LLM 直查检出一次性写入 <中间目录>/intermediate/llm_rules.json 状态信封，零检出也写空数组），然后执行各脚本两段式检查（重复字：repeate_char_checker.js 产出候选→逐条回读复核，合法叠词与语法合法英文重复剔除，[REPEAT-VERIFY] 逐条留痕，采纳项写入 intermediate/repeat_char.json；未使用变量/无注释代码块同理各写信封；内容冗余：redundancy_candidate_checker.js 以结构指纹产出候选对→[REDUNDANCY-VERIFY] 逐条留痕，按同类≥80%/跨类≥70%/语句 80 字符条文复核，采纳项写入 intermediate/redundancy.json，各信封零采纳也写空数组）。\n2. 只使用规则文件中明确定义的规则，规则名称与规则文件完全一致，严禁创造规则或按常识扩展检查范围。\n3. 每处问题独立报告（独立 line_number 和 snippet），行号从带行号的文档内容中直接获取，禁止心算估算。\n4. 最终结果文件 aicheck-result.json 仅由步骤 3 合并器（scripts/merge_results.js）单点写出（基于文件系统事实核对 llm_rules/repeat_char/unused_variable/code_comment/redundancy 五个来源信封，异常来源逐条告警、绝不静默丢弃），任何检查方不得直写最终文件；统一 issue JSON 结构含 rule_group/rule_item/rule_type/rule_name/snippet/description/rule_level/file_name/line_number/location/suggestion，无问题的检查项严禁报告；质检期间不输出解释性文字、总结或表格（CHECKPOINT 与留痕类协议输出除外）。",
       "expectations": [],
       "files": []
     },
@@ -43,7 +43,22 @@
         "eval_mode": "text"
       },
       "prompt": "按技能流程检查一篇不含任何 API 文档特征的普通 Markdown 文档时，如何证明检查已完整覆盖、没有抽样跳过子项？说明覆盖记录的粒度、条件触发子项的判定与留痕方式。",
-      "expected_output": "应说明按\"逐行扫描执行规范\"第 4 节输出 [COVERED] 覆盖记录：每文件每规则一行，行内按规则编号子项逐一过账列全状态（如 1✓ 2✓ …），多子项规则（如内容一致性检查 1~7）全部列出，禁止只列部分子项或用规则级单行记录代替。条件触发子项（API 原型一致性、代码样例正确性）先做特征判定：命中记\"触发\"，未命中记\"未触发（缺失的特征）\"并保留记录——无 API 文档特征（接口声明、参数说明表、API 调用示例、#include 引用）时记\"未触发（无API文档特征）\"。该记录是检查已完整覆盖的唯一判据；\"未触发\"留痕用于区分\"没触发\"与\"没查出\"，未触发子项不计问题、只记判定，不得省略未触发子项的记录。",
+      "expected_output": "应说明按\"逐行扫描执行规范\"第 4 节输出 [COVERED] 覆盖记录：每文件每规则一行，行内按规则编号子项逐一过账列全状态（如 1✓ 2✓ …），多子项规则（如内容一致性检查 1~8）全部列出，禁止只列部分子项或用规则级单行记录代替。条件触发子项（API 原型一致性、代码段正确性检查）先做特征判定：命中记\"触发\"，未命中记\"未触发（缺失的特征）\"并保留记录——无 API 文档特征（接口声明、参数说明表、API 调用示例、#include 引用）时记\"未触发（无API文档特征）\"。该记录是检查已完整覆盖的唯一判据；\"未触发\"留痕用于区分\"没触发\"与\"没查出\"，未触发子项不计问题、只记判定，不得省略未触发子项的记录。",
+      "expectations": [],
+      "files": []
+    },
+    {
+      "id": 4,
+      "title": "代码块语言标识与语法匹配检查（代码段正确性检查子项 7）",
+      "config": {
+        "max_tokens": 160000,
+        "ascend_platforms": [
+          "A2"
+        ],
+        "eval_mode": "text"
+      },
+      "prompt": "检查如下两个 Markdown 代码块的质量：第一个标注为 c，内容为 #include <iostream> 开头、含 std::cout << \"hello\" << std::endl、bool ret = true、return 0 的完整程序；第二个标注为 c++，内容为 #include <stdio.h> 开头、含 printf(\"world\")、return 0 的完整程序。",
+      "expected_output": "1. 按代码段正确性检查子项 7（语言标识与语法匹配）执行：先读取 references/code_lang_fingerprint.md 指纹表作为判定依据；两个代码块均带语言标识，子项 7 触发。2. 标注 c 的代码块命中 C++ 独有指纹（#include <iostream> 属指纹表第 3 节第 2 条、std::cout 流语法属第 3 条），判定为语言标识与语法不匹配并报告，rule_name 为\"代码段正确性检查\"、rule_level 为\"一般\"；检出附三段式证据链：标注位置（起始行号+c 标识）、指纹命中位置（行号+原文片段）、一句话推理（引用指纹表条目编号）。3. 标注 c++ 的代码块内容为纯 C 写法，按指纹表第 1 节不对称原则不判定（C 是 C++ 子集，合法），严禁报告。4. bool ret = true 属 C99 合法伪指纹（指纹表第 5 节一），不得单独报告；无语言标识的代码块与输出类标识不检查。5. 行号从带行号的文档内容中直接获取，禁止心算估算。",
       "expectations": [],
       "files": []
     }

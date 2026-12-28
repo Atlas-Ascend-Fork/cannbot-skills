@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: CANN-2.0
 const fs = require('fs');
 const path = require('path');
+const { writeOk, writeError } = require('./intermediate_writer');
 
 /**
- * CatalogNumChecker - 目录层级检查器
+ * CatalogNumChecker - 章节规范检查器
  *
- * 检查 Markdown 文档内容中标题层级与标题序号问题：
+ * 检查 Markdown 文档内容中标题层级、标题序号与空章节问题：
  * 1. 标题层级不超过 4 层（即最多 ####）：
  *    出现 #####（5级）、######（6级）标题为违规
  * 2. 标题手工序号检查（依据《文档写作规范》"标题"：标题中不能手工添加序号）：
  *    如 "## 1. 安装CANN" 应改为 "## 安装CANN"、"## 1、安装" 应去掉 "1、"、
  *    "### 2.1.3 概述" 应去掉 "2.1.3"
+ * 3. 空章节检查：章节标题下无任何内容且无子章节判定为空章节（仅有子章节的
+ *    容器型章节不算空章节；代码块计为内容，HTML 注释不计为内容）
  *
  * 参考：markdown-punctuation-quality-checker/scripts/path_checker.js (PathChecker)
  */
@@ -27,7 +30,8 @@ class CatalogNumChecker {
     this.excludeList = [];
     this.suggestions = {
       heading_level_exceeded: '文档内目录层级不能超过4层',
-      heading_manual_numbering: '标题中不能手工添加序号，请删除序号（如将"## 1. 安装CANN"改为"## 安装CANN"）'
+      heading_manual_numbering: '标题中不能手工添加序号，请删除序号（如将"## 1. 安装CANN"改为"## 安装CANN"）',
+      empty_section: '章节内容不能为空，请补充章节内容，或删除该空章节标题（仅有子章节的容器型章节不算空章节）'
     };
   }
 
@@ -58,32 +62,10 @@ class CatalogNumChecker {
       this.checkCatalogNum(filePath);
     });
 
-    // 步骤6: 结果汇总输出 — 仅当发现问题时合并追加到总JSON文件
+    // 步骤6: 结果落盘 — 单写者中间文件（状态信封＋原子发布）
+    // 零检出也写入 findings:[]，"文件存在"即"检查完成"；异常感知由合并器基于文件系统事实执行
     const results = this.formatResults();
-    if (results.length > 0) {
-      // 确保总JSON文件的父目录存在
-      const parentDir = path.dirname(this.totalJsonPath);
-      if (!fs.existsSync(parentDir)) {
-        fs.mkdirSync(parentDir, { recursive: true });
-      }
-
-      // 读取总JSON文件：文件存在且非空 → 解析为数组；否则从空数组开始
-      let existingResults = [];
-      if (fs.existsSync(this.totalJsonPath)) {
-        const fileContent = fs.readFileSync(this.totalJsonPath, 'utf8').trim();
-        if (fileContent) {
-          try {
-            existingResults = JSON.parse(fileContent);
-          } catch (e) {
-            existingResults = [];
-          }
-        }
-      }
-
-      // 合并：追加本次检查结果
-      const merged = [...existingResults, ...results];
-      fs.writeFileSync(this.totalJsonPath, JSON.stringify(merged, null, 2), 'utf8');
-    }
+    writeOk(this.totalJsonPath, 'section_checker', results);
 
     return results;
   }
@@ -151,6 +133,9 @@ class CatalogNumChecker {
 
         this.checkHeadingLevel(line, lineNum + 1, filePath);
       });
+
+      // 空章节检查（独立状态机：识别代码块、HTML 注释与子章节）
+      this.checkEmptySections(lines, filePath);
     } catch (e) {
       // 单文件读取失败，跳过该文件继续检查
     }
@@ -193,12 +178,105 @@ class CatalogNumChecker {
     if (manualNumberingRe.test(line)) {
       this.errors.push({
         type: 'heading_manual_numbering',
-        message: '标题中不能手工添加序号，请删除标题开头的序号',
+        message: '标题"' + line.trim() + '"手工添加了序号，请删除标题开头的序号',
         line: lineNum,
         filePath: filePath,
         headingSnippet: line.trim()
       });
     }
+  }
+
+  /**
+   * 空章节检查：章节标题下无任何内容且无子章节判定为空章节
+   * 判定口径：
+   * - 章节区域 = 标题行之后，至下一个任意级别标题（代码块外的标题）或文件末尾
+   * - 区域内存在可见内容（正文/列表/表格/代码块/图片等非空行）→ 非空
+   * - 区域内出现更深级别标题（子章节）→ 容器型章节，非空
+   * - HTML 注释（含产品 npu 标签）不计为可见内容；代码块整体计为内容
+   * - 代码块内的 # 行不识别为标题
+   * @param {string[]} lines  文件全部行
+   * @param {string} filePath
+   */
+  checkEmptySections(lines, filePath) {
+    const headingRe = /^ {0,3}(#{1,6})(\s|$)/;
+    let inCodeBlock = false;
+    let codeFence = null;
+    let inHtmlComment = false;
+    let current = null; // 当前未闭合章节：{ line, level, snippet, hasContent, hasChild }
+
+    const finalizeSection = (section) => {
+      if (section && !section.hasContent && !section.hasChild) {
+        this.errors.push({
+          type: 'empty_section',
+          message: '章节"' + section.snippet + '"内容为空：标题下无任何内容且无子章节',
+          line: section.line,
+          filePath: filePath,
+          headingSnippet: section.snippet
+        });
+      }
+    };
+
+    lines.forEach((line, index) => {
+      const trimmed = line.trim();
+
+      // 代码块内：仅识别闭合围栏（字符类型一致且长度不小于开始标记），其余行为内容（开始围栏已标记）
+      if (inCodeBlock) {
+        const closeMatch = trimmed.match(/^(`{3,}|~{3,})/);
+        if (closeMatch && closeMatch[1][0] === codeFence[0] && closeMatch[1].length >= codeFence.length) {
+          inCodeBlock = false;
+          codeFence = null;
+        }
+        return;
+      }
+
+      // 代码块开始围栏：计为当前章节的内容
+      const fenceMatch = trimmed.match(/^(`{3,}|~{3,})/);
+      if (fenceMatch && !inHtmlComment) {
+        inCodeBlock = true;
+        codeFence = fenceMatch[1];
+        if (current) current.hasContent = true;
+        return;
+      }
+
+      // HTML 注释不计为可见内容（含产品 npu 标签），跨行注释跟踪其开闭
+      if (inHtmlComment) {
+        if (trimmed.includes('-->')) {
+          inHtmlComment = false;
+          const tail = trimmed.split('-->').pop().trim();
+          if (tail && current) current.hasContent = true;
+        }
+        return;
+      }
+      if (trimmed.startsWith('<!--')) {
+        const endIdx = trimmed.indexOf('-->');
+        if (endIdx === -1) {
+          inHtmlComment = true;
+        } else {
+          const tail = trimmed.slice(endIdx + 3).trim();
+          if (tail && current) current.hasContent = true;
+        }
+        return;
+      }
+
+      // 空行不构成内容
+      if (trimmed === '') return;
+
+      // 标题：关闭上一个章节（更深级别标记为容器型章节），开启新章节
+      const match = line.match(headingRe);
+      if (match) {
+        if (current) {
+          if (match[1].length > current.level) current.hasChild = true;
+          finalizeSection(current);
+        }
+        current = { line: index + 1, level: match[1].length, snippet: trimmed, hasContent: false, hasChild: false };
+        return;
+      }
+
+      // 可见内容
+      if (current) current.hasContent = true;
+    });
+
+    finalizeSection(current);
   }
 
   /**
@@ -213,14 +291,13 @@ class CatalogNumChecker {
       const fileName = path.basename(filePath);
       const absolutePath = path.resolve(filePath);
       const location = `${absolutePath.replace(/\\/g, "/")}:${error.line}`;
-      // 层级超限类 → "单md层级合法"；手工序号类 → "标题手工序号"（对应 references/rules.md 第 2 节）
-      const isManualNumbering = error.type === 'heading_manual_numbering';
+      // 层级与手工序号统一归 "章节规范"（对应 references/rules.md 第 2 节）
 
       return {
         rule_group: '通用规则',
         rule_item: 'compliance-check',
         rule_type: '规范性',
-        rule_name: isManualNumbering ? '标题手工序号' : '单md层级合法',
+        rule_name: '章节规范',
         snippet: error.headingSnippet || '',
         description: error.message,
         rule_level: '提示',
@@ -270,15 +347,15 @@ class CatalogNumChecker {
 /**
  * CLI 入口函数
  * 对应 delta-design.md 6.1.5 API接口设计
- * 调用方式：node catalog_num_checker.js <Markdown文件/文件夹路径> <检查结果总JSON文件绝对路径>
+ * 调用方式：node section_checker.js <Markdown文件/文件夹路径> <检查结果总JSON文件绝对路径>
  */
 function main() {
   const args = process.argv.slice(2);
 
   if (args.length < 2) {
-    console.log('使用方法: node catalog_num_checker.js <Markdown文件/文件夹路径> <检查结果总JSON文件绝对路径>');
-    console.log('示例: node catalog_num_checker.js ./docs ./output/total_result.json');
-    console.log('示例: node catalog_num_checker.js ./README.md ./output/total_result.json');
+    console.log('使用方法: node section_checker.js <Markdown文件/文件夹路径> <检查结果总JSON文件绝对路径>');
+    console.log('示例: node section_checker.js ./docs ./output/total_result.json');
+    console.log('示例: node section_checker.js ./README.md ./output/total_result.json');
     process.exit(1);
   }
 
@@ -307,12 +384,18 @@ function main() {
     fs.mkdirSync(parentDir, { recursive: true });
   }
 
-  const checker = new CatalogNumChecker(normalizedInput, normalizedJsonPath);
-  checker.checkFile();
-  checker.printReport();
+  try {
+    const checker = new CatalogNumChecker(normalizedInput, normalizedJsonPath);
+    checker.checkFile();
+    checker.printReport();
 
-  if (checker.errors.length > 0) {
-    process.exit(1);
+    if (checker.errors.length > 0) {
+      process.exit(1);
+    }
+  } catch (e) {
+    writeError(normalizedJsonPath, 'section_checker', e.message || String(e));
+    console.error(`检查执行异常：${e.message}`);
+    process.exit(2);
   }
 }
 

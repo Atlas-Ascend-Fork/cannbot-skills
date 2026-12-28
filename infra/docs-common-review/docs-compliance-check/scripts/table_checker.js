@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: CANN-2.0
 const fs = require('fs');
 const path = require('path');
+const { writeOk, writeError } = require('./intermediate_writer');
 
 /**
  * NullCellChecker - 表格空单元格与列数检查器
@@ -33,8 +34,28 @@ class NullCellChecker {
       markdown_empty_cell: '表格单元格不能为空',
       html_empty_cell: '表格单元格不能为空',
       markdown_column_exceeded: '表格列数不能超过9列，建议拆分表格或重构内容',
-      html_column_exceeded: '表格列数不能超过9列，建议拆分表格或重构内容'
+      html_column_exceeded: '表格列数不能超过9列，建议拆分表格或重构内容',
+      md_backtick: 'HTML 表格内 Markdown 语法不被解析，行内代码请改用 <code> 标签（代码块请移出表格）',
+      md_emphasis: 'HTML 表格内 Markdown 语法不被解析，强调请改用 <em>/<strong> 标签',
+      md_list: 'HTML 表格内 Markdown 语法不被解析，列表请改用 <ul>/<ol>/<li> 标签',
+      md_link: 'HTML 表格内 Markdown 语法不被解析，链接/图片请改用 <a href="...">/<img src="..."> 标签',
+      md_alert: '提示块标记在 HTML 表格内不会被渲染成提示框，请移出表格或改用等效 HTML 结构',
+      md_blockquote: '引用块在 HTML 表格内不会被渲染，请移出表格或改用等效 HTML 结构',
+      md_formula: 'HTML 表格内 $ 公式是否解析取决于平台实现，请确认平台支持，否则改用 MathML 或平台公式嵌入方式'
     };
+    // HTML 表格内 Markdown 语法混用检测模式（<table> 属块级 HTML，内部 MD 语法不被解析）
+    this.mdSyntaxPatterns = [
+      // 反引号：成对代码跨度（`code`）合并为一条，孤立反引号（会破坏列分隔）单报
+      { type: 'md_backtick', pattern: /`(?:[^`\n]*`)?/g, desc: '反引号（行内代码/代码块语法）' },
+      // 星号强调：排除词内星号（M*N*K、2*3*4 等乘法/通配写法不是强调语法）
+      { type: 'md_emphasis', pattern: /(?<![A-Za-z0-9_])\*[^*\s][^*]*\*(?![A-Za-z0-9_])/g, desc: '星号强调（*斜体*/**粗体**）' },
+      { type: 'md_list', pattern: /^[ \t]*[-*][ \t]+\S|^[ \t]*\d+\.[ \t]+\S/gm, desc: '列表标记（- /* /数字.）' },
+      { type: 'md_link', pattern: /!?\[[^\]\n]*\]\([^)\n]*\)/g, desc: '链接/图片语法（[text](url)/![alt](url)）' },
+      { type: 'md_alert', pattern: /\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]/gi, desc: '提示块标记（[!NOTE] 等）' },
+      { type: 'md_blockquote', pattern: /^[ \t]*>[ \t]+\S/gm, desc: '引用块标记（>）' },
+      // 公式定界符：内容首尾不得为空格（排除 "$5 to $10" 价格区间类文本）
+      { type: 'md_formula', pattern: /\$\$[^$\n]+?\$\$|\$(?:[^\s$][^$\n]*[^\s$\n]|[^\s$])\$/g, desc: '公式定界符（$...$）' }
+    ];
   }
 
   /**
@@ -64,32 +85,10 @@ class NullCellChecker {
       this.checkNullCell(filePath);
     });
 
-    // 步骤7-8: 结果汇总输出（追加合并到总JSON文件）
+    // 步骤7-8: 结果落盘 — 单写者中间文件（状态信封＋原子发布）
+    // 零检出也写入 findings:[]，"文件存在"即"检查完成"；异常感知由合并器基于文件系统事实执行
     const results = this.formatResults();
-    if (results.length > 0) {
-      // 确保总JSON文件的父目录存在
-      const parentDir = path.dirname(this.totalJsonPath);
-      if (!fs.existsSync(parentDir)) {
-        fs.mkdirSync(parentDir, { recursive: true });
-      }
-
-      // 读取总JSON文件：文件存在且非空 → 解析为数组；否则从空数组开始
-      let existingResults = [];
-      if (fs.existsSync(this.totalJsonPath)) {
-        const fileContent = fs.readFileSync(this.totalJsonPath, 'utf8').trim();
-        if (fileContent) {
-          try {
-            existingResults = JSON.parse(fileContent);
-          } catch (e) {
-            existingResults = [];
-          }
-        }
-      }
-
-      // 合并：追加本次检查结果
-      const merged = [...existingResults, ...results];
-      fs.writeFileSync(this.totalJsonPath, JSON.stringify(merged, null, 2), 'utf8');
-    }
+    writeOk(this.totalJsonPath, 'table_checker', results);
 
     return results;
   }
@@ -176,9 +175,10 @@ class NullCellChecker {
         processedLines.push(line);
       });
 
-      // 对完整文本执行 HTML 表格检查（支持多行 <td>/<th> 元素）
-      const fullText = processedLines.join('\n');
-      this.checkHtmlTable(fullText, filePath);
+    // 对完整文本执行 HTML 表格检查（支持多行 <td>/<th> 元素）
+    const fullText = processedLines.join('\n');
+    this.checkHtmlTable(fullText, filePath);
+    this.checkHtmlTableMarkdownSyntax(fullText, filePath);
     } catch (e) {
       // 单文件读取失败，跳过该文件继续检查其他文件（Scenario 13）
     }
@@ -248,10 +248,10 @@ class NullCellChecker {
     cells.forEach((cell, index) => {
       const cellTrimmed = cell.trim();
       if (cellTrimmed === '') {
-        // 空单元格或仅含空格的单元格
+        // 空单元格或仅含空格的单元格（列号参与描述便于定位）
         this.errors.push({
           type: 'markdown_empty_cell',
-          message: 'Markdown 表格单元格为空',
+          message: 'Markdown 表格第' + (index + 1) + '列单元格为空',
           line: lineNum,
           filePath: filePath,
           snippet: line.trim()
@@ -285,7 +285,7 @@ class NullCellChecker {
         const snippet = match[0].split('\n')[0];
         this.errors.push({
           type: 'html_empty_cell',
-          message: 'HTML 表格 td 元素为空',
+          message: 'HTML 表格<td>单元格内容为空',
           line: lineNum,
           filePath: filePath,
           snippet: snippet
@@ -301,7 +301,7 @@ class NullCellChecker {
         const snippet = match[0].split('\n')[0];
         this.errors.push({
           type: 'html_empty_cell',
-          message: 'HTML 表格 th 元素为空',
+          message: 'HTML 表格<th>表头单元格内容为空',
           line: lineNum,
           filePath: filePath,
           snippet: snippet
@@ -330,6 +330,43 @@ class NullCellChecker {
   }
 
   /**
+   * 规则5：HTML 表格内 Markdown 语法混用检查
+   * <table> 属块级 HTML，多数解析器不处理其内部的 Markdown 语法——写了会
+   * 原样显示（反引号/星号/链接标记）或破坏表格结构（孤立反引号致列分隔错位）。
+   * 单元格内应使用 HTML 等效标签（<code>/<strong>/<em>/<ul>/<ol>/<li>/<a>/<img>）。
+   * 实现要点：HTML 标签掩码为等长空白（保留换行与列偏移），只扫描文本内容——
+   * 既避免属性值误判，又使行首列表/引用标记在单行单元格（<td>- item</td>）中可判。
+   * @param {string} text  完整文本（代码段行已替换为空行）
+   * @param {string} filePath
+   */
+  checkHtmlTableMarkdownSyntax(text, filePath) {
+    const tableRegex = /<table[^>]*>([\s\S]*?)<\/table>/gi;
+    let tableMatch;
+    while ((tableMatch = tableRegex.exec(text)) !== null) {
+      const region = tableMatch[1];
+      const regionOffset = tableMatch.index + tableMatch[0].indexOf(region);
+      // 掩码 HTML 标签为等长空白（换行保留），保持区域内的行结构与列偏移
+      const maskedRegion = region.replace(/<[^>]*>/g, (tag) => tag.replace(/[^\n]/g, ' '));
+
+      for (const p of this.mdSyntaxPatterns) {
+        p.pattern.lastIndex = 0;
+        let m;
+        while ((m = p.pattern.exec(maskedRegion)) !== null) {
+          const absolute = regionOffset + m.index;
+          const lineNum = text.substring(0, absolute).split('\n').length;
+          this.errors.push({
+            type: p.type,
+            message: p.desc + '（HTML 表格内 Markdown 语法不被解析，会原样显示或破坏表格结构）',
+            line: lineNum,
+            filePath: filePath,
+            snippet: m[0].split('\n')[0]
+          });
+        }
+      }
+    }
+  }
+
+  /**
    * 格式化输出结果
    * 将 errors 数组转换为指定的 JSON 结构（11字段），生成 location 字段
    * 对应 delta-spec.md UC004 输出格式、delta-design.md DD-005
@@ -341,14 +378,13 @@ class NullCellChecker {
       const fileName = path.basename(filePath);
       const absolutePath = path.resolve(filePath);
       const location = `${absolutePath.replace(/\\/g, "/")}:${error.line}`;
-      // 空单元格类 → "table规范"；列数超限类 → "表格列数超限"（对应 references/rules.md 第 2 节）
-      const isColumnExceeded = error.type === 'markdown_column_exceeded' || error.type === 'html_column_exceeded';
+      // 空单元格与列数超限统一归 "table规范"（对应 references/rules.md 第 2 节）
 
       return {
         rule_group: '通用规则',
         rule_item: 'compliance-check',
         rule_type: '规范性',
-        rule_name: isColumnExceeded ? '表格列数超限' : 'table规范',
+        rule_name: 'table规范',
         snippet: error.snippet || '',
         description: error.message,
         rule_level: '一般',
@@ -399,16 +435,16 @@ class NullCellChecker {
 /**
  * CLI 入口函数
  * 对应 delta-design.md 6.1.5 API接口设计、delta-spec.md Scenario 9
- * 调用方式：node null_cell_checker.js <Markdown文件/文件夹路径> <检查结果总JSON文件绝对路径>
+ * 调用方式：node table_checker.js <Markdown文件/文件夹路径> <检查结果总JSON文件绝对路径>
  */
 function main() {
   const args = process.argv.slice(2);
 
   // 步骤1: 参数校验（Scenario 9）
   if (args.length < 2) {
-    console.log('使用方法: node null_cell_checker.js <Markdown文件/文件夹路径> <检查结果总JSON文件绝对路径>');
-    console.log('示例: node null_cell_checker.js ./docs ./output/total_result.json');
-    console.log('示例: node null_cell_checker.js ./README.md ./output/total_result.json');
+    console.log('使用方法: node table_checker.js <Markdown文件/文件夹路径> <检查结果总JSON文件绝对路径>');
+    console.log('示例: node table_checker.js ./docs ./output/total_result.json');
+    console.log('示例: node table_checker.js ./README.md ./output/total_result.json');
     process.exit(1);
   }
 
@@ -437,12 +473,18 @@ function main() {
     fs.mkdirSync(parentDir, { recursive: true });
   }
 
-  const checker = new NullCellChecker(normalizedInput, normalizedTotalJson);
-  checker.checkFile();
-  checker.printReport();
+  try {
+    const checker = new NullCellChecker(normalizedInput, normalizedTotalJson);
+    checker.checkFile();
+    checker.printReport();
 
-  if (checker.errors.length > 0) {
-    process.exit(1);
+    if (checker.errors.length > 0) {
+      process.exit(1);
+    }
+  } catch (e) {
+    writeError(normalizedTotalJson, 'table_checker', e.message || String(e));
+    console.error(`检查执行异常：${e.message}`);
+    process.exit(2);
   }
 }
 

@@ -19,8 +19,8 @@
 
 ## 产物
 
-- 最终产物：`<产物目录>/docs-common-review-result.json`（+用户选择导出的 csv/md）。产物目录 = 待检文档同级 `output/`（规则见 SKILL.md 输出节）。
-- 中间产物：`<项目根>/output/` 下的分项结果文件与 `timing/` 计时目录，收尾时清理（见 SKILL.md 通用收尾）。
+- 最终产物：`<skill_base>/output/docs-common-review-result.json`（+用户选择导出的 csv/md；单槽覆盖，规则见 SKILL.md 输出节）。
+- 中间产物：会话工作区 `$WORKSPACE`（各分项结果文件、`timing/`、`temp/`），收尾时整体删除（见 SKILL.md 通用收尾）。
 
 ## 执行流程
 
@@ -28,7 +28,7 @@
 
 ### 第 1 步：输入解析
 
-同门禁模式第 1 步（四种形态；工作区预清理与预创建命令见门禁模式第 1 步，先于 auto_temp.md 落盘执行；内容先落盘 `<项目根>/output/temp/auto_temp.md`；目录展开排除 `output/`；确定项目根目录与产物目录）。
+同门禁模式第 1 步（四种形态；会话工作区创建命令见门禁模式第 1 步，先于 auto_temp.md 落盘执行；内容先落盘 `$WORKSPACE/temp/auto_temp.md`；目录展开排除 `output/`；确定项目根目录与产物位置）。
 
 - 输出 `[CHECKPOINT: 输入解析完成]`
 
@@ -55,19 +55,19 @@ T0=$(date +%s%3N)
 node <skill_base>/docs-tool-based-check/scripts/run_check.js \
   --targets="<目标清单>" \
   --checks=<检查项> \
-  --output="<项目根>/output/tool-based-<检查项>-result.json"
+  --output="$WORKSPACE/tool-based-<检查项>-result.json"
 T1=$(date +%s%3N)
-mkdir -p "<项目根>/output/timing" && echo "<检查项> $((T1-T0))" > "<项目根>/output/timing/<检查项>.txt"
+mkdir -p "$WORKSPACE/timing" && echo "<检查项> $((T1-T0))" > "$WORKSPACE/timing/<检查项>.txt"
 ```
 
 **filename 调用模板**（`<序号>` 从 1 起，每目标一条 Bash；该脚本每次运行会删除并重建结果文件，多目标必须各用独立输出目录）：
 
 ```bash
 T0=$(date +%s%3N)
-mkdir -p "<项目根>/output/filename-<序号>" "<项目根>/output/timing"
-node <skill_base>/docs-filename-check/docs-filename-check.js "<目标>" "<项目根>/output/filename-<序号>"
+mkdir -p "$WORKSPACE/filename-<序号>" "$WORKSPACE/timing"
+node <skill_base>/docs-filename-check/docs-filename-check.js "<目标>" "$WORKSPACE/filename-<序号>"
 T1=$(date +%s%3N)
-echo "filename-check-<序号> $((T1-T0))" > "<项目根>/output/timing/filename-check-<序号>.txt"
+echo "filename-check-<序号> $((T1-T0))" > "$WORKSPACE/timing/filename-check-<序号>.txt"
 ```
 
 - **计时文件为硬性产物**：`timing/filename-check-<序号>.txt` 与结果目录同为该目标执行的组成部分，禁止省略；目标多于 5 个合并为一条 Bash 顺序执行时，每个目标仍须独立落盘各自的计时文件（模板内的 mkdir / T0 / T1 / echo 随目标逐段重复）。
@@ -83,6 +83,7 @@ echo "filename-check-<序号> $((T1-T0))" > "<项目根>/output/timing/filename-
 - 待检查对象：<目标，多值逗号分隔>
 - 项目根目录：<项目根>
 - 检查范围：全部检查（无需向用户询问范围）
+- 输出目录：<会话工作区绝对路径>（主结果文件与中间文件均写入该目录）
 完成后必须返回**非空回执**：结果文件路径与检出问题总数（检出 0 条时仍须落盘结果文件并写 `[]` 后回执）；其余遵循该 SKILL.md 的静默要求，但静默要求不得抑制本回执——空回复视同执行失败，按重派流程处理。
 ```
 
@@ -97,7 +98,7 @@ compliance 同理（`<skill_base>/docs-compliance-check/SKILL.md`，不传 `--sk
 - 每个模型项完成通知到达后，用一条 Bash 写计时文件（内容一行 `<检查项> <毫秒>`）：
 
 ```bash
-echo "<检查项> <毫秒数>" > "<项目根>/output/timing/<检查项>.txt"
+echo "<检查项> <毫秒数>" > "$WORKSPACE/timing/<检查项>.txt"
 ```
 
   毫秒数优先取完成通知中的 duration_ms；通知未含时用 当前时间戳（`date +%s%3N`）减派发时间戳。
@@ -113,20 +114,20 @@ echo "<检查项> <毫秒数>" > "<项目根>/output/timing/<检查项>.txt"
 
 ```bash
 node <skill_base>/scripts/merge_json.js \
-  --inputs=<项目根>/output/filename-1/filename-markdown-check-result.json,<项目根>/output/filename-2/filename-markdown-check-result.json,... \
-  --output=<项目根>/output/filename-check-result.json
-rm -rf "<项目根>/output/"filename-*
-ls "<项目根>/output/" | grep '^filename-' || echo "OK: filename 中间目录已清理"
+  --inputs=$WORKSPACE/filename-1/filename-markdown-check-result.json,$WORKSPACE/filename-2/filename-markdown-check-result.json,... \
+  --output=$WORKSPACE/filename-check-result.json
+rm -rf "$WORKSPACE/"filename-*
+ls "$WORKSPACE/" | grep '^filename-' || echo "OK: filename 中间目录已清理"
 ```
 
 - `--inputs` 按实际生成的 `filename-<n>/filename-markdown-check-result.json` 逐个列出；`rm -rf` 在 merge 成功后执行。
-- **删除命令通配符不可省略**：只给路径前缀加引号，`filename-*` 通配段保持在引号外（写法 `"<项目根>/output/"filename-*`）；把整段包进引号（如 `"<项目根>/output/filename-"`）或漏写 `*` 会使通配失效，`filename-<n>/` 目录残留。
+- **删除命令通配符不可省略**：只给路径前缀加引号，`filename-*` 通配段保持在引号外（写法 `"$WORKSPACE/"filename-*`）；把整段包进引号（如 `"$WORKSPACE/filename-"`）或漏写 `*` 会使通配失效，`filename-<n>/` 目录残留。
 - **执行后断言（必做）**：上方 `ls | grep` 必须输出 OK 行；若仍列出 `filename-<n>` 条目，重新执行 `rm` 后再断言一次，仍残留则在收尾汇报中如实报告，禁止未清理即输出检查点。
 - 输出 `[CHECKPOINT: filename 合并完成]`
 
 ### 第 5 步：完整性校验
 
-期望结果文件清单（相对 `<项目根>/output/`）：
+期望结果文件清单（相对 `$WORKSPACE/`）：
 
 | 检查项 | 结果文件 |
 | --- | --- |
@@ -136,9 +137,9 @@ ls "<项目根>/output/" | grep '^filename-' || echo "OK: filename 中间目录�
 | resource-existence-check | tool-based-resource-existence-check-result.json |
 | codespell-check | tool-based-codespell-check-result.json |
 | filename-check | filename-check-result.json（单一合并产物） |
-| punctuation-check | punctuation-markdown-check-result.json |
-| compliance-check | compliance-markdown-check-result.json |
-| aicheck | general-markdown-check-result.json |
+| punctuation-check | punctuation-check-result.json |
+| compliance-check | compliance-check-result.json |
+| aicheck | aicheck-result.json |
 
 **计时文件同步核对（硬性）**：每个**实际执行**的检查项都必须有对应 `timing/` 计时文件（工具项与 filename 各目标由调用模板写盘、模型项由第 3 步写盘）。发现已执行项缺计时文件时立即按第 3 步口径补记（当前时间戳减派发/开始时间戳），禁止任何已执行项在 `summary.check_timing_ms` 中缺键——汇报表耗时列出现"—"即判定本步骤未完成。环境缺失跳过的项不补记。分目标的 `filename-check-<n>` 计时键由 aggregate.js 自动归并为单键 `filename-check`（求和），无需手工合并。
 
@@ -148,21 +149,21 @@ ls "<项目根>/output/" | grep '^filename-' || echo "OK: filename 中间目录�
 
 ### 第 6 步：聚合
 
-**失败清单落盘（仅当存在失败检查项时）**：把全部失败检查项（命令失败、subagent 失败、重派后仍缺失、环境缺失跳过）写入 `<项目根>/output/failed_checks.json`：
+**失败清单落盘（仅当存在失败检查项时）**：把全部失败检查项（命令失败、subagent 失败、重派后仍缺失、环境缺失跳过）写入 `$WORKSPACE/failed_checks.json`：
 
 ```bash
-node -e "require('fs').writeFileSync('<项目根>/output/failed_checks.json', JSON.stringify([{\"check\":\"<canonical 检查项名>\",\"reason\":\"<具体原因，含错误输出摘要>\"}/*,...*/], null, 2))"
+node -e "require('fs').writeFileSync('$WORKSPACE/failed_checks.json', JSON.stringify([{\"check\":\"<canonical 检查项名>\",\"reason\":\"<具体原因，含错误输出摘要>\"}/*,...*/], null, 2))"
 ```
 
 ```bash
 node <skill_base>/scripts/aggregate.js \
-  --inputs=<项目根>/output/tool-based-markdownlint-result.json,<项目根>/output/tool-based-tag-closed-check-result.json,<项目根>/output/tool-based-link-validity-check-result.json,<项目根>/output/tool-based-resource-existence-check-result.json,<项目根>/output/tool-based-codespell-check-result.json,<项目根>/output/filename-check-result.json,<项目根>/output/punctuation-markdown-check-result.json,<项目根>/output/compliance-markdown-check-result.json,<项目根>/output/general-markdown-check-result.json \
+  --inputs=$WORKSPACE/tool-based-markdownlint-result.json,$WORKSPACE/tool-based-tag-closed-check-result.json,$WORKSPACE/tool-based-link-validity-check-result.json,$WORKSPACE/tool-based-resource-existence-check-result.json,$WORKSPACE/tool-based-codespell-check-result.json,$WORKSPACE/filename-check-result.json,$WORKSPACE/punctuation-check-result.json,$WORKSPACE/compliance-check-result.json,$WORKSPACE/aicheck-result.json \
   --mode=full \
-  --timing=<项目根>/output/timing \
-  --output=<产物目录>/docs-common-review-result.json
+  --timing=$WORKSPACE/timing \
+  --output=<skill_base>/output/docs-common-review-result.json
 ```
 
-- `--inputs` 逐文件列出实际生成的结果文件（环境缺失跳过的项剔除）；失败清单存在时聚合命令**必须**追加 `--failed-file=<项目根>/output/failed_checks.json`（aggregate.js 将其写入 `summary.failed_check`，无失败时不传该参数、字段不出现）；聚合失败时如实报告。
+- `--inputs` 逐文件列出实际生成的结果文件（环境缺失跳过的项剔除）；失败清单存在时聚合命令**必须**追加 `--failed-file=$WORKSPACE/failed_checks.json`（aggregate.js 将其写入 `summary.failed_check`，无失败时不传该参数、字段不出现）；聚合失败时如实报告。
 - 输出 `[CHECKPOINT: 聚合完成]`
 
 ### 第 7 步：汇总输出

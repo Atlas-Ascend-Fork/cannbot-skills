@@ -124,8 +124,8 @@ aclnnStatus aclnnDropoutV3(
     <tr>
       <td>offset</td>
       <td>输入</td>
-      <td>随机数的偏移量，它影响生成的随机数序列的位置。</td>
-      <td>取值约束：offset需要被4整除，例如0、4、8 ...，不满足约束会调用失败。</td>
+      <td>随机数的偏移量，它影响生成的随机数序列的位置，缺省为0。</td>
+      <td><ul><li>仅支持0和1，默认0。</li><li>0=mse_first（有偏，建议PTQ推理场景使用）；1=unbiased（无偏，建议训练场景使用）。</li></ul></td>
       <td>INT64</td>
       <td>-</td>
       <td>-</td>
@@ -145,7 +145,7 @@ aclnnStatus aclnnDropoutV3(
       <td>maskOut</td>
       <td>输出</td>
       <td>bit类型并使用UINT8类型存储的mask数据。</td>
-      <td>元素个数需要为(align(input的元素个数,128)/8)；当p=0或p=1场景下，不对传入的maskOut做任何处理；其它场景下以给定的p为置零概率生成mask。</td>
+      <td>元素个数需要为(align(input的元素个数,128)/8)；当p=0或p=1场景下，不对传入的maskOut做任何处理；其它场景下以给定的p为置零概率生成mask；非连续的maskOut默认转换成ND格式后参与计算。</td>
       <td>UINT8</td>
       <td>ND</td>
       <td>1</td>

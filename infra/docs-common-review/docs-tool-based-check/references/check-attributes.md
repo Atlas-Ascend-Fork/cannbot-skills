@@ -1,6 +1,6 @@
 # 结果转换属性参考（check-attributes.json / markdownlint-severity.json）
 
-本文档说明 `references/` 下两个配置文件的用途、字段语义与维护方法。二者均由 `scripts/run_check.js` 在结果转换阶段（`convertItems`）读取，用于把 docs-ci-v2.js 输出的原始问题（checkType / message / content / position）映射为本技能的统一 12 字段结果 JSON。
+本文档说明 `references/` 下两个配置文件的用途、字段语义与维护方法。二者均由 `scripts/run_check.js` 在结果转换阶段（`convertItems`）读取，用于把 docs-ci-v2.js 输出的原始问题（checkType / message / content / position）映射为本技能的统一 11 字段结果 JSON。
 
 ## check-attributes.json（检查项 → 展示属性）
 

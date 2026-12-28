@@ -37,7 +37,7 @@ metadata:
 
 ### 示例
 
-```
+```bash
 # 全部 5 项检查（未指定范围时会先弹出勾选项）
 /docs-tool-based-check "文档路径"
 
@@ -65,10 +65,10 @@ metadata:
 
    | 操作系统 | 安装命令 |
    | --- | --- |
-   | Windows | `winget install OpenJS.NodeJS.LTS`（winget 不可用时引导从 https://nodejs.org 下载安装） |
+   | Windows | `winget install OpenJS.NodeJS.LTS`（winget 不可用时引导从<https://nodejs.org>下载安装） |
    | Ubuntu/Debian | `sudo apt-get install -y nodejs npm` |
    | EulerOS/openEuler | `sudo yum install -y nodejs npm` |
-   | 其他（含 macOS） | 引导从 https://nodejs.org 下载安装（macOS 亦可用 `brew install node`） |
+   | 其他（含 macOS） | 引导从<https://nodejs.org>下载安装（macOS 亦可用 `brew install node`） |
 
    安装完成后复检 `node -v`：可用 → 继续后续流程；因当前会话 PATH 未刷新而识别不到新装 node → 提示用户重开终端/会话后重试；复检仍不可用（安装失败、无权限、无网络或包管理器不可用）→ 停止执行，给出上表对应的手动安装指引，不得编造或虚构任何检查结果。
 
@@ -110,7 +110,7 @@ node <技能目录绝对路径>/scripts/run_check.js \
 ```
 
 - `targets` 必需，多值逗号分隔，含空格时整体加引号；其余参数可选。
-- `checks` 不传则用 config.json 默认（全部 5 项）；`project-root` 默认当前工作目录，用于 `.doctools/` 配置解析与结果输出；`output` 默认 `<project-root>/output/tool-based-check-result.json`。
+- `checks` 不传则用 config.json 默认（全部 5 项）；`project-root` 默认当前工作目录，用于 `.doctools/` 配置解析；`output` 默认 `<本 skill 安装目录>/output/tool-based-check-result.json`。
 - 内网/无外网环境加 `--disable-external` 跳过外链与外部资源检查，避免误报；`--proxy` 指定外链检查代理；文件多时可调大 `--concurrency`（并发文件数）。
 
 完成后在对话中输出 `[CHECKPOINT: 静态检查完成]`
@@ -121,12 +121,11 @@ node <技能目录绝对路径>/scripts/run_check.js \
 
 完成后在对话中输出 `[CHECKPOINT: 结果输出完成]`
 
-
 ## 输出
 
 输出一个质检结果JSON文件
 
-- 默认输出目录：当前项目根目录下创建 `/output/` （如果目录不存在则先创建目录）
+- 输出目录（**外部指定优先**）：调用方（hub/工具）在命令参数中指定输出路径时从其指定；未指定时默认**本 skill 安装目录下的 `output/`**（不存在则创建；不可写时降级 `<系统临时目录>/docs-common-review/tool-based-check/` 并在报告中说明）。**单槽覆盖**：固定文件名，每次运行覆盖上一次结果
 - 文件命名规则：`tool-based-check-result.json`
 
 ### 质检结果统一 JSON 格式
@@ -215,7 +214,7 @@ node <技能目录绝对路径>/scripts/run_check.js \
 
 ## 文件结构
 
-```
+```text
 docs-tool-based-check/
 ├── SKILL.md                       # 本文件
 ├── config.json                    # 默认检查项范围（全量 5 项）

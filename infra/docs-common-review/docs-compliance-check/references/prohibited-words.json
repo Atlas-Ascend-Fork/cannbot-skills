@@ -7,62 +7,6 @@
     "exceptions": ["即使能够"]
   },
   {
-    "nonstandardTerm": "图象",
-    "standardTerm": "图像",
-    "errorCategory": "错别字",
-    "correctionSuggestion": "请修改！",
-    "exceptions": []
-  },
-  {
-    "nonstandardTerm": "好象",
-    "standardTerm": "好像",
-    "errorCategory": "错别字",
-    "correctionSuggestion": "请修改！",
-    "exceptions": []
-  },
-  {
-    "nonstandardTerm": "抽像",
-    "standardTerm": "抽象",
-    "errorCategory": "错别字",
-    "correctionSuggestion": "请修改！",
-    "exceptions": []
-  },
-  {
-    "nonstandardTerm": "形像",
-    "standardTerm": "形象",
-    "errorCategory": "错别字",
-    "correctionSuggestion": "请修改！",
-    "exceptions": []
-  },
-  {
-    "nonstandardTerm": "放止",
-    "standardTerm": "防止",
-    "errorCategory": "错别字",
-    "correctionSuggestion": "请修改！",
-    "exceptions": []
-  },
-  {
-    "nonstandardTerm": "阀值",
-    "standardTerm": "阈值",
-    "errorCategory": "错别字",
-    "correctionSuggestion": "请修改！",
-    "exceptions": []
-  },
-  {
-    "nonstandardTerm": "飞浆",
-    "standardTerm": "飞桨",
-    "errorCategory": "错别字",
-    "correctionSuggestion": "请修改！",
-    "exceptions": []
-  },
-  {
-    "nonstandardTerm": "按装",
-    "standardTerm": "安装",
-    "errorCategory": "错别字",
-    "correctionSuggestion": "请修改！",
-    "exceptions": []
-  },
-  {
     "nonstandardTerm": "政治",
     "standardTerm": "",
     "errorCategory": "通用敏感词",
@@ -455,10 +399,122 @@
     "exceptions": []
   },
   {
+    "nonstandardTerm": "内部参数",
+    "standardTerm": "",
+    "errorCategory": "通用敏感词",
+    "correctionSuggestion": "请删除！",
+    "exceptions": []
+  },
+  {
+    "nonstandardTerm": "内部接口",
+    "standardTerm": "",
+    "errorCategory": "通用敏感词",
+    "correctionSuggestion": "请删除！",
+    "exceptions": []
+  },
+  {
+    "nonstandardTerm": "内部实现",
+    "standardTerm": "",
+    "errorCategory": "通用敏感词",
+    "correctionSuggestion": "请删除！",
+    "exceptions": []
+  },
+  {
+    "nonstandardTerm": "内部变量",
+    "standardTerm": "",
+    "errorCategory": "通用敏感词",
+    "correctionSuggestion": "请删除！",
+    "exceptions": []
+  },
+  {
+    "nonstandardTerm": "内部函数",
+    "standardTerm": "",
+    "errorCategory": "通用敏感词",
+    "correctionSuggestion": "请删除！",
+    "exceptions": []
+  },
+  {
+    "nonstandardTerm": "内部命令",
+    "standardTerm": "",
+    "errorCategory": "通用敏感词",
+    "correctionSuggestion": "请删除！",
+    "exceptions": []
+  },
+  {
+    "nonstandardTerm": "内部调用",
+    "standardTerm": "",
+    "errorCategory": "通用敏感词",
+    "correctionSuggestion": "请删除！",
+    "exceptions": []
+  },
+  {
+    "nonstandardTerm": "内部机制",
+    "standardTerm": "",
+    "errorCategory": "通用敏感词",
+    "correctionSuggestion": "请删除！",
+    "exceptions": []
+  },
+  {
+    "nonstandardTerm": "内部细节",
+    "standardTerm": "",
+    "errorCategory": "通用敏感词",
+    "correctionSuggestion": "请删除！",
+    "exceptions": []
+  },
+  {
+    "nonstandardTerm": "内部逻辑",
+    "standardTerm": "",
+    "errorCategory": "通用敏感词",
+    "correctionSuggestion": "请删除！",
+    "exceptions": []
+  },
+  {
     "nonstandardTerm": "Atlas 300T A2",
     "standardTerm": "",
     "errorCategory": "已下线产品",
     "correctionSuggestion": "已下线产品，请删除！",
+    "exceptions": []
+  },
+  {
+    "nonstandardTerm": "内部资料",
+    "standardTerm": "",
+    "errorCategory": "内部标记",
+    "correctionSuggestion": "密级标记残留，请删除！",
+    "exceptions": []
+  },
+  {
+    "nonstandardTerm": "内部文档",
+    "standardTerm": "",
+    "errorCategory": "内部标记",
+    "correctionSuggestion": "密级标记残留，请删除！",
+    "exceptions": []
+  },
+  {
+    "nonstandardTerm": "仅供内部",
+    "standardTerm": "",
+    "errorCategory": "内部标记",
+    "correctionSuggestion": "密级标记残留，请删除！",
+    "exceptions": []
+  },
+  {
+    "nonstandardTerm": "内部公开",
+    "standardTerm": "",
+    "errorCategory": "内部标记",
+    "correctionSuggestion": "密级标记残留，请删除！",
+    "exceptions": []
+  },
+  {
+    "nonstandardTerm": "confidential",
+    "standardTerm": "",
+    "errorCategory": "内部标记",
+    "correctionSuggestion": "密级标记残留，请删除！（代码示例中的字段名/否定语境由 LLM 判定豁免）",
+    "exceptions": []
+  },
+  {
+    "nonstandardTerm": "internal use only",
+    "standardTerm": "",
+    "errorCategory": "内部标记",
+    "correctionSuggestion": "密级标记残留，请删除！（代码示例/否定语境由 LLM 判定豁免）",
     "exceptions": []
   }
 ]

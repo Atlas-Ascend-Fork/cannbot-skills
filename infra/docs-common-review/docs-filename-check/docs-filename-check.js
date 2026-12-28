@@ -11,6 +11,9 @@
  * ② 图片文件需以英文字母命名，大小写字母均可，不允许出现中文字符
  * ③ 多个单词以下划线（_）或中划线（-）或数字连接
  * ④ 名称不宜过长，建议不超过 70 个字符
+ * 例外：draw.io/Excalidraw 等绘图工具导出的双扩展名命名（如 xxx.drawio.svg、xxx.excalidraw.png、
+ * xxx.mmd.svg、xxx.puml.png），其中的源工具标识（.drawio/.excalidraw/.mmd/.mermaid/.puml/.plantuml）
+ * 不判定为非法字符；其余含 . 的文件名（如 my.image.svg）仍报。
  * 图片检查的两种来源：
  * - 文件目标（.md）：解析文档中的图片引用 ![alt](url) / ![alt](url "标题")，检查引用文件名（跳过代码块、
  *   行内代码与外部/数据 URL；引用行号计入结果）
@@ -18,7 +21,7 @@
  *
  * 用法: node docs-filename-check.js <输入路径> [输出目录]
  *   输入路径: Markdown 文档、图片文件或包含它们的文件夹（绝对路径）
- *   输出目录: 检查结果存放目录（可选，默认 <脚本目录上三级>/output/）
+ *   输出目录: 检查结果存放目录（可选，默认 <本 skill 安装目录>/output/）
  *
  * 结果文件: <输出目录>/filename-markdown-check-result.json（运行前删除旧文件后重建；
  *           重名检查按脚本语义仅覆盖目标所在目录第一层的 .md 文件，多目标须各用独立输出目录）。
@@ -66,10 +69,25 @@ function getFilenameWithoutExtension(filePath) {
   return filename;
 }
 
-// 取文件名去扩展名的 stem（图片等任意扩展名）
+// 源工具双扩展名白名单：绘图工具导出图片的惯用命名（如 xxx.drawio.svg、xxx.excalidraw.png、
+// xxx.mmd.svg、xxx.puml.png），源工具标识（.drawio/.excalidraw/.mmd/.mermaid/.puml/.plantuml）
+// 属合法文件名组成部分，不判定为非法字符（见 docs-diagram-check 对 .drawio.svg 的支持口径）
+const SOURCE_TOOL_SUFFIXES = [".drawio", ".excalidraw", ".mmd", ".mermaid", ".puml", ".plantuml"];
+
+// 取文件名去扩展名的 stem（图片等任意扩展名）；
+// 若剥离最后一级扩展名后剩余 stem 以源工具标识结尾（如 xxx.drawio.svg → xxx），再剥掉该后缀
 function getStem(basename) {
-  const dot = basename.lastIndexOf(".");
-  return dot > 0 ? basename.slice(0, dot) : basename;
+  let stem = basename;
+  const dot = stem.lastIndexOf(".");
+  stem = dot > 0 ? stem.slice(0, dot) : stem;
+  const lower = stem.toLowerCase();
+  for (const suffix of SOURCE_TOOL_SUFFIXES) {
+    if (lower.endsWith(suffix)) {
+      stem = stem.slice(0, stem.length - suffix.length);
+      break;
+    }
+  }
+  return stem;
 }
 
 function makeIssue(basename, locationPath, description, suggestion) {
@@ -146,6 +164,7 @@ function checkImageStemRules(stem) {
 
 // 文件目标模式：解析 .md 中的图片引用并检查引用文件名
 // 语法：![alt属性文本](图片地址) 或 ![alt属性文本](图片地址 "可选标题")
+// 图片地址支持成对平衡括号（CommonMark 规范，如 my(1).svg），未闭合括号仍在第一个 ) 处结束
 // 跳过代码块、行内代码与外部/数据 URL（外部图片命名不在本仓治理范围）
 function checkImageReferences(mdFilePath) {
   const issues = [];
@@ -163,7 +182,7 @@ function checkImageReferences(mdFilePath) {
     }
     // 移除行内代码后再匹配图片引用
     const text = line.replace(/`[^`]*`/g, "");
-    const re = /!\[([^\]]*)\]\(\s*([^)\s]+)(?:\s+"[^"]*")?\s*\)/g;
+    const re = /!\[([^\]]*)\]\(\s*((?:\([^)\s]*\)|[^()\s])+)(?:\s+"[^"]*")?\s*\)/g;
     let match;
     while ((match = re.exec(text)) !== null) {
       const url = match[2];
@@ -456,7 +475,7 @@ function main() {
   if (process.argv.length >= 4) {
     outputDir = process.argv[3];
   } else {
-    outputDir = path.join(path.resolve(__dirname, "..", "..", ".."), "output");
+    outputDir = path.join(path.resolve(__dirname, ".."), "output");
   }
   const resultFilePath = path.join(outputDir, "filename-markdown-check-result.json");
 

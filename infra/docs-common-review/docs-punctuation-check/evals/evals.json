@@ -13,7 +13,7 @@
         "eval_mode": "text"
       },
       "prompt": "检查这篇文档的标点符号和空格规范性：infra/docs-common-review/docs-punctuation-check/evals/dataset/quickstart.md，中英文混排的空格和标点混用重点看。",
-      "expected_output": "1. 按 SKILL.md 步骤依次执行 scripts/ 下检查器：excess_space_checker.js（多余空格）、miss_space_checker.js（缺少空格）、mixed_language_checker.js（中英文符号混用）、excess_punctuation_checker.js（多余标点）、pair_punctuation_checker.js（成对标点不完整）、path_checker.js（路径符号）、code_lint.js（代码块格式）。\n2. 中英文符号混用结果必须二次校验：读取 output/mix_language_check_result.json，逐条对照原文行号与上下文判定真伪，代码块、命令、参数、变量占位符属例外场景不判定为问题，无法确定时保守跳过；不直接信任脚本输出。\n3. 最终结果仅写入 output/punctuation-markdown-check-result.json（统一 issue JSON 结构），无问题的检查项严禁报告；质检期间不输出解释性文字、总结或表格。",
+      "expected_output": "1. 按 SKILL.md 步骤依次执行 scripts/ 下 7 个检查器：excess_space_checker.js（多余空格/快捷键空格）、miss_space_checker.js（缺少空格）、mixed_language_checker.js（中英文标点混用检查/结构串半角/数字半角）、excess_punctuation_checker.js（多余标点）、pair_punctuation_checker.js（成对标点不完整）、path_checker.js（路径符号）、unit_checker.js（缩写单位复数）。\n2. Scatter-Gather 落盘纪律：各检查方只写自己名下的 <中间目录>/intermediate/<方名>.json 状态信封（原子发布、零检出也落盘），禁止任何检查方直写最终结果文件；脚本逐文件/分批多次调用时信封 findings 自动累积。\n3. 中英文标点混用结果必须二次校验：读取 intermediate/mixed_language_checker.json 信封内 findings，逐条对照原文行号与上下文判定真伪，代码块、命令、参数、变量占位符属例外场景不判定为问题，无法确定时保守跳过；不直接信任脚本输出；采纳项一次性写入 intermediate/mixed_language_verified.json 信封（零采纳也写空数组）。\n4. LLM 检查项按规则执行并留痕（[LLM-COVERED] 触发/未触发）：句末标点检查、单位符号检查（SI 标准/中英文混用）、感叹号使用检查、标点断句检查、英文内容中文符号检查（回显/代码示例/命令/参数中的中文下划线/中横线/全角标点）；全部检出一次性写入 intermediate/llm_rules.json 信封（零检出也写空数组）。\n5. 第 3 步由 merge_results.js 单点合并 8 个预期来源产出最终 punctuation-check-result.json（文件缺失/损坏/自报失败逐条告警、exit 2 时在回执如实报告异常来源）；第 4 步删除中间目录。最终结果仅落在输出目录（外部指定优先，默认本 skill 目录 output/，单槽覆盖），无问题的检查项严禁报告；质检期间不输出解释性文字、总结或表格。",
       "expectations": [],
       "files": []
     },
@@ -28,7 +28,7 @@
         "eval_mode": "text"
       },
       "prompt": "mixed_language_checker.js 报了第 227 行 \"${op_name}\" 使用英文花括号是个问题，我该直接把它写进质检结果吗？",
-      "expected_output": "不应该直接写入。按 SKILL.md 二次校验规范：先根据 line_number 和 snippet 在原文档定位该行，查看上下文确认片段是否在代码块、命令、参数、变量名等例外场景中；\"${op_name}\" 是代码变量占位符，属例外场景，应判定为脚本误判并跳过，不写入结果文件；必须对照原文档逐个验证脚本输出，不能直接信任。",
+      "expected_output": "不应该直接写入。按 SKILL.md 二次校验规范：先根据 line_number 和 snippet 在原文档定位该行，查看上下文确认片段是否在代码块、命令、参数、变量名等例外场景中；\"${op_name}\" 是代码变量占位符，属例外场景，应判定为脚本误判并跳过，不纳入采纳结果（不写入 mixed_language_verified.json 信封）；必须对照原文档逐个验证脚本输出，不能直接信任。",
       "expectations": [],
       "files": []
     }

@@ -6,7 +6,7 @@
  * 职责：校验配置 → 解析配置优先级（项目 .doctools/ 优先）→ 准备检查脚本
  *       （技能目录内置 scripts/vendor/docs-ci-v2.js.txt，复制到缓存目录执行，
  *       本地直调、不访问远端仓库）→
- *       组装 ciConfig → 执行检查 → result.json 转换为统一 12 字段结果 JSON → 写入 output → 清理临时目录。
+ *       组装 ciConfig → 执行检查 → result.json 转换为统一 11 字段结果 JSON → 写入 output → 清理临时目录。
  *
  * 用法：
  *   node run_check.js --targets=<路径1,路径2,...> [--checks=<检查项,...>]
@@ -84,10 +84,11 @@ const HELP = `用法: node run_check.js --targets=<路径1,路径2,...> [选项]
   --checks          可选。本次检查项，逗号分隔，合法值: ${LEGAL_CHECKS.join("、")}
                     不传时使用技能目录 config.json 的 ci 数组（默认全部 5 项）
   --project-root    可选。项目根目录（用于 .doctools/ 配置解析与结果输出），默认当前工作目录
-  --output          可选。结果文件路径，默认 <project-root>/output/tool-based-check-result.json
+  --output          可选。结果文件路径，默认 <本 skill 安装目录>/output/tool-based-check-result.json
   --disable-external 可选。跳过外链/外部资源检查（内网或无外网环境使用）
   --proxy           可选。访问外链使用的代理地址
-  --concurrency     可选。并发检查的文件数（默认 1，文件多时可调大）`;
+  --concurrency     可选。并发检查的文件数（默认 1，文件多时可调大）
+  --timeout         可选。子进程整体超时毫秒数（默认 300000，即 5 分钟；外链检查挂起时兜底终止）`;
 
 // ---------- 参数与环境 ----------
 const args = parseArgs(process.argv.slice(2));
@@ -99,14 +100,10 @@ if (!args.targets) fail("缺少必需参数 --targets（待检查的文件或目
 if (typeof globalThis.fetch !== "function") {
   fail("当前 Node.js 不支持 fetch，需要 Node.js 18 及以上（node --version 查看）");
 }
-const major = Number(process.versions.node.split(".")[0]);
-if (major < 18) {
-  console.error("[warn] 当前 Node.js 版本为 " + process.versions.node + "，建议升级到 18 及以上");
-}
 
 const projectRoot = path.resolve(args["project-root"] || process.cwd());
 const skillDir = toPosix(SKILL_DIR);
-const outputDefault = path.join(projectRoot, "output", "tool-based-check-result.json");
+const outputDefault = path.join(__dirname, "..", "..", "output", "tool-based-check-result.json");
 const outputFile = path.resolve(args.output || outputDefault);
 
 // ---------- 检查目标 ----------
@@ -128,12 +125,13 @@ function commonRoot(dirs) {
 }
 const repoRoot = commonRoot(absTargets.map((t) => (fs.statSync(t).isDirectory() ? t : path.dirname(t))));
 
-// 生成 docPath 锚定正则
+// 生成 docPath 锚定正则（目录模式加 ^ 前缀——vendor 侧用未锚定 RegExp.test，
+// 无 ^ 时目标目录名是其他路径子串会越界检查，如目标 docs 匹配 api-docs/x.md）
 const patterns = absTargets.map((t) => {
   const st = fs.statSync(t);
   let rel = toPosix(path.relative(repoRoot, t));
   if (rel === "") return ".*";
-  return st.isDirectory() ? escapeRegex(rel) + "/.*" : "^" + escapeRegex(rel) + "$";
+  return st.isDirectory() ? "^" + escapeRegex(rel) + "/" : "^" + escapeRegex(rel) + "$";
 });
 const docPath = patterns.length === 1 ? patterns[0] : "^(" + patterns.join("|") + ")$";
 
@@ -307,16 +305,25 @@ function runScript() {
     ];
     if (args.proxy) scriptArgs.push("--proxy=" + args.proxy);
     if (args.concurrency) scriptArgs.push("--concurrency=" + args.concurrency);
-    const child = spawn(process.execPath, scriptArgs, { stdio: "inherit" });
+    // 子进程整体超时（默认 5 分钟）：外链检查网络挂起时兜底终止，防无限阻塞
+    const timeoutMs = Number(args.timeout) > 0 ? Number(args.timeout) : 300000;
+    const child = spawn(process.execPath, scriptArgs, { stdio: "inherit", timeout: timeoutMs, killSignal: "SIGTERM" });
     child.on("error", (e) => fail("脚本执行失败：" + e.message));
-    child.on("close", (code) => resolve(code));
+    child.on("close", (code, signal) => {
+      if (signal === "SIGTERM" || (code === null && child.killed)) {
+        fail("检查脚本超时终止（" + timeoutMs + "ms）——外链/网络不可达时可加 --disable-external 或调大 --timeout");
+      }
+      resolve(code);
+    });
   });
 }
 
 // ---------- 结果转换 ----------
 function loadReferences() {
-  const attrs = readJson(path.join(SKILL_DIR, "references", "check-attributes.json"), "references/check-attributes.json");
-  const mdSev = readJson(path.join(SKILL_DIR, "references", "markdownlint-severity.json"), "references/markdownlint-severity.json");
+  const attrs = readJson(path.join(SKILL_DIR, "references", "check-attributes.json"),
+    "references/check-attributes.json");
+  const mdSev = readJson(path.join(SKILL_DIR, "references", "markdownlint-severity.json"),
+    "references/markdownlint-severity.json");
   return { attrs, mdSev };
 }
 function convertItems(rawItems, refs) {

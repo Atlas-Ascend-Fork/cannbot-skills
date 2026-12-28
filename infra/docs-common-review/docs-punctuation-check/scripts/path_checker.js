@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: CANN-2.0
 const fs = require('fs');
 const path = require('path');
+const { appendOk, writeError } = require('./intermediate_writer');
 
 /**
  * PathChecker - 路径符号检查器
@@ -63,32 +64,9 @@ class PathChecker {
       this.checkPathSymbols(filePath);
     });
 
-    // 步骤6: 结果汇总输出 — 仅当发现问题时合并追加到总JSON文件
+    // 步骤6: 结果汇总输出 — 单写者中间文件（状态信封＋原子发布＋累积语义，零检出也落盘）
     const results = this.formatResults();
-    if (results.length > 0) {
-      // 确保总JSON文件的父目录存在
-      const parentDir = path.dirname(this.totalJsonPath);
-      if (!fs.existsSync(parentDir)) {
-        fs.mkdirSync(parentDir, { recursive: true });
-      }
-
-      // 读取总JSON文件：文件存在且非空 → 解析为数组；否则从空数组开始
-      let existingResults = [];
-      if (fs.existsSync(this.totalJsonPath)) {
-        const fileContent = fs.readFileSync(this.totalJsonPath, 'utf8').trim();
-        if (fileContent) {
-          try {
-            existingResults = JSON.parse(fileContent);
-          } catch (e) {
-            existingResults = [];
-          }
-        }
-      }
-
-      // 合并：追加本次检查结果
-      const merged = [...existingResults, ...results];
-      fs.writeFileSync(this.totalJsonPath, JSON.stringify(merged, null, 2), 'utf8');
-    }
+    appendOk(this.totalJsonPath, 'path_checker', results);
 
     return results;
   }
@@ -136,6 +114,22 @@ class PathChecker {
    * @param {string[]} lines
    * @returns {boolean[]} 每行是否在代码段内的布尔数组（与 lines 等长）
    */
+  isInFrontMatter(lines) {
+    const flags = new Array(lines.length).fill(false);
+    if (lines.length === 0 || lines[0].trim() !== '---') {
+      return flags;
+    }
+    flags[0] = true;
+    for (let i = 1; i < lines.length; i++) {
+      flags[i] = true;
+      const t = lines[i].trim();
+      if (t === '---' || t === '...') {
+        break;
+      }
+    }
+    return flags;
+  }
+
   isInCodeBlock(lines) {
     const flags = new Array(lines.length).fill(false);
     let inCodeBlock = false;
@@ -163,11 +157,15 @@ class PathChecker {
       const lines = content.split('\n');
       this.fileLinesMap[filePath] = lines;
       const codeBlockFlags = this.isInCodeBlock(lines);
+      const frontMatterFlags = this.isInFrontMatter(lines);
 
       lines.forEach((line, index) => {
         const lineNum = index + 1;
         // 跳过代码段内行（含围栏标记行）
         if (codeBlockFlags[index]) return;
+
+        // 跳过 YAML front matter 区间（文档元数据，非正文；口径见 rules.md 第 0 节）
+        if (frontMatterFlags[index]) return;
 
         this.checkWindowsPath(line, lineNum, filePath);
         this.checkLinuxPath(line, lineNum, filePath);
@@ -220,7 +218,7 @@ class PathChecker {
       // S4: 正反斜杠混用 -> 分隔符混用
       this.errors.push({
         type: 'win_separator_mixed',
-        message: '分隔符混用',
+        message: 'Windows路径分隔符"\\"与"/"混用',
         line: lineNum,
         filePath: filePath,
         pathSnippet: pathStr
@@ -229,7 +227,7 @@ class PathChecker {
       // S3: 使用正斜杠 -> 分隔符错误
       this.errors.push({
         type: 'win_separator_error',
-        message: '分隔符错误',
+        message: 'Windows路径应使用反斜杠"\\"作分隔符，检测到"/"',
         line: lineNum,
         filePath: filePath,
         pathSnippet: pathStr
@@ -244,7 +242,7 @@ class PathChecker {
         // S2: 多于两个反斜杠 -> 分隔符重复
         this.errors.push({
           type: 'win_separator_duplicate',
-          message: '分隔符重复',
+          message: 'Windows路径分隔符"\\"连续' + maxBackslashCount + '个，超过2个',
           line: lineNum,
           filePath: filePath,
           pathSnippet: pathStr
@@ -253,7 +251,7 @@ class PathChecker {
         // S1: 单反斜杠 -> 分隔符错误
         this.errors.push({
           type: 'win_separator_error',
-          message: '分隔符错误',
+          message: 'Windows路径应使用双反斜杠"\\\\"作分隔符，检测到单个反斜杠',
           line: lineNum,
           filePath: filePath,
           pathSnippet: pathStr
@@ -326,7 +324,7 @@ class PathChecker {
       // S6: 正反斜杠混用 -> 分隔符混用
       this.errors.push({
         type: 'linux_separator_mixed',
-        message: '分隔符混用',
+        message: 'Linux路径分隔符"/"与"\"混用',
         line: lineNum,
         filePath: filePath,
         pathSnippet: pathStr
@@ -335,7 +333,7 @@ class PathChecker {
       // S5: 使用反斜杠 -> 分隔符错误
       this.errors.push({
         type: 'linux_separator_error',
-        message: '分隔符错误',
+        message: 'Linux路径应使用"/"作分隔符，检测到反斜杠"\\"',
         line: lineNum,
         filePath: filePath,
         pathSnippet: pathStr
@@ -348,7 +346,7 @@ class PathChecker {
         // S7: 多个连续正斜杠 -> 分隔符重复
         this.errors.push({
           type: 'linux_separator_duplicate',
-          message: '分隔符重复',
+          message: 'Linux路径分隔符"/"连续' + maxSlashCount + '个',
           line: lineNum,
           filePath: filePath,
           pathSnippet: pathStr
@@ -506,15 +504,16 @@ class PathChecker {
 /**
  * CLI 入口函数
  * 对应 delta-design.md 6.1.5 API接口设计
- * 调用方式：node path_checker.js <Markdown文件/文件夹路径> <检查结果总JSON文件绝对路径>
+ * 调用方式：node path_checker.js <Markdown文件/文件夹路径> <中间信封JSON文件绝对路径（<中间目录>/intermediate/path_checker.json）>
  */
 function main() {
   const args = process.argv.slice(2);
 
   if (args.length < 2) {
-    console.log('使用方法: node path_checker.js <Markdown文件/文件夹路径> <检查结果总JSON文件绝对路径>');
-    console.log('示例: node path_checker.js ./docs ./output/total_result.json');
-    console.log('示例: node path_checker.js ./README.md ./output/total_result.json');
+    console.log('使用方法: node path_checker.js <Markdown文件/文件夹路径> '
+      + '<中间信封JSON文件绝对路径（<中间目录>/intermediate/path_checker.json）>');
+    console.log('示例: node path_checker.js ./docs ./intermediate/path_checker.json');
+    console.log('示例: node path_checker.js ./README.md ./intermediate/path_checker.json');
     process.exit(1);
   }
 
@@ -543,12 +542,19 @@ function main() {
     fs.mkdirSync(parentDir, { recursive: true });
   }
 
-  const checker = new PathChecker(normalizedInput, normalizedJsonPath);
-  checker.checkFile();
-  checker.printReport();
+  try {
+    const checker = new PathChecker(normalizedInput, normalizedJsonPath);
+    checker.checkFile();
+    checker.printReport();
 
-  if (checker.errors.length > 0) {
-    process.exit(1);
+    if (checker.errors.length > 0) {
+      process.exit(1);
+    }
+  } catch (e) {
+    // 异常落信封（status=error），供合并器基于文件系统事实感知本来源失败
+    writeError(normalizedJsonPath, 'path_checker', e.message || String(e));
+    console.error(`检查执行异常：${e.message}`);
+    process.exit(2);
   }
 }
 

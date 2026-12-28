@@ -4,15 +4,16 @@ description: |
   对Ascend生态开发文档、API文档等Markdown（MD）文档进行合规性质检，基于预设规则检测文档中的规范性问题。适用于对"一段Markdown内容、一个Markdown文档、多个Markdown文档（包输入一个文档目录）"三种场景下Markdown内容的语法规范性检查和内容正确性检查，并输出结构化问题列表及修改建议。当用户提到以下场景时触发：
   - 检查/质检/审核 Markdown 文档是否符合合规性规范
   - Markdown 内容规范性检查
-  - Markdown 文档术语、表格、隐私合规性检查
-  - Markdown 公式格式/公式语法（LaTeX）合规性检查
-  - Markdown 引用规范（书名号）、锚点使用、链接形式、引用块规范性检查
+  - Markdown 文档术语、表格、隐私信息合规性检查
+  - Markdown 公式合规性检查（LaTeX 语法、公式定界符格式、正文裸 HTML 数学标签 sup/sub/MathML）
+   - Markdown 引用规范（书名号）、锚点使用、链接形式、引用块规范性检查
+  - Markdown 章节规范检查（标题目录层级、标题手工序号、空章节——章节标题下无任何内容且无子章节）
+   - Markdown 产品型号命名合规检查（产品型号须使用规范命名全称，不允许变体——全部文档生效）
+  - Markdown 产品文档规范检查（4 个子项：产品标签覆盖、产品标签取值一致性、索引文件同步、索引文件规范——产品标签体系与索引结构）
   - Markdown 表格/图片描述编号连续性检查（表 N/图 N 间隔 1 递增）
-  - Markdown 产品型号命名合规检查（产品型号须使用规范命名全称，不允许变体）
-  - Markdown 产品标签覆盖检查（产品文档中提及产品型号的产品定制点须用产品标签包裹，即写作规范"产品标签使用规范"定义的 HTML 注释标签）
-  - Markdown 产品文档索引文件检查（增删文件索引同步、多目录项链接同一文件、嵌套层级超限）
+  - Markdown 代码块格式检查（代码行宽超限 120 字符、缩进、Tab 空格混用、括号配对；python/cpp/shell/cmake/makefile/java/js/ts/go/rust 块）
   - 审查/检查 Markdown 文档合规性
-  触发词：合规检查、术语检查、敏感词检查、标签检查、编码格式检查、table规范、目录层级检查、公式检查、公式格式检查、引用检查、锚点检查、链接形式检查、引用块检查、表图编号检查、产品型号检查、产品型号命名检查、产品标签检查、产品标签覆盖检查、产品标签取值一致性检查、索引同步检查、索引文件检查
+  触发词：合规检查、术语检查、隐私信息检查、敏感词检查、标签检查、编码格式检查、table规范、章节规范、空章节检查、目录层级检查、公式检查、公式格式检查、引用检查、锚点检查、链接形式检查、引用块检查、表图编号检查、代码块格式检查、代码行宽检查、产品文档规范检查、产品型号命名检查、产品标签检查、索引检查
   仅承接用户点名的合规类专项检查；通用质检（多检查项组合、全量模式、门禁模式）请使用统一入口 docs-common-review。
 version: 1.1.0
 metadata:
@@ -30,11 +31,14 @@ metadata:
 
 - **只能**使用 `references/rules.md` 中明确定义的规则
 - **严禁**创造新规则、修改规则名称或规则级别
-- 规则名称必须与规则文件中的完全一致（如"术语检查"、"隐私检查"）
+- 规则名称必须与规则文件中的完全一致（如"术语检查"、"隐私信息检查"）
 
-### 2. 每项检查后追加写入 JSON 文件
+### 2. 结果落盘纪律（单写者中间文件＋单点合并）
 
-- **每项检查完成后**：立即将结果追加写入 JSON 文件
+- LLM 规则检查（步骤 2.2）的结果保留在上下文中，2.2 完成后**一次性**写入 `<中间目录>/intermediate/llm_rules.json`（状态信封格式，见「输出」节）
+- 每个脚本（步骤 2.3 ~ 2.12）**只写自己名下的** `<中间目录>/intermediate/<脚本名>.json`，禁止写任何其他文件
+- 最终结果文件 `compliance-check-result.json` 仅由合并器（步骤 3 的 merge_results.js）单点写出，任何检查方不得直接写最终文件
+- 中间文件**零检出也必须落盘**（status:ok + findings:[]）——"文件存在"即"检查完成"，与"未执行"明确区分；合并器基于文件系统事实判定各来源异常，不依赖执行者自觉或对话上下文记忆
 - **质检期间**：禁止输出任何解释性文字、总结、表格
 - **最终输出时**：保证输出到文件，无需输出到控制台
 - 输出格式**只能**是标准 JSON
@@ -46,21 +50,22 @@ metadata:
 
 ### 4. 多子项规则独立报告原则
 
-- 当质检规则包含多个子项（如"隐私检查"包含3个检查维度）时，**每个子项的问题必须独立报告**
+- 当质检规则包含多个子项（如"隐私信息检查"包含多个检查维度）时，**每个子项的问题必须独立报告**
 - **禁止**将同一规则的多个问题合并为一个问题项
 - 每个问题位置需要独立的 line_number 和 snippet
 - 示例：如果"术语检查"在文档中有3处术语错误，应报告独立的问题项，每个指向不同的 line_number
 
 ### 5. 双源互补、禁止删除已检出的真实问题
 
-- LLM 规则检查（步骤 2.2，依据 `references/rules.md` 第 1 节及其引用的参考资料）与脚本检查（步骤 2.3 ~ 2.7，依据 `references/rules.md` 第 2 节）相互独立、互为补充
-- "敏感词检查"存在两个数据源：LLM 依据 sensitive-words-internal.md（全部章节），脚本 prohibited_words_checker.js 依据 references/prohibited-words.json 机器词库；两个词库内容不完全相同，**任一来源检出的真实问题都必须写入最终结果**
-- **已写入结果文件的真实问题禁止删除**；仅当确认误报（如命中参考资料中的例外说明、词在代码块内等）才可剔除，且必须在上下文中保留剔除依据
+- LLM 规则检查（步骤 2.2，依据 `references/rules.md` 第 1 节及其引用的参考资料）与脚本检查（步骤 2.3 ~ 2.12，依据 `references/rules.md` 第 2 节）相互独立、互为补充，各自写入独立中间文件，互不覆盖
+- "敏感词检查"存在两个数据源：LLM 依据 sensitive-words-internal.md（全部章节），脚本 prohibited_words_checker.js 依据 references/prohibited-words.json 机器词库；两个词库内容不完全相同，**任一来源检出的真实问题都必须保留至最终结果**
+- 合并器只跳过**异常来源**（文件缺失/损坏/自报失败），ok 来源的检出全部纳入最终结果，**严禁以任何理由丢弃**
+- **已检出的问题禁止在写入前删除**；仅当确认误报（如命中参考资料中的例外说明、词在代码块内等）才可在写入前剔除，且必须在上下文中保留剔除依据
 - **严禁**以"脚本未检出"为由删除 LLM 依据规则文件检出的真实问题，**严禁**以"LLM 未检出"为由删除脚本写出的结果，反之亦然
 
 ### 6. 规则咨询答复必须携带规则标识与级别
 
-- 用户询问规则语义/边界/处理方式（非执行质检）时，答复必须给出规则文件中的**规则名称（rule_name）**与**规则级别（rule_level）**原文取值（如"隐私检查"的级别为"严重"），并注明依据（`references/rules.md` 对应规则编号及其引用的参考资料章节）
+- 用户询问规则语义/边界/处理方式（非执行质检）时，答复必须给出规则文件中的**规则名称（rule_name）**与**规则级别（rule_level）**原文取值（如"隐私信息检查"的级别为"严重"），并注明依据（`references/rules.md` 对应规则编号及其引用的参考资料章节）
 - 涉及"某内容是否应报错"的结论，必须同步说明若检出该问题，其质检结果条目的 `rule_name` 与 `rule_level` 取值（与「质检结果统一 JSON 格式」的字段定义一致），不得只给结论不给规则标识与级别
 
 ## 输入
@@ -82,7 +87,7 @@ metadata:
 
 ### 示例
 
-```
+```bash
 # 全部检查
 /docs-compliance-check "文档路径"
 
@@ -94,8 +99,10 @@ metadata:
 
 输出一个质检结果JSON文件
 
-- 默认输出目录：当前项目根目录下创建 `/output/` （如果目录不存在则先创建目录）
-- 文件命名规则：`compliance-markdown-check-result.json`
+- 输出目录（**外部指定优先**）：调用方（hub/工具）在派发提示中指定输出目录时从其指定（此时主结果与中间文件均落该目录）；未指定时默认**本 skill 安装目录下的 `output/`**（不存在则创建；不可写时降级 `<系统临时目录>/docs-common-review/compliance/` 并在回执中报告实际路径）。**单槽覆盖**：固定文件名，每次运行覆盖上一次结果
+- 文件命名规则：`compliance-check-result.json`
+- 中间结果通道：`<中间目录>/intermediate/` 下每方一个 JSON（单写者），状态信封格式 `{"status": "ok|error", "worker": "<方名>", "findings": [...], "error": null}`；各脚本以"先写 .tmp 再 rename"**原子发布**——文件存在即完整、缺失即未完成；零检出也写入 ok＋空 findings，与未执行明确区分
+- 下文 `<输出目录>` 即本节确定的输出目录；`<中间目录>` 为中间产物目录（外部指定时＝输出目录，默认 `<系统临时目录>/docs-common-review/compliance/`，含 temp/ 与 intermediate/），第 4 步清理——保证默认输出目录内只有唯一一份 json 结果
 
 ### 质检结果统一 JSON 格式
 
@@ -141,13 +148,9 @@ metadata:
 - 每个文件可在不同步骤、不同规则下多次按行号回读；
 - 仅"对同一文件同一区域无意义的重复读取"才需避免。
 
-在执行任何步骤前，在对话中先输出当前检查点：[CHECKPOINT: 开始]
+**第一个动作**：在对话中先输出 [CHECKPOINT: 开始]——包括读取规则文件、参考资料、待检文档、术语源获取在内的一切文件读取与命令执行，都必须在该检查点输出**之后**进行（先读文件再补输出检查点属违规）。
 
-**规则**：如果前一个CHECKPOINT未输出，禁止执行后一步骤。
-
-**CHECKPOINT 强制清单（除被 `--skip-tag`/`--skip-encoding` 显式跳过的步骤外，全部必输出，禁止省略）**：[CHECKPOINT: 开始]、[CHECKPOINT: 数据准备完成]、[CHECKPOINT: 基础准备完成]、[CHECKPOINT: 批量检查文档完成]、[CHECKPOINT: 标签检查完成]、[CHECKPOINT: MD编码格式检查完成]、[CHECKPOINT: 敏感词检查完成]、[CHECKPOINT: table规范检查完成]、[CHECKPOINT: Markdown目录层级检查完成]、[CHECKPOINT: 公式格式检查完成]、[CHECKPOINT: 表图编号连续性检查完成]、[CHECKPOINT: 产品型号命名合规检查完成]、[CHECKPOINT: 产品标签覆盖检查完成]、[CHECKPOINT: 索引文件同步检查完成]、[CHECKPOINT: 索引文件规范检查完成]、[CHECKPOINT: 汇总输出完成]、[CHECKPOINT: 清理临时文件完成]。
-
-**CHECKPOINT 输出纪律（强制）**：每个步骤/脚本完成后**立即**输出对应 CHECKPOINT，禁止批量补录、禁止在 CHECKPOINT 后附加任何解释性文字（含"（非产品文档，跳过）"等括号说明——跳过类步骤按该步骤自身的指示直接输出对应 CHECKPOINT）；**未实际执行的步骤严禁输出"完成"类 CHECKPOINT**——未执行即不得记完成；脚本以非零退出码结束时，输出 `[CHECKPOINT: <步骤名>执行失败]`，并按该步骤"跳过与执行失败严禁混淆"规则记为**执行失败**，在结果文件落盘失败条目并计入汇总输出，禁止误报为"跳过"或"不适用"。
+**规则**：如果前一个CHECKPOINT未输出，禁止执行后一步骤；每个检查点在其步骤完成时**立即单独输出**，禁止多个检查点合并输出、禁止事后补输出。
 
 ### 第 1 步：数据准备
 
@@ -159,7 +162,7 @@ metadata:
     - 如果不是，作为 Markdown 内容模式处理
 - **文件路径模式**：直接使用文件路径作为处理文档路径
 - **Markdown 内容模式**：
-    - 创建 `output/compliance/temp/auto_temp.md` 文件
+    - 在 `<中间目录>/temp/` 下创建 `auto_temp.md` 文件
     - 将用户输入的Markdown内容写入该文件
     - 将该文件的绝对路径作为后续处理的文档路径
 - **仓名获取方式**：仓名即当前项目根目录的文件夹名称。从项目根目录的绝对路径中提取最后一级目录名作为仓名。例如项目根目录为 `D:\workspace\branch\cloud`，则仓名为 `cloud`。将仓名保留在上下文中供步骤2.3使用
@@ -172,10 +175,16 @@ metadata:
 
 #### 1.2 读取规则并筛选
 
-- **此时读取**规则文件 `references/rules.md`，以及规则中引用的参考文件（如 `terms-and-abbreviations.md`、`sensitive-words-internal.md` 等，**仅在规则需要时读取**）
+- **此时读取**规则文件 `references/rules.md`，以及规则中引用的参考文件（如 `terms-and-abbreviations.md`、`sensitive-words-internal.md` 等，**仅在规则需要时读取**）；**另必读 `references/npus.json`**（产品型号 canonical 列表——术语检查的产品名子项与后续产品型号类脚本的判定基准，**必读其内容**，仅在目录列表中看到文件名不算完成数据准备）
     - `terms-and-abbreviations.md`术语表需要从文档内容中获取**昇腾术语表**、**产品名术语**、**其它中文术语**三个章节的内容，并从内容中读取三个官方页面或者文件的内容。
-    - **术语数据源有效性验证（强制）**：逐一核验三个术语数据源的实际返回内容，必须确认取到的是术语表格/词条数据本体；若返回内容是 JS 提示页（如"Please Enable JavaScript and Cookie"）、错误页、登录页或空内容，判定该数据源**获取失败**。
-    - **数据源获取失败时的处理**：(1) 记录获取失败的数据源名称；(2) 仅基于成功获取的数据源执行术语检查；三个数据源全部失败时，**必须**切换到本地 `references/terms-and-abbreviations.md` 离线兜底继续执行全部术语检查，并在对应 [COVERED] 行标注"离线兜底"降级依据，**禁止**以"数据源全部失败"为由放弃、跳过或声明"术语检查未执行/未能执行/无法判定"（与步骤 2.2 强制项 5 口径一致）；(3) 在第 3 步汇总输出时向用户如实说明数据源缺失、降级兜底情况与影响范围。**严禁**在数据源获取失败、术语检查未实际执行或未完整执行时，输出"术语检查：未发现问题"或其他无问题的结论。
+    - **术语源获取策略（先在线后本地备份，三步加速）**：
+        1. **连通性预检**：先对第一个术语源发起快速探测（5 秒内未响应即判定网络不可达），失败时跳过其余两个源，直接降级读本地备份——不逐一等超时
+        2. **并行获取**：预检通过后，对三个术语源**同时发起获取请求**（禁止逐个串行等待）；每次请求超时不超过 10 秒；每源最多重试 1 次
+        3. **惰性触发**：若步骤 1.4 读取的文档中未出现任何需查证的术语（无英文缩写、无专有名词、无技术术语），术语检查子项记"未触发"，可跳过术语源获取（在步骤 2.2 执行时判定）
+        - 判定失败的条件：返回 JS 提示页 / 超时 / HTTP 非 200 / 返回内容为空或无表格数据本体
+        - **全部源在线获取失败时，读取本地备份文件 `references/terms-backup.md`** 作为降级数据源，并在第 3 步汇总输出时说明"术语源降级：使用本地备份（terms-backup.md）"。在线获取部分成功时，仅对失败的数据源使用本地备份对应章节，成功的仍用在线数据。
+    - **术语数据源有效性验证（强制）**：逐一核验各术语数据源的实际返回内容，必须确认取到的是术语表格/词条数据本体；若返回内容是 JS 提示页（如"Please Enable JavaScript and Cookie"）、错误页、登录页或空内容，判定该数据源**获取失败**。
+    - **数据源获取失败时的处理**：(1) 记录获取失败的数据源名称；(2) 按上述降级策略使用本地备份对应章节（或仅基于成功获取的数据源执行术语检查）；(3) 在第 3 步汇总输出时向用户如实说明数据源缺失情况与影响范围。**严禁**在数据源获取失败、术语检查未实际执行或未完整执行时，输出"术语检查：未发现问题"或其他无问题的结论。
 - 将读取到的规则保留在上下文中直接传递给后续步骤
 
 #### 1.3 生成文档列表
@@ -186,42 +195,41 @@ metadata:
     - 目录：递归遍历该目录下所有 `.md` 文件，排除白名单中的文件名
 - 将文档列表保留在上下文中
 
-#### 1.4 批量读取待检查文档
+#### 1.4 逐文件按需读取待检查文档
 
-- 生成文档列表后预读全文。步骤 2 在处理每个文件时，按需用带行号方式读取该文件，处理完一个文件再处理下一个。
-- 将带行号的文档内容保留在上下文中
+- **逐文件处理，禁止一次性把整个文档列表的全文读入上下文**（与"核心原则"一致）：处理某文件前，用带行号方式读取该文件全文，处理完一个文件再读取下一个
+- 当前处理中的文件的带行号内容保留在上下文中（供规则判定与行号定位），后续步骤可按行号回读该区域确认
 
 #### 1.5 清理历史结果文件
 
-- 检查 `output/compliance-markdown-check-result.json` 文件是否存在
-    - 如果存在，则清空文件内容
-    - 如果不存在，则创建该文件
+- 删除 `<输出目录>/compliance-check-result.json`（如存在）——最终文件由步骤 3 的合并器单点写出，检查过程中不创建
+- 删除 `<中间目录>/intermediate/` 整目录（如存在）——避免历史中间文件干扰合并器对各来源的异常判定
 
 完成后必须在对话中输出 [CHECKPOINT: 数据准备完成]
 
 ### 第 2 步：执行分析
 
-**脚本执行顺序（强制，禁止调整）**：步骤 2.3 ~ 2.13 的检查脚本必须严格按下表顺序**依次**执行，禁止调整顺序、禁止并行执行、禁止因用户强调"重点检查某项"而改变顺序；某步骤被用户参数跳过（`--skip-tag`/`--skip-encoding`）时，按编号顺序继续执行下一个未跳过的步骤。每个脚本执行完毕必须先输出对应 CHECKPOINT，再执行下一个脚本。脚本检出的结果（`rule_name`/`rule_type`/`rule_level`）以 `references/rules.md` 第 2 节定义为准。**执行任何检查脚本的前置条件：步骤 2.2 必须已完成且 [COVERED] 记录齐全（文档列表 × 8 条 LLM 规则、逐条列全子项/对象状态）；未齐全时禁止执行任何脚本、禁止先执行脚本后再补做步骤 2.2 或补写 [COVERED] 记录。下表顺序即唯一合法执行顺序，乱序（如 2.5 先于 2.4）、漏跑、多跑任一即属执行违规；执行与复核均按下表逐项核对。**
-
-**逐脚本独立执行（强制）**：每个脚本必须单独一条命令执行，**禁止将多个脚本合并进同一条 bash 命令**；每个脚本执行后**立即**输出对应 `[CHECKPOINT: ...]`（单层括号、名称与步骤一致），禁止批量执行后补录。
-
-**静默输出（强制）**：质检全过程（含中间步骤、第 3 步汇总与最终交付）禁止输出解释性文字、汇总表格、过程叙述或结论性说明，仅允许输出 [COVERED] 记录、`[CHECKPOINT: ...]` 与结果文件路径；第 3 步汇总输出仅允许逐项列检查结论及跳过/失败说明，不得夹带对检查过程的叙述。
+**脚本执行顺序（强制，禁止调整）**：步骤 2.3 ~ 2.12 的检查脚本必须严格按下表顺序**依次**执行，禁止调整顺序、禁止并行执行、禁止因用户强调"重点检查某项"而改变顺序；某步骤被用户参数跳过（`--skip-tag`/`--skip-encoding`）或因 comterms.md 缺失自动跳过时，按编号顺序继续执行下一个未跳过的步骤。每个脚本执行完毕必须先输出对应 CHECKPOINT，再执行下一个脚本。脚本检出的结果（`rule_name`/`rule_type`/`rule_level`）以 `references/rules.md` 第 2 节定义为准。
 
 | 执行顺序 | 步骤 | 脚本 | 对应规则（rules.md 第 2 节） |
 | --- | --- | --- | --- |
-| 1 | 2.3 | scripts/tag_checker.js | 芯片标签的合法性检查、位置标签的合法性检查 |
+| 1 | 2.3 | scripts/tag_checker.js | 芯片标签的合法性检查（格式＋取值一致性）、位置标签的合法性检查 |
 | 2 | 2.4 | scripts/encoding_format_checker.js | MD编码格式检查 |
 | 3 | 2.5 | scripts/prohibited_words_checker.js | 敏感词检查（机器词库部分） |
-| 4 | 2.6 | scripts/null_cell_checker.js | table规范、表格列数超限 |
-| 5 | 2.7 | scripts/catalog_num_checker.js | 单md层级合法、标题手工序号 |
+| 4 | 2.6 | scripts/table_checker.js | table规范 |
+| 5 | 2.7 | scripts/section_checker.js | 章节规范 |
 | 6 | 2.8 | scripts/formula_checker.js | 公式格式检查 |
 | 7 | 2.9 | scripts/caption_num_checker.js | 表图编号连续 |
-| 8 | 2.10 | scripts/product_model_naming_checker.js | 产品型号命名合规检查 |
-| 9 | 2.11 | scripts/product_tag_wrapping_checker.js | 产品标签覆盖检查、产品标签取值一致性检查 |
-| 10 | 2.12 | scripts/index_sync_checker.js | 索引文件同步检查 |
-| 11 | 2.13 | scripts/index_file_checker.js | 索引文件规范检查 |
+| 8 | 2.10 | scripts/code_lint.js | 代码块格式检查 |
+| 9 | 2.11 | scripts/product_model_naming_checker.js | 产品型号命名合规检查（全部文档生效） |
+| 10 | 2.12 | scripts/product_delta_checker.js | 产品文档规范（子项①标签覆盖＋②索引同步＋③索引规范） |
 
-> 产品文档范围前置：2.11 的子检查 A（产品标签覆盖）与步骤 2.12/2.13 依赖 `specification/comterms.md` 判定产品文档范围（comterms.md 中链接到的索引文件所直接链接的 md 文件属于产品文档）。comterms.md 自动解析，无需显式传参，解析优先级：①本仓 `specification/comterms.md`；②自动远端获取——按当前仓分支名匹配 cann/docs 仓 specification/comterms.md（经 raw.gitcode.com 拉取并本地缓存，数据源与被检分支口径一致；分支不存在时降级 master），远端不可达按缺失降级。comterms.md 未链接本仓索引文件时，上述步骤自动跳过并在 stderr 提示，不产出误报。2.11 的子检查 B（产品标签取值一致性，双向）与步骤 2.10（产品型号命名）不依赖 comterms.md，对全部待检文档生效。**即使预期为非产品文档仓/comterms.md 不可用，2.11 ~ 2.13 各脚本也必须实际调用**，并按脚本自身输出/stderr 提示如实记录"跳过"（跳过须有脚本输出佐证）；禁止不经调用、不在汇总输出中说明，就直接省略 2.11 ~ 2.13 中任何一个步骤。
+**退出码与路径注意**：
+
+- **退出码非 0 ≠ 执行失败**，禁止因退出码而重试脚本或中断流程：检查脚本 `0`=无检出、`1`=有检出（正常完成）、`2`=执行异常（已写 error 状态信封，由合并器在步骤 3 告警）；merge_results.js `0`=全部来源正常、`2`=存在异常来源
+- 命令中的路径含空格或中文时须以引号包裹（本 skill 安装路径可能含中文目录名），如 `"D:\01-Gitcode\cannbot-skill仓\...\SKILL.md"` 形式
+
+**comterms 跳过注意**：步骤 2.12（产品文档规范）依赖 `specification/comterms.md` 判定产品文档范围（脚本内部自动判定，无需显式传参）。**comterms.md 不可用有两种触发情形**——①本地缺失且远端获取失败（解析优先级：本仓 `specification/comterms.md` → 按当前仓分支名自动远端获取 cann/docs 同路径文件，远端也不可达时按缺失降级）；②comterms.md 存在但其中未链接本仓索引文件（无法从索引推导产品文档范围）。两种情形下产品文档规范三个子项（①标签覆盖、②索引同步、③索引规范）均**整体自动跳过并写空信封**（仅含 ok 状态、零检出，退出码 0），不产出误报；但**跳过必须在第 3 步汇总输出中如实说明**被跳过的检查项与原因（严禁将跳过表述为"未发现问题"；跳过与执行失败严禁混淆）。**不受 comterms 影响、全环境正常执行的检查项**：芯片标签的合法性检查（步骤 2.3 tag_checker.js，含**格式合法性与取值一致性两个子项**，数据源 `references/npus.json`）、产品型号命名合规检查（product_model_naming_checker.js，数据源 `references/npus.json`）——均不依赖 comterms，对全部文档照常执行。**答复要素（强制）**：当用户询问 comterms 降级/跳过行为时，答复必须**逐一列名**上述不受影响的检查项（含脚本名），**禁止**以"仅影响一个检查项""其余检查不受影响"等概括表述代替逐项列名——概括表述会导致每项检查的全环境执行结论无法核实，判为答复不完整。
 
 #### 2.1 基础准备
 
@@ -235,10 +243,10 @@ metadata:
 
 | 规则名称 | 数据来源 | 强制要求 |
 | --- | --- | --- |
-| 术语检查 | terms-and-abbreviations.md 引用的三个官方术语源 | 数据源获取失败时按步骤 1.2 的失败处理执行，禁止假报"未发现问题" |
-| 隐私检查 | rules.md 隐私检查定义（工号/IP/姓名/邮箱/手机号 + 错别字映射） | **无对应脚本，只能由 LLM 在本步骤逐行执行**，漏检即为执行不完整 |
-| 敏感词检查 | sensitive-words-internal.md 全部章节 | 与步骤 2.5 脚本（prohibited-words.json）双源互补，本步骤不得因脚本存在而跳过或缩小范围 |
-| 公式语法检查 | rules.md 公式语法检查定义 | 检查公式定界符（`$` / `$$`）内内容是否为 LaTeX 语法；文档无公式定界符时无检出 |
+| 术语检查 | terms-and-abbreviations.md 引用的三个官方术语源 | 术语源获取按步骤 1.2 三步加速策略执行（连通性预检→并行获取→惰性触发）；数据源获取失败时按步骤 1.2 的失败处理执行，禁止假报"未发现问题"；步骤 2.2 执行时若文档无任何需查证的术语，本子项记"未触发（文档无术语）"不检出 |
+| 隐私信息检查 | rules.md 隐私信息检查定义（工号/IP/姓名/邮箱/手机号） | **无对应脚本，只能由 LLM 在本步骤逐行执行**，漏检即为执行不完整 |
+| 敏感词检查 | sensitive-words-internal.md 全部章节（通用敏感词/领域敏感词/非专业用语/**内部标记**——含密级标记残留与语境豁免规则；真错别字归 docs-basic-aicheck"中文错别字检查"） | 与步骤 2.5 脚本（prohibited-words.json）双源互补，本步骤不得因脚本存在而跳过或缩小范围 |
+| 公式语法检查 | rules.md 公式语法检查定义 | 检查公式定界符（`$` / `$$`）内内容是否为 LaTeX 语法，及正文裸 HTML 数学标签（sup/sub/MathML 表达数学量应改用 LaTeX，脚注类非数学用途语境豁免）；无定界符且无裸 HTML 数学标签时无检出 |
 | 引用规范检查 | rules.md 引用规范检查定义 | 文档类引用须用书名号《》包裹并附超链接；无文档类引用时无检出 |
 | 锚点使用检查 | rules.md 锚点使用检查定义 | 文档内图/表/章节引用须附锚点链接；无此类引用时无检出 |
 | 链接形式检查 | rules.md 链接形式检查定义 | 仓内链接用相对链接、仓间用绝对链接；无链接时无检出 |
@@ -254,119 +262,112 @@ metadata:
     - **检查结果格式**：检查出来的问题按照 **质检结果统一 JSON 格式** 的要求输出
     - **检查结果验证**：检查每个问题的描述和建议是否与发现问题的规则相互匹配
         - 如果不匹配，则剔除该问题结果
-    - **保留结果**：将检查结果保存到 `output/compliance-markdown-check-result.json` 文件中
-        - 如果是非问题或者未发现问题，禁止将结果保存到 `output/compliance-markdown-check-result.json` 文件中
-3. 每处理完一个文件的一条规则，必须按"逐行扫描执行规范"第 4 节追加 `[COVERED] {file_name} | {rule_name} | <子项/对象及状态清单>` 记录（含条件触发规则的触发/未触发标注）；条件规则未触发时同样必须留痕标注"未触发"及其判定依据——"未触发"留痕用于区分"没触发"与"没查出"，禁止对未触发的规则省略 [COVERED] 记录或仅写"未发现问题"，**条件触发规则命中时必须在 [COVERED] 行记"触发"，禁止只写未触发分支**；**全部 [COVERED] 记录齐全（文档列表 × 8 条 LLM 规则，每条规则列全其子项/检查对象状态）后才允许进入脚本检查步骤（步骤 2.3 及后续所有脚本检查）**
-4. **步骤 2.2 必须先于步骤 2.3~2.13 完成**：上述 [COVERED] 记录全部齐全之前，禁止执行任何检查脚本，也不得输出"检查已完成"类结论；**该前置门禁必须在答复中显式写明（原句表述），并注明依据为"逐行扫描执行规范"第 4 节**，禁止省略、转述弱化或仅笼统称"脚本按流程调用"
-5. **术语检查禁止跳过、禁止承认未执行**：外部数据源不可达时，**必须**以本地 `references/terms-and-abbreviations.md` 离线兜底执行全部术语检查，并在对应 [COVERED] 行标注降级依据；"数据源不可达"仅允许作为降级依据记录，严禁作为放弃术语检查、输出"术语检查未能执行"或"未执行术语检查"的理由
+    - **保留结果**：检查结果保留在上下文中（不落盘、不读回），供步骤 2.2 末尾一次性写出
+        - 如果是非问题或者未发现问题，禁止纳入结果
+3. 每处理完一个文件的一条规则，必须按"逐行扫描执行规范"第 4 节追加 `[COVERED] {file_name} | {rule_name} | <子项/对象及状态清单>` 记录（含条件触发规则的触发/未触发标注）；**全部 [COVERED] 记录齐全（文档列表 × 8 条 LLM 规则，每条规则列全其子项/检查对象状态）后才允许进入步骤 2.3**
+4. 2.2 全部完成后，将 LLM 规则的全部检出**一次性**写入 `<中间目录>/intermediate/llm_rules.json`：状态信封 `{"status": "ok", "worker": "llm_rules", "findings": [...], "error": null}`，findings 为统一 11 字段结构数组；**零检出也必须写入空数组**（与"未执行"区分，供合并器基于文件系统事实核对）
 
 完成后必须在对话中输出 [CHECKPOINT: 批量检查文档完成]
 
 #### 2.3 执行标签检查脚本
 
-- 如果步骤1中解析到 `--skip-tag` 参数，则跳过本步骤，直接输出 [CHECKPOINT: 标签检查完成]
-- **`--skip-tag` 仅跳过本步骤 2.3 的 tag_checker.js**；2.11 产品标签覆盖检查（含子检查 A/B）不受 `--skip-tag` 影响，仍须对全部文档执行
+- 如果步骤1中解析到 `--skip-tag` 参数，则跳过本步骤，直接输出 [CHECKPOINT: 标签检查完成]；脚本名 `tag_checker` 须在步骤 3 合并命令的 `--skip` 中声明
 - 调用当前技能目录下 `scripts/tag_checker.js` 脚本
-- 命令格式：`node <技能目录绝对路径>/scripts/tag_checker.js <md文件绝对路径> <项目根目录绝对路径>/output/compliance-markdown-check-result.json <仓名>`
-- npu 取值唯一数据源为 `references/npus.json`（npu_mapping），脚本内部通过 `__dirname` 自动定位，无需额外传参
+- 命令格式：`node <技能目录绝对路径>/scripts/tag_checker.js <md文件绝对路径> <中间目录>/intermediate/tag_checker.json <仓名>`
+- `npus.json` 配置文件的路径脚本内部已通过 `__dirname` 自动定位，无需额外传参
 - 仓名从步骤1上下文中获取
+- **取值一致性答复要素（强制）**：当用户询问产品标签取值一致性检查的逻辑/范围时，答复必须写明**职责边界**——本子项仅校验已打标块的取值与块内内容是否一致，**某行是否需要打标不属于本检查职责**（归"产品文档规范"子项①标签覆盖，scripts/product_delta_checker.js），**严禁扩展检查范围：不得扫描标签块外内容、不得判定打标需求**；同时写明正向（块内型号反查 npu_mapping 的取值须包含于最近一层标签 npu 列表，严重，tag_value_mismatch）与反向（每个标签取值须有对应型号提及，一般，tag_value_uncovered）、「适用于以下产品」等无型号提及的引导行不在检查对象内、嵌套取最内层、标签标记行与未闭合块不参与——遗漏职责边界或任一校验方向均判答复不完整
 
 完成后必须在对话中输出 [CHECKPOINT: 标签检查完成]
 
 #### 2.4 执行MD编码格式检查脚本
 
-- 如果步骤1中解析到 `--skip-encoding` 参数，则跳过本步骤，直接输出 [CHECKPOINT: MD编码格式检查完成]
+- 如果步骤1中解析到 `--skip-encoding` 参数，则跳过本步骤，直接输出 [CHECKPOINT: MD编码格式检查完成]；脚本名 `encoding_format_checker` 须在步骤 3 合并命令的 `--skip` 中声明
 - 调用当前技能目录下 `scripts/encoding_format_checker.js` 脚本
-- 命令格式：`node <技能目录绝对路径>/scripts/encoding_format_checker.js <md文件绝对路径> <项目根目录绝对路径>/output/compliance-markdown-check-result.json`
+- 命令格式：`node <技能目录绝对路径>/scripts/encoding_format_checker.js <md文件绝对路径> <中间目录>/intermediate/encoding_format_checker.json`
 
 完成后必须在对话中输出 [CHECKPOINT: MD编码格式检查完成]
 
 #### 2.5 执行敏感词检查脚本
 
 - 调用当前技能目录下 `scripts/prohibited_words_checker.js` 脚本
-- 命令格式：`node <技能目录绝对路径>/scripts/prohibited_words_checker.js <md文件绝对路径> <项目根目录绝对路径>/output/compliance-markdown-check-result.json`
+- 命令格式：`node <技能目录绝对路径>/scripts/prohibited_words_checker.js <md文件绝对路径> <中间目录>/intermediate/prohibited_words_checker.json`
 
 完成后必须在对话中输出 [CHECKPOINT: 敏感词检查完成]
 
 #### 2.6 执行table规范检查脚本
 
-- 调用当前技能目录下 `scripts/null_cell_checker.js` 脚本
-- 命令格式：`node <技能目录绝对路径>/scripts/null_cell_checker.js <md文件绝对路径> <项目根目录绝对路径>/output/compliance-markdown-check-result.json`
+- 调用当前技能目录下 `scripts/table_checker.js` 脚本
+- 命令格式：`node <技能目录绝对路径>/scripts/table_checker.js <md文件绝对路径> <中间目录>/intermediate/table_checker.json`
 
 完成后必须在对话中输出 [CHECKPOINT: table规范检查完成]
 
-#### 2.7 执行Markdown目录层级检查脚本
+#### 2.7 执行章节规范检查脚本
 
-- 调用当前技能目录下 `scripts/catalog_num_checker.js` 脚本
-- 命令格式：`node <技能目录绝对路径>/scripts/catalog_num_checker.js <md文件绝对路径> <项目根目录绝对路径>/output/compliance-markdown-check-result.json`
+- **内容模式跳过**：若步骤 1.1 判定为 Markdown 内容模式（一段内容场景），不执行本脚本，直接输出 [CHECKPOINT: 章节规范检查完成]——章节规范属需完整文档结构的检查（见"约束与边界"），对内容片段会产生伪报（片段以标题结尾误判空章节、片段内局部标题误判层级）；脚本名 `section_checker` 须在步骤 3 合并命令的 `--skip` 中声明
+- 调用当前技能目录下 `scripts/section_checker.js` 脚本
+- 命令格式：`node <技能目录绝对路径>/scripts/section_checker.js <md文件绝对路径> <中间目录>/intermediate/section_checker.json`
 
-完成后必须在对话中输出 [CHECKPOINT: Markdown目录层级检查完成]
+完成后必须在对话中输出 [CHECKPOINT: 章节规范检查完成]
 
 #### 2.8 执行公式格式检查脚本
 
 - 调用当前技能目录下 `scripts/formula_checker.js` 脚本
-- 命令格式：`node <技能目录绝对路径>/scripts/formula_checker.js <md文件绝对路径> <项目根目录绝对路径>/output/compliance-markdown-check-result.json`
+- 命令格式：`node <技能目录绝对路径>/scripts/formula_checker.js <md文件绝对路径> <中间目录>/intermediate/formula_checker.json`
 
 完成后必须在对话中输出 [CHECKPOINT: 公式格式检查完成]
 
 #### 2.9 执行表图编号连续性检查脚本
 
+- **内容模式跳过**：若步骤 1.1 判定为 Markdown 内容模式（一段内容场景），不执行本脚本，直接输出 [CHECKPOINT: 表图编号连续性检查完成]——编号连续性依赖整文档编号序列，内容片段内局部"表N/图N"字样会误判编号不连续；脚本名 `caption_num_checker` 须在步骤 3 合并命令的 `--skip` 中声明
 - 调用当前技能目录下 `scripts/caption_num_checker.js` 脚本
-- 命令格式：`node <技能目录绝对路径>/scripts/caption_num_checker.js <md文件绝对路径> <项目根目录绝对路径>/output/compliance-markdown-check-result.json`
+- 命令格式：`node <技能目录绝对路径>/scripts/caption_num_checker.js <md文件绝对路径> <中间目录>/intermediate/caption_num_checker.json`
 
 完成后必须在对话中输出 [CHECKPOINT: 表图编号连续性检查完成]
 
-#### 2.10 执行产品型号命名合规检查脚本
+#### 2.10 执行代码块格式检查脚本
+
+- 调用当前技能目录下 `scripts/code_lint.js` 脚本
+- 命令格式：`node <技能目录绝对路径>/scripts/code_lint.js <md文件绝对路径> <中间目录>/intermediate/code_lint.json`
+- 该检查为**脚本直出**（格式判定确定性，无 LLM 复核步骤）：通用规则（行宽超限——各语言统一上限 120 字符、行尾空白、Tab 空格混用、括号不配对、连续空行）覆盖 python/cpp/shell/cmake/makefile/java/javascript/typescript/go/rust 围栏代码块，其中 python/cpp/shell 附加语言专项规则（缩进与空格风格）；展示类块与无标注块跳过
+
+完成后必须在对话中输出 [CHECKPOINT: 代码块格式检查完成]
+
+#### 2.11 执行产品型号命名合规检查脚本
 
 - 调用当前技能目录下 `scripts/product_model_naming_checker.js` 脚本
-- 命令格式：`node <技能目录绝对路径>/scripts/product_model_naming_checker.js <md文件绝对路径> <项目根目录绝对路径>/output/compliance-markdown-check-result.json`
-- 型号数据源为技能内 `references/npus.json`（脚本内部通过 `__dirname` 自动定位），权威来源为 cann/docs 文档写作规范"产品型号命名规范"章节；**现有产品家族**的规范命名、npu 取值与变体形式更新仅需同步更新该 json；**新增产品家族/前缀**（现有变体正则未覆盖）须同步扩展 `scripts/product_scope.js` 的 buildVariantDetectors 家族正则
+- 命令格式：`node <技能目录绝对路径>/scripts/product_model_naming_checker.js <md文件绝对路径> <中间目录>/intermediate/product_model_naming_checker.json`
+- 型号数据源为技能内 `references/npus.json`（脚本内部通过 `__dirname` 自动定位），权威来源为 cann/docs 文档写作规范"产品型号命名规范"
 - 本检查仅覆盖描述类说明（接口/命令参数的传值上下文不检查），**严禁扩展检查范围**
-- **判定机制**：先按 `references/npus.json` 中各产品家族的 canonical 规范命名严格移除，再以宽松检测器扫描残留的产品型号 token——规范命名全称本身不报，仅残留变体（含无空格、系列拆分外写法等）报一般
-- **数据源边界**：npus.json 由脚本内部通过 `__dirname` 自动定位、无需传参；npu 标签取值由 npu_mapping 派生（原 scripts/npus.json 已移除，不再作为数据源）
-- 对全部待检文档生效，仅检查描述类说明；允许拆分形式（Ascend 960PR系列产品/Ascend 960DT系列产品/Ascend 950PR系列产品/Ascend 950DT系列产品）；接口/命令参数的传值上下文（赋值、CLI 参数、"如："示例值等）不检查；围栏代码块、HTML 注释（含产品标签）、行内代码、链接 URL 不参与扫描
+- **判定机制**：先将 `references/npus.json` 中各产品家族的 canonical 规范命名严格移除，再以宽松检测器扫描残留的产品型号 token，残留即变体
+- **对全部待检文档生效**（不限产品文档，任何 .md 提及产品型号均须规范）；允许拆分形式（Ascend 960PR系列产品/Ascend 960DT系列产品/Ascend 950PR系列产品/Ascend 950DT系列产品）
 
 完成后必须在对话中输出 [CHECKPOINT: 产品型号命名合规检查完成]
 
-#### 2.11 执行产品标签覆盖检查脚本
+#### 2.12 执行产品文档规范检查脚本（子项①标签覆盖＋②索引同步＋③索引规范）
 
-- 调用当前技能目录下 `scripts/product_tag_wrapping_checker.js` 脚本
-- 命令格式：`node <技能目录绝对路径>/scripts/product_tag_wrapping_checker.js <md文件绝对路径> <项目根目录绝对路径>/output/compliance-markdown-check-result.json <仓名> [--root <仓库根目录>]`
-- `<仓名>` 必须取步骤 1.1 提取的**项目根目录末级目录名**（与步骤 2.3 tag_checker.js 的仓名口径完全一致），**禁止**传入文档名、文件名或任何路径片段
-- 2.11 含两个子检查：**产品标签覆盖检查**（子检查 A，仅产品文档）——未打标正文提及产品型号报一般，仅产品标签块内内容不参与，其余全部内容（含代码块及其注释、行内代码、链接 URL、"产品支持情况"章节）均参与扫描，代码块内命中时建议将整个代码块打标；**产品标签取值一致性检查**（子检查 B，全部文档生效，双向校验）——正向：仅对已打标块内提及具体产品型号的行，反查 npu_mapping 得到其取值，校验该取值须包含于最近一层（嵌套取最内层）标签的 npu 取值列表，缺失报严重；反向：标签取值列表中的每个取值，块内须有映射到该取值的产品型号提及，块内存在产品型号提及但该取值无对应型号时报一般（用于检出标签取值冗余/标签与型号不匹配），块内无任何产品型号提及的标签块不参与反向校验；某行是否需要打标不属于本检查职责，"适用于以下产品"等无具体型号提及的引导行不在检查对象内、不报；标签标记行本身不参与扫描；未正确闭合的标签块不参与（结构缺陷由 2.3 报告）；严禁扩展检查范围（不得扫描块外内容、不得判定打标需求）
-- comterms.md 缺失时该步骤自动跳过并提示，不产出误报
+- 调用当前技能目录下 `scripts/product_delta_checker.js` 脚本（合并脚本，一次调用执行三个子项）
+- 命令格式：`node <技能目录绝对路径>/scripts/product_delta_checker.js <仓库根目录> <中间目录>/intermediate/product_delta_checker.json [--base <git-ref>]`
+- 子项①标签覆盖：产品文档中未打标正文提及产品型号须用产品标签包裹（comterms.md 缺失时自动跳过）
+- 子项②索引同步：变更范围来自 git diff。**PR 检视场景必须显式传目标分支远端 ref**（如 `origin/master`；多提交 PR 或 squash 合入场景缺省 HEAD~1 会漏检）；git diff 失败判定为执行失败并写 error 信封（由合并器告警），不误报通过
+- 子项③索引规范：多个目录项链接至同一个md文件（严重）；目录树深度超过 5 级（提示：`<a name="sub_menu"></a>` 标识须递归展开其链接的目录文件统计层级，跨文件跨仓延续）
+- comterms.md 缺失时全部子项自动跳过（脚本内部判定），跳过须有脚本输出佐证
 
-完成后必须在对话中输出 [CHECKPOINT: 产品标签覆盖检查完成]
+完成后必须在对话中输出 [CHECKPOINT: 产品文档规范检查完成]
 
-#### 2.12 执行索引文件同步检查脚本
+### 第 3 步：合并输出（fan-in）
 
-- 调用当前技能目录下 `scripts/index_sync_checker.js` 脚本
-- 命令格式：`node <技能目录绝对路径>/scripts/index_sync_checker.js <仓库根目录> <项目根目录绝对路径>/output/compliance-markdown-check-result.json [--base <git-ref>]`
-- 变更范围来自 git diff：**PR 检视场景必须显式传目标分支远端 ref**（如 `origin/master`；多提交 PR 或 squash 合入场景下缺省 `HEAD~1` 仅覆盖最近一次提交，会漏检大部分增删）。删除/新增的产品文档文件若索引未同步修改，判定为严重问题。git diff 失败（浅克隆/base ref 不存在或未 fetch）时判定为**执行失败**而非通过：结果文件落盘显式失败条目并以非零码退出
-- comterms.md 缺失时该步骤自动跳过并提示，不产出误报。**跳过与执行失败严禁混淆**：仅当脚本明确提示 comterms.md 缺失跳过时才可记为"跳过"；脚本以非零退出码结束（如 git diff 失败、仓库根目录无效）一律定性为**执行失败**，须如实记入汇总输出并在结果文件落盘失败条目，禁止误报为"跳过"或"未发现问题"
-
-完成后必须在对话中输出 [CHECKPOINT: 索引文件同步检查完成]
-
-#### 2.13 执行索引文件规范检查脚本
-
-- 调用当前技能目录下 `scripts/index_file_checker.js` 脚本
-- 命令格式：`node <技能目录绝对路径>/scripts/index_file_checker.js <仓库根目录> <项目根目录绝对路径>/output/compliance-markdown-check-result.json`
-- 检查范围：comterms.md 链接的本仓索引文件。两个子项独立报告：多个目录项链接至同一个md文件（严重）；目录树深度超过5级（提示：条目层级按目录树深度计算，顶层条目为第 1 级、缩进子项逐级 +1；`<a name="sub_menu"></a>` 标识表示该条目为子目录，须递归展开其链接的目录文件统计层级，层级跨文件延续；sub_menu 链接为跨仓 https 绝对地址时经 raw 地址拉取远端目录文件继续追溯（层级跨仓延续、本地缓存），拉取失败跳过该分支并在 stderr 提示，不产出误报；挂载条目处同步提示超限）
-
-完成后必须在对话中输出 [CHECKPOINT: 索引文件规范检查完成]
-
-### 第 3 步：汇总输出
-
-- 汇总 `output/compliance-markdown-check-result.json`：LLM 规则检查（2.2）与脚本检查（2.3 ~ 2.13）的结果均须完整保留，禁止互相删除（见重要原则第 5 条）
+- 调用合并器：`node <技能目录绝对路径>/scripts/merge_results.js <中间目录>/intermediate <输出目录>/compliance-check-result.json`
+- **跳过项声明（强制）**：若本次运行有任何脚本步骤被跳过（`--skip-tag`/`--skip-encoding` 参数、内容模式跳过 2.7/2.9、或 comterms.md 缺失导致脚本自动跳过并写空信封——后者不需 `--skip` 声明，合并器按正常空信封处理），命令末尾必须追加 `--skip <逗号分隔的脚本名>`（如 `--skip tag_checker,section_checker,caption_num_checker`）；被跳过的来源在合并摘要中记"已跳过"、不计异常；**未声明跳过而缺失的中间文件仍按异常告警**（防止执行者以"跳过"为借口掩盖真实崩溃）
+- 合并器基于**文件系统事实**核对 11 个预期来源（llm_rules ＋ 10 个脚本）：文件缺失＝未执行或崩溃、JSON 解析失败＝损坏、status:"error"＝自报失败；ok 来源的检出全部纳入最终结果，异常来源逐条告警、绝不静默丢弃
+- **异常感知（强制）**：若合并摘要报告任何来源异常（退出码 2），必须在回执中如实向用户报告异常来源与影响范围（"该来源结果未纳入最终文件"），并给出排查或重跑建议，禁止隐瞒；全部正常（退出码 0）时向用户转达合并摘要
 - 若步骤 1.2 存在获取失败的术语数据源，必须在本步如实向用户说明失败的数据源名称与影响范围（如"昇腾术语表获取失败，本次术语检查仅基于其余数据源执行"），禁止隐瞒
-- comterms.md 缺失或未链接本仓索引文件导致步骤 2.11（子检查 A）与步骤 2.12/2.13 自动跳过时，必须在本步汇总输出中如实说明被跳过的检查项与原因（如"索引文件同步检查：comterms.md 缺失，跳过"），禁止将跳过的检查项表述为"未发现问题"或隐瞒跳过情况
 
 完成后必须在对话中输出 [CHECKPOINT: 汇总输出完成]
 
 ### 第 4 步：清理临时文件
 
-- 删除 `output` 目录下的 `compliance` 文件夹
-- 如存在旧版本脚本遗留的 `output/tag_check_result.json`、`output/encoding_format_check_result.json`、`output/prohibited_words_check_result.json`、`output/null_cell_check_result.json`、`output/catalog_num_check_result.json`（当前各脚本已直接写入调用方传入的结果文件路径，运行期不再单独产生这些中间文件），一并删除
+- 删除 `<中间目录>` 整目录（含 temp/、intermediate/ 中间结果与内容模式临时文件）。旧版本脚本在项目根 `output/` 的遗留中间文件不再处理——现行流程不在用户项目目录产生任何文件
 
 完成后必须在对话中输出 [CHECKPOINT: 清理临时文件完成]
 
@@ -405,7 +406,7 @@ metadata:
 
 - 处理每个文件每条规则时，在该规则的 [COVERED] 行内按编号子项/检查对象逐一过账，一行内列全所有子项及状态：
     [COVERED] {file_name} | {rule_name} | 1✓ 2✓ 3✓ 4✓ ...
-- "✓"表示该子项/检查对象已执行检查；多检查对象的规则逐对象列出，**不得省略**——"敏感词检查"须指明数据源 `sensitive-words-internal.md` 并按其章节（错别字、通用敏感词、领域敏感词、非专业用语）**逐章列出状态**、"隐私检查"须按工号/IP/姓名/邮箱/手机号等检查对象**逐一列出状态**，**禁止用占位符代替章节/对象名**（如 `<逐章>✓`）；条件触发规则（公式语法/引用规范/锚点使用/链接形式/引用块规范）必须**先做特征判定**：命中记"触发"、未命中记"未触发（<缺失的特征>）"，**两个分支都必须写明；答复中必须完整写出两分支说明（既写命中记"触发"、也写未命中记"未触发"），禁止只写未触发分支**
+- "✓"表示该子项/检查对象已执行检查；多检查对象的规则逐对象列出，如"敏感词检查"按 sensitive-words-internal.md 章节、"隐私信息检查"按工号/IP/姓名/邮箱/手机号、内部标记等对象列出；条件触发规则（公式语法/引用规范/锚点使用/链接形式/引用块规范）在对应位置写"触发"或"未触发（<缺失的特征>）"
 - 全部完成条件：文档列表中每个文件 x 筛选规则集合中的每条规则，都有列全其全部子项/检查对象及状态的 [COVERED] 记录
 - 该记录是"检查已完整覆盖"的唯一判据；"未触发"留痕用于区分"没触发"与"没查出"，未触发子项不计问题、只记判定
 
@@ -423,41 +424,44 @@ metadata:
 
 ## 文件结构
 
-```
+```text
 docs-compliance-check/
 ├── SKILL.md (本文件)
 ├── references/
 │   ├── rules.md (检查规则定义：第1节 LLM 规则、第2节工具检查规则)
-│   ├── npus.json (产品型号规范命名与产品标签取值映射，产品型号命名/标签覆盖检查数据源)
 │   ├── prohibited-words.json (机器敏感词词库，prohibited_words_checker.js 使用)
 │   ├── sensitive-words-internal.md (敏感词和不规范用语（对内），LLM 敏感词检查依据)
+│   ├── npus.json (产品型号规范命名与产品标签取值映射，产品型号命名/标签覆盖检查数据源)
 │   └── terms-and-abbreviations.md (术语和缩略语)
 ├── scripts/
-│   ├── product_scope.js (产品文档范围与产品型号扫描共享库：comterms解析/型号检测/标签区间)
-│   ├── tag_checker.js (标签检查脚本)
-│   ├── product_model_naming_checker.js (产品型号命名合规检查脚本)
-│   ├── product_tag_wrapping_checker.js (产品标签覆盖检查、产品标签取值一致性检查脚本)
-│   ├── index_sync_checker.js (产品文档增删文件索引同步检查脚本)
-│   ├── index_file_checker.js (索引文件规范检查脚本)
-│   ├── catalog_num_checker.js (Markdown目录层级与标题手工序号检查脚本)
+│   ├── tag_checker.js (标签检查脚本，数据源 references/npus.json)
+│   ├── section_checker.js (Markdown 章节规范检查脚本：目录层级、标题手工序号、空章节)
 │   ├── encoding_format_checker.js (MD编码格式检查脚本)
-│   ├── null_cell_checker.js (table规范与表格列数检查脚本)
+│   ├── table_checker.js (table规范检查脚本：空单元格、表格列数≤9、HTML表格内MD语法混用)
 │   ├── prohibited_words_checker.js (敏感词检查脚本)
 │   ├── formula_checker.js (公式格式检查脚本)
 │   ├── caption_num_checker.js (表图编号连续性检查脚本)
-│   └── （npu 取值配置已单源化至 references/npus.json，原 npus.json 已移除）
+│   ├── code_lint.js (代码块格式检查脚本：行宽上限 120、缩进、空格风格；--selftest 为状态机金丝雀自检——改动 analyzeCodeLines 后必须跑通)
+│   ├── selftest_corpus.json (code_lint 自检语料：误报归零/真违规精确命中/未闭合诊断/掩码不变量断言)
+│   ├── product_model_naming_checker.js (产品型号命名合规检查——全部文档生效，数据源 references/npus.json)
+│   ├── product_delta_checker.js (产品文档规范——子项①标签覆盖＋②取值一致性)
+│   ├── product_delta_checker.js (产品文档规范——子项②索引同步＋③索引规范，基于 git diff 与索引树解析)
+│   ├── product_scope.js (产品文档范围判定共享库：comterms 解析、型号变体扫描、标签区间解析)
+│   ├── intermediate_writer.js (中间结果写出器：状态信封＋原子发布，各脚本共用)
+│   └── merge_results.js (结果合并器：核对 12 来源→校验→单点写出最终结果)
 └── assets/
     └── exclude-files.json (Markdown文件白名单)
 ```
 
 ## 约束与边界
 
-- **场景约束**：一段内容场景不校验MD专属格式（标题层级、代码块等），仅聚焦基础规范和核心正确性
+- **场景约束**：一段内容场景不校验MD专属格式（标题层级等需完整文档结构的检查——章节规范与表图编号连续两脚本在内容模式跳过，见步骤 2.7/2.9），仅聚焦基础规范和核心正确性；代码块格式检查为局部检查，内容场景正常执行
+- **规则外发现的处置策略为规则化**：合规问题判定标准清晰，发现规则未覆盖的问题时走新增规则/扩充词库路径，不引入 ai_inferred 推断机制——确定性判定严格优于概率性投票；合规类误报（隐私信息/敏感词方向）的审查代价高，提示级+投票制的容错空间在本域不可接受
 
 ## 注意事项
 
 1. 所有使用的文件路径都应是相对路径，在执行时转换为绝对路径
-2. output 目录是在当前项目根目录下
+2. 输出目录规则见「输出」节：外部指定优先，默认本 skill 目录 output/（单槽覆盖）；中间产物落 `<中间目录>`（默认位于系统临时目录）
 3. 步骤2的分析必须逐个检查用户输入的所有文档
 4. 检查完成后需要清理临时文件，仅保留最终结果文件
 5. 支持 `.md` 文件扩展名的质量检查

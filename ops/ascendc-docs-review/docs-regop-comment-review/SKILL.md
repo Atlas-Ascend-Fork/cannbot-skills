@@ -1,7 +1,7 @@
 ---
 name: docs-regop-comment-review
 description: 算子原型注释审查Skill - 用于 Committer/Reviewer 审查 PR 中算子原型头文件（.h）的注释变更，覆盖原型与注释一致性、通用注释格式、Brief/Inputs/Attributes/Outputs/Constraints/Data Types/可选字段写作规范、芯片约束产品名规范等；也支持本地文件/目录/片段评审。触发条件：审查PR、检查PR、评审PR、原型注释评审、注释检视、注释规范检查、头文件注释审查、op_graph注释、算子原型注释、规格导出注释规范。
-version: 1.0.0
+version: 1.1.0
 metadata:
   author: Huawei Technologies Co., Ltd.
   category: utility-doc
@@ -113,7 +113,7 @@ git checkout pr_<pr_number>
 
 **输入与评审范围**：派发指令给出 PR 分支上的目标 `.h` 文件路径与该文件的 diff 范围（变更注释块清单）。评审单位沿用 PR 模式规则——以**注释块为单位**（PR 修改了注释的任何部分，即评审该完整 `/** ... */` 注释块 + 同文件 `REG_OP` 定义）；未提供 diff 范围时按本地模式全文件评审。
 
-**分项结果落盘**：除常规 MD 报告外，须将检视意见映射为家族统一八字段并写入派发指令指定的输出目录（`<项目根>/output/docs-review/regop-comment/<文件名>-findings.json`，结构 `{"result": "pass|fail", "details": [], "skipped": []}`）；独立使用时不落盘该文件。
+**分项结果落盘**：检视意见映射为家族统一八字段落盘（结构 `{"result": "pass|fail", "details": [], "skipped": []}`）：独立使用时默认落**本 skill 目录**下 `output/regop-comment-review-result.json`（见「输出落盘」节）；被 hub 派发时以派发指令指定的输出目录为准（hub 工作区，文件命名规则不变）。
 
 **字段映射**（"检视输出格式"的检视意见字段 → 家族统一八字段）：
 
@@ -476,6 +476,17 @@ rg -n "^\s*\*?\s*\|" <file>       # 定位表格行，检查表格前后是否�
 - 片段模式（未提供 `REG_OP` 定义）时，原型与注释一致性维度注明"片段模式无法核对，PC-01~06 不适用"
 - 批量评审（目录）时可按文件汇总给出；PR 评审与单文件/片段评审直接在报告末尾给出
 
+## 输出落盘（与其他三个家族子 skill 统一）
+
+除在对话中展示审查报告外，同时落盘两个文件到**本 skill 目录**下 `output/`（目录不存在则先创建；被 hub 派发或用户显式指定输出目录时以指定为准，命名不变）：
+
+1. `regop-comment-review-result.json`：家族统一结果 JSON（`{"result": "pass|fail", "details": [], "skipped": []}`，字段映射与级别归一沿用「hub 派发模式」的映射表；`result` 判定：`details` 与 `skipped` 均为空时 `pass`，否则 `fail`）
+2. `regop-comment-review-result.md`：人读审查报告（即「审查报告格式」的完整内容，含维度适用性说明；多文件评审时含汇总表）
+
+- 本地/PR 模式多文件（目录、PR 多个 `.h`）时合并为一个结果文件与一份报告，`details[].file_name` 区分各文件；**每次运行开始时将结果文件重置为初始内容**，覆盖历史产物，禁止与上一轮结果合并
+- 片段评审（无文件路径）不落盘，仅对话报告并注明该局限
+- 对话报告保留四级严重度呈现；落盘 JSON 中 `rule_level` 已按映射归一为三档
+
 ## 依赖
 
 - OpenCode LLM 集成
@@ -500,3 +511,7 @@ rg -n "^\s*\*?\s*\|" <file>       # 定位表格行，检查表格前后是否�
 └── evals/
     └── evals.json              # 测试用例
 ```
+
+## 变更记录
+
+- **1.1.0**：产物落盘对齐家族统一约定：独立使用（本地/PR 模式）除对话报告外新增落盘 `regop-comment-review-result.json`（家族八字段）与 `regop-comment-review-result.md`，默认目录为本 skill 目录下 `output/`（多文件合并为一个结果文件，每次运行开始重置结果文件；片段评审不落盘）；hub 派发分项结果文件名由 `<文件名>-findings.json` 统一为固定名 `regop-comment-review-result.json`，映射规则不变。

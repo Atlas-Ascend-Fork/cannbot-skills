@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: CANN-2.0
 const fs = require('fs');
 const path = require('path');
+const { appendOk, writeError } = require('./intermediate_writer');
 
 /**
  * ExcessPunctuationChecker - 多余标点符号检查器
@@ -9,6 +10,8 @@ const path = require('path');
  * 1. 检查连续2个及以上标点符号（中英文标点）视为问题
  * 2. 例外场景（双向）：闭括号前后加标点除外
  * 3. 代码段和行内代码中的标点不检查
+ * 4. HTML 注释（<!-- ... -->）不检查：单行成对注释由 removeHtmlComments 移除，
+ *    行首 <!-- 开启的跨行注释由逐行状态机跳过（注释内的 -- 为标记语法而非连续标点问题）
  *
  * 参考：markdown-punctuation-quality-checker/scripts/pair_punctuation_checker.js (PairPunctuationChecker)
  *       markdown-compliance-quality-checker/scripts/tag_checker.js (TagChecker, location 格式)
@@ -31,8 +34,10 @@ class ExcessPunctuationChecker {
       excess_punctuation: '存在连续多余的标点符号，请删除多余的标点符号'
     };
 
-    // 标点符号集合（中英文标点符号合集，28个）
+    // 标点符号集合（中英文标点符号合集，27个）
     // 对应 delta-design.md §6.1.2 标点符号集合表
+    // 注意：下划线（_）不在集合内——它是标识符组成字符（字母/数字/下划线）而非标点，
+    // __NPU_ARCH__、__aicore__ 等双下划线宏/属性命名若纳入会误判为"连续多余标点"
     this.punctuationSet = new Set([
       '。', // U+3002 中文句号
       '.',  // U+002E 英文句号
@@ -49,7 +54,6 @@ class ExcessPunctuationChecker {
       '、', // U+3001 中文顿号
       '~',  // U+007E 波浪号
       '-',  // U+002D 连字符
-      '_',  // U+005F 下划线
       '*',  // U+002A 星号
       '#',  // U+0023 井号
       '%',  // U+0025 百分号
@@ -112,32 +116,9 @@ class ExcessPunctuationChecker {
       this.checkExcessPunctuation(filePath);
     });
 
-    // 步骤6: 结果汇总输出 — 仅当发现问题时合并追加到总JSON文件
+    // 步骤6: 结果汇总输出 — 单写者中间文件（状态信封＋原子发布＋累积语义，零检出也落盘）
     const results = this.formatResults();
-    if (results.length > 0) {
-      // 确保总JSON文件的父目录存在
-      const parentDir = path.dirname(this.totalJsonPath);
-      if (!fs.existsSync(parentDir)) {
-        fs.mkdirSync(parentDir, { recursive: true });
-      }
-
-      // 读取总JSON文件：文件存在且非空 → 解析为数组；否则从空数组开始
-      let existingResults = [];
-      if (fs.existsSync(this.totalJsonPath)) {
-        const fileContent = fs.readFileSync(this.totalJsonPath, 'utf8').trim();
-        if (fileContent) {
-          try {
-            existingResults = JSON.parse(fileContent);
-          } catch (e) {
-            existingResults = [];
-          }
-        }
-      }
-
-      // 合并：追加本次检查结果
-      const merged = [...existingResults, ...results];
-      fs.writeFileSync(this.totalJsonPath, JSON.stringify(merged, null, 2), 'utf8');
-    }
+    appendOk(this.totalJsonPath, 'excess_punctuation_checker', results);
 
     return results;
   }
@@ -186,6 +167,22 @@ class ExcessPunctuationChecker {
    * @param {string[]} lines
    * @returns {boolean[]} 每行是否在代码段内的布尔数组（与 lines 等长）
    */
+  isInFrontMatter(lines) {
+    const flags = new Array(lines.length).fill(false);
+    if (lines.length === 0 || lines[0].trim() !== '---') {
+      return flags;
+    }
+    flags[0] = true;
+    for (let i = 1; i < lines.length; i++) {
+      flags[i] = true;
+      const t = lines[i].trim();
+      if (t === '---' || t === '...') {
+        break;
+      }
+    }
+    return flags;
+  }
+
   isInCodeBlock(lines) {
     const flags = new Array(lines.length).fill(false);
     let inCodeBlock = false;
@@ -262,6 +259,26 @@ class ExcessPunctuationChecker {
     return line.replace(/<!--.*?-->/g, (match) => {
       return ' '.repeat(match.length);
     });
+  }
+
+  /**
+   * 判断是否为 HTML 注释标签行
+   * 行首（trim 后）以 <!-- 开头视为注释标签行，整行跳过（标记语法中的 -- 为定界符，非连续标点问题）
+   * @param {string} line
+   * @returns {boolean}
+   */
+  isHtmlCommentTag(line) {
+    return line.trim().startsWith('<!--');
+  }
+
+  /**
+   * 判断行内 HTML 注释是否已闭合
+   * 行首 <!-- 且本行含 --> 为单行闭合注释；未闭合则由调用方进入跨行注释状态
+   * @param {string} line
+   * @returns {boolean} true = 本行闭合（单行注释），false = 未闭合（跨行注释开启行）
+   */
+  isHtmlCommentClosed(line) {
+    return line.includes('-->');
   }
 
   /**
@@ -446,12 +463,22 @@ class ExcessPunctuationChecker {
           // length 参数使用实际跨度（含空白），而非 consecutiveChars.length
           const span = i - start;
           const snippet = this.extractSnippet(line, start, span);
+          // 连续标点串参与描述与建议，便于用户定位具体是哪几个符号（如"==""——"）
+          const punctuationStr = consecutiveChars.join('');
+          // 疑似代码片段（:: 作用域符等代码特征）：按代码内容引导报错
+          const codeLike = /::|<<|>>|->/.test(line);
           this.errors.push({
             type: 'excess_punctuation',
-            message: '存在连续多余的标点符号',
+            message: codeLike
+              ? '疑似代码内容：存在连续多余的标点符号"' + punctuationStr + '"'
+              : '存在连续多余的标点符号"' + punctuationStr + '"',
             line: lineNum,
             filePath: filePath,
-            snippet: snippet
+            snippet: snippet,
+            match: punctuationStr,
+            suggestion: codeLike
+              ? '正文中出现代码片段，建议用行内代码（反引号）或代码块呈现，包裹后此类报错自动消除'
+              : '请删除连续标点"' + punctuationStr + '"中多余的符号；若为代码或参数表达式（如比较运算符），建议用行内代码（反引号）包裹'
           });
         }
       }
@@ -475,6 +502,8 @@ class ExcessPunctuationChecker {
   /**
    * 对单个文件执行多余标点符号检查
    * 读取文件内容，识别代码段状态，对非代码段行执行预处理和逐字符扫描
+   * HTML 注释跳过口径：行首 <!-- 的单行闭合注释行直接跳过；未闭合时进入跨行注释状态，
+   * 注释区间内的行（含闭合行 -->）全部跳过；行内嵌入的成对 <!-- ... --> 由 removeHtmlComments 移除
    * 对应 delta-design.md §6.1.2 checkExcessPunctuation 方法说明
    * @param {string} filePath
    */
@@ -485,13 +514,36 @@ class ExcessPunctuationChecker {
       this.fileLinesMap[filePath] = lines;
 
       const codeBlockFlags = this.isInCodeBlock(lines);
+      const frontMatterFlags = this.isInFrontMatter(lines);
       const tableRowFlags = this.identifyTableRows(lines);
+
+      // 跨行 HTML 注释状态：行首 <!-- 开启且本行未闭合时置位，遇到含 --> 的行闭合
+      let inHtmlComment = false;
 
       lines.forEach((line, index) => {
         const lineNum = index + 1;
 
         // 跳过代码段内行
         if (codeBlockFlags[index]) return;
+
+        // 跳过 YAML front matter 区间（文档元数据，非正文；口径见 rules.md 第 0 节）
+        if (frontMatterFlags[index]) return;
+
+        if (inHtmlComment) {
+          // 跨行注释区间内：本行含 --> 则注释闭合，本行作为注释闭合行整体跳过
+          if (this.isHtmlCommentClosed(line)) {
+            inHtmlComment = false;
+          }
+          return;
+        }
+
+        // 跳过 HTML 注释标签行；行首 <!-- 且本行未闭合 → 进入跨行注释状态
+        if (this.isHtmlCommentTag(line)) {
+          if (!this.isHtmlCommentClosed(line)) {
+            inHtmlComment = true;
+          }
+          return;
+        }
 
         // 跳过表格分隔行
         if (this.isTableSeparator(line)) return;
@@ -511,7 +563,7 @@ class ExcessPunctuationChecker {
         this.scanExcessPunctuation(processedLine, lineNum, filePath);
       });
     } catch (e) {
-      // 单文件读取失败，跳过该文件继续检查
+      // 单文件读取失败，跳过该文件继续检查其他文件
     }
   }
 
@@ -539,7 +591,7 @@ class ExcessPunctuationChecker {
         file_name: fileName,
         line_number: error.line.toString(),
         location: location,
-        suggestion: this.suggestions[error.type] || '请检查标点符号是否连续多余'
+        suggestion: error.suggestion || this.suggestions[error.type] || '请检查标点符号是否连续多余'
       };
     });
   }
@@ -581,16 +633,18 @@ class ExcessPunctuationChecker {
 /**
  * CLI 入口函数
  * 对应 delta-design.md §6.1.5 API接口设计
- * 调用方式：node excess_punctuation_checker.js <Markdown文件/文件夹路径> <检查结果总JSON文件绝对路径>
+ * 调用方式：node excess_punctuation_checker.js <Markdown文件/文件夹路径>
+ *            <中间信封JSON文件绝对路径（<中间目录>/intermediate/excess_punctuation_checker.json）>
  */
 function main() {
   const args = process.argv.slice(2);
 
   // 步骤1: 参数校验 - 校验参数1和参数2是否存在
   if (args.length < 2) {
-    console.log('使用方法: node excess_punctuation_checker.js <Markdown文件/文件夹路径> <检查结果总JSON文件绝对路径>');
-    console.log('示例: node excess_punctuation_checker.js ./docs ./output/total_result.json');
-    console.log('示例: node excess_punctuation_checker.js ./README.md ./output/total_result.json');
+    console.log('使用方法: node excess_punctuation_checker.js <Markdown文件/文件夹路径> '
+      + '<中间信封JSON文件绝对路径（<中间目录>/intermediate/excess_punctuation_checker.json）>');
+    console.log('示例: node excess_punctuation_checker.js ./docs ./intermediate/excess_punctuation_checker.json');
+    console.log('示例: node excess_punctuation_checker.js ./README.md ./intermediate/excess_punctuation_checker.json');
     process.exit(1);
   }
 
@@ -619,12 +673,19 @@ function main() {
     fs.mkdirSync(parentDir, { recursive: true });
   }
 
-  const checker = new ExcessPunctuationChecker(normalizedInput, normalizedJsonPath);
-  checker.checkFile();
-  checker.printReport();
+  try {
+    const checker = new ExcessPunctuationChecker(normalizedInput, normalizedJsonPath);
+    checker.checkFile();
+    checker.printReport();
 
-  if (checker.errors.length > 0) {
-    process.exit(1);
+    if (checker.errors.length > 0) {
+      process.exit(1);
+    }
+  } catch (e) {
+    // 异常落信封（status=error），供合并器基于文件系统事实感知本来源失败
+    writeError(normalizedJsonPath, 'excess_punctuation_checker', e.message || String(e));
+    console.error(`检查执行异常：${e.message}`);
+    process.exit(2);
   }
 }
 

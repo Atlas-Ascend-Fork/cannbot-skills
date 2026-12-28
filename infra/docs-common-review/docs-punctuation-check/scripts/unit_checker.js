@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: CANN-2.0
 const fs = require('fs');
 const path = require('path');
+const { appendOk, writeError } = require('./intermediate_writer');
 
 /**
  * UnitChecker - 单位符号检查器（脚本部分：缩写单位复数）
@@ -12,7 +13,7 @@ const path = require('path');
  *
  * 例外（不检查）：代码块（```围栏）、行内代码（反引号包裹）、HTML 标签、Markdown 链接 URL、裸 URL
  *
- * LLM 部分（SI 标准单位、中英文单位混用）由 SKILL.md 步骤 2.1.9 依据 references/rules.md 第 1 节执行，
+ * LLM 部分（SI 标准单位、中英文单位混用）由 SKILL.md 步骤 2.1.8 依据 references/rules.md 第 1 节执行，
  * 本脚本结果与其互补，任一来源检出的真实问题都保留（双源互补，禁止互相删除）。
  *
  * 参考：docs-punctuation-check/scripts/miss_space_checker.js (MissSpaceChecker)
@@ -33,7 +34,8 @@ class UnitChecker {
       unit_plural: '缩写单位符号不随数值变为复数，请去掉复数形式的"s"（如 10GB 而非 10GBs）'
     };
     // 常见缩写单位（存储/速率/频率/时间/长度/重量），不区分大小写匹配
-    this.unitPattern = 'GB|KB|MB|TB|PB|EB|GHz|MHz|kHz|THz|Gbps|Mbps|Kbps|ms|ns|us|ps|kg|km|cm|mm|nm|GB/s|MB/s|KB/s|TB/s';
+    this.unitPattern = 'GB|KB|MB|TB|PB|EB|GHz|MHz|kHz|THz|Gbps|Mbps|Kbps|ms|ns|us|ps'
+      + '|kg|km|cm|mm|nm|GB/s|MB/s|KB/s|TB/s';
   }
 
   /**
@@ -62,29 +64,11 @@ class UnitChecker {
       this.checkUnit(filePath);
     });
 
-    // 结果汇总输出 — 仅当发现问题时合并追加到总JSON文件
+    // 结果汇总输出 — 单写者中间文件（状态信封＋原子发布＋累积语义，零检出也落盘）
     const results = this.formatResults();
-    if (results.length > 0) {
-      const parentDir = path.dirname(this.totalJsonPath);
-      if (!fs.existsSync(parentDir)) {
-        fs.mkdirSync(parentDir, { recursive: true });
-      }
+    appendOk(this.totalJsonPath, 'unit_checker', results);
 
-      let existingResults = [];
-      if (fs.existsSync(this.totalJsonPath)) {
-        const fileContent = fs.readFileSync(this.totalJsonPath, 'utf8').trim();
-        if (fileContent) {
-          try {
-            existingResults = JSON.parse(fileContent);
-          } catch (e) {
-            existingResults = [];
-          }
-        }
-      }
-
-      const merged = [...existingResults, ...results];
-      fs.writeFileSync(this.totalJsonPath, JSON.stringify(merged, null, 2), 'utf8');
-    }
+    return results;
 
     return results;
   }
@@ -129,6 +113,22 @@ class UnitChecker {
    * @param {string[]} lines
    * @returns {boolean[]} 每行是否在代码段内的布尔数组（与 lines 等长）
    */
+  isInFrontMatter(lines) {
+    const flags = new Array(lines.length).fill(false);
+    if (lines.length === 0 || lines[0].trim() !== '---') {
+      return flags;
+    }
+    flags[0] = true;
+    for (let i = 1; i < lines.length; i++) {
+      flags[i] = true;
+      const t = lines[i].trim();
+      if (t === '---' || t === '...') {
+        break;
+      }
+    }
+    return flags;
+  }
+
   isInCodeBlock(lines) {
     const flags = new Array(lines.length).fill(false);
     let inCodeBlock = false;
@@ -166,6 +166,7 @@ class UnitChecker {
       const content = fs.readFileSync(filePath, 'utf8');
       const lines = content.split('\n');
       const codeBlockFlags = this.isInCodeBlock(lines);
+      const frontMatterFlags = this.isInFrontMatter(lines);
 
       lines.forEach((line, index) => {
         const lineNum = index + 1;
@@ -173,15 +174,20 @@ class UnitChecker {
         // 跳过代码段（含围栏标记行）
         if (codeBlockFlags[index]) return;
 
+        // 跳过 YAML front matter 区间（文档元数据，非正文；口径见 rules.md 第 0 节）
+        if (frontMatterFlags[index]) return;
+
         const text = this.preprocessLine(line);
 
         // 数字 + 缩写单位 + 复数 s：如 10GBs、5kgs、3cms（单位后紧跟 s 且 s 为词尾）
         const re = new RegExp('(\\d+)\\s?(?:' + this.unitPattern + ')(?=s\\b)', 'gi');
         let match;
         while ((match = re.exec(text)) !== null) {
+          // 单位符号参与描述，便于用户定位（如 10GBs 中的 "GB"）
+          const unit = match[0].replace(/^\d+\s?/, '');
           this.errors.push({
             type: 'unit_plural',
-            message: '缩写单位符号不随数值变为复数',
+            message: '缩写单位"' + unit + '"不随数值变为复数（"' + match[0] + 's"应为"' + match[0] + '"）',
             line: lineNum,
             filePath: filePath,
             snippet: match[0] + 's'
@@ -254,15 +260,16 @@ class UnitChecker {
 
 /**
  * CLI 入口函数
- * 调用方式：node unit_checker.js <Markdown文件/文件夹路径> <检查结果总JSON文件绝对路径>
+ * 调用方式：node unit_checker.js <Markdown文件/文件夹路径> <中间信封JSON文件绝对路径（<中间目录>/intermediate/unit_checker.json）>
  */
 function main() {
   const args = process.argv.slice(2);
 
   if (args.length < 2) {
-    console.log('使用方法: node unit_checker.js <Markdown文件/文件夹路径> <检查结果总JSON文件绝对路径>');
-    console.log('示例: node unit_checker.js ./docs ./output/total_result.json');
-    console.log('示例: node unit_checker.js ./README.md ./output/total_result.json');
+    console.log('使用方法: node unit_checker.js <Markdown文件/文件夹路径> '
+      + '<中间信封JSON文件绝对路径（<中间目录>/intermediate/unit_checker.json）>');
+    console.log('示例: node unit_checker.js ./docs ./intermediate/unit_checker.json');
+    console.log('示例: node unit_checker.js ./README.md ./intermediate/unit_checker.json');
     process.exit(1);
   }
 
@@ -289,12 +296,19 @@ function main() {
     fs.mkdirSync(parentDir, { recursive: true });
   }
 
-  const checker = new UnitChecker(normalizedInput, normalizedJsonPath);
-  checker.checkFile();
-  checker.printReport();
+  try {
+    const checker = new UnitChecker(normalizedInput, normalizedJsonPath);
+    checker.checkFile();
+    checker.printReport();
 
-  if (checker.errors.length > 0) {
-    process.exit(1);
+    if (checker.errors.length > 0) {
+      process.exit(1);
+    }
+  } catch (e) {
+    // 异常落信封（status=error），供合并器基于文件系统事实感知本来源失败
+    writeError(normalizedJsonPath, 'unit_checker', e.message || String(e));
+    console.error(`检查执行异常：${e.message}`);
+    process.exit(2);
   }
 }
 
