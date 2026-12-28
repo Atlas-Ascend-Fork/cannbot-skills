@@ -365,7 +365,7 @@ for (i = 0; i < repeatTime; ++i) {
 
 ## SIMD-Regbase 架构
 
-DAV_3510 与 Kirin 端侧平台（DAV_3003/3113）的 Vector 单元均为 SIMD-Regbase 架构，同时通过实现层包装兼容 MemBase 编程（兼容机制见 [Vector 单元架构](#vector-单元架构)）。其中 DAV_3510 的 RegBase 架构已由 950 白皮书证实（§3 确认"双发射 Register-Based SIMD 新架构"，§4.1.3 确认乱序执行（OOO），§4.1.2 确认 UB 与 Vector ALU 之间引入 RegFile 寄存器作临时存储）。
+DAV_3510 与 Kirin 端侧平台（DAV_3003/DAV_3113）的 Vector 单元均为 SIMD-Regbase 架构，同时通过实现层包装兼容 MemBase 编程（兼容机制见 [Vector 单元架构](#vector-单元架构)）。其中 DAV_3510 的 RegBase 架构已由 950 白皮书证实（§3 确认"双发射 Register-Based SIMD 新架构"，§4.1.3 确认乱序执行（OOO），§4.1.2 确认 UB 与 Vector ALU 之间引入 RegFile 寄存器作临时存储）。
 
 **新增寄存器组**：VFScalar / 地址寄存器 / 对齐寄存器 / 掩码寄存器 / 向量寄存器
 

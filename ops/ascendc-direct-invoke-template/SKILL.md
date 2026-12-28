@@ -1,6 +1,6 @@
 ---
 name: ascendc-direct-invoke-template
-description: Kernel直调工程模板，用于创建 Ascend C Kernel 直调工程项目。提供经过验证的 Vector 样例工程（add_custom）、Blaze Matmul 工程模板（纯 Matmul / 融合 / MX 量化 / GroupMatmul）和 Kirin Vector 模板。触发：当用户需要创建 Kernel 直调工程、学习 Ascend C 编程、快速原型验证、或提及"Kernel直调"、"<<<>>>内核调用"、"Blaze Matmul"、"matmul 模板"时使用本 skill。
+description: Kernel直调工程模板，用于创建 Ascend C Kernel 直调工程项目。提供经过验证的 Vector 样例工程（add_custom）和 Blaze Matmul 工程模板（纯 Matmul / 融合 / MX 量化 / GroupMatmul）。触发：当用户需要创建 Kernel 直调工程、学习 Ascend C 编程、快速原型验证、或提及"Kernel直调"、"<<<>>>内核调用"、"Blaze Matmul"、"matmul 模板"时使用本 skill。
 ---
 # Ascend C Kernel 直调工程
 
@@ -13,7 +13,6 @@ description: Kernel直调工程模板，用于创建 Ascend C Kernel 直调工�
 |---|---|---|
 | **Vector** | `references/add_custom/` | add、mul、relu、softmax、layernorm 等逐元素/归约算子 |
 | **Blaze Matmul**（A5/DAV_3510） | `references/matmul_blaze_template/` + `references/matmul_blaze_guide.md` | MatMul、BatchMatMul、matmul+bias、mxfp8 matmul、matmul+vector 融合、GroupMatmul |
-| **Kirin Vector**（端侧开发） | `references/kirin_add_template/` + `references/kirin_vector_guide.md` | Kirin SoC（KirinX90/Kirin9030）专用逐元素/归约算子 |
 
 ## 使用方法
 
@@ -47,10 +46,6 @@ description: Kernel直调工程模板，用于创建 Ascend C Kernel 直调工�
 ### B. Blaze Matmul
 
 见 `references/matmul_blaze_guide.md`（独立自洽）：按场景路由选择模板，复制 `matmul_blaze_template/` 工程后按指南改造。
-
-### C. Kirin Vector 算子（Add 分支）
-
-见 `references/kirin_vector_guide.md`（独立自洽）：复制 `references/kirin_add_template/` 工程后按 guide 进行修改。
 
 ## 文件结构（Add 分支）
 

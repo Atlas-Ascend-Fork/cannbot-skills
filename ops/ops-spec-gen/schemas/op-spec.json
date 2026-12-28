@@ -192,7 +192,7 @@
                   "Ascend310B",
                   "Ascend910B",
                   "Ascend950PR", "Ascend950DT",
-                  "KirinX90"
+                  "KirinX90", "Kirin9030"
                 ]
               },
               "description": "本算子适用的 Atlas 芯片型号白名单（与 registries/chip_registry.yaml 对齐）"

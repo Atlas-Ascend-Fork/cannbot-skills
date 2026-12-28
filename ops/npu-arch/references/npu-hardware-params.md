@@ -63,7 +63,7 @@
 | L0B | `[AICoreSpec] l0_b_size` | 64 KB (65536) | Cube 右矩阵操作数 |
 | Cube MAC 阵列 | `cube_m_size / cube_k_size / cube_n_size` | 16×16×16 | 一个周期完成 4096 次 MAC |
 
-> **注意**：即便以上参数通常一致，代码中仍应通过 `GetCoreMemSize` 获取，避免硬编码。Kirin 端侧平台中，DAV_3003/DAV_3113 的 Cube MAC 阵列与服务器版一致（16×16×16）；DAV_3113 的 L0A/L0B 更小，详见 §2.6、§2.7。
+> **注意**：即便以上参数通常一致，代码中仍应通过 `GetCoreMemSize` 获取，避免硬编码。
 
 ---
 
@@ -167,6 +167,7 @@
 | vec_calc_size | `vec_calc_size` | 128 | 向量计算单元并行度 (Byte) |
 
 > **开发注意事项**：
+>
 > - UB 容量仅 120 KB，Tiling 设计时需特别注意 UB 切分大小
 > - 无 L2 Cache，数据搬运策略需考虑 GM 直通
 > - 单核设计，无多核切分需求
@@ -197,13 +198,10 @@
 | vec_calc_size | `vec_calc_size` | 128 | 向量计算单元并行度 (Byte) |
 
 > **开发注意事项**：
+>
 > - UB 容量 AICore 仅 120 KB，Tiling 设计时需特别注意 UB 切分大小
 > - 无 L2 Cache，数据搬运策略需考虑 GM 直通
 > - 单核设计，无多核切分需求
-
-> **关于 UB 容量**：表内值为 INI `ub_size` 字段，即 `GetCoreMemSize(CoreMemType::UB, ...)` 返回的用户可用容量。**运行时始终以该接口返回值分块**，禁止硬编码。
->
-> **FB（Fix Buffer）**：FixPipe 量化 scale 存储区。INI 字段 `fb0_size` / `fb1_size` / `fb2_size` / `fb3_size`；`GetCoreMemSize(FB)` 返回 `fb0_size`。
 
 ---
 

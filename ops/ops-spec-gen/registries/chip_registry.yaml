@@ -18,7 +18,7 @@
 # 维护：
 #   * 新增芯片：登记到本文件 + schemas/op-spec.json 的 supported_chips.enum
 #   * 新增 dtype：同步更新各芯片的 supported_dtypes 列表
-#   * 新增 DAV 宏：登记到本文件 dav_macros + schemas 的 dav_macros.enum
+#   * 新增 DAV 宏：登记到本文件 dav_macros（dav_macros 字段尚未纳入 op-spec schema）
 #   * registry/schema 同步由 scripts/check_registry_schema_sync.py 守门
 
 schema_version: 1
@@ -79,6 +79,11 @@ chips:
     dav_macros: [DAV_3003]
     supported_dtypes: [float16, float32, int8, int16, int32, uint8, uint16, uint32, bool]
 
+  - id: Kirin9030
+    name: "Kirin 9030（鸿蒙端侧，SocVersion::KIRIN9030，dav-l311，NpuArch=3113）"
+    dav_macros: [DAV_3113]
+    supported_dtypes: [float16, float32, int8, int16, int32, uint8, uint16, uint32, bool]
+
 # DAV 宏 → 芯片反向索引（生成器 / 校验器使用；冗余但避免遍历芯片列表）
 dav_macro_to_chips:
   DAV_1001: [Ascend310]
@@ -86,3 +91,4 @@ dav_macro_to_chips:
   DAV_2201: [Ascend910B]
   DAV_3510: [Ascend950PR, Ascend950DT]
   DAV_3003: [KirinX90]
+  DAV_3113: [Kirin9030]

@@ -1,0 +1,97 @@
+{
+  "skill_name": "ascendc-kirin-performance-best-practices",
+  "eval_mode": "text",
+  "evals": [
+    {
+      "id": 1,
+      "title": "Kirin9030/KirinX90 Cube 瓶颈与架构边界查询",
+      "config": {
+        "eval_mode": "text"
+      },
+      "prompt": "我在 Kirin9030 上做矩阵乘算子，想查 Kirin 端侧 Cube 数据流与 Cube 瓶颈排查方法，以及 KirinX90/Kirin9030 的跨代复用边界，经验库应该看哪几份文档？",
+      "expected_output": "引导查看 references/bottlenecks/cube/guide.md 排查 Cube/MTE1 瓶颈，并查看 references/common/architecture-scope.md 了解 dav3003/dav3113 的跨代复用边界；可结合 references/cases/README.md 中的 dav3113 matmul 实测案例，并说明硬件规格以 npu-arch 硬件参数文档为准。",
+      "files": [],
+      "expectations": [
+        {
+          "type": "contains",
+          "pattern": "references/bottlenecks/cube/guide.md",
+          "description": "指向 Cube 瓶颈 guide"
+        },
+        {
+          "type": "contains",
+          "pattern": "references/common/architecture-scope.md",
+          "description": "指向跨代边界文档"
+        },
+        {
+          "type": "contains",
+          "pattern": "dav3113",
+          "description": "提及已发布代际 dav3113"
+        },
+        {
+          "type": "contains",
+          "pattern": "references/cases/README.md",
+          "description": "指向实测 Case 索引"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "MTE2 与 UB 容量瓶颈排查及 case 沉淀",
+      "config": {
+        "eval_mode": "text"
+      },
+      "prompt": "刚在 Kirin9030 的 camodel 上跑完 space_to_depth，发现 MTE2 读搬运占了大头，而且因为 UB 不够大 tile 切得很碎。接下来排查优化应该先看哪些文档？优化调通后要把这次仿真结果沉淀下来，按什么流程写才规范？",
+      "expected_output": "引导查看 references/bottlenecks/mte2/guide.md 与 references/bottlenecks/memory-capacity/guide.md 并联动排查（UB 容量不足导致 tile 切碎是 MTE2 搬运增多的上游诱因）；沉淀流程指导复制 templates/case_record_template.md 在 references/cases/ 新增文件，填写 primary_bottleneck、npu_arch: dav3113、verify_level: sim_verified 及优化前后指标与精度 PASS，在 references/cases/README.md 登记（升格状态填未升格，不修改 references/bottlenecks/），并运行 scripts/validate_kb.py 校验。",
+      "files": [],
+      "expectations": [
+        {
+          "type": "contains",
+          "pattern": "references/bottlenecks/mte2/guide.md",
+          "description": "引导查看 MTE2 瓶颈 guide"
+        },
+        {
+          "type": "contains",
+          "pattern": "templates/case_record_template.md",
+          "description": "给出 Case 沉淀模板路径"
+        },
+        {
+          "type": "contains",
+          "pattern": "sim_verified",
+          "description": "说明验证级别"
+        },
+        {
+          "type": "contains",
+          "pattern": "validate_kb.py",
+          "description": "提示运行校验脚本"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Kirin9030 Scalar SetValue/GetValue 重排瓶颈定位",
+      "config": {
+        "eval_mode": "text"
+      },
+      "prompt": "刚在 Kirin9030 的 camodel 上跑完 ResizeBilinear，发现 SCALAR 占比很高，热点路径里有大量逐元素 SetValue/GetValue 重排，经验库里应该怎么定位和优化？",
+      "expected_output": "指向 scalar 瓶颈相关文档及已升格手法 references/bottlenecks/scalar/technique-eliminate_scalar_setvalue_reorder.md；优先改 Tiling 避免重排或用 DeInterleave/VF Gather 向量整块搬替代，并参考 dav3113 实测 Case（如 ResizeBilinear 标量改 VF Gather）。",
+      "files": [],
+      "expectations": [
+        {
+          "type": "contains",
+          "pattern": "scalar",
+          "description": "指向 Scalar 瓶颈分析"
+        },
+        {
+          "type": "contains",
+          "pattern": "technique-eliminate_scalar_setvalue_reorder.md",
+          "description": "指向已升格手法文档"
+        },
+        {
+          "type": "contains",
+          "pattern": "dav3113",
+          "description": "提及 dav3113 实测 Case"
+        }
+      ]
+    }
+  ]
+}

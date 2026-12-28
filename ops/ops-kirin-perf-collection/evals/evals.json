@@ -1,0 +1,60 @@
+{
+  "skill_name": "ops-kirin-perf-collection",
+  "eval_mode": "text",
+  "evals": [
+    {
+      "id": 1,
+      "title": "Kirin 端侧无真实 NPU 时的采集路径",
+      "config": {
+        "ascend_platforms": [
+          "A2"
+        ],
+        "eval_mode": "text"
+      },
+      "prompt": "目标芯片是 Kirin9030，没有真实 NPU，我要为直调算子采集可复用的性能数据并保留后续分析证据，应该怎么做？请按 ops-kirin-perf-collection 的方法文档回答。",
+      "expected_output": "使用 ops-kirin-perf-collection：C1 运行工程构建出的 _sim，并为每个 case 设置独立 CAMODEL_LOG_PATH，保留 camodel_log/<case>/sim_log 与 result.json；需要 trace 时由 C2 用 export_trace.py 封装 msopprof simulator 从 sim_log 导出 trace.json；最后写 collect-manifest.json 记录实际执行的方法与产物。不要使用 msprof 或 msprof op 上板采集。",
+      "files": [],
+      "expectations": [
+        {
+          "type": "contains",
+          "pattern": "CAMODEL_LOG_PATH"
+        },
+        {
+          "type": "contains",
+          "pattern": "camodel_log"
+        },
+        {
+          "type": "contains",
+          "pattern": "collect-manifest"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "从 camodel sim_log 导出 Chrome trace",
+      "config": {
+        "ascend_platforms": [
+          "A2"
+        ],
+        "eval_mode": "text"
+      },
+      "prompt": "我已经有 camodel_log/case_10/sim_log，想导出 Chrome trace 供后续流水分析，应该用什么命令、会得到哪些产物？请按 C2 方法文档回答。",
+      "expected_output": "使用 C2 msopprof-trace：优先用 export_trace.py 指定 --sim-log 与 --out-dir 调用 msopprof simulator 导出；产物包括 trace.json、trace_result.json、msopprof.log，批量还有 trace/trace-summary.json；trace_result.json 记录导出状态与原因。",
+      "files": [],
+      "expectations": [
+        {
+          "type": "contains",
+          "pattern": "export_trace.py"
+        },
+        {
+          "type": "contains",
+          "pattern": "trace.json"
+        },
+        {
+          "type": "contains",
+          "pattern": "trace_result.json"
+        }
+      ]
+    }
+  ]
+}

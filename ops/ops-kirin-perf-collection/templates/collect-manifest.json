@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "run": {
+    "output_dir": "<absolute output directory>",
+    "soc": "Kirin9030",
+    "cases": "<perf-cases.yaml path>",
+    "started_at": "<ISO8601>",
+    "finished_at": "<ISO8601>"
+  },
+  "methods": [
+    {
+      "id": "C1",
+      "tool": "simulator",
+      "status": "complete",
+      "artifacts": [
+        "camodel_log/<case>/sim_log",
+        "camodel_log/<case>/result.json"
+      ],
+      "reason": null
+    },
+    {
+      "id": "C2",
+      "tool": "msopprof",
+      "status": "complete",
+      "artifacts": [
+        "trace/<case>/trace.json",
+        "trace/<case>/trace_result.json"
+      ],
+      "reason": null
+    }
+  ],
+  "missing": [],
+  "notes": []
+}

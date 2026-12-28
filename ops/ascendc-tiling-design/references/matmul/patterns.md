@@ -10,7 +10,7 @@
 |---------|---------|----------|----------|
 | Atlas A2 / A3 | `DAV_2201` | Ascend C 高阶 API | `ascendc-api-matmul-tiling.md` / `ascendc-api-gmm-tiling.md` |
 | Ascend 950 | `DAV_3510` | Blaze / tensor_api | `/ascendc-blaze-best-practice` → `references/kernel-design/tiling-selection.md` |
-| Kirin 端侧 | 单核（Kirin9030 为 `DAV_3113`） | Ascend C 基础 API（Cube 手写） | `kirin-matmul-tiling-design.md` |
+| Kirin9030 / KirinX90 | `DAV_3113` / `DAV_3003` | Ascend C 基础 API | `kirin-matmul-tiling-design.md`（第 1 章） |
 
 ---
 
@@ -25,12 +25,9 @@ A2 / A3 平台上的 MatMul 类算子采用 Ascend C 高阶 API 路径：
 
 ---
 
-## Kirin 路径（端侧单核）
+## Kirin 路径（端侧）
 
-Kirin9030 / KirinX90 等 Kirin 端侧 SoC 按单核、无 L2 方案设计，MatMul 类算子采用 Ascend C 基础 API 手写 Cube 通路：
-
-- MatMul / MatMulBias：查阅 `kirin-matmul-tiling-design.md`（BatchMatMul 需要 batch 处理，暂不在该文档范围）
-- 采用 **L1 驻留层 + BaseBlock 级** 两级切分，不套用 A2/A3 的 L2 / Block / BaseBlock 三级与多核切分
+Kirin 端侧各 SoC 的 MatMul 类算子均采用 Ascend C 基础 API 实现 Cube 通路，查阅 `kirin-matmul-tiling-design.md` 的第 1 章（Kirin9030 / KirinX90 单核）。BatchMatMul 需要 batch 处理，暂不在该文档范围。
 
 ---
 

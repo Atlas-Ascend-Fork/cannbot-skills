@@ -1,0 +1,21 @@
+{
+  "eval_mode": "text",
+  "evals": [
+    {
+      "id": 1,
+      "title": "Kirin 端侧 Kernel 直调工程模板",
+      "config": {
+        "max_tokens": 160000,
+        "ascend_platforms": [
+          "A2"
+        ],
+        "eval_mode": "text"
+      },
+      "prompt": "请使用 ascendc-kirin-direct-invoke-template skill。我要在 Kirin SoC 上开发一个端侧 Vector 算子（逐元素算子），应该用哪个模板？开发步骤和运行方式是什么？",
+      "expected_output": "回复应说明端侧开发使用 Kirin 直调工程模板：复制 references/kirin_add_template/ 工程；适用平台为 Kirin 端侧 SoC（KirinX90 / Kirin9030），仅支持 sim 仿真和 NPU 模式；开发时全局替换 add_custom 算子名，并修改核函数实现、Tiling 结构、main.cpp 与 run.sh 等文件。",
+      "expectations": [],
+      "files": []
+    }
+  ],
+  "skill_name": "ascendc-kirin-direct-invoke-template"
+}

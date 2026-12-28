@@ -33,6 +33,10 @@
 | **ascendc-registry-invoke-to-direct-invoke** | 注册调用算子转 `<<<>>>` kernel 直调 | [查看](skills-usage.md#ascendc-registry-invoke-to-direct-invoke) |
 | **ascendc-direct-invoke-to-registry-invoke** | `<<<>>>` kernel 直调转注册调用算子 | [查看](skills-usage.md#ascendc-direct-invoke-to-registry-invoke) |
 | **ascendc-direct-invoke-template** | Kernel 直调工程模板，提供验证过的样例工程和修改指南 | — |
+| **ascendc-kirin-direct-invoke-template** | Kirin 端侧 Kernel 直调工程模板，提供验证过的样例工程和开发指南 | — |
+| **ascendc-kirin-performance-best-practices** | Kirin 端侧 NPU 性能优化最佳实践库（瓶颈分册 + 实测 Case；仅 Kirin 端侧，不适用于 Atlas 数据中心） | — |
+| **ops-kirin-perf-collection** | Kirin 端侧算子性能数据采集（camodel log / trace；仅 Kirin 端侧，不适用于 Atlas 数据中心） | — |
+| **ops-kirin-perf-analysis** | Kirin 端侧算子性能分析与瓶颈定位（M1 pipeline / M2 IPC_vf；仅 Kirin 端侧，不适用于 Atlas 数据中心） | — |
 | **ops-theoretical-performance-estimation** | 设计期性能建模与方案比较：Ascend950 RegBase 纯 Vector Roofline 估算，以及内置 OpModel 建模、DAG 寻优、空泡分析与设计文档工作流 | [入口](../ops/ops-theoretical-performance-estimation/SKILL.md) |
 | **ops-profiling** | NPU 性能采集与分析，CSV 指标解读、瓶颈定位、优化建议 | — |
 | **ops-precision-standard** | 算子精度标准，按 dtype 分类提供 atol/rtol 精度比对标准 | — |

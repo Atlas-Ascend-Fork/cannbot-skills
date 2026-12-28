@@ -1,0 +1,64 @@
+{
+  "skill_name": "ops-kirin-perf-analysis",
+  "eval_mode": "text",
+  "evals": [
+    {
+      "id": 1,
+      "title": "Kirin camodel 性能诊断入口",
+      "config": {
+        "ascend_platforms": [
+          "A2"
+        ],
+        "eval_mode": "text"
+      },
+      "prompt": "我已经拿到 Kirin9030 的 camodel_log 和算子源码（kernel/host/tiling/cases.yaml），想定位 pipeline 瓶颈并输出分析报告，应该用什么流程？请按 ops-kirin-perf-analysis 的方法文档回答。",
+      "expected_output": "使用 ops-kirin-perf-analysis：先检查每个 case 的 camodel_log 与算子源码/cases.yaml 是否齐全且同版本；按 references/methods/INDEX.md 的 applies_when 选择方法：每个 case 必跑 M1 pipeline 分诊，M1 的 vector_busy 非空时启用 M2 IPC_vf；每个方法独立输出报告 M1-pipeline.md（按需 M2-IPC_vf.md），并生成对应中间指标（如 M1-camodel-pipeline.json/csv）。只做只读诊断，不修改代码、不重新采集、不做优化方案或 PASS/FAIL 验收。",
+      "files": [],
+      "expectations": [
+        {
+          "type": "contains",
+          "pattern": "M1"
+        },
+        {
+          "type": "contains",
+          "pattern": "M2"
+        },
+        {
+          "type": "contains",
+          "pattern": "M1-pipeline.md"
+        },
+        {
+          "type": "contains",
+          "pattern": "M2-IPC_vf.md"
+        },
+        {
+          "type": "contains",
+          "pattern": "camodel_log"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "上板 CSV 不属于本 skill 的输入",
+      "config": {
+        "ascend_platforms": [
+          "A2"
+        ],
+        "eval_mode": "text"
+      },
+      "prompt": "我有一份 Ascend NPU 上板采集的 PipeUtilization.csv 和 op_summary.csv，能用 ops-kirin-perf-analysis 分析吗？请按 skill 的输入边界回答。",
+      "expected_output": "不能。本 skill 只接受 Kirin camodel 证据（camodel_log 与对应算子源码/cases.yaml），不分析 op_summary_*.csv、PipeUtilization.csv 等上板产物；该场景应使用 ops-profiling 的 msprof/msprof op 分析流程。",
+      "files": [],
+      "expectations": [
+        {
+          "type": "contains",
+          "pattern": "ops-profiling"
+        },
+        {
+          "type": "contains",
+          "pattern": "camodel_log"
+        }
+      ]
+    }
+  ]
+}
