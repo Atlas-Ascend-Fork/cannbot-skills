@@ -163,6 +163,36 @@ def test_verify_move_handles_tuple():
 # benchmark.py 复用共享实现（补充 tuple 能力）
 # ---------------------------------------------------------------------------
 
+def test_size_metadata_survives_verify_and_benchmark():
+    def mean(x, meta):
+        return x.sum() / meta["shape"].numel()
+
+    x = torch.arange(6.0).reshape(2, 3)
+    inputs = [x, {"shape": x.size()}]
+    verify.run_single_case(verify.ModelPair(mean, mean, CPU), inputs, CPU, verify.CaseContext(1, 1))
+    args = benchmark_move_inputs_to_device(inputs, CPU)
+    assert isinstance(args[1]["shape"], torch.Size)
+    assert mean(*args).item() == 2.5
+
+
+@pytest.mark.parametrize("op", ["topk", "max"])
+def test_structured_result_survives_verify_and_benchmark(op):
+    x = torch.arange(6.0).reshape(2, 3)
+    selected = x.topk(2) if op == "topk" else x.max(dim=-1)
+    inputs = [{"selected": selected}]
+
+    def forward(meta):
+        result = meta["selected"]
+        return result.values, result.indices
+
+    verify.run_single_case(verify.ModelPair(forward, forward, CPU), inputs, CPU, verify.CaseContext(1, 1))
+    copied = benchmark_move_inputs_to_device(inputs, CPU)[0]["selected"]
+    assert type(copied) is type(selected)
+    for actual, original in zip(copied, selected):
+        assert torch.equal(actual, original)
+        assert actual.data_ptr() != original.data_ptr()
+
+
 def test_benchmark_top_level_returns_list():
     out = benchmark_move_inputs_to_device([torch.tensor([1.0]), 2], CPU)
     assert isinstance(out, list), "顶层 inputs 为 list，返回仍应为 list"
@@ -198,7 +228,7 @@ def test_verify_and_benchmark_consistent_on_nested_input():
     """对同一顶层 list 输入，两者产出结构/取值一致。"""
     data = [torch.tensor([1.0]), (torch.tensor([2.0]), "k"), [torch.tensor([3.0]), None], 9]
 
-    out_v = verify_move_to_device(data, CPU)
+    out_v = verify._isolated_inputs(data, CPU)
     out_b = benchmark_move_inputs_to_device(data, CPU)
 
     assert type(out_v) is type(out_b) is list
@@ -208,3 +238,67 @@ def test_verify_and_benchmark_consistent_on_nested_input():
         assert torch.equal(tv.cpu(), tb.cpu())
     assert out_v[1][1] == out_b[1][1] == "k"
     assert out_v[3] == out_b[3] == 9
+
+
+def test_benchmark_prepares_independent_views_outside_measurement(monkeypatch):
+    import weakref
+
+    raw = torch.arange(14).reshape(2, 7)
+    x, y = raw[:, 1:5], raw[:, 2:6]
+    starts = []
+    refs = []
+
+    def forward(a, group):
+        b = group["overlap"]
+        assert a is group["repeat"]
+        assert a.stride() == (7, 1)
+        assert (a.storage_offset(), b.storage_offset()) == (1, 2)
+        starts.append(b[0, 0].item())
+        a[0, 1] = 99
+        assert b[0, 0].item() == 99
+
+    def measure(ctx, **kwargs):
+        # 进入候选测量前，参考副本应已释放。
+        assert not refs or refs[0]() is None
+        refs.append(weakref.ref(ctx.inputs[0]))
+        ctx.model(*ctx.inputs)
+        return {}, 1.0, 0.0
+
+    monkeypatch.setattr(benchmark, "measure_single", measure)
+    benchmark.run_single_benchmark(
+        benchmark.ModelPair(forward, forward),
+        [x, {"repeat": x, "overlap": y}],
+        benchmark.BenchmarkConfig("tiny", "."),
+        CPU,
+        benchmark.CaseContext(1, 1),
+    )
+    assert starts == [2, 2] and raw[0, 2].item() == 2
+
+
+def test_copy_preserves_view_semantics_for_detach():
+    base = torch.ones(4)
+    plain, view = benchmark_move_inputs_to_device([base, base[1:]], CPU)
+    plain.detach_()
+    with pytest.raises(RuntimeError, match="detach"):
+        view.detach_()
+    plain[1] = 7
+    assert view[0].item() == 7 and base[1].item() == 1
+
+
+def test_writeback_copies_released_without_cyclic_gc():
+    import gc
+    import weakref
+
+    source = torch.ones(4)
+    enabled = gc.isenabled()
+    gc.disable()
+    try:
+        saved = {}
+        copies = cu.isolated_inputs([source], CPU, writeback_storages=saved)
+        ref = weakref.ref(copies[0].untyped_storage())
+        assert ref() is saved[source.untyped_storage()][0]
+        del copies, saved
+        assert ref() is None
+    finally:
+        if enabled:
+            gc.enable()

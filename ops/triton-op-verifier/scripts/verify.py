@@ -149,7 +149,8 @@ from _log_utils import setup_logger as _setup_logger_shared  # noqa: E402
 from _common_utils import load_implementation  # noqa: E402
 from _local_sources import trace_sources  # noqa: E402
 from _common_utils import describe_input as _describe_input_shared  # noqa: E402
-from _common_utils import move_to_device as _move_to_device  # noqa: E402
+from _common_utils import isolated_inputs as _isolated_inputs  # noqa: E402
+from _common_utils import move_to_device as _move_to_device  # noqa: E402,F401
 from _common_utils import collect_environment as _collect_environment  # noqa: E402
 from _common_utils import detect_cache_override as _detect_cache_override  # noqa: E402
 from npu_preflight import load_preflight_options, run_preflight, write_preflight_result  # noqa: E402
@@ -746,6 +747,11 @@ def compare(fw_out, impl_out, data_type, input_spec=None, non_compute=False):
         input_spec = InputSpec()
     input_type = input_spec.input_type
     input_dtype = input_spec.input_dtype
+    if fw_out.shape != impl_out.shape:
+        raise AssertionError(
+            f"验证失败，输出形状不一致: framework={fw_out.shape}, impl={impl_out.shape}"
+        )
+
     fw_flat = fw_out.flatten().detach().cpu()
     impl_flat = impl_out.flatten()
     if isinstance(impl_flat, torch.Tensor):
@@ -754,11 +760,6 @@ def compare(fw_out, impl_out, data_type, input_spec=None, non_compute=False):
         impl_flat = torch.tensor(impl_flat, dtype=fw_flat.dtype)
 
     size = fw_flat.numel()
-
-    if fw_flat.shape != impl_flat.shape:
-        raise AssertionError(
-            f"验证失败，输出形状不一致: framework={fw_flat.shape}, impl={impl_flat.shape}"
-        )
 
     # 非计算类：二进制完全一致（先于其他判定，跳过 NaN/Inf/finite 过滤）
     if non_compute:
@@ -770,6 +771,12 @@ def compare(fw_out, impl_out, data_type, input_spec=None, non_compute=False):
         _compare_binary_exact(fw_out, impl_out, data_type)
         return
 
+    # CPU 的 FP8 不支持布尔索引和部分非有限值检查。逐位路径已在上方返回，
+    # 仅将计算值精确扩展为 FP32，仍由原始 data_type 选择误差阈值。
+    if fw_flat.is_floating_point() and fw_flat.element_size() == 1:
+        fw_flat = fw_flat.float()
+    if impl_flat.is_floating_point() and impl_flat.element_size() == 1:
+        impl_flat = impl_flat.float()
     _check_nan_inf(fw_flat, impl_flat, size)
 
     if size == 0:
@@ -1046,7 +1053,7 @@ def _arm_hidden_state_probe(torch_py_path):
 
 
 def _run_hidden_state_probe(
-    models: ModelPair, case_ctx: CaseContext, sample_inputs=None
+    models: ModelPair, case_ctx: CaseContext, sample_inputs, device
 ):
     """执行隐藏状态对齐检查。P1 不一致 → 抛 HiddenStateMismatch；P2/P3 只记日志。
 
@@ -1055,11 +1062,22 @@ def _run_hidden_state_probe(
     单独修 kernel 永远修不好，且在精度报告里长得和「算法全错」一模一样，
     因此必须在精度比对之前单独点名。
     """
+
+    def warmup(model, args):
+        import torch
+
+        target = (
+            (models.golden_device or device) if model is models.framework else device
+        )
+        with torch.no_grad():
+            return model(*_isolated_inputs(args, target))
+
     try:
         diag = _hidden_state_probe(
             models.framework,
             models.impl,
             sample_inputs=sample_inputs,
+            run_fn=warmup,
             options=_ProbeOptions(
                 warmup=True,  # 物化懒构造的权重；内部吞异常，不阻断
                 check_determinism=False,  # P3 每侧额外 2 次 forward，默认关闭控开销
@@ -1091,6 +1109,324 @@ def _run_hidden_state_probe(
         logger.warning("  [隐藏状态探针] %s", w)
 
 
+def _input_tensors(arg):
+    """遍历位置参数内的张量，按对象身份识别直接返回的输入。"""
+    import torch
+
+    if isinstance(arg, torch.Tensor):
+        yield arg
+    elif isinstance(arg, (list, tuple, dict)):
+        for item in arg.values() if isinstance(arg, dict) else arg:
+            yield from _input_tensors(item)
+
+
+def _writeback_leaves(original, expected, actual, *, required):
+    """按输入路径配对，避免重复引用或顺序不同的字典造成错配。"""
+    import torch
+
+    # 未参与写回的容器只核对参考保留的张量路径，允许参考本身消费输入。
+    if isinstance(original, dict):
+        if required and (not isinstance(expected, dict) or not isinstance(actual, dict)):
+            raise AssertionError("写回输入的字典类型发生变化")
+        if required and (original.keys() != expected.keys() or original.keys() != actual.keys()):
+            raise AssertionError("写回输入的键发生变化")
+        if not isinstance(expected, dict):
+            return
+        for key, src in original.items():
+            if key in expected:
+                impl = actual.get(key) if isinstance(actual, dict) else None
+                yield from _writeback_leaves(src, expected[key], impl, required=required)
+    elif isinstance(original, (list, tuple)):
+        if required and (not isinstance(expected, (list, tuple)) or not isinstance(actual, (list, tuple))):
+            raise AssertionError("写回输入的序列类型发生变化")
+        if required and (len(original) != len(expected) or len(original) != len(actual)):
+            raise AssertionError("写回输入的元素数量发生变化")
+        if not isinstance(expected, (list, tuple)):
+            return
+        for i, (src, ref) in enumerate(zip(original, expected)):
+            impl = actual[i] if isinstance(actual, (list, tuple)) and i < len(actual) else None
+            yield from _writeback_leaves(src, ref, impl, required=required)
+    elif isinstance(original, torch.Tensor):
+        if required and (not isinstance(actual, torch.Tensor) or not isinstance(expected, torch.Tensor)):
+            raise AssertionError("写回输入必须保留张量类型")
+        yield original, expected, actual
+
+
+def _check_view(expected, actual):
+    if expected.shape != actual.shape or expected.dtype != actual.dtype:
+        raise AssertionError("输入的形状或 dtype 不一致")
+    if expected.stride() != actual.stride() or expected.storage_offset() != actual.storage_offset():
+        raise AssertionError("输入的 stride 或 offset 不一致")
+    if expected.is_neg() != actual.is_neg() or expected.is_conj() != actual.is_conj():
+        raise AssertionError("输入的负号或共轭标记不一致")
+
+
+def _check_storage(original, tensor, saved, side):
+    storage, pointer = saved[original.untyped_storage()]
+    if tensor.untyped_storage() is not storage or storage.data_ptr() != pointer:
+        raise AssertionError(f"{side}替换了原地输入的底层存储")
+    if storage.nbytes() != original.untyped_storage().nbytes():
+        raise AssertionError(f"{side}改变了原地输入的底层存储大小")
+
+
+def _storage_bytes(tensor):
+    import torch
+
+    storage = tensor.untyped_storage()
+    raw = torch.empty(0, device=tensor.device, dtype=torch.uint8)
+    return raw.set_(storage, 0, (storage.nbytes(),), (1,))
+
+
+def _view_bytes(raw, view):
+    """在按字节展开的存储或掩码上定位输入视图。"""
+    width = view.element_size()
+    shape = (*view.shape, width)
+    stride = (*[step * width for step in view.stride()], 1)
+    return raw.as_strided(shape, stride, view.storage_offset() * width)
+
+
+def _check_readonly_storage(views, reference, candidate):
+    """保护参考端未修改的输入。直接写内存不一定更新 Tensor 版本号。"""
+    import torch
+
+    original = views[0]
+    expected = reference.tensors[id(original)]
+    actual = candidate.tensors[id(original)]
+    # 优先在候选所在设备比较，正常路径每份共享存储只需一次逐字节检查。
+    impl = _storage_bytes(actual)
+    other = expected if expected.device == actual.device else original
+    check = _storage_bytes(other)
+    if impl.device != check.device:
+        impl, check = impl.cpu(), check.cpu()
+    if torch.equal(impl, check):
+        return
+
+    # 参考本身可能更新缓存并返回独立结果，仍由 verify_mutable_inputs 声明这类写回。
+    before = _storage_bytes(original)
+    ref = _storage_bytes(expected)
+    if before.device != ref.device or before.device != impl.device:
+        before, ref, impl = before.cpu(), ref.cpu(), impl.cpu()
+    if torch.equal(before, ref):
+        raise AssertionError("候选实现修改了参考实现未改写的输入")
+    # 共享存储中有写回时，其他只读视图仍须保持不变。
+    for view in views:
+        initial = _view_bytes(before, view)
+        if torch.equal(initial, _view_bytes(ref, view)) and not torch.equal(initial, _view_bytes(impl, view)):
+            raise AssertionError("候选实现修改了参考实现未改写的输入视图")
+
+
+def _protect_aliases(changed, aliases, dtype, different):
+    """其他类型的输入视图即使不参与写回，也不允许其覆盖的字节出现差异。"""
+    import torch
+
+    others = [view for view in aliases if view.dtype != dtype]
+    if not others:
+        return
+    shared = torch.zeros_like(different)
+    for view in others:
+        _view_bytes(shared, view).fill_(True)
+    shared &= different
+    changed &= ~shared[:changed.numel() * dtype.itemsize].view(-1, dtype.itemsize).any(1)
+
+
+def _view_slots(view, changed):
+    """每个写回参数独立统计。展开或重叠视图中，同一物理槽位只计一次。"""
+    import torch
+
+    if view.is_contiguous() and view.numel() == changed.numel():
+        return changed
+    selected = torch.zeros_like(changed)
+    selected.as_strided(view.size(), view.stride(), view.storage_offset()).fill_(True)
+    selected &= changed
+    return selected
+
+
+def _writeback_window(leaves, aliases, ref, impl):
+    """单个连续浮点视图只在自身范围内计算误差。两侧保护区仍逐字节核对。"""
+    import torch
+
+    _, view, _ = leaves[0]
+    if (
+        len(leaves) != 1
+        or not view.is_contiguous()
+        or not view.is_floating_point()
+        or any(x.dtype != view.dtype for x in aliases)
+    ):
+        return slice(None)
+    start = view.storage_offset() * view.element_size()
+    stop = start + view.numel() * view.element_size()
+    # 保护区也有差异时走完整比对，保留原有错误顺序和精度指标。
+    if start and not torch.equal(ref[:start], impl[:start]):
+        return slice(None)
+    if stop < ref.numel() and not torch.equal(ref[stop:], impl[stop:]):
+        return slice(None)
+    return slice(start, stop)
+
+
+def _compare_storage(leaves, aliases, input_spec, non_compute):
+    """先逐字节比较整份存储。大块同设备数据仅在出现差异时回传。"""
+    import torch
+
+    original, expected, actual = leaves[0]
+    ref, impl = _storage_bytes(expected), _storage_bytes(actual)
+    # 小块直接走原有 CPU 路径，避免容差比较前额外启动并同步一次设备运算。
+    if ref.device != impl.device or ref.numel() <= 64 * 1024:
+        ref, impl = ref.cpu(), impl.cpu()
+    if torch.equal(ref, impl):
+        return True
+
+    window = _writeback_window(leaves, aliases, ref, impl)
+    ref, impl = ref[window].cpu(), impl[window].cpu()
+    different = ref != impl
+    by_dtype = {}
+    for _, view, _ in leaves:
+        if view.is_floating_point():
+            by_dtype.setdefault(view.dtype, []).append(view)
+    before = None
+    for dtype, views in by_dtype.items():
+        if before is None:
+            before = _storage_bytes(original)[window].cpu()
+        width = dtype.itemsize
+        end = ref.numel() // width * width
+        changed = (ref[:end] != before[:end]).view(-1, width).any(1)
+        _protect_aliases(changed, aliases, dtype, different)
+        # FP8 先按原始字节索引，逐位比较时保留原始位模式。
+        index_dtype = torch.uint8 if width == 1 else dtype
+        for view in views:
+            selected = _view_slots(view, changed)
+            if not selected.any():
+                continue
+            compare(
+                ref[:end].view(index_dtype)[selected].view(dtype),
+                impl[:end].view(index_dtype)[selected].view(dtype),
+                dtype,
+                input_spec,
+                non_compute=non_compute,
+            )
+            different[:end].view(-1, width)[selected] = False
+    if different.any():
+        raise AssertionError("整数写回、未改写槽位或尾部保护字节不一致")
+    return False
+
+
+@dataclass
+class _WritebackSide:
+    args: list
+    outputs: object
+    storages: dict
+    tensors: dict
+
+
+def _run_isolated(model, inputs, device):
+    """在 forward 前保留每个输入对应的对象，容器中的元素可能被重新赋值。"""
+    import torch
+
+    storages = {}
+    args = _isolated_inputs(inputs, device, writeback_storages=storages)
+    tensors = {id(src): dst for src, dst in zip(_input_tensors(inputs), _input_tensors(args))}
+    with torch.no_grad():
+        outputs = model(*args)
+    if not isinstance(outputs, (list, tuple)):
+        outputs = [outputs]
+    return _WritebackSide(args, outputs, storages, tensors)
+
+
+def _output_pairs(expected, actual):
+    """按相同的键和位置配对返回值，供写回身份与输出精度检查共用。"""
+    import torch
+
+    if isinstance(expected, dict):
+        if not isinstance(actual, dict) or expected.keys() != actual.keys():
+            raise AssertionError("输出字典的类型或键不一致")
+        for key in expected:
+            yield from _output_pairs(expected[key], actual[key])
+    elif isinstance(expected, (list, tuple)):
+        if not isinstance(actual, (list, tuple)) or len(expected) != len(actual):
+            raise AssertionError("输出序列的类型或长度不一致")
+        for pair in zip(expected, actual):
+            yield from _output_pairs(*pair)
+    else:
+        if isinstance(actual, (dict, list, tuple)):
+            raise AssertionError("输出结构不一致")
+        if expected is not None and actual is not None:
+            if isinstance(expected, torch.Tensor) != isinstance(actual, torch.Tensor):
+                raise AssertionError("输出张量类型不一致")
+        yield expected, actual
+
+
+def _check_writeback(inputs, reference, candidate, outputs, declared, input_spec, non_compute):
+    import torch
+
+    explicit = set()
+    if declared is not None:
+        for index in declared:
+            if type(index) is not int or not 0 <= index < len(inputs):
+                raise AssertionError(f"verify_mutable_inputs 包含无效输入编号: {index}")
+            explicit.add(index)
+
+    # 空容器展开后没有叶子，也要检查全部写回。空张量仍是一个输出。
+    no_output = all(value is None for value, _ in outputs)
+    returned = {
+        id(value)
+        for pair in outputs
+        for value in pair
+        if isinstance(value, torch.Tensor)
+    }
+    groups = {}
+    for index, arg in enumerate(reference.args):
+        check_all = no_output or index in explicit
+        required = check_all
+        if not check_all and isinstance(inputs[index], (dict, list, tuple)):
+            was_returned = any(
+                id(side.tensors[id(x)]) in returned
+                for x in _input_tensors(inputs[index])
+                for side in (reference, candidate)
+            )
+            current = _input_tensors((arg, candidate.args[index]))
+            required = was_returned or any(id(x) in returned for x in current)
+        leaves = _writeback_leaves(inputs[index], arg, candidate.args[index], required=required)
+        for original, expected, actual in leaves:
+            saved = reference.tensors[id(original)]
+            saved_impl = candidate.tensors[id(original)]
+            if not check_all and not any(id(x) in returned for x in (saved, saved_impl, expected, actual)):
+                if saved is expected and saved_impl is not actual:
+                    raise AssertionError(f"候选实现替换了只读输入 {index} 的张量对象")
+                continue
+            if saved is not expected or saved_impl is not actual:
+                raise AssertionError(f"原地输入 {index} 的张量对象被替换，无法保证原对象的底层存储写回")
+            if index in explicit:
+                for fw_out, impl_out in outputs:
+                    if fw_out is expected and impl_out is not actual:
+                        raise AssertionError(f"输出未返回声明的原地输入 {index}")
+            if original.layout != torch.strided or original.is_quantized:
+                torch.testing.assert_close(
+                    actual.detach().cpu(), expected.detach().cpu(), rtol=0, atol=0, equal_nan=True
+                )
+                continue
+            _check_storage(original, expected, reference.storages, "参考实现")
+            # 所有参数路径均须完成身份、存储与布局检查。仅同一对象的数值比对可以复用。
+            group = groups.setdefault(original.untyped_storage(), {})
+            group[id(original)] = (original, expected, actual)
+    aliases = {}
+    for tensor in _input_tensors(inputs):
+        if tensor.layout != torch.strided or tensor.is_quantized:
+            continue
+        storage = tensor.untyped_storage()
+        # 比对数据可按存储去重，绑定和布局必须逐张量核对。
+        actual = candidate.tensors[id(tensor)]
+        _check_storage(tensor, actual, candidate.storages, "候选实现")
+        _check_view(reference.tensors[id(tensor)], actual)
+        aliases.setdefault(storage, []).append(tensor)
+    exact_pairs = set()
+    for storage, leaves in groups.items():
+        if _compare_storage(list(leaves.values()), aliases[storage], input_spec, non_compute):
+            exact_pairs.update((id(fw), id(impl)) for _, fw, impl in leaves.values())
+    for storage, views in aliases.items():
+        if storage not in groups:
+            _check_readonly_storage(views, reference, candidate)
+    return exact_pairs
+
+
 def run_single_case(
     models: ModelPair, inputs, device, case_ctx: CaseContext, non_compute=False
 ):
@@ -1105,8 +1441,6 @@ def run_single_case(
     input_type, input_dtype = _infer_input_type(inputs)
 
     golden_device = models.golden_device or device
-    inputs_for_impl = [_move_to_device(x, device) for x in inputs]
-    inputs_for_framework = [_move_to_device(x, golden_device) for x in inputs]
 
     # 隐藏状态对齐检查：仅第 1 个用例执行一次。
     # 必须放在正式 forward **之前** —— 生成实现编译失败时（CompilationError）
@@ -1114,16 +1448,11 @@ def run_single_case(
     # 自带 try/except，可以在 kernel 跑不起来的情况下照样对拍权重。
     # 对不持有隐藏状态的算子直接 SKIP（630 归档 77/77 全部 SKIP，误判率 0）。
     if _HIDDEN_STATE_PROBE_ARMED and case_idx == 1:
-        _run_hidden_state_probe(models, case_ctx, inputs_for_framework)
+        _run_hidden_state_probe(models, case_ctx, inputs, device)
 
-    with torch.no_grad():
-        impl_output = models.impl(*inputs_for_impl)
-        framework_output = models.framework(*inputs_for_framework)
-
-    if not isinstance(framework_output, (list, tuple)):
-        framework_output = [framework_output]
-    if not isinstance(impl_output, (list, tuple)):
-        impl_output = [impl_output]
+    candidate = _run_isolated(models.impl, inputs, device)
+    reference = _run_isolated(models.framework, inputs, golden_device)
+    framework_output, impl_output = reference.outputs, candidate.outputs
 
     if len(framework_output) != len(impl_output):
         raise AssertionError(
@@ -1131,11 +1460,24 @@ def run_single_case(
             f"framework={len(framework_output)}, impl={len(impl_output)}"
         )
 
-    logger.info(
-        "  [输出概览] 共 %d 个输出，non_compute=%s", len(framework_output), non_compute
+    outputs = list(_output_pairs(framework_output, impl_output))
+    exact_pairs = _check_writeback(
+        inputs,
+        reference,
+        candidate,
+        outputs,
+        getattr(models.framework, "verify_mutable_inputs", None),
+        InputSpec(input_type, input_dtype),
+        non_compute,
     )
 
-    for i, (fw_out, impl_out) in enumerate(zip(framework_output, impl_output)):
+    # 输出保留所需引用，展平和比对输出时不再持有无关的输入副本。
+    del reference, candidate
+    logger.info(
+        "  [输出概览] 共 %d 个输出，non_compute=%s", len(outputs), non_compute
+    )
+
+    for i, (fw_out, impl_out) in enumerate(outputs):
         if fw_out is None and impl_out is None:
             # 可选输出契约：参考实现按开关（output_final_state / has_q 等）返回 None，
             # 实现侧同样返回 None —— 语义一致，跳过该输出的比对。
@@ -1149,6 +1491,12 @@ def run_single_case(
                 f"framework={fw_out is None}, impl={impl_out is None}"
             )
         if isinstance(fw_out, torch.Tensor) and isinstance(impl_out, torch.Tensor):
+            # 仅复用已核对布局且整份存储逐字节相等的原对象对。其他输出仍须独立比较。
+            if (id(fw_out), id(impl_out)) in exact_pairs and fw_out.dtype in (
+                torch.float16, torch.bfloat16, torch.float32
+            ):
+                logger.info("  [输出 %d] 原地返回张量已逐字节验证", i)
+                continue
             try:
                 data_type = fw_out.dtype
                 logger.info(

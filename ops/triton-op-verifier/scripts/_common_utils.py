@@ -68,7 +68,7 @@ def move_to_device(x: Any, device: Any) -> Any:
     - tuple: 递归迁移每个元素，保留 tuple 类型
     - 其他（标量 / None）: 原样返回
 
-    verify.py / benchmark.py 共用，避免在两个脚本中重复实现递归迁移逻辑。
+    此接口不保证输入隔离。验证和计时按组使用 isolated_inputs。
     """
     import torch
     if isinstance(x, torch.Tensor):
@@ -78,6 +78,81 @@ def move_to_device(x: Any, device: Any) -> Any:
     if isinstance(x, tuple):
         return tuple(move_to_device(e, device) for e in x)
     return x
+
+
+def isolated_inputs(inputs, device, *, writeback_storages=None):
+    """每侧复制一次底层存储，再恢复这一侧各个输入的视图关系。"""
+    import torch
+
+    storages = {}
+    tensors = {}
+
+    def copy_arg(arg):
+        if isinstance(arg, dict):
+            return {key: copy_arg(value) for key, value in arg.items()}
+        if isinstance(arg, list):
+            return [copy_arg(item) for item in arg]
+        if isinstance(arg, torch.Size):
+            return arg
+        if isinstance(arg, tuple):
+            items = tuple(copy_arg(item) for item in arg)
+            # topk、max 等返回的结构化元组以一个序列构造，保留 values 和 indices。
+            if type(arg).__module__ == "torch.return_types":
+                return type(arg)(items)
+            return type(arg)(*items) if hasattr(arg, '_fields') else items
+        if not isinstance(arg, torch.Tensor):
+            return arg
+        if id(arg) in tensors:
+            return tensors[id(arg)]
+
+        if arg.layout == torch.strided and not arg.is_quantized:
+            storage = arg.untyped_storage()
+            if storage not in storages:
+                if storage.nbytes() % arg.element_size() == 0:
+                    base = arg.detach()
+                    if base.is_conj():
+                        base = base.conj()
+                    if base.is_neg():
+                        base = base._neg_view()
+                    count = storage.nbytes() // arg.element_size()
+                    base = base.as_strided((count,), (1,), 0)
+                else:
+                    # 大 dtype 的 view 可能只覆盖原始字节存储的整元素前缀。
+                    base = torch.empty(0, device=arg.device, dtype=torch.uint8)
+                    base.set_(storage, 0, (storage.nbytes(),), (1,))
+                storages[storage] = base.to(device, copy=True)
+                if writeback_storages is not None:
+                    # 保留调用前的 Storage 引用，防止 .data / set_ 换掉缓存后仅凭数值过检。
+                    copied = storages[storage].untyped_storage()
+                    writeback_storages[storage] = (copied, copied.data_ptr())
+            backing = storages[storage]
+            if backing.dtype != arg.dtype:
+                count = storage.nbytes() // arg.element_size()
+                backing = backing.view(torch.uint8)[: count * arg.element_size()].view(
+                    arg.dtype
+                )
+            result = backing.as_strided(arg.size(), arg.stride(), arg.storage_offset())
+            if arg.is_conj():
+                result = result.conj()
+            if arg.is_neg():
+                result = result._neg_view()
+            # as_strided 生成视图。普通输入须恢复为独立张量，否则合法的 detach_() 会失败。
+            if arg._base is None:
+                result = result.detach()
+        else:
+            result = arg.detach().to(device, copy=True)
+        result.requires_grad_(arg.requires_grad)
+        tensors[id(arg)] = result
+        return result
+
+    try:
+        return [copy_arg(arg) for arg in inputs]
+    finally:
+        # 递归闭包不能在两组用例之间持有整份设备缓存。
+        # 打断自引用，否则闭包还会通过 writeback_storages 持有两侧的设备存储。
+        del copy_arg
+        storages.clear()
+        tensors.clear()
 
 
 def describe_input(inputs: List[Any]) -> List[Dict[str, Any]]:

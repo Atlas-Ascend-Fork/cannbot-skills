@@ -73,7 +73,7 @@ from _log_utils import setup_logger as _setup_logger_shared  # noqa: E402
 from _common_utils import load_implementation  # noqa: E402
 from _local_sources import SourceMismatch, check_sources, trace_sources  # noqa: E402
 from _common_utils import describe_input as _describe_input_shared  # noqa: E402
-from _common_utils import move_to_device  # noqa: E402
+from _common_utils import isolated_inputs as _move_inputs_to_device  # noqa: E402
 from npu_preflight import load_preflight_options, run_preflight, write_preflight_result  # noqa: E402
 
 logger = logging.getLogger("triton_op_verifier.benchmark")
@@ -654,16 +654,6 @@ def measure_single(
 # ============================================================================
 
 
-def _move_inputs_to_device(inputs: List[Any], device: Any) -> List[Any]:
-    """把张量类输入搬到目标 device（含嵌套 list/tuple），标量原样透传。
-
-    复用 _common_utils.move_to_device 处理嵌套结构，从而与 verify._move_to_device
-    保持一致：list/tuple 都会递归迁移并保留各自类型。顶层 inputs 始终为 list，
-    因此返回值仍为 List[Any]。
-    """
-    return [move_to_device(x, device) for x in inputs]
-
-
 def _measure_framework(
     framework_model: Any,
     inputs: List[Any],
@@ -776,8 +766,6 @@ def run_single_benchmark(
     total_cases = case_ctx.total_cases
     logger.info("  测试第 %d/%d 组输入...", case_idx, total_cases)
 
-    inputs_impl = _move_inputs_to_device(inputs, device)
-
     framework_operators, framework_latency_ms, framework_peak_memory = (
         _measure_framework(
             models.framework,
@@ -787,6 +775,8 @@ def run_single_benchmark(
             case_idx,
         )
     )
+    # 参考侧测量结束后再准备候选副本，避免两侧同时占用整份缓存。
+    inputs_impl = _move_inputs_to_device(inputs, device)
     impl_operators, impl_latency_ms, impl_peak_memory = _measure_impl(
         models.impl,
         inputs_impl,

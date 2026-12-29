@@ -197,6 +197,8 @@ def _resolve_input_groups(namespace: dict, checks: list):
     if get_groups is not None:
         try:
             input_groups = get_groups()
+            if len(input_groups) == 0:
+                raise ValueError("get_input_groups() returned no cases to validate")
             checks.append({
                 "name": "get_input_groups()",
                 "passed": True,
@@ -230,12 +232,52 @@ def _make_npu_helpers():
     if not torch_npu.npu.is_available():
         raise RuntimeError("NPU is unavailable after preflight")
 
-    def _to_npu_device(x):
-        if isinstance(x, torch.Tensor):
-            return x.npu()
-        return x
+    device = torch.device("npu", torch.npu.current_device())
 
-    return _to_npu_device, True
+    return lambda inputs: _copy_case_inputs(inputs, device), True
+
+
+def _copy_case_inputs(inputs, device):
+    """每次 forward 使用独立副本，同组输入共享的存储只复制一次。"""
+    import torch
+
+    storages = {}
+    tensors = {}
+
+    def move(x):
+        if isinstance(x, dict):
+            return {key: move(value) for key, value in x.items()}
+        if isinstance(x, (list, tuple)):
+            values = [move(item) for item in x]
+            if isinstance(x, tuple) and hasattr(x, "_fields"):
+                return type(x)(*values)
+            return type(x)(values)
+        if not isinstance(x, torch.Tensor):
+            return x
+        if x.layout != torch.strided or x.is_quantized:
+            return x.to(device, copy=True)
+        if id(x) not in tensors:
+            storage = x.untyped_storage()
+            if storage not in storages:
+                storages[storage] = storage.clone() if x.device == device else storage.to(device=device)
+            view = torch.empty(0, dtype=x.dtype, device=device)
+            view.set_(storages[storage], x.storage_offset(), x.size(), x.stride())
+            if x._base is not None:
+                view = view.as_strided(x.size(), x.stride(), x.storage_offset())
+            if x.is_conj():
+                view = view.conj()
+            if x.is_neg():
+                view = view._neg_view()
+            if x._base is None:
+                view = view.detach()
+            tensors[id(x)] = view.requires_grad_(x.requires_grad)
+        return tensors[id(x)]
+
+    try:
+        return [move(x) for x in inputs]
+    finally:
+        storages.clear()
+        tensors.clear()
 
 
 def _check_tensor_nan_inf(t, name: str):
@@ -292,11 +334,13 @@ def _run_single_case(model, inputs, idx: int, to_device) -> tuple:
 
     返回 (ok, error_msg_or_None)。
     """
-    case_label = f"case[{idx}]"
-    device_inputs = [to_device(x) for x in inputs]
+    import torch
 
+    case_label = f"case[{idx}]"
     try:
-        output = model(*device_inputs)
+        # 与验证、计时的推理模式一致。复制后的张量可能成为叶子，原地更新不能记录梯度。
+        with torch.no_grad():
+            output = model(*to_device(inputs))
     except Exception as e:
         return False, ("forward", f"{case_label} forward error: {e}")
 
@@ -306,7 +350,9 @@ def _run_single_case(model, inputs, idx: int, to_device) -> tuple:
         return False, ("nan_inf", "; ".join(issues))
 
     try:
-        output2 = _to_cpu_output(model(*device_inputs))
+        # 第一次 forward 可能原地修改输入，一致性检查须从同一初始值开始。
+        with torch.no_grad():
+            output2 = _to_cpu_output(model(*to_device(inputs)))
         if not _tensors_close(output, output2):
             return False, ("consistency", f"{case_label} consistency check failed")
     except Exception as e:
