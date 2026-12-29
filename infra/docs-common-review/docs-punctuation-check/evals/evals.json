@@ -31,6 +31,21 @@
       "expected_output": "不应该直接写入。按 SKILL.md 二次校验规范：先根据 line_number 和 snippet 在原文档定位该行，查看上下文确认片段是否在代码块、命令、参数、变量名等例外场景中；\"${op_name}\" 是代码变量占位符，属例外场景，应判定为脚本误判并跳过，不纳入采纳结果（不写入 mixed_language_verified.json 信封）；必须对照原文档逐个验证脚本输出，不能直接信任。",
       "expectations": [],
       "files": []
+    },
+    {
+      "id": 3,
+      "title": "NPU 产品标签注释对的排除边界",
+      "config": {
+        "max_tokens": 160000,
+        "ascend_platforms": [
+          "A2"
+        ],
+        "eval_mode": "text"
+      },
+      "prompt": "docs-punctuation-check 检查时，脚本对 <!-- npu=\"A3,910b,910,310p,310b,x90,9030\" id24 --> 这一行报了\"缺少空格\"，该写进质检结果吗？标签对包裹的正文要检查吗？标签格式由谁检查？",
+      "expected_output": "不应写入。按规则文件第 0 节：NPU 产品标签的开始标记 <!-- npu=\"...\" idXX --> 与结束标记 <!-- end idXX --> 为标记语法而非正文，属例外场景，各检查项均不检查、不报告，应判定为脚本误判并跳过；标记对包裹的区间内正文为普通正文，须正常参与全部规则检查（其中的中英文混排空格、标点问题照常检出）；标记的格式、间距、npu 取值、配对与 id 一致性归属 docs-compliance-check 的\"芯片标签的合法性检查\"（tag_checker.js），本 skill 不判定、不重复报告。",
+      "expectations": [],
+      "files": []
     }
   ]
 }

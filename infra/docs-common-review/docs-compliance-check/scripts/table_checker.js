@@ -12,6 +12,9 @@ const { writeOk, writeError } = require('./intermediate_writer');
  * 规则3: Markdown 表格列数超过 9 列（依据《文档写作规范》"表格"：表格列数不能超过9列；
  *         每个表格仅报首行（表头行）一次，避免逐行重复报告）
  * 规则4: HTML 表格单个 `<tr>` 行的单元格数超过 9 列
+ * 规则5: HTML 表格内混用 Markdown 语法（checkHtmlTableMarkdownSyntax）
+ * 规则6: HTML 表格合并单元格跨度检查——rowspan 不得超出所属区域（thead/tbody/tfoot）的剩余行数，
+ *         colspan 不得超出表格列数，rowspan/colspan 属性值须为非负整数（checkHtmlTableSpans）
  *
  * 不检查代码段（```围栏代码块）内的表格。
  *
@@ -41,7 +44,10 @@ class NullCellChecker {
       md_link: 'HTML 表格内 Markdown 语法不被解析，链接/图片请改用 <a href="...">/<img src="..."> 标签',
       md_alert: '提示块标记在 HTML 表格内不会被渲染成提示框，请移出表格或改用等效 HTML 结构',
       md_blockquote: '引用块在 HTML 表格内不会被渲染，请移出表格或改用等效 HTML 结构',
-      md_formula: 'HTML 表格内 $ 公式是否解析取决于平台实现，请确认平台支持，否则改用 MathML 或平台公式嵌入方式'
+      md_formula: 'HTML 表格内 $ 公式是否解析取决于平台实现，请确认平台支持，否则改用 MathML 或平台公式嵌入方式',
+      html_rowspan_overflow: 'rowspan 不得超过所属 thead/tbody/tfoot 区域的剩余行数，请修正 rowspan 值或补充缺失的 <tr> 行',
+      html_colspan_overflow: 'colspan 不得超过表格列数，请修正 colspan 值，并检查该行是否遗漏了上方 rowspan 的占位',
+      html_span_invalid: 'rowspan/colspan 属性值须为非负整数，请修正属性值'
     };
     // HTML 表格内 Markdown 语法混用检测模式（<table> 属块级 HTML，内部 MD 语法不被解析）
     this.mdSyntaxPatterns = [
@@ -179,6 +185,7 @@ class NullCellChecker {
     const fullText = processedLines.join('\n');
     this.checkHtmlTable(fullText, filePath);
     this.checkHtmlTableMarkdownSyntax(fullText, filePath);
+    this.checkHtmlTableSpans(fullText, filePath);
     } catch (e) {
       // 单文件读取失败，跳过该文件继续检查其他文件（Scenario 13）
     }
@@ -362,6 +369,166 @@ class NullCellChecker {
             snippet: m[0].split('\n')[0]
           });
         }
+      }
+    }
+  }
+
+  /**
+   * 解析单元格的 rowspan / colspan 属性
+   * 未声明时为 1；值须为非负整数（0 按 HTML 规范表示延伸至区域/列组末尾），否则标记 invalid
+   * @param {string} attrs  单元格标签内的属性串
+   * @param {string} name   属性名（rowspan 或 colspan）
+   * @returns {{value: number, invalid: boolean, raw: string}}
+   */
+  parseSpanAttr(attrs, name) {
+    const m = attrs.match(new RegExp('\\b' + name + '\\s*=\\s*(?:"([^"]*)"|\'([^\']*)\'|([^\\s>]+))', 'i'));
+    if (!m) {
+      return { value: 1, invalid: false, raw: '' };
+    }
+    const raw = (m[1] !== undefined ? m[1] : m[2] !== undefined ? m[2] : m[3]).trim();
+    if (!/^\d+$/.test(raw)) {
+      return { value: 1, invalid: true, raw };
+    }
+    return { value: parseInt(raw, 10), invalid: false, raw };
+  }
+
+  /**
+   * 规则6：HTML 表格合并单元格跨度检查（rowspan / colspan）
+   * 按"网格占位"模型逐表计算：每个单元格先跳过被上方 rowspan 占据的列再落位，并标记其跨越的行列。
+   * thead/tbody/tfoot 各为独立区域（HTML 规定跨行不穿越区域边界），区域内的行数决定 rowspan 上限；
+   * 表格列数优先取 <colgroup> 内 <col> 的 span 之和，无 colgroup 时取首个区域（表头优先）首行的总跨度。
+   * 检出：①rowspan 超出所属区域剩余行数；②colspan 超出表格列数，或某行单元格数超出列数
+   * （通常因遗漏上方 rowspan 的占位）；③rowspan/colspan 属性值无效
+   * @param {string} text  完整文本（代码段行已替换为空行）
+   * @param {string} filePath
+   */
+  checkHtmlTableSpans(text, filePath) {
+    const tableRegex = /<table[^>]*>([\s\S]*?)<\/table>/gi;
+    let tableMatch;
+    while ((tableMatch = tableRegex.exec(text)) !== null) {
+      const body = tableMatch[1];
+      const bodyOffset = tableMatch.index + tableMatch[0].indexOf(body);
+
+      // 列数：<colgroup> 内 <col> 的 span 之和（无则由区域首行推导）
+      let columnCount = 0;
+      const colgroupMatch = body.match(/<colgroup[^>]*>([\s\S]*?)<\/colgroup>/i);
+      if (colgroupMatch) {
+        const colRegex = /<col\b[^>]*>/gi;
+        let colMatch;
+        while ((colMatch = colRegex.exec(colgroupMatch[1])) !== null) {
+          const span = this.parseSpanAttr(colMatch[0], 'span');
+          columnCount += span.invalid ? 1 : span.value;
+        }
+      }
+
+      // 区域划分：thead/tbody/tfoot 各为独立区域；区域外的裸 <tr>（直接位于 <table> 下）
+      // 以掩码后的表身作为附加区域处理（区域内容替换为等长空白，偏移保持对齐）
+      const sections = [];
+      const sectionRegex = /<(thead|tbody|tfoot)\b[^>]*>([\s\S]*?)<\/\1>/gi;
+      let secMatch;
+      while ((secMatch = sectionRegex.exec(body)) !== null) {
+        sections.push({
+          name: secMatch[1].toLowerCase(),
+          html: secMatch[2],
+          offset: bodyOffset + secMatch.index + secMatch[0].indexOf(secMatch[2])
+        });
+      }
+      const bareBody = body.replace(sectionRegex, (m) => m.replace(/[^\n]/g, ' '));
+      if (/<tr\b/i.test(bareBody)) {
+        sections.push({ name: 'table', html: bareBody, offset: bodyOffset });
+      }
+      if (sections.length === 0) {
+        sections.push({ name: 'table', html: body, offset: bodyOffset });
+      }
+      // 无 colgroup 时，列数取首个区域首行的总跨度（表头区域优先定义整表列数），对各区域统一使用
+      if (!columnCount) {
+        const firstTr = sections[0].html.match(/<tr\b[^>]*>([\s\S]*?)<\/tr>/i);
+        const cellTags = firstTr ? (firstTr[1].match(/<t[dh]\b[^>]*>/gi) || []) : [];
+        columnCount = cellTags.reduce((sum, tag) => sum + this.parseSpanAttr(tag, 'colspan').value, 0);
+      }
+      for (const section of sections) {
+        this.checkSectionSpans(section, columnCount, text, filePath);
+      }
+    }
+  }
+
+  /**
+   * 对单个表格区域执行网格占位计算与跨度校验
+   * @param {{name: string, html: string, offset: number}} section  区域名、区域内部 HTML、区域在全文中的绝对偏移
+   * @param {number} columnCount  colgroup 声明的列数（0 表示未声明，由首行推导）
+   * @param {string} text  完整文本
+   * @param {string} filePath
+   */
+  checkSectionSpans(section, columnCount, text, filePath) {
+    const rows = [];
+    const trRegex = /<tr\b[^>]*>([\s\S]*?)<\/tr>/gi;
+    let trMatch;
+    while ((trMatch = trRegex.exec(section.html)) !== null) {
+      const rowHtml = trMatch[1];
+      const rowOffset = section.offset + trMatch.index + trMatch[0].indexOf(rowHtml);
+      const cells = [];
+      const cellRegex = /<(td|th)\b([^>]*)>([\s\S]*?)<\/\1>/gi;
+      let cellMatch;
+      while ((cellMatch = cellRegex.exec(rowHtml)) !== null) {
+        cells.push({ attrs: cellMatch[2], offset: rowOffset + cellMatch.index, raw: cellMatch[0] });
+      }
+      rows.push({ cells });
+    }
+    const rowCount = rows.length;
+    if (rowCount === 0) return;
+
+    let cols = columnCount;
+    if (!cols) {
+      cols = rows[0].cells.reduce((sum, c) => sum + this.parseSpanAttr(c.attrs, 'colspan').value, 0);
+    }
+
+    const toLine = (absOffset) => text.substring(0, absOffset).split('\n').length;
+    // grid[r]：第 r 行已被占据的列集合（含上方 rowspan 延伸与本行已落位的单元格）
+    const grid = Array.from({ length: rowCount }, () => new Set());
+    for (let r = 0; r < rowCount; r++) {
+      let c = 0;
+      for (const cell of rows[r].cells) {
+        while (grid[r].has(c)) c++;
+        const rs = this.parseSpanAttr(cell.attrs, 'rowspan');
+        const cs = this.parseSpanAttr(cell.attrs, 'colspan');
+        const snippet = cell.raw.split('\n')[0];
+        // 行号仅在检出时计算（按偏移量统计全文行数为 O(n)，避免逐单元格重复扫描）
+        const pushError = (type, message) => {
+          this.errors.push({ type, message, line: toLine(cell.offset), filePath, snippet });
+        };
+
+        if (rs.invalid || cs.invalid) {
+          const bad = rs.invalid ? rs : cs;
+          pushError('html_span_invalid', 'HTML 表格单元格的 ' + (rs.invalid ? 'rowspan' : 'colspan')
+            + ' 属性值无效（"' + bad.raw + '"），须为非负整数');
+        }
+        // rowspan="0" 表示延伸至区域末行；colspan="0" 表示延伸至列组末尾
+        const rowSpan = rs.invalid ? 1 : (rs.value === 0 ? rowCount - r : rs.value);
+        const colSpan = cs.invalid ? 1 : (cs.value === 0 ? Math.max(1, cols - c) : cs.value);
+
+        if (rowSpan > rowCount - r) {
+          pushError('html_rowspan_overflow', 'HTML 表格单元格 rowspan="' + rs.value + '" 超出所属<' + section.name
+            + '>的行数：该单元格位于第 ' + (r + 1) + ' 行，<' + section.name + '> 共 ' + rowCount
+            + ' 行，最多可跨 ' + (rowCount - r) + ' 行');
+        }
+        if (c + colSpan > cols) {
+          if (colSpan > 1) {
+            pushError('html_colspan_overflow', 'HTML 表格单元格 colspan="' + cs.value + '" 超出表格列数：该单元格位于第 '
+              + (c + 1) + ' 列，表格共 ' + cols + ' 列');
+          } else {
+            pushError('html_colspan_overflow', 'HTML 表格第 ' + (r + 1) + ' 行单元格数超出表格列数：至该单元格时已占据 '
+              + c + ' 列，本行共声明 ' + rows[r].cells.length + ' 个单元格，超过表格 ' + cols
+              + ' 列（请检查该行是否遗漏了上方 rowspan 的占位）');
+          }
+        }
+        // 标记占位（rowspan 越界部分不创建幽灵行）
+        const drMax = Math.min(rowSpan, rowCount - r);
+        for (let dr = 0; dr < drMax; dr++) {
+          for (let dc = 0; dc < colSpan; dc++) {
+            grid[r + dr].add(c + dc);
+          }
+        }
+        c += colSpan;
       }
     }
   }

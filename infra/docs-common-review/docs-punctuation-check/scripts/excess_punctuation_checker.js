@@ -12,6 +12,10 @@ const { appendOk, writeError } = require('./intermediate_writer');
  * 3. 代码段和行内代码中的标点不检查
  * 4. HTML 注释（<!-- ... -->）不检查：单行成对注释由 removeHtmlComments 移除，
  *    行首 <!-- 开启的跨行注释由逐行状态机跳过（注释内的 -- 为标记语法而非连续标点问题）
+ * 5. 语言自带的连续标点不检查（代码语法而非多余标点）：
+ *    - 运算符/语法令牌：连续标点串整体等于 :: || != == ++ -- += -= *= %= ^= |= := ## ... 等已知令牌
+ *    - 括号内数据字面量：[...] / (...) 内由数字、逗号、省略号、正负号组成的列表（如 [2, -3, ..., 4]）
+ *    - 数值正负号：- / + 后紧跟数字时为符号而非标点（如 a=-1），不参与连续收集
  *
  * 参考：markdown-punctuation-quality-checker/scripts/pair_punctuation_checker.js (PairPunctuationChecker)
  *       markdown-compliance-quality-checker/scripts/tag_checker.js (TagChecker, location 格式)
@@ -84,6 +88,18 @@ class ExcessPunctuationChecker {
       '〗',   // 空心方括号
       '*',   // 星号
       '}'    // U+007D 右大括号
+    ]);
+
+    // 语言运算符/语法令牌白名单：连续标点串整体等于其中任一项时为代码语法而非多余标点，不报告
+    // 覆盖 C/C++、Python、Shell、正则等语言自带的连续标点；!! 与正则分组构造 ?: ?= ?! 需上下文，另行判定
+    this.operatorTokens = new Set([
+      '::',                                     // C++ 作用域符 / Python 切片步长
+      '||', '!=', '==',                         // 逻辑与比较
+      '++', '--',                               // 自增自减
+      '+=', '-=', '*=', '%=', '^=', '|=',       // 复合赋值
+      ':=', '##',                               // Python 海象 / 预处理拼接
+      '...',                                    // 省略号 / 可变参数 / Ellipsis
+      '.+', '.+?', '.?', '+?'                   // 正则量词
     ]);
   }
 
@@ -215,6 +231,7 @@ class ExcessPunctuationChecker {
     processed = this.removeMarkdownStrikethrough(processed);
     processed = this.removeRelativePaths(processed);
     processed = this.removeCliOptions(processed);
+    processed = this.removeBracketDataLiterals(processed);
     return processed;
   }
 
@@ -341,6 +358,22 @@ class ExcessPunctuationChecker {
   }
 
   /**
+   * 移除括号内的数据字面量
+   * 匹配方括号/圆括号内仅由数字、空白、点、逗号、正负号、科学计数指数组成且含数字的列表
+   * （如 [2, -3, ..., 4]、[1. 1. 1. ... 1.]、(0, 100)），替换为等长占位符以保持位置对齐
+   * 占位符使用反引号而非空格（与 removeInlineCode 同一约定）：空格会被连续标点扫描器的
+   * "跳过空白"逻辑穿透，导致字面量两侧的标点被误判为连续（如 (1, 2)、(3, 4)。 → 、。误报）
+   * 依据：与 rules.md"取值范围、shape 等结构串整体豁免"口径一致，列表内的省略号与正负号非多余标点
+   * @param {string} line
+   * @returns {string}
+   */
+  removeBracketDataLiterals(line) {
+    return line.replace(/[\[\(](?=[^\]\)]*\d)[\d\s.,+\-eE]*[\]\)]/g, (match) => {
+      return '`'.repeat(match.length);
+    });
+  }
+
+  /**
    * 检测表格分隔行
    * 表格分隔行仅由空白、连字符、冒号和竖线组成，且必须包含 | 和 -
    * 如：| --- | --- | --- |
@@ -408,6 +441,92 @@ class ExcessPunctuationChecker {
   }
 
   /**
+   * 判断指定位置是否为数值正负号
+   * - 或 + 后紧跟数字时为数值符号而非标点（如 a=-1、2, -3），不参与连续标点收集
+   * @param {string} line - 预处理后的行
+   * @param {number} idx - 字符位置
+   * @returns {boolean}
+   */
+  isSignAt(line, idx) {
+    return (line[idx] === '-' || line[idx] === '+') && /[0-9]/.test(line[idx + 1] || '');
+  }
+
+  /**
+   * 判断连续标点串是否为语言自带的运算符/语法令牌
+   * 整体等于白名单令牌时为代码语法；!! 仅后接标识符字符时为双重否定，
+   * ?: ?= ?! 仅前接 ( 时为正则分组构造（正文中的 好!!、什么?! 仍按连续标点报告）
+   * @param {string} punctuationStr - 连续标点串
+   * @param {string} line - 预处理后的行
+   * @param {number} start - 连续标点起始位置
+   * @param {number} end - 连续标点结束位置（不含）
+   * @returns {boolean}
+   */
+  isLanguageToken(punctuationStr, line, start, end) {
+    if (this.operatorTokens.has(punctuationStr)) {
+      return true;
+    }
+    if (punctuationStr === '!!') {
+      return /[A-Za-z_]/.test(line[end] || '');
+    }
+    if (punctuationStr === '?:' || punctuationStr === '?=' || punctuationStr === '?!') {
+      return line[start - 1] === '(';
+    }
+    return false;
+  }
+
+  /**
+   * 剥离紧贴单个正文标点的首尾语言令牌
+   * 如 i--。 → 。、args...， → ，、双重否定：!!x → ：：令牌后的正文标点仅 1 个且不延续令牌字符时，仅保留该正文标点
+   * 上下文门控令牌（!! ?: ?= ?!）按整段在行中的位置判定
+   * @param {string} seg - 连续标点段
+   * @param {string} line - 预处理后的行
+   * @param {number} start - 连续标点起始位置
+   * @param {number} end - 连续标点结束位置（不含）
+   * @returns {string} 剥离后的段；无可剥离令牌时原样返回
+   */
+  stripBoundaryToken(seg, line, start, end) {
+    for (const len of [3, 2]) {
+      const head = seg.slice(0, len);
+      if (this.isLanguageToken(head, line, start, end)) {
+        const rest = seg.slice(len);
+        return rest.length === 1 && rest !== head[len - 1] ? rest : seg;
+      }
+    }
+    for (const len of [3, 2]) {
+      const tail = seg.slice(-len);
+      if (this.isLanguageToken(tail, line, start, end)) {
+        const rest = seg.slice(0, -len);
+        return rest.length === 1 && rest !== tail[0] ? rest : seg;
+      }
+    }
+    return seg;
+  }
+
+  /**
+   * 判定连续标点串中真正多余的部分
+   * 先以省略号令牌 ... 为分隔拆段（其前后至少一侧非点；...... 与 .... 不拆分），
+   * 再逐段剥离紧贴单个正文标点的首尾令牌；任一段剩余 2 个及以上标点且非语言令牌时即为多余
+   * @param {string} run - 连续标点串
+   * @param {string} line - 预处理后的行
+   * @param {number} start - 连续标点起始位置
+   * @param {number} end - 连续标点结束位置（不含）
+   * @returns {string|null} 多余的标点串；无多余时为 null
+   */
+  resolveRedundantRun(run, line, start, end) {
+    const segments = run.split(/(?<!\.)\.\.\.(?!\.)/);
+    for (const seg of segments) {
+      if (seg.length < 2 || this.isLanguageToken(seg, line, start, end)) {
+        continue;
+      }
+      const stripped = this.stripBoundaryToken(seg, line, start, end);
+      if (stripped.length >= 2) {
+        return stripped;
+      }
+    }
+    return null;
+  }
+
+  /**
    * 逐字符扫描连续标点符号
    * 对应 delta-spec.md UC005 规则说明、Scenario 1-5
    * 对应 delta-design.md DD-003 检测算法、DD-004 例外规则算法
@@ -420,8 +539,8 @@ class ExcessPunctuationChecker {
 
     let i = 0;
     while (i < line.length) {
-      // 跳过非标点字符
-      if (!this.punctuationSet.has(line[i])) {
+      // 跳过非标点字符；数值正负号（- 或 + 后紧跟数字）视为符号而非标点，同样跳过
+      if (!this.punctuationSet.has(line[i]) || this.isSignAt(line, i)) {
         i++;
         continue;
       }
@@ -430,8 +549,11 @@ class ExcessPunctuationChecker {
       const start = i;
       const consecutiveChars = [];
       while (i < line.length) {
-        // 当前字符是标点，收集
+        // 当前字符是标点，收集；遇到数值正负号则连续标点到此结束
         if (this.punctuationSet.has(line[i])) {
+          if (this.isSignAt(line, i)) {
+            break;
+          }
           consecutiveChars.push(line[i]);
           i++;
           continue;
@@ -441,6 +563,10 @@ class ExcessPunctuationChecker {
           let j = i;
           while (j < line.length && /\s/.test(line[j])) {
             j++;
+          }
+          // 空白后是数值正负号，不合并，停止收集
+          if (this.isSignAt(line, j)) {
+            break;
           }
           // 空白后仍是标点，跳过空白继续收集
           if (j < line.length && this.punctuationSet.has(line[j])) {
@@ -459,26 +585,25 @@ class ExcessPunctuationChecker {
         // DD-004 双向闭括号检测：若连续标点中任一字符是闭括号，则不报告
         const hasClosingBracket = consecutiveChars.some(ch => this.closingBrackets.has(ch));
         if (!hasClosingBracket) {
+          // 连续标点串参与描述与建议，便于用户定位具体是哪几个符号（如"==""——"）
+          const redundant = this.resolveRedundantRun(consecutiveChars.join(''), line, start, i);
+          // 各段均为语言运算符/语法令牌，或剥离令牌后不足 2 个标点：不报告
+          if (redundant === null) {
+            continue;
+          }
+          const punctuationStr = redundant;
           // 记录连续多余标点问题
           // length 参数使用实际跨度（含空白），而非 consecutiveChars.length
           const span = i - start;
           const snippet = this.extractSnippet(line, start, span);
-          // 连续标点串参与描述与建议，便于用户定位具体是哪几个符号（如"==""——"）
-          const punctuationStr = consecutiveChars.join('');
-          // 疑似代码片段（:: 作用域符等代码特征）：按代码内容引导报错
-          const codeLike = /::|<<|>>|->/.test(line);
           this.errors.push({
             type: 'excess_punctuation',
-            message: codeLike
-              ? '疑似代码内容：存在连续多余的标点符号"' + punctuationStr + '"'
-              : '存在连续多余的标点符号"' + punctuationStr + '"',
+            message: '存在连续多余的标点符号"' + punctuationStr + '"',
             line: lineNum,
             filePath: filePath,
             snippet: snippet,
             match: punctuationStr,
-            suggestion: codeLike
-              ? '正文中出现代码片段，建议用行内代码（反引号）或代码块呈现，包裹后此类报错自动消除'
-              : '请删除连续标点"' + punctuationStr + '"中多余的符号；若为代码或参数表达式（如比较运算符），建议用行内代码（反引号）包裹'
+            suggestion: '请删除连续标点"' + punctuationStr + '"中多余的符号'
           });
         }
       }

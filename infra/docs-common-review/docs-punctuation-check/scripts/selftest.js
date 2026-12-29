@@ -17,6 +17,9 @@ const { execFileSync } = require('child_process');
  *  T7  mixed：目录旧用法兼容（无后缀目录落到其下 mixed_language_checker.json）
  *  T8  intermediate_writer CLI：ok empty / ok @file / error 三模式
  *  T9  intermediate_writer CLI：非法 findings JSON 报错退出（防呆）
+ *  T10 excess_punctuation：作用域运算符 :: 不误报（含 Python 切片与裸露 ::），真实连续标点仍检出
+ *  T11 excess_punctuation：语言运算符令牌不误报，正文中的 !! 与 ?! 仍检出
+ *  T12 excess_punctuation：括号数据字面量与数值正负号不误报，六点省略号仍检出
  *
  * 用法: node selftest.js
  * 退出码: 0 = 全部通过；1 = 存在失败用例
@@ -188,6 +191,54 @@ t('T9 intermediate_writer CLI：非法JSON防呆', (dir) => {
   const r = runAllowFail(node, [iw, path.join(dir, 'e.json'), 'llm_rules', 'ok', '{not-json']);
   assert(r.code === 1, '非法 JSON 应 exit 1，实际 ' + r.code);
   assert(r.stdout.includes('解析失败'), '应报解析失败并给出 @文件 建议: ' + r.stdout);
+});
+
+t('T10 excess_punctuation：作用域运算符 :: 不误报', (dir) => {
+  const md = path.join(dir, 'doc.md');
+  fs.writeFileSync(md, [
+    '建议直接使用Reg::ReduceDataBlock接口。',
+    'std::vector<int> 与 a::b::c 均为作用域符。',
+    'Python 切片 a[::2] 与裸露的 :: 均不报。',
+    '真实问题。。仍有。',
+  ].join('\n') + '\n');
+  const target = path.join(dir, 'inter', 'excess_punctuation_checker.json');
+  runAllowFail(node, [path.join(SCRIPTS, 'excess_punctuation_checker.js'), md, target]);
+  const j = JSON.parse(fs.readFileSync(target, 'utf8'));
+  assert(j.status === 'ok', '信封应为 ok');
+  const got = j.findings.map(f => f.line_number + ':' + f.snippet).join(' | ');
+  assert(j.findings.length === 1 && j.findings[0].line_number === '4', '应仅检出第 4 行 1 条，实际 ' + j.findings.length + ' [' + got + ']');
+});
+
+t('T11 excess_punctuation：语言运算符令牌不误报', (dir) => {
+  const md = path.join(dir, 'doc.md');
+  fs.writeFileSync(md, [
+    '逻辑或 a || b，比较 a != b 与 a == b，自增 i++ 自减 i--。',
+    '复合赋值 a += 1、a -= 1、a %= 3、a ^= 4、a |= 5，海象 n := len(a)，双重否定 !!x。',
+    '可变参数 args...，正则 (?:abc) 与 (?=x) 与 a.+?',
+    '正文中的 好!! 与 什么?! 仍报。',
+  ].join('\n') + '\n');
+  const target = path.join(dir, 'inter', 'excess_punctuation_checker.json');
+  runAllowFail(node, [path.join(SCRIPTS, 'excess_punctuation_checker.js'), md, target]);
+  const j = JSON.parse(fs.readFileSync(target, 'utf8'));
+  assert(j.status === 'ok', '信封应为 ok');
+  const got = j.findings.map(f => f.line_number + ':' + f.snippet).join(' | ');
+  assert(j.findings.length === 2 && j.findings.every(f => f.line_number === '4'), '应仅检出第 4 行的 !! 与 ?! 共 2 条，实际 ' + j.findings.length + ' [' + got + ']');
+});
+
+t('T12 excess_punctuation：括号数据字面量与正负号不误报', (dir) => {
+  const md = path.join(dir, 'doc.md');
+  fs.writeFileSync(md, [
+    '负数数组 [2, -3, ..., 4] 与 numpy 输出 [1. 1. 1. ... 1. 1. 1.]。',
+    '赋值负数 a=-1，取值 2, -3。',
+    '枚举 data02，...，data13 与双重否定：!!x 均不报。',
+    '六点省略......仍报。',
+  ].join('\n') + '\n');
+  const target = path.join(dir, 'inter', 'excess_punctuation_checker.json');
+  runAllowFail(node, [path.join(SCRIPTS, 'excess_punctuation_checker.js'), md, target]);
+  const j = JSON.parse(fs.readFileSync(target, 'utf8'));
+  assert(j.status === 'ok', '信封应为 ok');
+  const got = j.findings.map(f => f.line_number + ':' + f.snippet).join(' | ');
+  assert(j.findings.length === 1 && j.findings[0].line_number === '4', '应仅检出第 4 行 1 条，实际 ' + j.findings.length + ' [' + got + ']');
 });
 
 console.log(`\nselftest 完成：${passed} 通过，${failed} 失败`);

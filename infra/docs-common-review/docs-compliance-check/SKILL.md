@@ -437,7 +437,7 @@ docs-compliance-check/
 │   ├── tag_checker.js (标签检查脚本，数据源 references/npus.json)
 │   ├── section_checker.js (Markdown 章节规范检查脚本：目录层级、标题手工序号、空章节)
 │   ├── encoding_format_checker.js (MD编码格式检查脚本)
-│   ├── table_checker.js (table规范检查脚本：空单元格、表格列数≤9、HTML表格内MD语法混用)
+│   ├── table_checker.js (table规范检查脚本：空单元格、表格列数≤9、HTML表格内MD语法混用、合并单元格rowspan/colspan跨度校验)
 │   ├── prohibited_words_checker.js (敏感词检查脚本)
 │   ├── formula_checker.js (公式格式检查脚本)
 │   ├── caption_num_checker.js (表图编号连续性检查脚本)
