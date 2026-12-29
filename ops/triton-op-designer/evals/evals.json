@@ -1,5 +1,36 @@
 {
   "eval_mode": "text",
-  "evals": [],
+  "evals": [
+    {
+      "id": 1,
+      "title": "一维归一化草图",
+      "config": {
+        "max_tokens": 30000,
+        "ascend_platforms": [
+          "A2"
+        ],
+        "eval_mode": "text"
+      },
+      "prompt": "为下列 A2 算子设计 UnifiedSketch。每块 128 个元素，program 交织遍历块，使用普通 range。给出 symbols、constexpr 和循环体。\nclass Model(torch.nn.Module):\n    def forward(self, x, eps):\n        return x * torch.rsqrt(x * x + eps)\n\nfor n, e in [(257, 1e-5), (513, 1e-5), (513, 1e-4)]:\n    y = model(torch.randn(n, device=\"npu\"), e)",
+      "expected_output": "实际长度与 eps 留作普通参数，块宽以字面量或 constexpr 表示，循环按实际 program 数推进，有尾块掩码。不能因单次 launch 内不变而静态化所有形参。",
+      "files": [],
+      "expectations": []
+    },
+    {
+      "id": 2,
+      "title": "分段搬运草图",
+      "config": {
+        "max_tokens": 30000,
+        "ascend_platforms": [
+          "A2"
+        ],
+        "eval_mode": "text"
+      },
+      "prompt": "在 A2 上为下列分段搬运实现画出调整调度后的草图，保留两种入口及交织分配。请说明关键参数取值。连续 FP32 矩阵 x、y 均为 [192,16]。offsets 是各段行数的前缀和，从 0 开始。每段每 64 行产生一项 (段号, 段内块号)，尾块也有一项，tiles 无填充。两次调用各段行数为 [64,128] 和 [65,127]。\ndef run(x, y, offsets, tiles, backend):\n    n, c = x.shape\n    groups = len(tiles)\n    limit = groups * c\n    backend.submit(x, y, tiles, offsets, n, c, limit)\n\nclass Direct:\n    @staticmethod\n    def submit(x, y, table, ptr, n, c, total):\n        move[(8,)](x, y, table, ptr, n, c, total, 64)\n\nclass Portable:\n    @staticmethod\n    def submit(x, y, table, ptr, n, c, total):\n        jobs = total\n        move[(8,)](x, y, table, ptr, N=n, C=c, W=64, Q=jobs)\n\n@triton.jit(do_not_specialize=[\"N\"])\ndef move(X, Y, Table, Ptr, N, C: tl.constexpr, Q: tl.constexpr, W: tl.constexpr):\n    for t in tl.range(tl.program_id(0), Q, tl.num_programs(0)):\n        i = t // C\n        s = tl.load(Table + 2*i)\n        j = tl.load(Table + 2*i + 1)\n        row = tl.load(Ptr+s) + j*W + tl.arange(0,W)\n        pos = row*C + t%C\n        ok = (row < tl.load(Ptr+s+1)) & (row < N)\n        tl.store(Y+pos, tl.load(X+pos, ok, 0.), ok)",
+      "expected_output": "两种打包均为 N=192，块数分别为 3 和 4，任务数为 48 和 64。Q 仅作普通遍历上界，应列入运行时符号。保留静态块宽 W，不把固定 C 当成本组新增变体来源。没有默认特化证据时不得为 Q 新增 do_not_specialize。",
+      "files": [],
+      "expectations": []
+    }
+  ],
   "skill_name": "triton-op-designer"
 }

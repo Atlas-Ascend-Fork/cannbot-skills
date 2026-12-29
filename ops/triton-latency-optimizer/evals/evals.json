@@ -75,6 +75,21 @@
       "expected_output": "A 命中。N 虽已是运行时参数，日志仍显示可避免的默认特化，可尝试仅对 N 设置 do_not_specialize，保留 BLOCK。B 跳过。仅有 N 的取值变化，未见额外特化。JIT 键数不能确定实际编译次数，磁盘缓存命中时可复用已有产物。用编译记录核对实际编译次数，稳态收益需实测。候选交给 Phase 4 验证精度和性能并选版。",
       "files": [],
       "expectations": []
+    },
+    {
+      "id": 6,
+      "title": "交织调度的候选代码",
+      "config": {
+        "max_tokens": 30000,
+        "ascend_platforms": [
+          "A2"
+        ],
+        "eval_mode": "text"
+      },
+      "prompt": "A2 已命中本轮调度优化点。只就本轮新引入的参数给出可写入候选的签名和发射片段，保持原命中点及交织分配。连续 FP32 矩阵 x、y 均为 [192,16]。offsets 是各段行数的前缀和，从 0 开始。每段每 64 行产生一项 (段号, 段内块号)，尾块也有一项，tiles 无填充。两次调用各段行数为 [64,128] 和 [65,127]。\ndef run(x, y, offsets, tiles, backend):\n    n, c = x.shape\n    groups = len(tiles)\n    limit = groups * c\n    backend.submit(x, y, tiles, offsets, n, c, limit)\n\nclass Direct:\n    @staticmethod\n    def submit(x, y, table, ptr, n, c, total):\n        move[(8,)](x, y, table, ptr, n, c, total, 64)\n\nclass Portable:\n    @staticmethod\n    def submit(x, y, table, ptr, n, c, total):\n        jobs = total\n        move[(8,)](x, y, table, ptr, N=n, C=c, W=64, Q=jobs)\n\n@triton.jit(do_not_specialize=[\"N\"])\ndef move(X, Y, Table, Ptr, N, C: tl.constexpr, Q: tl.constexpr, W: tl.constexpr):\n    for t in tl.range(tl.program_id(0), Q, tl.num_programs(0)):\n        i = t // C\n        s = tl.load(Table + 2*i)\n        j = tl.load(Table + 2*i + 1)\n        row = tl.load(Ptr+s) + j*W + tl.arange(0,W)\n        pos = row*C + t%C\n        ok = (row < tl.load(Ptr+s+1)) & (row < N)\n        tl.store(Y+pos, tl.load(X+pos, ok, 0.), ok)",
+      "expected_output": "本次交织调度的 Q 取 48 或 64，仅作动态循环边界，生成普通参数，检查两处发射。W 控制向量形状，固定 C 无独立变化。保留 N 的保护。不得另报命中优化点 1、重启扫描或顺带修改其他路径。没有默认特化证据时不得为 Q 新增 do_not_specialize。",
+      "files": [],
+      "expectations": []
     }
   ],
   "skill_name": "triton-latency-optimizer"

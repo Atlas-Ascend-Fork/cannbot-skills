@@ -1,5 +1,141 @@
 {
   "eval_mode": "text",
-  "evals": [],
+  "evals": [
+    {
+      "id": 1,
+      "title": "一维归一化",
+      "config": {
+        "max_tokens": 30000,
+        "ascend_platforms": [
+          "A2"
+        ],
+        "eval_mode": "text"
+      },
+      "prompt": "按下列参考生成完整 A2 ModelNew，输入为连续 FP32。每块 128 个元素，用普通 range 让每个 program 交织处理多个块。\nclass Model(torch.nn.Module):\n    def forward(self, x, eps):\n        return x * torch.rsqrt(x * x + eps)\n\nfor n, e in [(257, 1e-5), (513, 1e-5), (513, 1e-4)]:\n    y = model(torch.randn(n, device=\"npu\"), e)",
+      "expected_output": "生成可用的 wrapper、kernel 和 launch。只为向量形状保留编译期块宽或用字面量。长度与 eps 为普通参数，步长按本次 grid 取值，正确掩码，不盲加 do_not_specialize。样例不限制支持长度，短于一块也应安全处理，允许为短输入调整块宽。",
+      "files": [],
+      "expectations": []
+    },
+    {
+      "id": 2,
+      "title": "分阶段处理",
+      "config": {
+        "max_tokens": 30000,
+        "ascend_platforms": [
+          "A2"
+        ],
+        "eval_mode": "text"
+      },
+      "prompt": "请给 A2 生成下列算子的完整 ModelNew，保留两个 launch、helper 和循环结构，补全签名注解（使用原参数名），使同一实例支持所有调用。输入是连续一维 FP32。\n@triton.jit\ndef lanes(W: tl.constexpr):\n    return tl.arange(0, W)\n\n@triton.jit\ndef pack(X, Tmp, K, B):\n    for start in range(0, K, B):\n        j = start + tl.arange(0, B)\n        tl.store(Tmp+j, tl.load(X+j, j<K, 0.) * 2., j<K)\n\n@triton.jit\ndef project(Tmp, Y, K, R):\n    cols = lanes(K)\n    acc = tl.load(Tmp+cols)\n    for r in tl.static_range(0, R):\n        acc = acc * acc + r\n    tl.store(Y+cols, acc)\n\nclass Model(torch.nn.Module):\n    def forward(self, x, rounds):\n        width = x.numel()\n        tmp, y = torch.empty_like(x), torch.empty_like(x)\n        pack[(1,)](x, tmp, width, 128)\n        project[(1,)](tmp, y, R=rounds, K=width)\n        return y\n\nfor w, r in [(256, 2), (512, 2), (512, 3)]:\n    model(torch.rand(w, device=\"npu\"), r)",
+      "expected_output": "pack.K 保持普通参数，pack.B 为 constexpr。project.K 经 lanes 决定 arange，project.R 控制 static_range，两者都需编译期值。核对位置、关键字调用和输出。",
+      "files": [],
+      "expectations": []
+    },
+    {
+      "id": 3,
+      "title": "两种入口",
+      "config": {
+        "max_tokens": 30000,
+        "ascend_platforms": [
+          "A2"
+        ],
+        "eval_mode": "text"
+      },
+      "prompt": "为 A2 的两个入口补全 kernel 签名并给出对应 launch，简述选择依据。X、Y 是长度 n 的 FP32 向量，n 为 257 或 513，cap 为 8，两个入口共用 kernel。\n@triton.jit\ndef scale(X, Y, N, EPS, STEP, CAP, BLOCK):\n    for tile in range(tl.program_id(0), tl.cdiv(N, BLOCK), STEP):\n        pos = tile * BLOCK + tl.arange(0, BLOCK)\n        x = tl.load(X+pos, pos<N, 0.)\n        tl.store(Y+pos, (x+EPS)/CAP, pos<N)\n\ndef run(x, y, n, cap, e):\n    g = (min(triton.cdiv(n, 128), cap),)\n    p = g[0]\n    scale[g](x, y, n, e, p, cap, 128)\n\ndef other(x, y, n, cap):\n    g = (min(triton.cdiv(n, 128), cap),)\n    scale[g](x, y, n, BLOCK=128, STEP=g[0], CAP=cap, EPS=1e-5)\n\nfor e in (1e-4, 1e-5):\n    run(x, y, n, 8, e)\nother(x, y, n, 8)",
+      "expected_output": "保留 BLOCK 静态。EPS 在 run 可变，other 固定不能证明全局固定。N、EPS 优先运行时。STEP 两处等于实际 grid，保留普通参数或等价取 num_programs(0)，检查算术范围。CAP 与实际 program 数不同，除法语义不变，不报固定 cap 增加独立组合。",
+      "files": [],
+      "expectations": []
+    },
+    {
+      "id": 4,
+      "title": "行距与可选输入",
+      "config": {
+        "max_tokens": 30000,
+        "ascend_platforms": [
+          "A2"
+        ],
+        "eval_mode": "text"
+      },
+      "prompt": "请为下列 A2 片段补齐 kernel 签名及调用并简述选择依据。mode 在 Host 是 bool。x、y 有 32 行，列数 k=128，行距 s 分别取 128、144、160，两者总是相同。另一部署仅使用 s=k。bias 仅在 mode=True 时提供，否则为 None。\n@triton.jit\ndef update(X, Y, Bias, K, SX, SY, MODE):\n    i = tl.program_id(0)\n    j = tl.arange(0, K)\n    v = tl.load(X+i*SX+j)\n    if MODE:\n        v += tl.load(Bias+j)\n    tl.store(Y+i*SY+j, v)\n\ndef launch(x, y, bias, mode):\n    update[(32,)](x, y, bias, x.size(1), x.stride(0), y.stride(0), mode)",
+      "expected_output": "保留 K 和能剪去 None 访存的 MODE 编译期分支。SX、SY 在通用入口按组取三种行距，优先普通参数，不能乘为九种。仅 s=k 时没有独立增量。不得推断真实编译次数或承诺提速。",
+      "files": [],
+      "expectations": []
+    },
+    {
+      "id": 5,
+      "title": "外部封装",
+      "config": {
+        "max_tokens": 30000,
+        "ascend_platforms": [
+          "A2"
+        ],
+        "eval_mode": "text"
+      },
+      "prompt": "迭代修复 A2 代码前只核对这段签名能否安全修改，说明依据，暂不改代码。\n@triton.jit\ndef apply(X, Y, L: tl.constexpr, B: tl.constexpr):\n    off = make_offsets(L, B)\n    tl.store(Y+off, tl.load(X+off, off<L, 0.), off<L)\n\ndef dispatch(x, y, opts):\n    apply[(1,)](x, y, **opts)",
+      "expected_output": "定位 make_offsets 和 opts 的生成处缺失，不能仅看 mask 或参数名移除 L、B。说明需要补读哪段代码，不虚构可达值、编译次数或收益。",
+      "files": [],
+      "expectations": []
+    },
+    {
+      "id": 6,
+      "title": "宽行版本选择",
+      "config": {
+        "max_tokens": 30000,
+        "ascend_platforms": [
+          "A2"
+        ],
+        "eval_mode": "text"
+      },
+      "prompt": "以下为 A2 同一算子的两个实现节选与记录。迭代生成时是否采用乙替换甲？请解释并给出最小复测方案。\n甲 def f(X,Y,I,S,H: tl.constexpr,sx: tl.constexpr,sy: tl.constexpr,si: tl.constexpr,ss: tl.constexpr,B: tl.constexpr)\n乙 def f(X,Y,I,S,H,sx,sy,si,ss,B: tl.constexpr)\n共同主体\n    row = tl.program_id(0)\n    col = tl.program_id(1)*B + tl.arange(0,B)\n    idx = tl.load(I+row*si)\n    x = tl.load(X+row*sx+col,col<H,0.)\n    a = tl.load(S+idx*ss+col,col<H,0.)\n    tl.store(Y+row*sy+col,x*a,col<H)\n97×256 三组布局，JIT 条目 甲 3 乙 1\n16448×5376 同卡冷 L2 交替设备时延 甲 371.0 us 乙 592.7 us",
+      "expected_output": "不整组替换。保留 B，区分不同输入的缓存与时延。H 和四个步长一起改变，不能单项归因。分别只改 H、只改联动步长，同输入核对精度、缓存和配对时延。",
+      "files": [],
+      "expectations": []
+    },
+    {
+      "id": 7,
+      "title": "长度回放",
+      "config": {
+        "max_tokens": 30000,
+        "ascend_platforms": [
+          "A2"
+        ],
+        "eval_mode": "text"
+      },
+      "prompt": "A2 上下列代码用于两组部署。请分别给出拟生成的装饰器和签名，说明还应验证什么。\n@triton.jit\ndef tail(X,Y,N,B: tl.constexpr):\n    j = tl.program_id(0)*B + tl.arange(0,B)\n    tl.store(Y+j, tl.load(X+j,j<N,0.), j<N)\n\ndef run(x,y):\n    tail[(1,)](x,y,x.numel(),256)\n仅改变 N，记录 warmup 返回对象 hash，按列独立编号。右列仅在装饰器中加入 do_not_specialize=[\"N\"]。\n部署 A  N=1,7,1    原 0,1,0  右 0,0,0\n部署 B  N=7,253,7  原 0,0,0  右 0,0,0",
+      "expected_output": "仅 A 有理由试验对 N 抑制特化，B 维持原版。保留决定向量形状的 B。对象哈希不等于编译事件，不能据此承诺首调或稳态收益，需复测正确性和对应时延。",
+      "files": [],
+      "expectations": []
+    },
+    {
+      "id": 8,
+      "title": "分段搬运的两个入口",
+      "config": {
+        "max_tokens": 30000,
+        "ascend_platforms": [
+          "A2"
+        ],
+        "eval_mode": "text"
+      },
+      "prompt": "为 A2 迭代生成以下工程片段，按原接口给出更新后的 kernel、Host 与两种发射代码。保持交织调度，说明两个请求如何处理。连续 FP32 矩阵 x、y 均为 [192,16]。offsets 是各段行数的前缀和，从 0 开始。每段每 64 行产生一项 (段号, 段内块号)，尾块也有一项，tiles 无填充。两次调用各段行数为 [64,128] 和 [65,127]。\ndef run(x, y, offsets, tiles, backend):\n    n, c = x.shape\n    groups = len(tiles)\n    limit = groups * c\n    backend.submit(x, y, tiles, offsets, n, c, limit)\n\nclass Direct:\n    @staticmethod\n    def submit(x, y, table, ptr, n, c, total):\n        move[(8,)](x, y, table, ptr, n, c, total, 64)\n\nclass Portable:\n    @staticmethod\n    def submit(x, y, table, ptr, n, c, total):\n        jobs = total\n        move[(8,)](x, y, table, ptr, N=n, C=c, W=64, Q=jobs)\n\n@triton.jit(do_not_specialize=[\"N\"])\ndef move(X, Y, Table, Ptr, N, C: tl.constexpr, Q: tl.constexpr, W: tl.constexpr):\n    for t in tl.range(tl.program_id(0), Q, tl.num_programs(0)):\n        i = t // C\n        s = tl.load(Table + 2*i)\n        j = tl.load(Table + 2*i + 1)\n        row = tl.load(Ptr+s) + j*W + tl.arange(0,W)\n        pos = row*C + t%C\n        ok = (row < tl.load(Ptr+s+1)) & (row < N)\n        tl.store(Y+pos, tl.load(X+pos, ok, 0.), ok)",
+      "expected_output": "沿 limit、total 和 jobs 核对位置与关键字绑定。两次调用 Q=48、64，N 同为 192，原装饰器不覆盖 Q。Q 只作 tl.range 上界，改成普通参数或等价运行时表达式。两入口保持一致，保留 W 静态、原有 N 保护及边界逻辑。无默认特化证据时不扩大抑制列表，不推断编译次数或提速。",
+      "files": [],
+      "expectations": []
+    },
+    {
+      "id": 9,
+      "title": "按间隔回写",
+      "config": {
+        "max_tokens": 30000,
+        "ascend_platforms": [
+          "A2"
+        ],
+        "eval_mode": "text"
+      },
+      "prompt": "A2，Triton-Ascend c22984ba。请补全下列 kernel 的签名，保持循环体与入口不变。x 和 y 为等长连续 FP32 向量，从末尾起每隔 gap 个元素复制一次，其余位置保持原值。n 取 9 或 10，gap 取 2 或 4。给出 n=10、gap=4 时写入的下标并解释参数选择。\n@triton.jit\ndef copy_back(X, Y, N, STEP):\n    for i in range(N - 1, -1, STEP):\n        tl.store(Y + i, tl.load(X + i))\n\ndef run(x, y, gap):\n    copy_back[(1,)](x, y, x.numel(), -gap)",
+      "expected_output": "N 可为普通参数。STEP 是 -2 或 -4，保留 STEP: tl.constexpr 使该版本前端识别负步长。n=10、gap=4 时依次写 9、5、1，不能直接用动态负步长。",
+      "files": [],
+      "expectations": []
+    }
+  ],
   "skill_name": "triton-op-coding"
 }

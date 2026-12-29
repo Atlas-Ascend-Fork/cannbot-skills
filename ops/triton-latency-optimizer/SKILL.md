@@ -97,6 +97,7 @@ KB 卡片加载方式：用 Read 工具直接读取 `$KB_ROOT/<路径>`（`KB:` 
 3. **首个命中即停**：命中第一个点 `P` 后，**必须加载 `Index.md` 中该点对应的参考文档**（`KB:` 前缀的读 `$KB_ROOT/<路径>`），
    应用该优化策略，**不再继续扫描后续编号，不回到步骤 1**。
 4. **代码规范检查**：**必须加载 KB 卡 `ops/triton/optimizations/operator_optimization/debug_checklist.md`**（`$KB_ROOT/` 下）逐项检查，不满足则修改至满足。
+   若改签名或调度，只补读各入口相关片段，核对本轮改动的块数、任务数和步长的 Host 来源与核内用途。保留必要常量，普通遍历的可变值优先用普通参数。动态循环步长须为正，寻址 stride 除外。缺少目标版本多余特化的证据时不扩充 `do_not_specialize`。不重扫或追加优化点。
 5. **写出并返回**：写 `output_path`，返回 `hit_optimization_point = P`；
    从 `scan_from` 扫到 33 均不命中时写出原代码并返回 `None`。
 

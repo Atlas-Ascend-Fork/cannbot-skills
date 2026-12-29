@@ -196,6 +196,8 @@ sketch op_name { ... }
 
 **Layer 1 自检**：输出草图前，必须在思考过程中逐条核对 `{category}_constraints.md` 卡（KB）的 Layer 1 约束，确认草图架构不触发任何禁止项。若存在冲突，必须在最终草图中修正，不得输出冲突架构。
 
+**草图入参**：逐个 kernel 保留形状、静态展开所需的 `constexpr`，注明分支特化省去的路径。只补读各入口相关调用和定义，核对长度、打包或布局变化时的派生块数、任务数和步长。仅作普通遍历、掩码、寻址或算术的可变值优先放入 `symbols`。动态循环步长须为正，寻址 stride 除外。`do_not_specialize` 不覆盖派生值，仅在目标版本仍有可避免特化的证据时才扩充。
+
 **路径契约**：`single_launch_required=true` 时，sketch 必须写出 multi-kernel baseline（>=2 jit）→ stage-level fused epilogue → 单 launch 融合三阶段；直接写单 kernel 视为 `delivery_path_violation`。
 
 **交付路径章节（必填，缺失即本 skill 自检失败）**：`single_launch_required=true` 时，sketch 必须在交付路径设计中给出 `delivery_path`，逐项写清：
