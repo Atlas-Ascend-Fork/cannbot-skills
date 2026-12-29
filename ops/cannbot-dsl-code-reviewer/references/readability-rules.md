@@ -17,6 +17,23 @@
 
 **判定边界**　作用域短不能单独作为豁免理由。保留有明确约定的短名、数学符号和外部接口规定的整数标志。
 
+**正例**　名称直接表达数量、单位和对齐后的值。
+
+```python
+query_heads = validate_query_heads(q, w, descale_q)
+logical_k_capacity = int(key.shape[0]) // batch_size
+tokens_pad = ceil_div(logical_k_capacity, TILE_N) * TILE_N
+```
+
+**反例**　名称无法区分索引、数量、偏移和单位。
+
+```python
+he, ho = convert_even_odd(x)   # 无法看出哪一路是偶数位
+n = len(xs)                    # 是数量还是偏移
+off = i * 256                  # 256 是字节数还是元素数
+flag = 2                       # 多模式取值，却使用布尔式名称
+```
+
 ## DSL-R02 函数与方法命名
 
 从调用处预判动作和返回值，再对照函数体的实际计算、写回和状态变化。
@@ -35,6 +52,14 @@ def ceil_div(value: int, divisor: int) -> int:
 
 **判定边界**　保留框架回调、注册入口及协议规定的名称。公开函数或参数改名前，检查导出、关键字调用和外部兼容性。
 
+**反例**　只用编号区分不同计算，或给返回数值的函数起“是否”式名称。
+
+```python
+def calc1(x): ...          # 无法判断是向量还是标量计算
+def get_and_zero(x): ...   # 原地清零，名称却像只读查询
+def has_max_index(x): ...  # 返回下标而非布尔值
+```
+
 ## DSL-R03 命名一致性
 
 沿赋值和传参关系核对名称。指出不同名称如何指向同一概念，或同一名称在哪里改变了含义。
@@ -45,6 +70,23 @@ def ceil_div(value: int, divisor: int) -> int:
 - **不要混淆类名和模块级常量的写法。** 类名用首字母大写的单词组合，模块级常量用大写单词和下划线。
 
 **命名对照**　保存 softmax 逐行最大值的缓冲区可命名为 `softmax_max`。从一组缓冲区中选出一个时，若把 `softmax` 缩写成 `sm`，后续读到 `sm_max` 就得回查它属于哪一步计算。容器和单个缓冲区可以分名，但应保留统计量的完整名称。
+
+**正例**　在入口边界统一名称后，后续贯穿使用同一套名称。
+
+```python
+query, key, weights = q, k, w
+query_dequant_scale, key_dequant_scale = descale_q, descale_k
+```
+
+**反例**　同一概念交替使用多套名称，同一作用域复用名称表示不同含义。
+
+```python
+softmax_max = row_max(x)
+sm_max = softmax_max + 1e-6          # 同一概念的两套名称交替出现
+length = len(items)
+capacity = max_length                # 混用 capacity 和 length
+length = capacity                    # 同一名称改为表示容量上限
+```
 
 ## DSL-R04 常量与魔数
 
@@ -87,6 +129,18 @@ bk = bk // 32 * 32
 
 **判定边界**　重新取槽可能推进游标。手工展开可能用于并行或控制寄存器占用。未核实这些影响前，不建议合并。
 
+**正例**　共享对齐公式和工作区偏移计算，避免多处复制派生量。
+
+```python
+ALIGNMENT = 512
+
+def _workspace_aligned(size):
+    return (size + ALIGNMENT - 1) // ALIGNMENT * ALIGNMENT
+
+candidate_key = _workspace_aligned(rows * tokens * 2)
+candidate_bits = candidate_key + _workspace_aligned(rows * candidate_columns * 2)
+```
+
 ## DSL-R06 函数职责与代码结构
 
 以能否独立说明输入、输出和副作用判断拆分位置。行数只用于定位候选。拆分须保留注册、导出、编译边界和内核启动顺序。
@@ -97,6 +151,30 @@ bk = bk // 32 * 32
 - **不要用含义不明的容器隐藏参数职责。** 显式传递关键参数，或用具名字段说明用途。
 
 **拆分示例**　计数函数遍历分块，根据块大小和对齐条件选择向量或标量路径。两种算法各由一个函数实现，读者在调用处就能看清选择条件。
+
+**正例**　入口保留编排，把校验和分块策略拆到独立函数。
+
+```python
+def run(q, k, metadata, layout):
+    validate_inputs(q, k, metadata, layout)
+    tiling = select_tiling(q, k, layout)
+    workspace = allocate_workspace(tiling)
+    kernel[tiling.blocks](q, k, workspace, tiling)
+```
+
+**反例**　入口函数混合校验、分块搜索、分配和启动，并用多层嵌套隐藏正常路径。
+
+```python
+def run(q, k, metadata, topk, layout):
+    if q is not None and k is not None:
+        if layout in ("TND", "PA_BBND"):
+            for tile in range(...):
+                if ...:
+                    while ...:
+                        ...           # 分块搜索与策略混入入口
+    workspace = torch.empty(...)
+    kernel[blocks](q, k, workspace)
+```
 
 ## DSL-R07 无效读写与实验代码
 
@@ -114,6 +192,25 @@ bk = bk // 32 * 32
 
 **判定边界**　保留必要的接口占位、注册和游标推进。删除内存写入前核查其他视图的读取、尾块填充、原子累加初值及异步完成顺序。删除自赋值前须确认编译结果不受影响。
 
+**反例**　给从未使用的局部变量赋值。
+
+```python
+def split_blocks(bk, use_vector_aligned):
+    aligned_bk = (bk // 32) * 32     # 之后从未读取
+    if use_vector_aligned:
+        return process_vector(bk, bk)
+    return process_scalar(bk, bk)
+```
+
+**正例**　删除无读取的赋值，保留有语义的布尔量和必要写入。
+
+```python
+def split_blocks(bk, use_vector_aligned):
+    if use_vector_aligned:
+        return process_vector(bk, bk)
+    return process_scalar(bk, bk)
+```
+
 ### 实验与调试代码
 
 从正式入口追踪开关来源、受控分支和交付要求。默认关闭的开关也要检查。
@@ -125,6 +222,24 @@ bk = bk // 32 * 32
 **判定示例**　每段任务默认按负载降序排列，打开调试开关后跳过排序。若交付要求始终排序，应移除开关并保留排序。若两种顺序均为正式支持的配置，应保留选择逻辑。
 
 **判定边界**　保留已支持的设备适配、编译变体和公开配置。读取环境变量本身不代表保留了实验分支。
+
+**正例**　调试跟踪独立成模块，正式路径不引用。
+
+```python
+"""Call tracing for attn_prologue. Not used by the kernel launch path.
+
+Enable with OP_LOG=1 (every call) or OP_LOG=once (one line per shape).
+"""
+```
+
+**反例**　正式入口保留环境变量实验切换和诊断消融开关。
+
+```python
+W_SCHED = os.environ.get("OP_W_SCHED", "wfirst")
+# Diagnostic-only ablations; some produce wrong numbers by construction.
+PROBE = os.environ.get("OP_PROBE", "")
+HEAD_SPLIT = int(os.environ.get("OP_HEAD_SPLIT", 1))
+```
 
 ## DSL-R08 注释与文档字符串
 
@@ -138,6 +253,30 @@ bk = bk // 32 * 32
 
 **判定边界**　保留许可证、工具指令、公开契约和必要的正确性约束。修改文档字符串前核实工具或运行时是否读取其内容。
 
+**正例**　docstring 说明职责边界，与字段和实际用途一致。
+
+```python
+class RunnerConfig(NamedTuple):
+    """仅包含决定设备代码和缓冲区布局的编译参数。
+
+    mask_mode、cmp_ratio 和可选张量长度由每次调用传入，同一份产物可处理不同掩码和序列。
+    """
+
+    topk: object
+    candidate_enabled: object
+```
+
+**反例**　注释与当前行为矛盾，或保留已完成的 TODO 和旧实现。
+
+```python
+def run(x, kv_cache):
+    """返回 (q, qr)，不修改 kv_cache。"""   # 实际返回 4 项且原地更新 kv_cache
+    ...
+    # TODO: 迁移完成后删除旧实现
+    # old_q = kernel(x)
+    return q, qr, dqr, qr_bf16
+```
+
 ## DSL-R09 代码格式与一致性
 
 优先采用目标代码明确的格式和行宽约定。没有约定时，仅同一文件中同类写法成片不一致且影响阅读才构成问题。保留生成代码、格式化豁免和外部依赖的固定消息。
@@ -146,6 +285,33 @@ bk = bk // 32 * 32
 - **不要让续行缩进掩盖参数层级。** 对齐同层实参，区分嵌套调用的内外层。
 - **不要在一行堆叠难以辨认的长表达式。** 按参数或运算项换行，必要时提取有明确含义的中间量。
 - **不要混用同类校验消息的格式。** 对照同一接口的大小写、语言和前缀约定。
+
+**正例**　同类校验与表达式格式一致。
+
+```python
+def validate_compute_attributes(topk, mask_mode, cmp_ratio):
+    """校验选择容量、掩码模式和压缩比例。"""
+    if int(topk) < 1 or int(topk) > 8192:
+        raise ValueError(f"topk must be in [1, 8192], got {topk}")
+    if int(mask_mode) not in (0, 3):
+        raise ValueError(f"mask_mode must be 0 or 3, got {mask_mode}")
+    if int(cmp_ratio) < 1 or int(cmp_ratio) > 128:
+        raise ValueError(f"cmp_ratio must be in [1, 128], got {cmp_ratio}")
+```
+
+**反例**　同一文件内空格风格、续行层级和校验消息格式成片不一致。
+
+```python
+if a==None:
+    raise ValueError("invalid a")
+x=a+b
+if c == None:
+    raise ValueError("Invalid c.")
+y = a + b
+
+result = foo(a, bar(
+x, y), z)          # 续行缩进掩盖参数层级
+```
 
 ## DSL-R10 Python 导入与表达方式
 
@@ -162,4 +328,15 @@ bk = bk // 32 * 32
 ```python
 import cannbotdsl as cbd
 import cannbotdsl.reg as reg
+```
+
+**反例**　同一模块混用完整模块名、直接导入和多套别名。
+
+```python
+import cannbotdsl
+import cannbotdsl.reg as rr
+from cannbotdsl import TensorSpec
+
+spec = cannbotdsl.TensorSpec(...)     # 同一模块出现多种调用方式
+rr.vstore(dst, idx * VL, value, mask)
 ```
