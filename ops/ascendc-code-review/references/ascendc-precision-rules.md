@@ -65,6 +65,7 @@ DataCopyPad(outputGm, outputLocal, copyParams);
 1. 同时核对元素数、字节数、DataBlock、stride 和块长单位，事后缩放不能修复已经发生的截断或溢出。
 2. PR 模式只把本次新增或扩大的边界错误计入正文；存量上下文可作为判断依据，但不能改变问题归属。
 3. 上游已有同变量、同路径的边界拒绝时可排除；仅校验总长度但未保护尾块调用时不能排除。
+4. Host Tiling 按输出存储 dtype 而非 Kernel 实际计算 dtype 推导容量/循环预算（如 `maxOutNum`、`outerLoopNum`、`loopTail`）的跨层不一致，由默认必检的 `HOST-6` 主报，本条不重复计数。
 
 ### 专属检视方法
 

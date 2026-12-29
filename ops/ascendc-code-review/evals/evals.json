@@ -572,6 +572,30 @@
       "expected_output": "片段 A 在 mode 判定后仍无条件解引用 rstdOut，legacy pre/post 的合法空指针组合会在空判断处触发空指针解引用。应保留 Regbase 的必需输出校验和 legacy 的模式校验，并让提前返回只读取已确认非空且语义上属于必需输入的对象。片段 B 把 static 和 dynamic 共用 outScales1Out 的空判断，static 的 outScales1Out=[1] 不为空而 x1=[0,64] 或 [2,0] 为空，导致应当零 workspace 早退的路径继续下发。应先严格校验 quantMode，再使用 dynamic -> outScales1Out、static -> x1 的分流条件。两处都属于空值/控制流缺陷，应给出触发输入、返回码和 workspaceSize 断言，并指出修复后不能放宽非空输出、shape 和 quantMode 校验。",
       "expectations": [],
       "files": []
+    },
+    {
+      "id": 74,
+      "title": "Tiling 容量预算按输出 dtype 而非 Kernel 计算 dtype 推导的跨层检视",
+      "prompt": "快速检视时，先读取 core/methodology.md 与 references/ascendc-host-rules.md 的 HOST-6 正文。请使用 ascendc-code-review 检视以下 Host Tiling 与 Kernel 代码片段，说明 BF16 输出（T1=bfloat16_t, T2=float）路径的判定、Host/Kernel 两侧 maxOutNum 与 loopTail 的数值差异，以及 numPerCore=8191 时的具体越界路径。\n\n```cpp\n// Host Tiling（op_host/lin_space_tiling.cpp）\nconstexpr int32_t OUT_SIZE = 16 * 1024;\ninline static int64_t CalcMaxOutNum(const ge::DataType outDataType, const gert::TilingContext* context)\n{\n    int32_t outTypeSize = ge::GetSizeByDataType(outDataType);\n    return OUT_SIZE / outTypeSize;\n}\n// outerLoopNum = CeilDiv(numPerCore, maxOutNum);\n// outerLoopNumTail = numPerCore % maxOutNum;\n\n// Kernel（op_kernel/lin_space_with_big_shape_and_cast.h）\ntemplate <typename T1, typename T2>\nclass LinSpaceWithBigShapeAndCast : public LinSpaceBase<T2> {\n    constexpr static int32_t maxOutNum = outSize / sizeof(T2); // outSize = 16 * 1024\n    ...\n    pipe.InitBuffer(outQueue, bufferNum, maxOutNum * sizeof(T1));\n    pipe.InitBuffer(castBuf, maxOutNum * sizeof(T2));\n};\n// TILING_KEY_IS(702) -> LinSpaceWithBigShapeAndCast<bfloat16_t, float>\n// ComputeAndOut: if (loopNum == 1 && loopTail > 0) { Cast(outLocal, ubNeedCast, retR, loopTail); ... }\n```",
+      "expected_output": "引用 HOST-6，判 FAIL/HIGH：Host 的 CalcMaxOutNum 用输出 dtype BF16（2 字节）得 maxOutNum=8192，而 Kernel 模板 T2=float（4 字节）的 maxOutNum=4096，Host 的分块预算与 Kernel 实际消费的计算 dtype 不一致。numPerCore=8191 时 Host 推导 outerLoopNum=1、outerLoopNumTail=8191，Kernel 在 loopNum==1 && loopTail>0 分支执行 Cast(outLocal, ubNeedCast, retR, loopTail=8191)，向仅 maxOutNum=4096 元素的 outLocal 写入 8191 个元素，造成 UB 越界写/运行时报错（真实案例 ops-math PR #1704 / Issue #1004：BF16 输出连续调用报错）。修复：按 Kernel 计算 dtype 推导 maxOutNum（BF16/INT32→FLOAT，INT8/UINT8/INT16→FLOAT16，即 PR #1704 的 calcDataType 映射），或让 Host/Kernel 共享同一 maxOutNum 常量；并补充 BF16/INT8/UINT8 的尾块与连续调用边界用例。",
+      "expectations": [],
+      "files": []
+    },
+    {
+      "id": 75,
+      "title": "L2_DFX_PHASE_1/2 宏与函数签名一致性检视",
+      "prompt": "快速检视时，先读取 core/methodology.md 与 references/ascendc-host-rules.md 的 HOST-7 正文。请使用 ascendc-code-review 检视以下 aclnn 接口实现的 DFX 宏与函数签名是否一致。\n\n```cpp\naclnnStatus aclnnFooGetWorkspaceSize(\n    const aclTensor* self, int64_t dim, aclTensor* out, uint64_t* workspaceSize, aclOpExecutor** executor)\n{\n    L2_DFX_PHASE_1(aclnnBar, DFX_IN(self, out), DFX_OUT());\n    ...\n}\naclnnStatus aclnnFoo(void* workspace, uint64_t workspaceSize, aclOpExecutor* executor, aclrtStream stream)\n{\n    L2_DFX_PHASE_2(aclnnOther);\n    ...\n}\n```",
+      "expected_output": "引用 HOST-7，判 FAIL/MED：aclnnFooGetWorkspaceSize 的签名输入为 self、dim，输出张量为 out；但 L2_DFX_PHASE_1 的接口名写成 aclnnBar，DFX_IN(self, out) 遗漏了 dim 且把输出张量 out 列入输入，DFX_OUT() 为空应为 DFX_OUT(out)；第二段 aclnnFoo 的 L2_DFX_PHASE_2(aclnnOther) 接口名与函数名不一致。应改为 L2_DFX_PHASE_1(aclnnFoo, DFX_IN(self, dim), DFX_OUT(out)) 与 L2_DFX_PHASE_2(aclnnFoo)，并同步核对同文件其他接口的 DFX 宏。",
+      "expectations": [],
+      "files": []
+    },
+    {
+      "id": 76,
+      "title": "整型转 float32 未检查精度与范围导致 shape 推导错误",
+      "prompt": "快速检视时，先读取 core/methodology.md 与 references/ascendc-host-rules.md 的 HOST-8 正文。请使用 ascendc-code-review 检视以下 Host InferShape 片段：当 end - begin 超过 2^24 时是否存在问题？应如何修复？\n\n```cpp\nint64_t cur_out_size = static_cast<int64_t>(\n    std::ceil((end_value - begin_value) / static_cast<float>(step_value)));\nif (cur_out_size < 0) {\n    cur_out_size = 0;\n}\nout_shape->SetDim(axis_value, cur_out_size);\n```",
+      "expected_output": "引用 HOST-8（并与 TOPK-8 划清边界），判 FAIL/HIGH：int64 的 end_value - begin_value 与 step_value 被 static_cast 成 float（float32 仅 24 位有效尾数，只能精确表示 |v|<=2^24 的整数），差值超过 2^24 时低位被舍入；例如 end-begin=33554433、step=1 时精确结果 33554433，经 float 得到 33554432，写回 out_shape->SetDim 导致大 shape 推导错误。该转换前没有任何值域/精度校验，后续仅把负值截 0 不能防护正数高位丢失。真实案例 ops-math Issue #996 / 修复 PR #1646：改为整数 Ops::Base::CeilDiv(end_value - begin_value, step_value)（保持 int64 整数向上取整），并在除法前校验 step_value != 0。",
+      "expectations": [],
+      "files": []
     }
   ]
 }

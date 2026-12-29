@@ -21,6 +21,9 @@
 | HOST-3 | 获取的 platform 参数必须校验取值合法性 | 参数校验 | 高 | [适用: Host] |
 | HOST-4 | platform 参数须在 Tiling 方法中直接获取，禁止 TilingParse 经 compileInfo 传递 | 参数获取 | 高 | [适用: Host] |
 | HOST-5 | Host 侧全量输入 Tensor 须做空张量闭环校验，禁止未防护透传至 AI Core | 参数校验 | 高 | [适用: Host] |
+| HOST-6 | Tiling 的容量与循环预算必须按 Kernel 实际计算 dtype 推导 | Tiling设计 | 高 | [适用: Host] |
+| HOST-7 | L2_DFX_PHASE_1/2 宏的接口名与参数列表必须与函数签名一致 | 编码规范 | 中 | [适用: Host] |
+| HOST-8 | 整型转 float32 等浮点类型前必须检查精度损失与取值范围 | 数值安全 | 高 | [适用: Host] |
 
 ---
 
@@ -489,3 +492,197 @@ ge::graphStatus MaskedScatterV1Tiling::CheckOpInputShape(const gert::TilingConte
 - **跨层证据不足（`SUSPICIOUS`）**：仅见 Host 放行空 Tensor 或 Tiling 未显式判空，但**检视材料缺失对应平台下游 Kernel 源码或运行时契约**，无法核实 Kernel 是否有额外空张量守卫时，按 `core/methodology.md` 跨层证据原则**禁止推定未防护判 `FAIL/HIGH`**，应判 `SUSPICIOUS`（`MED`/`LOW`）并明确列出待核实的 Kernel 侧守卫条件。
 
 **步骤4 — 范围过滤与意见输出**：PR 模式重点检视 diff 新增/修改的 Host 入口、平台路由、CheckSupport 与 Tiling（允许读取同算子 `op_api/aclnn_*.cpp` 等调用方与对应平台 `op_kernel/` 下游代码完成跨层核验）；确认 `FAIL` 时归类 `lv1 / shape/校验缺失`，在 `problem_desc` 中逐项写明每个输入 Tensor、平台分支与下游 Kernel 核验结论（证据不足判 `SUSPICIOUS` 时写明具体缺口），在 `fix_suggestion` 中给出明确防护方案（L2 按平台判空提前返回、L0/OpDef 路由拦截、Tiling 真实元素数校验或 Kernel 侧显式 0 元素守卫）。
+
+---
+
+## HOST-6: Tiling 的容量与循环预算必须按 Kernel 实际计算 dtype 推导
+
+**严重级别**：高
+
+### 问题描述
+
+Host Tiling 在推导单次处理元素上限、循环次数、尾块长度或 UB 容量预算时，必须使用 Kernel 在该 TilingKey 分支**实际消费的计算/中间 dtype**（Cast 的源类型或模板参数 `T2`）的字节数，不得直接使用输出存储 dtype 的字节数。存在 dtype 转换的路径（如 BF16、INT8、UINT8 等输出在 Kernel 中先以 float/half 计算再 Cast 回输出）时，Kernel 的 `maxOutNum`/buffer 大小按中间 dtype 计算，而 Host 若按输出 dtype 计算会得到更大的 `maxOutNum`，导致 `outerLoopNum`/`outerLoopTail`/`innerLoop*` 等分块参数与 Kernel 实际循环边界不一致：轻则漏写输出，重则尾块 `loopTail` 超过 Kernel 的 `maxOutNum`，在 `Cast(outLocal, ubNeedCast, retR, loopTail)` 或 `ubNeedCast[maxOutNum - loopTail]` 处发生 UB 越界写/负下标访问并运行时报错（真实案例：ops-math LinSpace BF16 输出连续调用报错，ops-math PR #1704 / Issue #1004）。
+
+本条检查 Host Tiling 与 Kernel 共同使用的容量/分块常量是否同源、同单位、同 dtype 基准，主报「Host 容量/循环预算未按 Kernel 实际计算 dtype 推导」这一类跨层契约缺陷。单侧 buffer 容量对齐、多缓冲与生命周期仍按 PREC-8（按需精度规则）核验；元素/字节单位混用按 PREC-1 核验；同一根因以本条为主报条款，不重复计数。
+
+### 错误示例
+
+```cpp
+// ops-math math/lin_space/op_host/lin_space_tiling.cpp（PR #1704 修复前）
+inline static int64_t CalcMaxOutNum(const ge::DataType outDataType, const gert::TilingContext* context)
+{
+    int32_t outTypeSize = ge::GetSizeByDataType(outDataType);   // ❌ 按输出存储 dtype 取字节数
+    ...
+    return OUT_SIZE / outTypeSize;
+}
+// 同一算子 op_kernel/lin_space_with_big_shape_and_cast.h：
+template <typename T1, typename T2>   // T1=输出 dtype，T2=计算 dtype
+class LinSpaceWithBigShapeAndCast : public LinSpaceBase<T2> {
+    constexpr static int32_t maxOutNum = outSize / sizeof(T2);   // ❌ Kernel 实际按计算 dtype
+    ...
+    pipe.InitBuffer(castBuf, maxOutNum * sizeof(T2));
+};
+// BF16 输出：T1=bfloat16_t(2B)、T2=float(4B)
+// Host 算得 maxOutNum=8192，Kernel maxOutNum=4096；outerLoopNum/loopTail 与 Kernel 不一致，
+// 例如 numPerCore=8191 时 Host 给出 loopNum=1、loopTail=8191，Kernel 的
+// Cast(outLocal, ubNeedCast, retR, loopTail) 向仅 4096 元素的 outLocal 写入 8191 个元素。
+```
+
+### 正确示例
+
+```cpp
+// PR #1704 修复：把输出 dtype 映射到 Kernel 实际计算 dtype 后再求字节数
+inline static int64_t CalcMaxOutNum(const ge::DataType outDataType, const gert::TilingContext* context)
+{
+    ge::DataType calcDataType = outDataType;
+    if (outDataType == ge::DT_BF16 || outDataType == ge::DT_INT32) {
+        calcDataType = ge::DT_FLOAT;        // ✅ T2=float 的 Cast 路径
+    } else if (outDataType == ge::DT_INT8 || outDataType == ge::DT_UINT8 ||
+               outDataType == ge::DT_INT16) {
+        calcDataType = ge::DT_FLOAT16;      // ✅ T2=half 的 Cast 路径
+    }
+    int32_t outTypeSize = ge::GetSizeByDataType(calcDataType);
+    ...
+    return OUT_SIZE / outTypeSize;
+}
+// 更优：把 maxOutNum/容量预算定义为 Host 与 Kernel 共享的单一来源（同一常量或生成配置），
+// 按 TilingKey 的模板实参 T1/T2 逐 dtype 对账，避免两侧各写一份常量再次漂移。
+```
+
+### 注意事项
+
+1. **按 TilingKey × dtype 全量对账**：列出每个 dtype 在 `op_kernel` 入口的 `TILING_KEY_IS` 分支、Kernel 模板实参（`T1` 输出类型、`T2` 计算/中间类型）及对应 `constexpr maxOutNum = outSize / sizeof(...)`、`InitBuffer` 尺寸；再对照 Host `CalcMaxOutNum`、`CeilDiv` 循环数推导实际使用的 `GetSizeByDataType(...)` 实参。只核对「没有 Cast 的 dtype」不算完成。
+2. **代入边界值验证闭合**：至少代入 `numPerCore == Host maxOutNum`、`tailNum == Host maxOutNum`、`tailNum > Kernel maxOutNum` 等边界，验证 `outerLoopNum`/`outerLoopTail`/`outerTailLoopNum` 与 Kernel 循环的 `loopNum`/`loopTail` 是否一致；存在反向/尾核路径时同样代入其 `ub[maxOutNum - loopTail]` 等索引。
+3. **区分计算 dtype 与输出 dtype**：`GetSizeByDataType(outDataType)` 只有在 Kernel 该路径直接用输出 dtype 计算（无更高位宽中间量）时才与预算一致；凡模板里出现 `T1`/`T2` 双类型或 Cast，必须按 `T2` 的字节数计算。
+4. **与 PREC-1 / PREC-8 / RED-2 的边界**：PREC-1 为默认启用 false 的按需精度规则，关注 Host/Kernel 元素量、字节量与剩余量闭合；PREC-8 关注 buffer 峰值与生命周期；RED-2 关注数组下标越界。本条为默认必检的 Host 主规则，主报「Host Tiling 容量/循环预算未按 Kernel 实际计算 dtype 推导」这一根因，同一根因不重复计数。
+
+### 专属检视方法
+
+**步骤1 — 定位 Host 预算**：在 `op_host/*_tiling.cpp` 搜索 `maxOutNum`、`GetSizeByDataType`、`OUT_SIZE`、`CeilDiv`、`outerLoop`、`innerLoop`、`tail` 等，记录每个容量/循环参数由哪个 dtype 的字节数推导。
+
+**步骤2 — 对齐 Kernel 实参**：在对应 `op_kernel/` 中找到该 dtype 的 TilingKey 分支与模板实例化（如 `LinSpaceWithBigShapeAndCast<bfloat16_t, float>`），记录其 `constexpr` 容量、`InitBuffer` 字节数和循环边界所用的类型。
+
+**步骤3 — 逐 dtype 闭合**：按「TilingKey × dtype」列出 Host 预算值、Kernel 预算值与 `loopNum`/`loopTail` 推导，代入尾块边界值检查是否存在漏写或越界索引；能闭合出越界/漏写路径判 FAIL/HIGH，Kernel 源码缺失时判 SUSPICIOUS/MED 并列出缺口。
+
+**步骤4 — 意见输出**：`problem_desc` 写明具体 dtype、TilingKey、Host/Kernel 两侧 `maxOutNum` 数值及受影响的循环/尾块路径；`fix_suggestion` 给出按计算 dtype 推导或共享单一常量的改法，并补充该 dtype 的边界用例（含连续调用）。
+
+---
+
+## HOST-7: L2_DFX_PHASE_1/2 宏的接口名与参数列表必须与函数签名一致
+
+**严重级别**：中
+
+### 问题描述
+
+ACLNN 接口实现中的 DFX 打点宏必须与该函数的签名逐项一致：
+
+- `L2_DFX_PHASE_1(接口名, DFX_IN(...), DFX_OUT(...))` 的接口名须与当前实现的接口对应（第一段接口 `aclnnXxxGetWorkspaceSize` 对应 `aclnnXxx`，第二段接口 `aclnnXxx` 对应 `aclnnXxx`）；
+- `DFX_IN(...)` 须按函数签名中的顺序列出全部**输入**参数（张量参数及 dim、keepDim、dtype 等标量/属性参数），不得遗漏、多余、错名或调换顺序；
+- `DFX_OUT(...)` 须列出函数签名中的**输出张量**参数；`workspaceSize`、`executor`、`stream` 等框架参数按同仓库既有约定不列入。
+
+函数签名增删或重命名参数后，DFX 宏未同步更新是最常见的违规形态：DFX_IN 引用了不存在的形参名会编译失败；参数遗漏/顺序错位/张冠李戴会使 DFX 采集与实际签名不符，日志与执行器信息错位，影响问题定位。
+
+### 错误示例
+
+```cpp
+aclnnStatus aclnnFooGetWorkspaceSize(
+    const aclTensor* self, int64_t dim, aclTensor* out, uint64_t* workspaceSize, aclOpExecutor** executor)
+{
+    // ❌ 签名有 dim 但 DFX_IN 遗漏；out 被写进 DFX_IN；接口名与实现不符
+    L2_DFX_PHASE_1(aclnnBar, DFX_IN(self, out), DFX_OUT());
+    ...
+}
+aclnnStatus aclnnFoo(void* workspace, uint64_t workspaceSize, aclOpExecutor* executor, aclrtStream stream)
+{
+    L2_DFX_PHASE_2(aclnnOther);  // ❌ 与函数名 aclnnFoo 不一致
+    ...
+}
+```
+
+### 正确示例
+
+```cpp
+aclnnStatus aclnnFooGetWorkspaceSize(
+    const aclTensor* self, int64_t dim, aclTensor* out, uint64_t* workspaceSize, aclOpExecutor** executor)
+{
+    // ✅ 接口名对应；DFX_IN 按签名顺序列全输入（self、dim）；DFX_OUT 列输出张量 out
+    L2_DFX_PHASE_1(aclnnFoo, DFX_IN(self, dim), DFX_OUT(out));
+    ...
+}
+aclnnStatus aclnnFoo(void* workspace, uint64_t workspaceSize, aclOpExecutor* executor, aclrtStream stream)
+{
+    L2_DFX_PHASE_2(aclnnFoo);  // ✅ 与函数名一致
+    return CommonOpExecutorRun(workspace, workspaceSize, executor, stream);
+}
+```
+
+### 注意事项
+
+1. **以当前函数签名为唯一基准**：逐个函数对照形参名与顺序，不凭记忆或从其他接口复制；重点检查近期修改过签名的接口（新增/删除/重命名参数）。
+2. **只列签名中的业务参数**：`workspaceSize`/`executor`/`stream` 等框架参数不列入 DFX_IN/DFX_OUT，按同仓库同类接口的既有写法核对。
+3. **接口名对应关系**：`L2_DFX_PHASE_1` 的接口名取对应算子 API 名（如 `aclnnCast`），`L2_DFX_PHASE_2` 与第二段函数名一致；不要出现从其他算子复制粘贴残留的接口名。
+4. **与 LOG 规则边界**：本条只检查 DFX 宏的接口名/参数列表与函数签名一致；DFX 打印内容、错误码与日志语义按 ascendc-log.md 的 LOG 条款核验。
+
+### 专属检视方法
+
+**步骤1 — 读函数签名**：在 `op_api/aclnn_*.cpp` 中定位每个 `aclnn*GetWorkspaceSize` 与 `aclnn*` 实现，记录形参名、类型与顺序，区分输入参数、输出张量参数与框架参数。
+
+**步骤2 — 比对 DFX 宏**：定位 `L2_DFX_PHASE_1(...)` 与 `L2_DFX_PHASE_2(...)` 行，逐项核对：接口名是否与当前函数对应；`DFX_IN(...)` 的参数名集合与顺序是否等于签名中的输入参数；`DFX_OUT(...)` 是否等于签名中的输出张量参数；有无遗漏、多余、错名。
+
+**步骤3 — 判定**：DFX_IN/DFX_OUT 与签名不一致（引用不存在的形参、遗漏/多出输入、顺序错位、接口名不符）→ FAIL/MED；仅在源码不可得或签名无法确认时判 SUSPICIOUS。
+
+**步骤4 — 意见输出**：`problem_desc` 写明函数名、签名参数列表、DFX 宏实际参数列表及差异项；`fix_suggestion` 给出与签名一致的正确宏写法并提醒同步检查同文件其他接口的 DFX 宏。
+
+---
+
+## HOST-8: 整型转 float32 等浮点类型前必须检查精度损失与取值范围
+
+**严重级别**：高
+
+### 问题描述
+
+在 shape、维度、索引、偏移、分块数、元素个数等要求精确整数语义的计算中，将 int32/int64 整型值转换为浮点类型（尤其 float32，仅 24 位有效尾数，只能精确表示 |v| ≤ 2^24 的整数）之前，必须确认转换不会丢失所需精度或溢出：要么保持整数运算，要么在转换前校验值域/精度满足要求（如 float32 场景检查 |v| ≤ 2^24，或证明结果不受舍入影响）。未检查的转换会静默舍入低位，产生错误 shape/尺寸；后续把浮点结果转回整数时，超出目标类型可表示范围的值还会触发未定义行为。
+
+本条主报「整型到浮点的转换缺少精度/范围检查，导致低位丢失」。与 TOPK-8 的边界：TOPK-8 主报「可整数计算却无依据转浮点」的选型违规（例如本应整数 `CeilDiv` 却用 float 除法+`ceil` 计算维度）；本条补充「确需转浮点时未检查可精确表示范围」的精度损失。同一处转换以 TOPK-8 为主报时不重复计数；若代码在合法的浮点运算中未检查整型输入范围，以本条报告。
+
+### 错误示例
+
+```cpp
+// ❌ int64 差值直接转 float 再除、ceil：end - begin > 2^24 时低位被舍入
+// ops-math StridedSliceV3 infershape（Issue #996，修复 PR #1646）
+int64_t cur_out_size = static_cast<int64_t>(
+    std::ceil((end_value - begin_value) / static_cast<float>(step_value)));
+// end_value - begin_value = 33554433、step_value = 1 时，精确结果 33554433，
+// float 舍入后得到 33554432，写回 out_shape->SetDim 导致大 shape 推导错误。
+```
+
+### 正确示例
+
+```cpp
+// ✅ 尺寸等精确整数语义保持整数运算
+int64_t cur_out_size = Ops::Base::CeilDiv(end_value - begin_value, step_value);
+
+// ✅ 确需转 float 时先校验可精确表示范围（|v| <= 2^24）或给出明确的精度/范围依据
+if (value < -kFloatExactIntLimit || value > kFloatExactIntLimit) {
+    OP_LOGE(context, "value %ld exceeds float32 exact integer range", value);
+    return ge::GRAPH_FAILED;
+}
+float f = static_cast<float>(value);
+```
+
+### 注意事项
+
+1. float32 的 24 位有效尾数（含隐含位）只能精确表示 |v| ≤ 2^24 = 16777216 的整数；2^24+1、2^24+3 等会舍入到相邻偶数。
+2. 浮点转整数前还需保证值有限（非 NaN/Inf）且处于目标类型可表示范围，否则是未定义行为；参见 TOPK-8 注意事项。
+3. 真实案例：ops-math Issue #996「StridedSliceV3 infershape 在大 shape 场景下推导结果错误」及修复 PR #1646（改为整数 `Ops::Base::CeilDiv` 并增加 `stepValue == 0` 校验）。
+4. 本条与 TOPK-8 不重复计数：尺寸/索引/分块数本可整数计算却被转浮点的，以 TOPK-8 为主报；合法浮点计算中缺少整型输入范围/精度检查的，以本条为主报。
+
+### 专属检视方法
+
+**步骤1 — 找转换点**：搜索 `static_cast<float>`、`(float)`、`float(...)` 及隐式转换，记录被转换的整型变量（int32/int64）及其语义（shape/维度/索引/偏移/分块数/元素个数）。
+
+**步骤2 — 代入边界值**：对 float32 转换，代入 |v| 刚超过 2^24 的整数（如 16777217、33554433）以及更大 int64 值，比较精确整数结果与经 float 运算后的结果；检查后续是否转回整数、是否写回 shape/尺寸/偏移。
+
+**步骤3 — 判定**：转换前无值域/精度校验且存在可合法触发丢精度/溢出的路径 → FAIL/HIGH；需转浮点但已校验范围/精度或已证明结果一致 → PASS；缺少输入范围证据 → SUSPICIOUS/MED。
+
+**步骤4 — 意见输出**：`problem_desc` 写明转换表达式、被转换的整型语义、代入的边界值与精确/实际结果；`fix_suggestion` 优先给出整数等价写法（如 `CeilDiv`），确需浮点时给出范围/精度校验代码。
