@@ -23,11 +23,12 @@ export function seedMainlineCache(sandboxHome: string): void {
 
 /** Pre-seeds a valid skills-repo checkout under the sandbox HOME so the
  *  RepositoryManager's ensureRepoAndScan() hits the cache instead of
- *  attempting a real git clone. Requires .git/ and plugins-official/ for
- *  isValidRepo(), plus a fresh scan-cache for the commit-keyed hit. */
+ *  attempting a real git clone. Requires .git/ and a skill domain with
+ *  SKILL.md (e.g. ops/) for isValidRepo(). */
 export function seedSkillsRepo(sandboxHome: string): void {
   const repo = join(sandboxHome, ".cannbot", "repo");
   mkdirSync(join(repo, ".git"), { recursive: true });
-  mkdirSync(join(repo, "plugins-official"), { recursive: true });
+  mkdirSync(join(repo, "ops", "fixture-skill"), { recursive: true });
   writeFileSync(join(repo, ".git", "HEAD"), "ref: refs/heads/master\n");
+  writeFileSync(join(repo, "ops", "fixture-skill", "SKILL.md"), "---\nname: fixture-skill\n---\n");
 }

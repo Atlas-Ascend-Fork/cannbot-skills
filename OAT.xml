@@ -36,7 +36,6 @@
                 <filteritem type="filepath" name="runtime/runtime-migration/evals/inputs/.*" desc="MIT-0 licensed runtime migration evaluation inputs, exempt from CANN-2.0 header policy"/>
                 <filteritem type="filepath" name="runtime/runtime-migration/LICENSE" desc="MIT-0 license text for runtime migration assets, exempt from CANN-2.0 header policy"/>
                 <filteritem type="filepath" name="tools/tool-msopprof/licenses/msagent/LICENSE[.]txt" desc="Mulan PSL v2 license text, not a source file; license header not applicable"/>
-                <filteritem type="filepath" name="plugins-official/tilelang-op-orchestrator/workflows/Ascend950/.*" desc="DeepSeek-derived Ascend950 workflow assets retain upstream MIT licensing; exempt from repository CANN-2.0 header policy"/>
                 <filteritem type="filename" name="*.yaml" desc="YAML configuration files, no license header required"/>
                 <filteritem type="filename" name="*.yml" desc="YAML configuration files, no license header required"/>
                 <filteritem type="filename" name="*.toml" desc="TOML configuration files (e.g. codex agent adapters), no license header required"/>
@@ -66,7 +65,6 @@
                 <filteritem type="filepath" name="runtime/runtime-migration/evals/inputs/.*" desc="MIT-0 licensed runtime migration evaluation inputs, exempt from CANN-2.0 header policy"/>
                 <filteritem type="filepath" name="runtime/runtime-migration/LICENSE" desc="MIT-0 license text for runtime migration assets, exempt from CANN-2.0 header policy"/>
                 <filteritem type="filepath" name="tools/tool-msopprof/licenses/msagent/LICENSE[.]txt" desc="Mulan PSL v2 license text, not a source file; license header not applicable"/>
-                <filteritem type="filepath" name="plugins-official/tilelang-op-orchestrator/workflows/Ascend950/.*" desc="DeepSeek-derived Ascend950 workflow assets retain upstream MIT licensing; exempt from repository CANN-2.0 header policy"/>
                 <filteritem type="filename" name="*.yaml" desc="YAML configuration files, no license header required"/>
                 <filteritem type="filename" name="*.yml" desc="YAML configuration files, no license header required"/>
                 <filteritem type="filename" name="*.toml" desc="TOML configuration files (e.g. codex agent adapters), no license header required"/>

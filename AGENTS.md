@@ -87,15 +87,6 @@ cannbot-skills/
 │   └── tool-npu-compute/
 ├── scripts/                   # 仓库级脚本与安装工具
 │   └── install-helper/       # 安装引导工具（npm @cannbot-ai/install-helper）
-├── plugins-official/         # 官方 Plugin（Plugin 配置 + Agents + init.sh）
-│   ├── ops-registry-invoke/  # 算子开发 Plugin（示例）
-│   │   ├── agents/           # Agent 定义（.md）
-│   │   ├── workflow/         # 工作流 Skill
-│   │   ├── AGENTS.md         # Plugin 配置
-│   │   ├── init.sh           # 依赖安装脚本
-│   │   └── quickstart.md     # 快速入门
-│   └── ...                   # 各官方 Plugin
-├── plugins-community/        # 社区 Plugin（实验/非正式版）
 ├── tests/                    # 测试框架与用例
 ├── docs/                     # 项目规范文档
 │   └── STANDARDS.md          # 开发规范总集

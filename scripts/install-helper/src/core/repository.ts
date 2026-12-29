@@ -20,6 +20,8 @@ import { t } from "../utils/i18n.js";
 import {
   scanSkills,
   getCurrentCommit,
+  getScanDirs,
+  isSkillDomain,
   readScanCache,
   writeScanCache,
 } from "./scanner.js";
@@ -331,8 +333,10 @@ export class RepositoryManager {
   private isValidRepo(path: string): boolean {
     if (!existsSync(path)) return false;
     const gitDir = join(path, ".git");
-    const pluginsDir = join(path, "plugins-official");
-    return existsSync(gitDir) && existsSync(pluginsDir);
+    if (!existsSync(gitDir)) return false;
+    // Recognize the skills repository by its configured skill domains rather
+    // than plugins-official/, which has been migrated to the cannbot repo.
+    return getScanDirs().some((dir) => isSkillDomain(join(path, dir)));
   }
 
   private async cloneRepo(): Promise<string> {

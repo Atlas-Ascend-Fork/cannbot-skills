@@ -94,9 +94,8 @@ git notes --ref=ai show HEAD
 - 初步的设计思路
 
 **新增 Plugin(Team)**:
-- Plugin 的目标用户和使用场景
-- 申请目标:`plugins-official` 或 `plugins-community`
-- 对于 official 申请，附生产价值佐证和维护计划
+
+- 本仓已不再保留插件目录，官方与社区插件统一在 [cannbot 应用仓](https://gitcode.com/cann/cannbot) 维护，请前往该仓提交提案与 PR（附目标用户、使用场景与维护计划）
 
 ### 提交 PR
 
@@ -140,38 +139,9 @@ PR 需包含:
 | 部分功能未完成 | 在 SKILL.md 顶部明确标注限制和 TODO |
 | 依赖尚在开发的组件 | 在 description 中声明前置条件 |
 
-### plugins-official 准入标准
+### Plugin(Team) 准入与升级
 
-| 标准 | 裁决方式 | 要求 |
-|------|---------|------|
-| 生产价值 | 判例法 | 能产生可量化的较大生产价值，成果能在 CANN 社区中体现 |
-| 长期承诺 | 判例法 | 有持续演进和维护的明确计划，有指定看护人 |
-| 看护机制 | 判例法 | 有 Issue 响应 SLA、PR Review 责任人 |
-| 定位不重叠 | 判例法 | 与已有 official plugin 在应用定位上不重叠 |
-| 测试覆盖 | 成文法 | 全部 L1 + L2 测试通过 |
-| 稳定性 | 成文法 + 判例法 | CI 全绿 + 已在 `plugins-community` 或本地环境经历充分验证 |
-
-<details>
-<summary><b>plugins-community 准入标准</b></summary>
-
-| 标准 | 裁决方式 | 要求 |
-|------|---------|------|
-| 基本质量 | 成文法 | L1 单元测试全部通过 |
-| 事实来源 | 判例法 | 内容来自可信来源，无编造 |
-| 有使用价值 | 判例法 | 对至少一部分用户有实际帮助 |
-| 非破坏性 | 成文法 + 判例法 | CI 通过 + 不影响已有 official plugin 的正常运行 |
-
-</details>
-
-<details>
-<summary><b>Community → Official 升级路径</b></summary>
-
-1. 已在 community 阶段积累**至少 1 个月**的实际使用数据
-2. 提供生产价值的**量化佐证**(如用户反馈、使用量统计、效率提升数据)
-3. 有明确的**长期维护计划**和**指定看护人**
-4. 通过 Committer 评审
-
-</details>
+本仓已不再保留 `plugins-official/` 与 `plugins-community/` 插件目录，官方与社区插件的准入标准、孵化与升级流程统一在 [cannbot 应用仓](https://gitcode.com/cann/cannbot) 维护。
 
 ---
 
@@ -220,11 +190,11 @@ Committer 按**"贡献什么部分,管理什么部分"**的责任田导向任命
 
 | 项目 | 说明 |
 |------|------|
-| 贡献方向(责任田) | 按仓库领域目录划定,如:`ops`(算子开发)、`model`(模型推理优化)、`graph`(图编译)、`runtime`(运行时迁移)、`infra`(基础设施)、`tools`(工具链),或 `plugins-official` / `plugins-community` 中具体插件的看护 |
+| 贡献方向(责任田) | 按仓库领域目录划定,如:`ops`(算子开发)、`model`(模型推理优化)、`graph`(图编译)、`runtime`(运行时迁移)、`infra`(基础设施)、`tools`(工具链)、`communication`(通信) 或 `community`(社区孵化) |
 | 累计贡献量 | PR 共 N 个 / 有效审核意见共 M 条 |
 | 代表性 PR 链接 | 3~5 个,各附一句贡献说明 |
 
-> **社区孵化说明**:`plugins-community` 中的实验方案即使尚未被社区正式采纳为 official 能力,其看护者同样可以申请成为 Committer,管理对应模块的更新与持续孵化;此类看护贡献计入晋级条件"实质贡献"的认定(见[治理规范 §3.1 社区孵化场景](GOVERNANCE.md#31-committer))。
+> **社区孵化说明**:原 `plugins-community` 插件已迁至 [cannbot 应用仓](https://gitcode.com/cann/cannbot) 维护；社区孵化实验方案即使尚未被社区正式采纳为 official 能力,其看护者同样可以申请成为 Committer,管理对应模块的更新与持续孵化;此类看护贡献计入晋级条件"实质贡献"的认定(见[治理规范 §3.1 社区孵化场景](GOVERNANCE.md#31-committer))。
 
 任命流程(提名 → SIG 例会陈述 → 表决)与退出机制见 [治理规范 §3.1](GOVERNANCE.md#31-committer)。
 

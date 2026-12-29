@@ -54,8 +54,8 @@ function makeCache(): { origin: string; cache: string; head: () => string } {
   const seed = join(testDir, "seed");
   mkdirSync(seed, { recursive: true });
   writeFileSync(join(seed, "README.md"), "# seed\n");
-  mkdirSync(join(seed, "plugins-official"), { recursive: true });
-  writeFileSync(join(seed, "plugins-official", ".gitkeep"), "");
+  mkdirSync(join(seed, "ops", "fixture-skill"), { recursive: true });
+  writeFileSync(join(seed, "ops", "fixture-skill", "SKILL.md"), "---\nname: fixture-skill\n---\n");
   execaSync("git", ["init", "-q", "--bare", origin], { cwd: testDir });
   execaSync("git", ["init", "-q", "-b", "master"], { cwd: seed });
   execaSync("git", ["add", "."], { cwd: seed });
@@ -192,8 +192,8 @@ describe("repository pull outcome (issue #1083)", () => {
     const seedA = join(testDir, "div-a");
     mkdirSync(seedA, { recursive: true });
     writeFileSync(join(seedA, "a.txt"), "A\n");
-    mkdirSync(join(seedA, "plugins-official"));
-    writeFileSync(join(seedA, "plugins-official", ".gitkeep"), "");
+    mkdirSync(join(seedA, "ops", "fixture-skill"), { recursive: true });
+    writeFileSync(join(seedA, "ops", "fixture-skill", "SKILL.md"), "---\nname: fixture-skill\n---\n");
     execaSync("git", ["init", "-q", "--bare", origin], { cwd: testDir });
     execaSync("git", ["init", "-q", "-b", "master"], { cwd: seedA });
     execaSync("git", ["add", "."], { cwd: seedA });
@@ -202,8 +202,8 @@ describe("repository pull outcome (issue #1083)", () => {
     execaSync("git", ["push", "-q", "origin", "master"], { cwd: seedA });
 
     const cache = join(testDir, ".cannbot", "repo");
-    mkdirSync(join(cache, "plugins-official"), { recursive: true });
-    writeFileSync(join(cache, "plugins-official", ".gitkeep"), "");
+    mkdirSync(join(cache, "ops", "fixture-skill"), { recursive: true });
+    writeFileSync(join(cache, "ops", "fixture-skill", "SKILL.md"), "---\nname: fixture-skill\n---\n");
     writeFileSync(join(cache, "b.txt"), "B\n");
     execaSync("git", ["init", "-q", "-b", "master"], { cwd: cache });
     execaSync("git", ["add", "."], { cwd: cache });

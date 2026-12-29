@@ -9,7 +9,7 @@
 // ----------------------------------------------------------------------------------------------------------
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdirSync, mkdtempSync, rmSync } from "fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 
@@ -19,9 +19,16 @@ vi.mock("../src/utils/paths.js", () => ({
   getCannbotConfigDir: () => process.env.TEST_REPO_ROOT!,
   getCannbotRepoPath: () => process.env.TEST_REPO_CACHE!,
 }));
-vi.mock("../src/core/scanner.js", () => ({
-  scanSkills: () => [], getCurrentCommit: () => "fixture", readScanCache: () => null, writeScanCache: () => {},
-}));
+vi.mock("../src/core/scanner.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/core/scanner.js")>();
+  return {
+    ...actual,
+    scanSkills: () => [],
+    getCurrentCommit: () => "fixture",
+    readScanCache: () => null,
+    writeScanCache: () => {},
+  };
+});
 vi.mock("../src/core/skill-registry.js", () => ({ initFromScan: () => {} }));
 vi.mock("../src/core/registry.js", () => ({ mergeDynamicPlugins: () => {} }));
 vi.mock("../src/core/metadata-sync.js", () => ({ enrichPluginMetadata: () => {} }));
@@ -36,7 +43,8 @@ describe("repository auto-update source", () => {
 
   function makeRepo(dir: string) {
     mkdirSync(join(dir, ".git"), { recursive: true });
-    mkdirSync(join(dir, "plugins-official"));
+    mkdirSync(join(dir, "ops", "fixture-skill"), { recursive: true });
+    writeFileSync(join(dir, "ops", "fixture-skill", "SKILL.md"), "---\nname: fixture-skill\n---\n");
   }
 
   beforeEach(() => {

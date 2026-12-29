@@ -197,6 +197,8 @@ function makeLegacyFixture(): { repoDir: string; projectDir: string } {
     "---\nname: triton-op-coding\ndescription: frozen local copy\n---\n# triton-op-coding\n"
   );
   writeFileSync(join(pluginDir, "AGENTS.md"), "# triton-op-generator legacy instructions\n");
+  mkdirSync(join(repoDir, "ops", "fixture-skill"), { recursive: true });
+  writeFileSync(join(repoDir, "ops", "fixture-skill", "SKILL.md"), "---\nname: fixture-skill\n---\n");
   mkdirSync(join(repoDir, ".git"), { recursive: true });
 
   const projectDir = join(testDir, "project");

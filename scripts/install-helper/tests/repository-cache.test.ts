@@ -29,7 +29,6 @@ let root: string;
 function createRepo(name: string): string {
   const repo = join(root, name);
   mkdirSync(join(repo, ".git"), { recursive: true });
-  mkdirSync(join(repo, "plugins-official"));
   mkdirSync(join(repo, "ops", "sample"), { recursive: true });
   writeFileSync(join(repo, ".git", "HEAD"), "0123456789abcdef0123456789abcdef01234567\n");
   writeFileSync(join(repo, "ops", "sample", "SKILL.md"), "---\nname: sample\ndescription: example\n---\n");
@@ -54,9 +53,14 @@ describe("scan cache repository identity", () => {
     expect(state.skills[0].filePath).toBe(join(second, "ops", "sample", "SKILL.md"));
     const cache = JSON.parse(readFileSync(join(state.configDir, "scan-cache.json"), "utf8"));
     expect(cache.repoPath).toBe(second);
-    // Removing the skill proves the second call uses the existing cache.
+    // Removing sample while keeping another skill proves the second call uses
+    // the existing cache (sample remains and anchor is not discovered) while
+    // the checkout stays a valid skills repo.
     rmSync(join(second, "ops", "sample", "SKILL.md"));
+    mkdirSync(join(second, "ops", "anchor"), { recursive: true });
+    writeFileSync(join(second, "ops", "anchor", "SKILL.md"), "---\nname: anchor\ndescription: keep repo valid\n---\n");
     await new RepositoryManager(second).ensureRepoAndScan();
+    expect(state.skills).toHaveLength(1);
     expect(state.skills[0].filePath).toBe(join(second, "ops", "sample", "SKILL.md"));
   });
 

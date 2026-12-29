@@ -62,20 +62,20 @@ describe("repository", () => {
     const git = (cwd: string, args: string[]) =>
       execaSync("git", ["-c", "user.name=test", "-c", "user.email=test@test", ...args], { cwd });
 
-    // skills-a: first source of the managed cache (valid skills repo layout)
+    // skills-a: first source of the managed cache (post-migration skills repo layout, no plugins-official)
     const originA = join(testDir, "skills-a");
     mkdirSync(originA, { recursive: true });
     git(originA, ["init", "--quiet"]);
-    mkdirSync(join(originA, "plugins-official", "fa-skill"), { recursive: true });
-    writeFileSync(join(originA, "plugins-official", "fa-skill", "SKILL.md"), "---\nname: fa-skill\n---\n");
+    mkdirSync(join(originA, "ops", "fa-skill"), { recursive: true });
+    writeFileSync(join(originA, "ops", "fa-skill", "SKILL.md"), "---\nname: fa-skill\n---\n");
     git(originA, ["add", "-A"]);
     git(originA, ["commit", "--quiet", "-m", "a"]);
 
     // skills-b: same history + one newer commit (shares history so pull works)
     const originB = join(testDir, "skills-b");
     git(testDir, ["clone", "--quiet", originA, originB]);
-    mkdirSync(join(originB, "plugins-official", "fb-skill"), { recursive: true });
-    writeFileSync(join(originB, "plugins-official", "fb-skill", "SKILL.md"), "---\nname: fb-skill\n---\n");
+    mkdirSync(join(originB, "ops", "fb-skill"), { recursive: true });
+    writeFileSync(join(originB, "ops", "fb-skill", "SKILL.md"), "---\nname: fb-skill\n---\n");
     git(originB, ["add", "-A"]);
     git(originB, ["commit", "--quiet", "-m", "b"]);
 
@@ -92,15 +92,115 @@ describe("repository", () => {
       await createRepositoryManager().ensureRepoAndScan();
       const cache = join(testDir, ".cannbot", "repo");
       expect(existsSync(join(cache, ".git"))).toBe(true);
-      expect(existsSync(join(cache, "plugins-official", "fa-skill"))).toBe(true);
+      expect(existsSync(join(cache, "plugins-official"))).toBe(false);
+      expect(existsSync(join(cache, "ops", "fa-skill"))).toBe(true);
 
       // firewall move: switch the override and refresh
       process.env.CANNBOT_REPO_URL = originB;
       await createRepositoryManager().ensureRepoAndScan();
       const remoteUrl = execaSync("git", ["remote", "get-url", "origin"], { cwd: cache }).stdout.trim();
       expect(remoteUrl).toBe(originB);
-      expect(existsSync(join(cache, "plugins-official", "fb-skill", "SKILL.md"))).toBe(true);
+      expect(existsSync(join(cache, "ops", "fb-skill", "SKILL.md"))).toBe(true);
     } finally {
+      for (const [key, value] of Object.entries(savedEnv)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
+  });
+
+  it("accepts a real skills-repo layout without plugins-official in offline and cache modes", async () => {
+    const repo = join(testDir, "skills-no-plugins");
+    mkdirSync(join(repo, ".git"), { recursive: true });
+    mkdirSync(join(repo, "ops", "sample-skill"), { recursive: true });
+    writeFileSync(join(repo, ".git", "HEAD"), "0123456789abcdef0123456789abcdef01234567\n");
+    writeFileSync(join(repo, "ops", "sample-skill", "SKILL.md"), "---\nname: sample-skill\n---\n");
+
+    const savedEnv = {
+      HOME: process.env.HOME,
+      CANNBOT_REPO_PATH: process.env.CANNBOT_REPO_PATH,
+      CANNBOT_REPO_URL: process.env.CANNBOT_REPO_URL,
+    };
+    const savedCwd = process.cwd();
+    const emptyCwd = join(testDir, "empty-cwd");
+    mkdirSync(emptyCwd, { recursive: true });
+    process.env.HOME = testDir;
+    process.env.CANNBOT_REPO_PATH = repo;
+    process.env.CANNBOT_REPO_URL = "https://invalid.invalid/should-not-clone.git";
+    process.chdir(emptyCwd);
+    try {
+      const { createRepositoryManager } = await import("../src/core/repository.js");
+      const got = await createRepositoryManager().ensureRepoAndScan({ offline: true });
+      expect(got).toBe(repo);
+
+      // Managed cache without plugins-official must also be reused, not deleted and re-cloned.
+      delete process.env.CANNBOT_REPO_PATH;
+      const cache = join(testDir, ".cannbot", "repo");
+      mkdirSync(join(cache, ".git"), { recursive: true });
+      mkdirSync(join(cache, "ops", "cached-skill"), { recursive: true });
+      writeFileSync(join(cache, ".git", "HEAD"), "fedcba9876543210fedcba9876543210fedcba98\n");
+      writeFileSync(join(cache, "ops", "cached-skill", "SKILL.md"), "---\nname: cached-skill\n---\n");
+      const gotCache = await createRepositoryManager().ensureRepoAndScan({ offline: true });
+      expect(gotCache).toBe(cache);
+      expect(existsSync(join(cache, "ops", "cached-skill", "SKILL.md"))).toBe(true);
+    } finally {
+      process.chdir(savedCwd);
+      for (const [key, value] of Object.entries(savedEnv)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
+  });
+
+  it("rejects plugins-official-only and unrelated git repos in offline mode", async () => {
+    const savedEnv = {
+      HOME: process.env.HOME,
+      CANNBOT_REPO_PATH: process.env.CANNBOT_REPO_PATH,
+    };
+    const savedCwd = process.cwd();
+    const emptyCwd = join(testDir, "empty-cwd-reject");
+    mkdirSync(emptyCwd, { recursive: true });
+    process.env.HOME = testDir;
+    process.chdir(emptyCwd);
+    try {
+      const { createRepositoryManager } = await import("../src/core/repository.js");
+      const cases: Array<{ name: string; setup: (dir: string) => void }> = [
+        {
+          name: "cannbot-like-plugins-only",
+          setup: (dir) => {
+            mkdirSync(join(dir, ".git"), { recursive: true });
+            mkdirSync(join(dir, "plugins-official", "demo"), { recursive: true });
+          },
+        },
+        {
+          name: "ops-without-skill-md",
+          setup: (dir) => {
+            mkdirSync(join(dir, ".git"), { recursive: true });
+            mkdirSync(join(dir, "ops"), { recursive: true });
+            writeFileSync(join(dir, "ops", "deploy.yaml"), "kind: Service\n");
+          },
+        },
+        {
+          name: "non-domain-skills-dir",
+          setup: (dir) => {
+            mkdirSync(join(dir, ".git"), { recursive: true });
+            mkdirSync(join(dir, "skills", "custom-skill"), { recursive: true });
+            writeFileSync(join(dir, "skills", "custom-skill", "SKILL.md"), "---\nname: custom-skill\n---\n");
+          },
+        },
+      ];
+
+      for (const c of cases) {
+        const dir = join(testDir, c.name);
+        c.setup(dir);
+        process.env.CANNBOT_REPO_PATH = dir;
+        await expect(
+          createRepositoryManager().ensureRepoAndScan({ offline: true }),
+          c.name
+        ).rejects.toMatchObject({ code: "REPO_OFFLINE_NO_CACHE" });
+      }
+    } finally {
+      process.chdir(savedCwd);
       for (const [key, value] of Object.entries(savedEnv)) {
         if (value === undefined) delete process.env[key];
         else process.env[key] = value;

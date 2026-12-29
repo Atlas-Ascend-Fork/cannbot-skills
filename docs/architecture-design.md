@@ -14,11 +14,6 @@ cannbot-skills/
 ├── model/                           # 模型推理与训练 Skills
 ├── graph/                           # 图模式 Skills
 ├── runtime/                         # Runtime Skills
-├── plugins-official/                # 官方应用 Plugins
-│   ├── ops-registry-invoke/         # AscendC 算子注册调用开发
-│   └── tilelang-op-orchestrator/    # TileLang 算子开发
-├── plugins-community/               # 社区 Plugins
-│   └── tilelang2ascendc-ops-generator/   # AscendC 算子自动生成 Team（实验性）
 ├── tools/                           # CANN 工具链 Skills
 ├── scripts/                         # 仓库级脚本与安装工具
 │   └── install-helper/              # CANNBot Install Helper 工具
@@ -27,7 +22,7 @@ cannbot-skills/
 └── tests/                           # 自动化测试框架
 ```
 
-> `ops-direct-invoke`、`ops-direct-invoke-flash` 已迁至 cannbot 应用仓（[直调](https://gitcode.com/cann/cannbot/tree/master/plugins-official/ops-direct-invoke) / [快速版](https://gitcode.com/cann/cannbot/tree/master/plugins-official/ops-direct-invoke-flash)），不再位于本仓目录树中。
+> 本仓原 `plugins-official/` 与 `plugins-community/` 下的插件已全部迁至 [cannbot 应用仓](https://gitcode.com/cann/cannbot) 统一维护，不再位于本仓目录树中。
 
 ## 逻辑架构视图
 

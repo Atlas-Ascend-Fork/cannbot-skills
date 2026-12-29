@@ -55,10 +55,10 @@ function commitFile(cwd: string, rel: string, content: string, msg: string): str
   return git(cwd, ["rev-parse", "HEAD"]);
 }
 
-/** Bare-minimum "valid repo" for RepositoryManager: .git + plugins-official. */
+/** Bare-minimum "valid repo" for RepositoryManager: .git + a skill domain. */
 function seedRepo(repo: string): void {
-  mkdirSync(join(repo, "plugins-official"), { recursive: true });
-  writeFileSync(join(repo, "plugins-official", ".gitkeep"), "");
+  mkdirSync(join(repo, "ops", "fixture-skill"), { recursive: true });
+  writeFileSync(join(repo, "ops", "fixture-skill", "SKILL.md"), "---\nname: fixture-skill\n---\n");
   git(repo, ["init", "-q", "-b", "master"]);
   git(repo, ["add", "."]);
   git(repo, ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "seed"]);
@@ -127,9 +127,10 @@ describe("scan cache is bypassed when the commit cannot be resolved (issue #774)
     // on .git passes) but HEAD is unresolvable even via rev-parse.
     const repo = join(testDir, "fakerepo");
     mkdirSync(join(repo, "ops", "alpha-skill"), { recursive: true });
-    mkdirSync(join(repo, "plugins-official"), { recursive: true });
-    writeFileSync(join(repo, "plugins-official", ".gitkeep"), "");
+    // Keep a second skill so the fixture stays a valid skills repo after alpha-skill is deleted.
+    mkdirSync(join(repo, "ops", "anchor-skill"), { recursive: true });
     writeFileSync(join(repo, "ops", "alpha-skill", "SKILL.md"), "---\nname: alpha-skill\n---\n# a\n");
+    writeFileSync(join(repo, "ops", "anchor-skill", "SKILL.md"), "---\nname: anchor-skill\n---\n# anchor\n");
     writeFileSync(join(repo, ".git"), "");
 
     process.env.CANNBOT_REPO_PATH = repo;

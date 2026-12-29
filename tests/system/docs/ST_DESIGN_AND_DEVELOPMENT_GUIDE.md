@@ -70,7 +70,7 @@ ST 用例以 **JSON 文件**（`evals/evals.json`）的形式存放在每个 Ski
 {team_dir}/{team_name}/evals/evals.json      # Team 评测用例
 ```
 
-本地扫描目录和白名单以 [st-test.config](../config/st-test.config) 为准。当前 Skill 目录为 `ops/`、`community/ops/`、`graph/`、`model/`、`infra/`、`runtime/`、`tools/`，Team 目录为 `plugins-official/`、`plugins-community/`。
+本地扫描目录和白名单以 [st-test.config](../config/st-test.config) 为准。当前 Skill 目录为 `ops/`、`community/ops/`、`community/model/`、`communication/`、`graph/`、`model/`、`infra/`、`runtime/`、`tools/`；本仓不再配置 Team 扫描目录，已迁出插件的 Team 看护由 [cannbot 应用仓](https://gitcode.com/cann/cannbot) 承接。
 
 ### 2.2 用例文件格式（evals.json）
 

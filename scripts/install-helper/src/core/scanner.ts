@@ -119,7 +119,7 @@ export function getPluginDirs(): string[] {
  *  when discovery finds nothing (unusual layouts). */
 /** A directory is a skill domain when at least one direct child directory
  *  carries a SKILL.md (e.g. ops/<skill>/SKILL.md). */
-function isSkillDomain(dirPath: string): boolean {
+export function isSkillDomain(dirPath: string): boolean {
   return safeReaddir(dirPath).some((child) => {
     const childPath = join(dirPath, child);
     return isDirectory(childPath) && existsSync(join(childPath, "SKILL.md"));

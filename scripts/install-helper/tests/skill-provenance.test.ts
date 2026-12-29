@@ -42,8 +42,6 @@ describe("skill install provenance (issue #1083)", () => {
     const repo = join(testDir, "repo");
     const skillDir = join(repo, "ops", "dummy-skill");
     mkdirSync(skillDir, { recursive: true });
-    mkdirSync(join(repo, "plugins-official"), { recursive: true });
-    writeFileSync(join(repo, "plugins-official", ".gitkeep"), "");
     writeFileSync(join(skillDir, "SKILL.md"), "---\nname: dummy-skill\n---\n# v1\n");
     execaSync("git", ["init", "-q", "-b", "master"], { cwd: repo });
     execaSync("git", ["add", "."], { cwd: repo });
