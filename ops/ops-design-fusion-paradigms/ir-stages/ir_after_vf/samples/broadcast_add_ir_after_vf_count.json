@@ -1,0 +1,142 @@
+{
+  "steps": [
+    {
+      "id": "S1",
+      "op": "ub_a[0, :td.h].reshape(row_shape)[...] = a_bc[row]",
+      "reads": [],
+      "writes": [
+        "ub_a.0"
+      ]
+    },
+    {
+      "id": "S2",
+      "op": "ub_b[0, :td.h].reshape(row_shape)[...] = b_bc[row]",
+      "reads": [],
+      "writes": [
+        "ub_b.0"
+      ]
+    },
+    {
+      "id": "S3",
+      "op": "ub_c[:td.h].reshape(row_shape)[...] = c_bc[row]",
+      "reads": [],
+      "writes": [
+        "ub_c"
+      ]
+    },
+    {
+      "id": "S4",
+      "op": "vf_add_add(ub_y, ub_a[0], ub_b[0], ub_c, td.h)",
+      "reads": [
+        "ub_a.0",
+        "ub_b.0",
+        "ub_c"
+      ],
+      "writes": [
+        "ub_y"
+      ]
+    },
+    {
+      "id": "S5",
+      "op": "gm_y[row] = ub_y[:td.h].reshape(row_shape)",
+      "reads": [
+        "ub_y"
+      ],
+      "writes": []
+    },
+    {
+      "id": "S6",
+      "op": "ub_a[0, :td.h].reshape(row_shape)[...] = a_bc[row]",
+      "reads": [],
+      "writes": [
+        "ub_a.0"
+      ]
+    },
+    {
+      "id": "S7",
+      "op": "ub_b[0, :td.h].reshape(row_shape)[...] = b_bc[row]",
+      "reads": [],
+      "writes": [
+        "ub_b.0"
+      ]
+    },
+    {
+      "id": "S8",
+      "op": "ub_c[:td.h].reshape(row_shape)[...] = c_bc[row]",
+      "reads": [],
+      "writes": [
+        "ub_c"
+      ]
+    },
+    {
+      "id": "S9",
+      "op": "vf_add_add(ub_y, ub_a[0], ub_b[0], ub_c, td.h)",
+      "reads": [
+        "ub_a.0",
+        "ub_b.0",
+        "ub_c"
+      ],
+      "writes": [
+        "ub_y"
+      ]
+    },
+    {
+      "id": "S10",
+      "op": "gm_y[row] = ub_y[:td.h].reshape(row_shape)",
+      "reads": [
+        "ub_y"
+      ],
+      "writes": []
+    },
+    {
+      "id": "S11",
+      "op": "ub_a[0, :td.h].reshape(row_shape)[...] = a_bc[row]",
+      "reads": [],
+      "writes": [
+        "ub_a.0"
+      ]
+    },
+    {
+      "id": "S12",
+      "op": "ub_b[0, :td.h].reshape(row_shape)[...] = b_bc[row]",
+      "reads": [],
+      "writes": [
+        "ub_b.0"
+      ]
+    },
+    {
+      "id": "S13",
+      "op": "ub_c[:td.h].reshape(row_shape)[...] = c_bc[row]",
+      "reads": [],
+      "writes": [
+        "ub_c"
+      ]
+    },
+    {
+      "id": "S14",
+      "op": "vf_add_add(ub_y, ub_a[0], ub_b[0], ub_c, td.h)",
+      "reads": [
+        "ub_a.0",
+        "ub_b.0",
+        "ub_c"
+      ],
+      "writes": [
+        "ub_y"
+      ]
+    },
+    {
+      "id": "S15",
+      "op": "gm_y[row] = ub_y[:td.h].reshape(row_shape)",
+      "reads": [
+        "ub_y"
+      ],
+      "writes": []
+    }
+  ],
+  "pinned": [
+    "ub_a.0",
+    "ub_a.1",
+    "ub_b.0",
+    "ub_b.1"
+  ]
+}

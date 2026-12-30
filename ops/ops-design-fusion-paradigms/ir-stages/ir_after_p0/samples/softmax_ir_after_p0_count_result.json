@@ -1,0 +1,354 @@
+{
+  "P": 4,
+  "peak_step": "S4",
+  "warnings": [],
+  "lower_bound_check": {
+    "P": 4,
+    "inputs": 0,
+    "outputs": 0,
+    "bound": 0,
+    "triggered": false,
+    "message": "通过（P=4 ≥ 输入0+输出0=0）"
+  },
+  "trace": [
+    {
+      "id": "S1",
+      "op": "ub_x[0, :td.h] = gm_x[row, :td.h]",
+      "before": [],
+      "during": [],
+      "after": [
+        "ub_x.0"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S2",
+      "op": "maxv = ub_x[0, :td.h].max()",
+      "before": [
+        "ub_x.0"
+      ],
+      "during": [],
+      "after": [
+        "ub_x.0"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S3",
+      "op": "ub_shifted[:td.h] = ub_x[0, :td.h] - maxv",
+      "before": [
+        "ub_x.0"
+      ],
+      "during": [
+        "ub_shifted"
+      ],
+      "after": [
+        "ub_shifted"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S4",
+      "op": "ub_exp[:td.h] = np.exp(ub_shifted[:td.h])",
+      "before": [
+        "ub_shifted"
+      ],
+      "during": [
+        "ub_exp",
+        "ub_shifted"
+      ],
+      "after": [
+        "ub_exp"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S5",
+      "op": "sumv = ub_exp[:td.h].sum()",
+      "before": [
+        "ub_exp"
+      ],
+      "during": [
+        "ub_exp"
+      ],
+      "after": [
+        "ub_exp"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S6",
+      "op": "ub_y[:td.h] = ub_exp[:td.h] * scale",
+      "before": [
+        "ub_exp"
+      ],
+      "during": [
+        "ub_exp",
+        "ub_y"
+      ],
+      "after": [
+        "ub_y"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S7",
+      "op": "gm_y[row, :td.h] = ub_y[:td.h]",
+      "before": [
+        "ub_y"
+      ],
+      "during": [
+        "ub_y"
+      ],
+      "after": [],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S8",
+      "op": "ub_x[0, :td.h] = gm_x[row, :td.h]",
+      "before": [],
+      "during": [],
+      "after": [
+        "ub_x.0"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S9",
+      "op": "maxv = ub_x[0, :td.h].max()",
+      "before": [
+        "ub_x.0"
+      ],
+      "during": [],
+      "after": [
+        "ub_x.0"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S10",
+      "op": "ub_shifted[:td.h] = ub_x[0, :td.h] - maxv",
+      "before": [
+        "ub_x.0"
+      ],
+      "during": [
+        "ub_shifted"
+      ],
+      "after": [
+        "ub_shifted"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S11",
+      "op": "ub_exp[:td.h] = np.exp(ub_shifted[:td.h])",
+      "before": [
+        "ub_shifted"
+      ],
+      "during": [
+        "ub_exp",
+        "ub_shifted"
+      ],
+      "after": [
+        "ub_exp"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S12",
+      "op": "sumv = ub_exp[:td.h].sum()",
+      "before": [
+        "ub_exp"
+      ],
+      "during": [
+        "ub_exp"
+      ],
+      "after": [
+        "ub_exp"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S13",
+      "op": "ub_y[:td.h] = ub_exp[:td.h] * scale",
+      "before": [
+        "ub_exp"
+      ],
+      "during": [
+        "ub_exp",
+        "ub_y"
+      ],
+      "after": [
+        "ub_y"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S14",
+      "op": "gm_y[row, :td.h] = ub_y[:td.h]",
+      "before": [
+        "ub_y"
+      ],
+      "during": [
+        "ub_y"
+      ],
+      "after": [],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S15",
+      "op": "ub_x[0, :td.h] = gm_x[row, :td.h]",
+      "before": [],
+      "during": [],
+      "after": [
+        "ub_x.0"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S16",
+      "op": "maxv = ub_x[0, :td.h].max()",
+      "before": [
+        "ub_x.0"
+      ],
+      "during": [],
+      "after": [
+        "ub_x.0"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S17",
+      "op": "ub_shifted[:td.h] = ub_x[0, :td.h] - maxv",
+      "before": [
+        "ub_x.0"
+      ],
+      "during": [
+        "ub_shifted"
+      ],
+      "after": [
+        "ub_shifted"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S18",
+      "op": "ub_exp[:td.h] = np.exp(ub_shifted[:td.h])",
+      "before": [
+        "ub_shifted"
+      ],
+      "during": [
+        "ub_exp",
+        "ub_shifted"
+      ],
+      "after": [
+        "ub_exp"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S19",
+      "op": "sumv = ub_exp[:td.h].sum()",
+      "before": [
+        "ub_exp"
+      ],
+      "during": [
+        "ub_exp"
+      ],
+      "after": [
+        "ub_exp"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S20",
+      "op": "ub_y[:td.h] = ub_exp[:td.h] * scale",
+      "before": [
+        "ub_exp"
+      ],
+      "during": [
+        "ub_exp",
+        "ub_y"
+      ],
+      "after": [
+        "ub_y"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S21",
+      "op": "gm_y[row, :td.h] = ub_y[:td.h]",
+      "before": [
+        "ub_y"
+      ],
+      "during": [
+        "ub_y"
+      ],
+      "after": [],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    }
+  ]
+}

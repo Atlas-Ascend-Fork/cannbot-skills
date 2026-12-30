@@ -1,0 +1,630 @@
+{
+  "P": 5,
+  "peak_step": "S10",
+  "warnings": [],
+  "lower_bound_check": {
+    "P": 5,
+    "inputs": 0,
+    "outputs": 0,
+    "bound": 0,
+    "triggered": false,
+    "message": "通过（P=5 ≥ 输入0+输出0=0）"
+  },
+  "trace": [
+    {
+      "id": "S1",
+      "op": "ub_x[0, :td.h] = gm_x[row, :td.h]",
+      "before": [],
+      "during": [],
+      "after": [
+        "ub_x.0"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S2",
+      "op": "ub_x3[:td.h] = ub_x[0, :td.h] * ub_x[0, :td.h]",
+      "before": [
+        "ub_x.0"
+      ],
+      "during": [
+        "ub_x3"
+      ],
+      "after": [
+        "ub_x.0",
+        "ub_x3"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S3",
+      "op": "ub_x3[:td.h] = ub_x3[:td.h] * ub_x[0, :td.h]",
+      "before": [
+        "ub_x.0",
+        "ub_x3"
+      ],
+      "during": [
+        "ub_x3"
+      ],
+      "after": [
+        "ub_x.0",
+        "ub_x3"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S4",
+      "op": "ub_coeff[:td.h] = COEFF * ub_x3[:td.h]",
+      "before": [
+        "ub_x.0",
+        "ub_x3"
+      ],
+      "during": [
+        "ub_coeff",
+        "ub_x3"
+      ],
+      "after": [
+        "ub_coeff",
+        "ub_x.0"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S5",
+      "op": "ub_inner[:td.h] = ub_x[0, :td.h] + ub_coeff[:td.h]",
+      "before": [
+        "ub_coeff",
+        "ub_x.0"
+      ],
+      "during": [
+        "ub_coeff",
+        "ub_inner"
+      ],
+      "after": [
+        "ub_inner",
+        "ub_x.0"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S6",
+      "op": "ub_tanh_arg[:td.h] = SQRT_2_OVER_PI * ub_inner[:td.h]",
+      "before": [
+        "ub_inner",
+        "ub_x.0"
+      ],
+      "during": [
+        "ub_inner",
+        "ub_tanh_arg"
+      ],
+      "after": [
+        "ub_tanh_arg",
+        "ub_x.0"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S7",
+      "op": "ub_tanh[:td.h] = np.tanh(ub_tanh_arg[:td.h])",
+      "before": [
+        "ub_tanh_arg",
+        "ub_x.0"
+      ],
+      "during": [
+        "ub_tanh",
+        "ub_tanh_arg"
+      ],
+      "after": [
+        "ub_tanh",
+        "ub_x.0"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S8",
+      "op": "ub_one_plus[:td.h] = 1.0 + ub_tanh[:td.h]",
+      "before": [
+        "ub_tanh",
+        "ub_x.0"
+      ],
+      "during": [
+        "ub_one_plus",
+        "ub_tanh"
+      ],
+      "after": [
+        "ub_one_plus",
+        "ub_x.0"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S9",
+      "op": "ub_half_x[:td.h] = 0.5 * ub_x[0, :td.h]",
+      "before": [
+        "ub_one_plus",
+        "ub_x.0"
+      ],
+      "during": [
+        "ub_half_x",
+        "ub_one_plus"
+      ],
+      "after": [
+        "ub_half_x",
+        "ub_one_plus"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S10",
+      "op": "ub_y[:td.h] = ub_half_x[:td.h] * ub_one_plus[:td.h]",
+      "before": [
+        "ub_half_x",
+        "ub_one_plus"
+      ],
+      "during": [
+        "ub_half_x",
+        "ub_one_plus",
+        "ub_y"
+      ],
+      "after": [
+        "ub_y"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S11",
+      "op": "gm_y[row, :td.h] = ub_y[:td.h]",
+      "before": [
+        "ub_y"
+      ],
+      "during": [
+        "ub_y"
+      ],
+      "after": [],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S12",
+      "op": "ub_x[0, :td.h] = gm_x[row, :td.h]",
+      "before": [],
+      "during": [],
+      "after": [
+        "ub_x.0"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S13",
+      "op": "ub_x3[:td.h] = ub_x[0, :td.h] * ub_x[0, :td.h]",
+      "before": [
+        "ub_x.0"
+      ],
+      "during": [
+        "ub_x3"
+      ],
+      "after": [
+        "ub_x.0",
+        "ub_x3"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S14",
+      "op": "ub_x3[:td.h] = ub_x3[:td.h] * ub_x[0, :td.h]",
+      "before": [
+        "ub_x.0",
+        "ub_x3"
+      ],
+      "during": [
+        "ub_x3"
+      ],
+      "after": [
+        "ub_x.0",
+        "ub_x3"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S15",
+      "op": "ub_coeff[:td.h] = COEFF * ub_x3[:td.h]",
+      "before": [
+        "ub_x.0",
+        "ub_x3"
+      ],
+      "during": [
+        "ub_coeff",
+        "ub_x3"
+      ],
+      "after": [
+        "ub_coeff",
+        "ub_x.0"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S16",
+      "op": "ub_inner[:td.h] = ub_x[0, :td.h] + ub_coeff[:td.h]",
+      "before": [
+        "ub_coeff",
+        "ub_x.0"
+      ],
+      "during": [
+        "ub_coeff",
+        "ub_inner"
+      ],
+      "after": [
+        "ub_inner",
+        "ub_x.0"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S17",
+      "op": "ub_tanh_arg[:td.h] = SQRT_2_OVER_PI * ub_inner[:td.h]",
+      "before": [
+        "ub_inner",
+        "ub_x.0"
+      ],
+      "during": [
+        "ub_inner",
+        "ub_tanh_arg"
+      ],
+      "after": [
+        "ub_tanh_arg",
+        "ub_x.0"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S18",
+      "op": "ub_tanh[:td.h] = np.tanh(ub_tanh_arg[:td.h])",
+      "before": [
+        "ub_tanh_arg",
+        "ub_x.0"
+      ],
+      "during": [
+        "ub_tanh",
+        "ub_tanh_arg"
+      ],
+      "after": [
+        "ub_tanh",
+        "ub_x.0"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S19",
+      "op": "ub_one_plus[:td.h] = 1.0 + ub_tanh[:td.h]",
+      "before": [
+        "ub_tanh",
+        "ub_x.0"
+      ],
+      "during": [
+        "ub_one_plus",
+        "ub_tanh"
+      ],
+      "after": [
+        "ub_one_plus",
+        "ub_x.0"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S20",
+      "op": "ub_half_x[:td.h] = 0.5 * ub_x[0, :td.h]",
+      "before": [
+        "ub_one_plus",
+        "ub_x.0"
+      ],
+      "during": [
+        "ub_half_x",
+        "ub_one_plus"
+      ],
+      "after": [
+        "ub_half_x",
+        "ub_one_plus"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S21",
+      "op": "ub_y[:td.h] = ub_half_x[:td.h] * ub_one_plus[:td.h]",
+      "before": [
+        "ub_half_x",
+        "ub_one_plus"
+      ],
+      "during": [
+        "ub_half_x",
+        "ub_one_plus",
+        "ub_y"
+      ],
+      "after": [
+        "ub_y"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S22",
+      "op": "gm_y[row, :td.h] = ub_y[:td.h]",
+      "before": [
+        "ub_y"
+      ],
+      "during": [
+        "ub_y"
+      ],
+      "after": [],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S23",
+      "op": "ub_x[0, :td.h] = gm_x[row, :td.h]",
+      "before": [],
+      "during": [],
+      "after": [
+        "ub_x.0"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S24",
+      "op": "ub_x3[:td.h] = ub_x[0, :td.h] * ub_x[0, :td.h]",
+      "before": [
+        "ub_x.0"
+      ],
+      "during": [
+        "ub_x3"
+      ],
+      "after": [
+        "ub_x.0",
+        "ub_x3"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S25",
+      "op": "ub_x3[:td.h] = ub_x3[:td.h] * ub_x[0, :td.h]",
+      "before": [
+        "ub_x.0",
+        "ub_x3"
+      ],
+      "during": [
+        "ub_x3"
+      ],
+      "after": [
+        "ub_x.0",
+        "ub_x3"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S26",
+      "op": "ub_coeff[:td.h] = COEFF * ub_x3[:td.h]",
+      "before": [
+        "ub_x.0",
+        "ub_x3"
+      ],
+      "during": [
+        "ub_coeff",
+        "ub_x3"
+      ],
+      "after": [
+        "ub_coeff",
+        "ub_x.0"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S27",
+      "op": "ub_inner[:td.h] = ub_x[0, :td.h] + ub_coeff[:td.h]",
+      "before": [
+        "ub_coeff",
+        "ub_x.0"
+      ],
+      "during": [
+        "ub_coeff",
+        "ub_inner"
+      ],
+      "after": [
+        "ub_inner",
+        "ub_x.0"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S28",
+      "op": "ub_tanh_arg[:td.h] = SQRT_2_OVER_PI * ub_inner[:td.h]",
+      "before": [
+        "ub_inner",
+        "ub_x.0"
+      ],
+      "during": [
+        "ub_inner",
+        "ub_tanh_arg"
+      ],
+      "after": [
+        "ub_tanh_arg",
+        "ub_x.0"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S29",
+      "op": "ub_tanh[:td.h] = np.tanh(ub_tanh_arg[:td.h])",
+      "before": [
+        "ub_tanh_arg",
+        "ub_x.0"
+      ],
+      "during": [
+        "ub_tanh",
+        "ub_tanh_arg"
+      ],
+      "after": [
+        "ub_tanh",
+        "ub_x.0"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S30",
+      "op": "ub_one_plus[:td.h] = 1.0 + ub_tanh[:td.h]",
+      "before": [
+        "ub_tanh",
+        "ub_x.0"
+      ],
+      "during": [
+        "ub_one_plus",
+        "ub_tanh"
+      ],
+      "after": [
+        "ub_one_plus",
+        "ub_x.0"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S31",
+      "op": "ub_half_x[:td.h] = 0.5 * ub_x[0, :td.h]",
+      "before": [
+        "ub_one_plus",
+        "ub_x.0"
+      ],
+      "during": [
+        "ub_half_x",
+        "ub_one_plus"
+      ],
+      "after": [
+        "ub_half_x",
+        "ub_one_plus"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S32",
+      "op": "ub_y[:td.h] = ub_half_x[:td.h] * ub_one_plus[:td.h]",
+      "before": [
+        "ub_half_x",
+        "ub_one_plus"
+      ],
+      "during": [
+        "ub_half_x",
+        "ub_one_plus",
+        "ub_y"
+      ],
+      "after": [
+        "ub_y"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S33",
+      "op": "gm_y[row, :td.h] = ub_y[:td.h]",
+      "before": [
+        "ub_y"
+      ],
+      "during": [
+        "ub_y"
+      ],
+      "after": [],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    }
+  ]
+}

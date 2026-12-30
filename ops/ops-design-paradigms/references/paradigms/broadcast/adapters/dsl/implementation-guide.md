@@ -4,6 +4,8 @@
 >
 > 本指引结合 DSL 公开入口、Host、Kernel 的职责和 Broadcast 通用层模型。具体 API 签名与设备能力以调用方提供的 DSL 资料为准，本文不复制 API 签名。
 
+归一化前，按[逐操作输入关系](../../generic/shape-preprocessing.md#逐操作核对输入关系与坐标系)核对当前广播点的操作数、分支与轴映射。
+
 ## 1 数据流骨架 → DSL 三层结构映射
 
 通用层三段式数据流（[../../generic/scene.md](../../generic/scene.md) §3）落到 DSL 的入口/Host/Kernel 三层：

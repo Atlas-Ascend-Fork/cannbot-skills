@@ -1,0 +1,387 @@
+{
+  "steps": [
+    {
+      "id": "S1",
+      "op": "CopyIn gamma",
+      "reads": [],
+      "writes": [
+        "ub_gamma"
+      ]
+    },
+    {
+      "id": "S2",
+      "op": "CopyIn beta",
+      "reads": [],
+      "writes": [
+        "ub_beta"
+      ]
+    },
+    {
+      "id": "S3",
+      "op": "CopyIn row",
+      "reads": [],
+      "writes": [
+        "ub_x.0"
+      ]
+    },
+    {
+      "id": "S4",
+      "op": "ReduceSum groups",
+      "reads": [
+        "ub_x.0"
+      ],
+      "writes": [
+        "ub_mean"
+      ]
+    },
+    {
+      "id": "S5",
+      "op": "Scale mean",
+      "reads": [
+        "ub_mean"
+      ],
+      "writes": [
+        "ub_mean"
+      ]
+    },
+    {
+      "id": "S6",
+      "op": "Sub centered",
+      "reads": [
+        "ub_x.0",
+        "ub_mean"
+      ],
+      "writes": [
+        "ub_centered"
+      ]
+    },
+    {
+      "id": "S7",
+      "op": "Mul square",
+      "reads": [
+        "ub_centered",
+        "ub_centered"
+      ],
+      "writes": [
+        "ub_sq"
+      ]
+    },
+    {
+      "id": "S8",
+      "op": "ReduceSum variance",
+      "reads": [
+        "ub_sq"
+      ],
+      "writes": [
+        "ub_var"
+      ]
+    },
+    {
+      "id": "S9",
+      "op": "Scale variance",
+      "reads": [
+        "ub_var"
+      ],
+      "writes": [
+        "ub_var"
+      ]
+    },
+    {
+      "id": "S10",
+      "op": "Add epsilon",
+      "reads": [
+        "ub_var"
+      ],
+      "writes": [
+        "ub_var_eps"
+      ]
+    },
+    {
+      "id": "S11",
+      "op": "Sqrt variance",
+      "reads": [
+        "ub_var_eps"
+      ],
+      "writes": [
+        "ub_sqrt"
+      ]
+    },
+    {
+      "id": "S12",
+      "op": "Reciprocal rstd",
+      "reads": [
+        "ub_sqrt"
+      ],
+      "writes": [
+        "ub_rstd"
+      ]
+    },
+    {
+      "id": "S13",
+      "op": "vf_norm_scale_bias",
+      "reads": [
+        "ub_centered",
+        "ub_gamma",
+        "ub_beta",
+        "ub_rstd"
+      ],
+      "writes": [
+        "ub_y"
+      ]
+    },
+    {
+      "id": "S14",
+      "op": "CopyOut row",
+      "reads": [
+        "ub_y"
+      ],
+      "writes": []
+    },
+    {
+      "id": "S15",
+      "op": "CopyIn row",
+      "reads": [],
+      "writes": [
+        "ub_x.0"
+      ]
+    },
+    {
+      "id": "S16",
+      "op": "ReduceSum groups",
+      "reads": [
+        "ub_x.0"
+      ],
+      "writes": [
+        "ub_mean"
+      ]
+    },
+    {
+      "id": "S17",
+      "op": "Scale mean",
+      "reads": [
+        "ub_mean"
+      ],
+      "writes": [
+        "ub_mean"
+      ]
+    },
+    {
+      "id": "S18",
+      "op": "Sub centered",
+      "reads": [
+        "ub_x.0",
+        "ub_mean"
+      ],
+      "writes": [
+        "ub_centered"
+      ]
+    },
+    {
+      "id": "S19",
+      "op": "Mul square",
+      "reads": [
+        "ub_centered",
+        "ub_centered"
+      ],
+      "writes": [
+        "ub_sq"
+      ]
+    },
+    {
+      "id": "S20",
+      "op": "ReduceSum variance",
+      "reads": [
+        "ub_sq"
+      ],
+      "writes": [
+        "ub_var"
+      ]
+    },
+    {
+      "id": "S21",
+      "op": "Scale variance",
+      "reads": [
+        "ub_var"
+      ],
+      "writes": [
+        "ub_var"
+      ]
+    },
+    {
+      "id": "S22",
+      "op": "Add epsilon",
+      "reads": [
+        "ub_var"
+      ],
+      "writes": [
+        "ub_var_eps"
+      ]
+    },
+    {
+      "id": "S23",
+      "op": "Sqrt variance",
+      "reads": [
+        "ub_var_eps"
+      ],
+      "writes": [
+        "ub_sqrt"
+      ]
+    },
+    {
+      "id": "S24",
+      "op": "Reciprocal rstd",
+      "reads": [
+        "ub_sqrt"
+      ],
+      "writes": [
+        "ub_rstd"
+      ]
+    },
+    {
+      "id": "S25",
+      "op": "vf_norm_scale_bias",
+      "reads": [
+        "ub_centered",
+        "ub_gamma",
+        "ub_beta",
+        "ub_rstd"
+      ],
+      "writes": [
+        "ub_y"
+      ]
+    },
+    {
+      "id": "S26",
+      "op": "CopyOut row",
+      "reads": [
+        "ub_y"
+      ],
+      "writes": []
+    },
+    {
+      "id": "S27",
+      "op": "CopyIn row",
+      "reads": [],
+      "writes": [
+        "ub_x.0"
+      ]
+    },
+    {
+      "id": "S28",
+      "op": "ReduceSum groups",
+      "reads": [
+        "ub_x.0"
+      ],
+      "writes": [
+        "ub_mean"
+      ]
+    },
+    {
+      "id": "S29",
+      "op": "Scale mean",
+      "reads": [
+        "ub_mean"
+      ],
+      "writes": [
+        "ub_mean"
+      ]
+    },
+    {
+      "id": "S30",
+      "op": "Sub centered",
+      "reads": [
+        "ub_x.0",
+        "ub_mean"
+      ],
+      "writes": [
+        "ub_centered"
+      ]
+    },
+    {
+      "id": "S31",
+      "op": "Mul square",
+      "reads": [
+        "ub_centered",
+        "ub_centered"
+      ],
+      "writes": [
+        "ub_sq"
+      ]
+    },
+    {
+      "id": "S32",
+      "op": "ReduceSum variance",
+      "reads": [
+        "ub_sq"
+      ],
+      "writes": [
+        "ub_var"
+      ]
+    },
+    {
+      "id": "S33",
+      "op": "Scale variance",
+      "reads": [
+        "ub_var"
+      ],
+      "writes": [
+        "ub_var"
+      ]
+    },
+    {
+      "id": "S34",
+      "op": "Add epsilon",
+      "reads": [
+        "ub_var"
+      ],
+      "writes": [
+        "ub_var_eps"
+      ]
+    },
+    {
+      "id": "S35",
+      "op": "Sqrt variance",
+      "reads": [
+        "ub_var_eps"
+      ],
+      "writes": [
+        "ub_sqrt"
+      ]
+    },
+    {
+      "id": "S36",
+      "op": "Reciprocal rstd",
+      "reads": [
+        "ub_sqrt"
+      ],
+      "writes": [
+        "ub_rstd"
+      ]
+    },
+    {
+      "id": "S37",
+      "op": "vf_norm_scale_bias",
+      "reads": [
+        "ub_centered",
+        "ub_gamma",
+        "ub_beta",
+        "ub_rstd"
+      ],
+      "writes": [
+        "ub_y"
+      ]
+    },
+    {
+      "id": "S38",
+      "op": "CopyOut row",
+      "reads": [
+        "ub_y"
+      ],
+      "writes": []
+    }
+  ],
+  "pinned": [
+    "ub_x.0",
+    "ub_x.1"
+  ]
+}

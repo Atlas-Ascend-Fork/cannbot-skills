@@ -1,0 +1,884 @@
+{
+  "P": 8,
+  "peak_step": "S7",
+  "warnings": [],
+  "lower_bound_check": {
+    "P": 8,
+    "inputs": 0,
+    "outputs": 0,
+    "bound": 0,
+    "triggered": false,
+    "message": "通过（P=8 ≥ 输入0+输出0=0）"
+  },
+  "trace": [
+    {
+      "id": "S1",
+      "op": "ub_gamma[:td.h] = gm_gamma[:td.h]",
+      "before": [],
+      "during": [
+        "ub_gamma"
+      ],
+      "after": [
+        "ub_gamma"
+      ],
+      "pinned": [
+        "ub_res.0",
+        "ub_res.1",
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S2",
+      "op": "ub_beta[:td.h] = gm_beta[:td.h]",
+      "before": [
+        "ub_gamma"
+      ],
+      "during": [
+        "ub_beta",
+        "ub_gamma"
+      ],
+      "after": [
+        "ub_beta",
+        "ub_gamma"
+      ],
+      "pinned": [
+        "ub_res.0",
+        "ub_res.1",
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S3",
+      "op": "ub_x[0, :td.h] = gm_x[row, :td.h]",
+      "before": [
+        "ub_beta",
+        "ub_gamma"
+      ],
+      "during": [
+        "ub_beta",
+        "ub_gamma"
+      ],
+      "after": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_x.0"
+      ],
+      "pinned": [
+        "ub_res.0",
+        "ub_res.1",
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S4",
+      "op": "ub_res[0, :td.h] = gm_residual[row, :td.h]",
+      "before": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_x.0"
+      ],
+      "during": [
+        "ub_beta",
+        "ub_gamma"
+      ],
+      "after": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_res.0",
+        "ub_x.0"
+      ],
+      "pinned": [
+        "ub_res.0",
+        "ub_res.1",
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S5",
+      "op": "ub_h[:td.h] = ub_x[0, :td.h] + ub_res[0, :td.h]",
+      "before": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_res.0",
+        "ub_x.0"
+      ],
+      "during": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_h"
+      ],
+      "after": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_h"
+      ],
+      "pinned": [
+        "ub_res.0",
+        "ub_res.1",
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S6",
+      "op": "mean = ub_h[:td.h].sum() / td.h",
+      "before": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_h"
+      ],
+      "during": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_h"
+      ],
+      "after": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_h"
+      ],
+      "pinned": [
+        "ub_res.0",
+        "ub_res.1",
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S7",
+      "op": "ub_centered[:td.h] = ub_h[:td.h] - mean",
+      "before": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_h"
+      ],
+      "during": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_h"
+      ],
+      "after": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma"
+      ],
+      "pinned": [
+        "ub_res.0",
+        "ub_res.1",
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S8",
+      "op": "ub_sq[:td.h] = ub_centered[:td.h] * ub_centered[:td.h]",
+      "before": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma"
+      ],
+      "during": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_sq"
+      ],
+      "after": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_sq"
+      ],
+      "pinned": [
+        "ub_res.0",
+        "ub_res.1",
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S9",
+      "op": "var = ub_sq[:td.h].sum() / td.h",
+      "before": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_sq"
+      ],
+      "during": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_sq"
+      ],
+      "after": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma"
+      ],
+      "pinned": [
+        "ub_res.0",
+        "ub_res.1",
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S10",
+      "op": "ub_normed[:td.h] = ub_centered[:td.h] * rstd",
+      "before": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma"
+      ],
+      "during": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_normed"
+      ],
+      "after": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_normed"
+      ],
+      "pinned": [
+        "ub_res.0",
+        "ub_res.1",
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S11",
+      "op": "ub_scaled[:td.h] = ub_normed[:td.h] * ub_gamma[:td.h]",
+      "before": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_normed"
+      ],
+      "during": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_normed",
+        "ub_scaled"
+      ],
+      "after": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_scaled"
+      ],
+      "pinned": [
+        "ub_res.0",
+        "ub_res.1",
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S12",
+      "op": "ub_y[:td.h] = ub_scaled[:td.h] + ub_beta[:td.h]",
+      "before": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_scaled"
+      ],
+      "during": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_scaled",
+        "ub_y"
+      ],
+      "after": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_y"
+      ],
+      "pinned": [
+        "ub_res.0",
+        "ub_res.1",
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S13",
+      "op": "gm_y[row, :td.h] = ub_y[:td.h]",
+      "before": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_y"
+      ],
+      "during": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_y"
+      ],
+      "after": [
+        "ub_beta",
+        "ub_gamma"
+      ],
+      "pinned": [
+        "ub_res.0",
+        "ub_res.1",
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S14",
+      "op": "ub_x[0, :td.h] = gm_x[row, :td.h]",
+      "before": [
+        "ub_beta",
+        "ub_gamma"
+      ],
+      "during": [
+        "ub_beta",
+        "ub_gamma"
+      ],
+      "after": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_x.0"
+      ],
+      "pinned": [
+        "ub_res.0",
+        "ub_res.1",
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S15",
+      "op": "ub_res[0, :td.h] = gm_residual[row, :td.h]",
+      "before": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_x.0"
+      ],
+      "during": [
+        "ub_beta",
+        "ub_gamma"
+      ],
+      "after": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_res.0",
+        "ub_x.0"
+      ],
+      "pinned": [
+        "ub_res.0",
+        "ub_res.1",
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S16",
+      "op": "ub_h[:td.h] = ub_x[0, :td.h] + ub_res[0, :td.h]",
+      "before": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_res.0",
+        "ub_x.0"
+      ],
+      "during": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_h"
+      ],
+      "after": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_h"
+      ],
+      "pinned": [
+        "ub_res.0",
+        "ub_res.1",
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S17",
+      "op": "mean = ub_h[:td.h].sum() / td.h",
+      "before": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_h"
+      ],
+      "during": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_h"
+      ],
+      "after": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_h"
+      ],
+      "pinned": [
+        "ub_res.0",
+        "ub_res.1",
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S18",
+      "op": "ub_centered[:td.h] = ub_h[:td.h] - mean",
+      "before": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_h"
+      ],
+      "during": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_h"
+      ],
+      "after": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma"
+      ],
+      "pinned": [
+        "ub_res.0",
+        "ub_res.1",
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S19",
+      "op": "ub_sq[:td.h] = ub_centered[:td.h] * ub_centered[:td.h]",
+      "before": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma"
+      ],
+      "during": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_sq"
+      ],
+      "after": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_sq"
+      ],
+      "pinned": [
+        "ub_res.0",
+        "ub_res.1",
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S20",
+      "op": "var = ub_sq[:td.h].sum() / td.h",
+      "before": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_sq"
+      ],
+      "during": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_sq"
+      ],
+      "after": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma"
+      ],
+      "pinned": [
+        "ub_res.0",
+        "ub_res.1",
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S21",
+      "op": "ub_normed[:td.h] = ub_centered[:td.h] * rstd",
+      "before": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma"
+      ],
+      "during": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_normed"
+      ],
+      "after": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_normed"
+      ],
+      "pinned": [
+        "ub_res.0",
+        "ub_res.1",
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S22",
+      "op": "ub_scaled[:td.h] = ub_normed[:td.h] * ub_gamma[:td.h]",
+      "before": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_normed"
+      ],
+      "during": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_normed",
+        "ub_scaled"
+      ],
+      "after": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_scaled"
+      ],
+      "pinned": [
+        "ub_res.0",
+        "ub_res.1",
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S23",
+      "op": "ub_y[:td.h] = ub_scaled[:td.h] + ub_beta[:td.h]",
+      "before": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_scaled"
+      ],
+      "during": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_scaled",
+        "ub_y"
+      ],
+      "after": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_y"
+      ],
+      "pinned": [
+        "ub_res.0",
+        "ub_res.1",
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S24",
+      "op": "gm_y[row, :td.h] = ub_y[:td.h]",
+      "before": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_y"
+      ],
+      "during": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_y"
+      ],
+      "after": [
+        "ub_beta",
+        "ub_gamma"
+      ],
+      "pinned": [
+        "ub_res.0",
+        "ub_res.1",
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S25",
+      "op": "ub_x[0, :td.h] = gm_x[row, :td.h]",
+      "before": [
+        "ub_beta",
+        "ub_gamma"
+      ],
+      "during": [
+        "ub_beta",
+        "ub_gamma"
+      ],
+      "after": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_x.0"
+      ],
+      "pinned": [
+        "ub_res.0",
+        "ub_res.1",
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S26",
+      "op": "ub_res[0, :td.h] = gm_residual[row, :td.h]",
+      "before": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_x.0"
+      ],
+      "during": [
+        "ub_beta",
+        "ub_gamma"
+      ],
+      "after": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_res.0",
+        "ub_x.0"
+      ],
+      "pinned": [
+        "ub_res.0",
+        "ub_res.1",
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S27",
+      "op": "ub_h[:td.h] = ub_x[0, :td.h] + ub_res[0, :td.h]",
+      "before": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_res.0",
+        "ub_x.0"
+      ],
+      "during": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_h"
+      ],
+      "after": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_h"
+      ],
+      "pinned": [
+        "ub_res.0",
+        "ub_res.1",
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S28",
+      "op": "mean = ub_h[:td.h].sum() / td.h",
+      "before": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_h"
+      ],
+      "during": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_h"
+      ],
+      "after": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_h"
+      ],
+      "pinned": [
+        "ub_res.0",
+        "ub_res.1",
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S29",
+      "op": "ub_centered[:td.h] = ub_h[:td.h] - mean",
+      "before": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_h"
+      ],
+      "during": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_h"
+      ],
+      "after": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma"
+      ],
+      "pinned": [
+        "ub_res.0",
+        "ub_res.1",
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S30",
+      "op": "ub_sq[:td.h] = ub_centered[:td.h] * ub_centered[:td.h]",
+      "before": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma"
+      ],
+      "during": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_sq"
+      ],
+      "after": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_sq"
+      ],
+      "pinned": [
+        "ub_res.0",
+        "ub_res.1",
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S31",
+      "op": "var = ub_sq[:td.h].sum() / td.h",
+      "before": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_sq"
+      ],
+      "during": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_sq"
+      ],
+      "after": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma"
+      ],
+      "pinned": [
+        "ub_res.0",
+        "ub_res.1",
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S32",
+      "op": "ub_normed[:td.h] = ub_centered[:td.h] * rstd",
+      "before": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma"
+      ],
+      "during": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_normed"
+      ],
+      "after": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_normed"
+      ],
+      "pinned": [
+        "ub_res.0",
+        "ub_res.1",
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S33",
+      "op": "ub_scaled[:td.h] = ub_normed[:td.h] * ub_gamma[:td.h]",
+      "before": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_normed"
+      ],
+      "during": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_normed",
+        "ub_scaled"
+      ],
+      "after": [
+        "ub_beta",
+        "ub_scaled"
+      ],
+      "pinned": [
+        "ub_res.0",
+        "ub_res.1",
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S34",
+      "op": "ub_y[:td.h] = ub_scaled[:td.h] + ub_beta[:td.h]",
+      "before": [
+        "ub_beta",
+        "ub_scaled"
+      ],
+      "during": [
+        "ub_beta",
+        "ub_scaled",
+        "ub_y"
+      ],
+      "after": [
+        "ub_y"
+      ],
+      "pinned": [
+        "ub_res.0",
+        "ub_res.1",
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S35",
+      "op": "gm_y[row, :td.h] = ub_y[:td.h]",
+      "before": [
+        "ub_y"
+      ],
+      "during": [
+        "ub_y"
+      ],
+      "after": [],
+      "pinned": [
+        "ub_res.0",
+        "ub_res.1",
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    }
+  ]
+}

@@ -8,7 +8,7 @@
 
 | 术语 | 含义 |
 |------|------|
-| **effective_shape** | 去 1 补 1 后的归一化 shape，所有输入/输出的统一坐标系 |
+| **effective_shape** | 去 1 补 1 后的归一化 shape，当前广播点参与输入/输出的统一坐标系 |
 | **maximumBroShape** | broadcast 上界 shape，作为 UB/多核切分的坐标系 |
 | **PadAndSqueeze** | 输入预处理：补 1 拉 rank、去 1 消废维、标量归一 |
 | **split ubSplitIdx** | UB 单切分轴，将 effective_shape 分为 UB 内轴和 UB 外轴 |

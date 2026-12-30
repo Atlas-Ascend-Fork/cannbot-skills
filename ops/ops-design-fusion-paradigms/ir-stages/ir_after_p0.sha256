@@ -1,0 +1,27 @@
+# -----------------------------------------------------------------------------------------------------------
+# Copyright (c) 2026 Huawei Technologies Co., Ltd.
+# This program is free software, you can redistribute it and/or modify it under the terms and conditions of
+# CANN Open Software License Agreement Version 2.0 (the "License").
+# Please refer to the License for details. You may not use this file except in compliance with the License.
+# THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED,
+# INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
+# See LICENSE in the root of the software repository for the full text of the License.
+# -----------------------------------------------------------------------------------------------------------
+b318a2b6462ef4b27bee9b9ee50a5d774f3f831b56faf9c136b6d26dfda537b7  ir_after_p0/samples/add_layer_norm_ir_after_p0.py
+673f39743c42e590d4832505289ef025e1899ebc692973d2cfbd93d072a29352  ir_after_p0/samples/add_layer_norm_ir_after_p0_count.json
+b929e5c2cf4bd9bfb1cb89d711240f65040c7947c4be9f16793ffa879c54bc7e  ir_after_p0/samples/broadcast_add_ir_after_p0.py
+1e3732a701160649bf73ac2db9d32256378e59d0b675f984ccb7c0e63b818ee3  ir_after_p0/samples/broadcast_add_ir_after_p0_count.json
+75e05c94dc58f53e8aaaec0faad05825b68e11a19244d5b3417041931a752cb9  ir_after_p0/samples/gelu_ir_after_p0.py
+190bca235f0a01ab795edfe47a8740ee4855ac5b1c1e49b41f37f84fccf033a4  ir_after_p0/samples/gelu_ir_after_p0_count.json
+e7a1815a8c2cf8f84e3e2f01f09a6fccaf47818b6ff4ebddcda6963ba0b5f2d0  ir_after_p0/samples/group_norm_ir_after_p0.py
+bcb19299340cd71e85851081df851c4b0c2cb8c20a7fb73ae64c6b255a770968  ir_after_p0/samples/group_norm_ir_after_p0_count.json
+b51d511e8c6f16b54b2253f138ce0caef4da8eb7570a60d37ea6bae64af2b4bd  ir_after_p0/samples/layer_norm_ir_after_p0.py
+d21e57aee6ae8026410c6864af7775ed7cc784bdd23cb3ebdd95c511bdc40cca  ir_after_p0/samples/layer_norm_ir_after_p0_count.json
+0d8a3fcec56424807c3cbe26623e1d0cf231c590bbda49fc4ca2b831eacadcde  ir_after_p0/samples/reduce_mean_ir_after_p0.py
+c36500cb119929ef45cc4e0adb8e76eb2d887ef94801363a5ee6c759c448962f  ir_after_p0/samples/reduce_mean_ir_after_p0_count.json
+1d2c87a3ea86e1e788290b38b41bdd37df74d0e0f8158db6d6c990bd67459b6c  ir_after_p0/samples/rms_norm_ir_after_p0.py
+8a3d6cb2e263bd27fd7ca606fde7f66aa4214f5da408f971b1c5511c19a9e1d3  ir_after_p0/samples/rms_norm_ir_after_p0_count.json
+be1de67f8569d6f1e539cbad65ca929d3cc20ad726761fbc5e5516e9a49dafd9  ir_after_p0/samples/softmax_ir_after_p0.py
+8d06bde1657b19e10fc766048128f2efc21de556d9981ad93292af5b9ab1bea0  ir_after_p0/samples/softmax_ir_after_p0_count.json
+b238938f6a787282b71893b07adb98763b2d31d548818463335f4f981e67e724  ir_after_p0/samples/swish_ir_after_p0.py
+075a37911d5136957901b66da9bfcf41b5dddc46a12460d4a65ee25dbfbecc93  ir_after_p0/samples/swish_ir_after_p0_count.json

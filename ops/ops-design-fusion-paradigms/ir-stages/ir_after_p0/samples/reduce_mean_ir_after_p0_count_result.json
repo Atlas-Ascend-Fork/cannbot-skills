@@ -1,0 +1,421 @@
+{
+  "P": 4,
+  "peak_step": "S3",
+  "warnings": [],
+  "lower_bound_check": {
+    "P": 4,
+    "inputs": 0,
+    "outputs": 0,
+    "bound": 0,
+    "triggered": false,
+    "message": "通过（P=4 ≥ 输入0+输出0=0）"
+  },
+  "trace": [
+    {
+      "id": "S1",
+      "op": "ub_sum[:] = 0.0",
+      "before": [],
+      "during": [
+        "ub_sum"
+      ],
+      "after": [
+        "ub_sum"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S2",
+      "op": "ub_x[0, :la, :lr] = matrix[a_begin:a_end, or_:r_end]",
+      "before": [
+        "ub_sum"
+      ],
+      "during": [
+        "ub_sum"
+      ],
+      "after": [
+        "ub_sum",
+        "ub_x.0"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S3",
+      "op": "ub_partial[:la] = ub_x[0, :la, :lr].sum(axis=-1, dtype=ub_partial.dtype)",
+      "before": [
+        "ub_sum",
+        "ub_x.0"
+      ],
+      "during": [
+        "ub_partial",
+        "ub_sum"
+      ],
+      "after": [
+        "ub_partial",
+        "ub_sum"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S4",
+      "op": "ub_sum[oa:sum_end] += ub_partial[:la]",
+      "before": [
+        "ub_partial",
+        "ub_sum"
+      ],
+      "during": [
+        "ub_partial",
+        "ub_sum"
+      ],
+      "after": [
+        "ub_sum"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S5",
+      "op": "ub_x[0, :la, :lr] = matrix[a_begin:a_end, or_:r_end]",
+      "before": [
+        "ub_sum"
+      ],
+      "during": [
+        "ub_sum"
+      ],
+      "after": [
+        "ub_sum",
+        "ub_x.0"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S6",
+      "op": "ub_partial[:la] = ub_x[0, :la, :lr].sum(axis=-1, dtype=ub_partial.dtype)",
+      "before": [
+        "ub_sum",
+        "ub_x.0"
+      ],
+      "during": [
+        "ub_partial",
+        "ub_sum"
+      ],
+      "after": [
+        "ub_partial",
+        "ub_sum"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S7",
+      "op": "ub_sum[oa:sum_end] += ub_partial[:la]",
+      "before": [
+        "ub_partial",
+        "ub_sum"
+      ],
+      "during": [
+        "ub_partial",
+        "ub_sum"
+      ],
+      "after": [
+        "ub_sum"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S8",
+      "op": "ub_x[0, :la, :lr] = matrix[a_begin:a_end, or_:r_end]",
+      "before": [
+        "ub_sum"
+      ],
+      "during": [
+        "ub_sum"
+      ],
+      "after": [
+        "ub_sum",
+        "ub_x.0"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S9",
+      "op": "ub_partial[:la] = ub_x[0, :la, :lr].sum(axis=-1, dtype=ub_partial.dtype)",
+      "before": [
+        "ub_sum",
+        "ub_x.0"
+      ],
+      "during": [
+        "ub_partial",
+        "ub_sum"
+      ],
+      "after": [
+        "ub_partial",
+        "ub_sum"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S10",
+      "op": "ub_sum[oa:sum_end] += ub_partial[:la]",
+      "before": [
+        "ub_partial",
+        "ub_sum"
+      ],
+      "during": [
+        "ub_partial",
+        "ub_sum"
+      ],
+      "after": [
+        "ub_sum"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S11",
+      "op": "ub_x[0, :la, :lr] = matrix[a_begin:a_end, or_:r_end]",
+      "before": [
+        "ub_sum"
+      ],
+      "during": [
+        "ub_sum"
+      ],
+      "after": [
+        "ub_sum",
+        "ub_x.0"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S12",
+      "op": "ub_partial[:la] = ub_x[0, :la, :lr].sum(axis=-1, dtype=ub_partial.dtype)",
+      "before": [
+        "ub_sum",
+        "ub_x.0"
+      ],
+      "during": [
+        "ub_partial",
+        "ub_sum"
+      ],
+      "after": [
+        "ub_partial",
+        "ub_sum"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S13",
+      "op": "ub_sum[oa:sum_end] += ub_partial[:la]",
+      "before": [
+        "ub_partial",
+        "ub_sum"
+      ],
+      "during": [
+        "ub_partial",
+        "ub_sum"
+      ],
+      "after": [
+        "ub_sum"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S14",
+      "op": "ub_x[0, :la, :lr] = matrix[a_begin:a_end, or_:r_end]",
+      "before": [
+        "ub_sum"
+      ],
+      "during": [
+        "ub_sum"
+      ],
+      "after": [
+        "ub_sum",
+        "ub_x.0"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S15",
+      "op": "ub_partial[:la] = ub_x[0, :la, :lr].sum(axis=-1, dtype=ub_partial.dtype)",
+      "before": [
+        "ub_sum",
+        "ub_x.0"
+      ],
+      "during": [
+        "ub_partial",
+        "ub_sum"
+      ],
+      "after": [
+        "ub_partial",
+        "ub_sum"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S16",
+      "op": "ub_sum[oa:sum_end] += ub_partial[:la]",
+      "before": [
+        "ub_partial",
+        "ub_sum"
+      ],
+      "during": [
+        "ub_partial",
+        "ub_sum"
+      ],
+      "after": [
+        "ub_sum"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S17",
+      "op": "ub_x[0, :la, :lr] = matrix[a_begin:a_end, or_:r_end]",
+      "before": [
+        "ub_sum"
+      ],
+      "during": [
+        "ub_sum"
+      ],
+      "after": [
+        "ub_sum",
+        "ub_x.0"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S18",
+      "op": "ub_partial[:la] = ub_x[0, :la, :lr].sum(axis=-1, dtype=ub_partial.dtype)",
+      "before": [
+        "ub_sum",
+        "ub_x.0"
+      ],
+      "during": [
+        "ub_partial",
+        "ub_sum"
+      ],
+      "after": [
+        "ub_partial",
+        "ub_sum"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S19",
+      "op": "ub_sum[oa:sum_end] += ub_partial[:la]",
+      "before": [
+        "ub_partial",
+        "ub_sum"
+      ],
+      "during": [
+        "ub_partial",
+        "ub_sum"
+      ],
+      "after": [
+        "ub_sum"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S20",
+      "op": "rounded = ub_sum[:len_a].astype(dtype, copy=False)",
+      "before": [
+        "ub_sum"
+      ],
+      "during": [
+        "ub_sum"
+      ],
+      "after": [
+        "ub_sum"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S21",
+      "op": "ub_y[:] = rounded / r_len",
+      "before": [
+        "ub_sum"
+      ],
+      "during": [
+        "ub_sum"
+      ],
+      "after": [
+        "ub_sum"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S22",
+      "op": "gm_y[offset_a:output_end] = ub_y",
+      "before": [
+        "ub_sum"
+      ],
+      "during": [
+        "ub_sum"
+      ],
+      "after": [],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,297 @@
+{
+  "P": 6,
+  "peak_step": "S4",
+  "warnings": [],
+  "lower_bound_check": {
+    "P": 6,
+    "inputs": 0,
+    "outputs": 0,
+    "bound": 0,
+    "triggered": false,
+    "message": "通过（P=6 ≥ 输入0+输出0=0）"
+  },
+  "trace": [
+    {
+      "id": "S1",
+      "op": "ub_a[0, :td.h].reshape(row_shape)[...] = a_bc[row]",
+      "before": [],
+      "during": [],
+      "after": [
+        "ub_a.0"
+      ],
+      "pinned": [
+        "ub_a.0",
+        "ub_a.1",
+        "ub_b.0",
+        "ub_b.1"
+      ]
+    },
+    {
+      "id": "S2",
+      "op": "ub_b[0, :td.h].reshape(row_shape)[...] = b_bc[row]",
+      "before": [
+        "ub_a.0"
+      ],
+      "during": [],
+      "after": [
+        "ub_a.0",
+        "ub_b.0"
+      ],
+      "pinned": [
+        "ub_a.0",
+        "ub_a.1",
+        "ub_b.0",
+        "ub_b.1"
+      ]
+    },
+    {
+      "id": "S3",
+      "op": "ub_c[:td.h].reshape(row_shape)[...] = c_bc[row]",
+      "before": [
+        "ub_a.0",
+        "ub_b.0"
+      ],
+      "during": [
+        "ub_c"
+      ],
+      "after": [
+        "ub_a.0",
+        "ub_b.0",
+        "ub_c"
+      ],
+      "pinned": [
+        "ub_a.0",
+        "ub_a.1",
+        "ub_b.0",
+        "ub_b.1"
+      ]
+    },
+    {
+      "id": "S4",
+      "op": "vf_add_add(ub_y, ub_a[0], ub_b[0], ub_c, td.h)",
+      "before": [
+        "ub_a.0",
+        "ub_b.0",
+        "ub_c"
+      ],
+      "during": [
+        "ub_c",
+        "ub_y"
+      ],
+      "after": [
+        "ub_y"
+      ],
+      "pinned": [
+        "ub_a.0",
+        "ub_a.1",
+        "ub_b.0",
+        "ub_b.1"
+      ]
+    },
+    {
+      "id": "S5",
+      "op": "gm_y[row] = ub_y[:td.h].reshape(row_shape)",
+      "before": [
+        "ub_y"
+      ],
+      "during": [
+        "ub_y"
+      ],
+      "after": [],
+      "pinned": [
+        "ub_a.0",
+        "ub_a.1",
+        "ub_b.0",
+        "ub_b.1"
+      ]
+    },
+    {
+      "id": "S6",
+      "op": "ub_a[0, :td.h].reshape(row_shape)[...] = a_bc[row]",
+      "before": [],
+      "during": [],
+      "after": [
+        "ub_a.0"
+      ],
+      "pinned": [
+        "ub_a.0",
+        "ub_a.1",
+        "ub_b.0",
+        "ub_b.1"
+      ]
+    },
+    {
+      "id": "S7",
+      "op": "ub_b[0, :td.h].reshape(row_shape)[...] = b_bc[row]",
+      "before": [
+        "ub_a.0"
+      ],
+      "during": [],
+      "after": [
+        "ub_a.0",
+        "ub_b.0"
+      ],
+      "pinned": [
+        "ub_a.0",
+        "ub_a.1",
+        "ub_b.0",
+        "ub_b.1"
+      ]
+    },
+    {
+      "id": "S8",
+      "op": "ub_c[:td.h].reshape(row_shape)[...] = c_bc[row]",
+      "before": [
+        "ub_a.0",
+        "ub_b.0"
+      ],
+      "during": [
+        "ub_c"
+      ],
+      "after": [
+        "ub_a.0",
+        "ub_b.0",
+        "ub_c"
+      ],
+      "pinned": [
+        "ub_a.0",
+        "ub_a.1",
+        "ub_b.0",
+        "ub_b.1"
+      ]
+    },
+    {
+      "id": "S9",
+      "op": "vf_add_add(ub_y, ub_a[0], ub_b[0], ub_c, td.h)",
+      "before": [
+        "ub_a.0",
+        "ub_b.0",
+        "ub_c"
+      ],
+      "during": [
+        "ub_c",
+        "ub_y"
+      ],
+      "after": [
+        "ub_y"
+      ],
+      "pinned": [
+        "ub_a.0",
+        "ub_a.1",
+        "ub_b.0",
+        "ub_b.1"
+      ]
+    },
+    {
+      "id": "S10",
+      "op": "gm_y[row] = ub_y[:td.h].reshape(row_shape)",
+      "before": [
+        "ub_y"
+      ],
+      "during": [
+        "ub_y"
+      ],
+      "after": [],
+      "pinned": [
+        "ub_a.0",
+        "ub_a.1",
+        "ub_b.0",
+        "ub_b.1"
+      ]
+    },
+    {
+      "id": "S11",
+      "op": "ub_a[0, :td.h].reshape(row_shape)[...] = a_bc[row]",
+      "before": [],
+      "during": [],
+      "after": [
+        "ub_a.0"
+      ],
+      "pinned": [
+        "ub_a.0",
+        "ub_a.1",
+        "ub_b.0",
+        "ub_b.1"
+      ]
+    },
+    {
+      "id": "S12",
+      "op": "ub_b[0, :td.h].reshape(row_shape)[...] = b_bc[row]",
+      "before": [
+        "ub_a.0"
+      ],
+      "during": [],
+      "after": [
+        "ub_a.0",
+        "ub_b.0"
+      ],
+      "pinned": [
+        "ub_a.0",
+        "ub_a.1",
+        "ub_b.0",
+        "ub_b.1"
+      ]
+    },
+    {
+      "id": "S13",
+      "op": "ub_c[:td.h].reshape(row_shape)[...] = c_bc[row]",
+      "before": [
+        "ub_a.0",
+        "ub_b.0"
+      ],
+      "during": [
+        "ub_c"
+      ],
+      "after": [
+        "ub_a.0",
+        "ub_b.0",
+        "ub_c"
+      ],
+      "pinned": [
+        "ub_a.0",
+        "ub_a.1",
+        "ub_b.0",
+        "ub_b.1"
+      ]
+    },
+    {
+      "id": "S14",
+      "op": "vf_add_add(ub_y, ub_a[0], ub_b[0], ub_c, td.h)",
+      "before": [
+        "ub_a.0",
+        "ub_b.0",
+        "ub_c"
+      ],
+      "during": [
+        "ub_c",
+        "ub_y"
+      ],
+      "after": [
+        "ub_y"
+      ],
+      "pinned": [
+        "ub_a.0",
+        "ub_a.1",
+        "ub_b.0",
+        "ub_b.1"
+      ]
+    },
+    {
+      "id": "S15",
+      "op": "gm_y[row] = ub_y[:td.h].reshape(row_shape)",
+      "before": [
+        "ub_y"
+      ],
+      "during": [
+        "ub_y"
+      ],
+      "after": [],
+      "pinned": [
+        "ub_a.0",
+        "ub_a.1",
+        "ub_b.0",
+        "ub_b.1"
+      ]
+    }
+  ]
+}

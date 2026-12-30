@@ -1,0 +1,946 @@
+{
+  "P": 7,
+  "peak_step": "S8",
+  "warnings": [],
+  "lower_bound_check": {
+    "P": 7,
+    "inputs": 0,
+    "outputs": 0,
+    "bound": 0,
+    "triggered": false,
+    "message": "通过（P=7 ≥ 输入0+输出0=0）"
+  },
+  "trace": [
+    {
+      "id": "S1",
+      "op": "CopyIn gamma",
+      "before": [],
+      "during": [
+        "ub_gamma"
+      ],
+      "after": [
+        "ub_gamma"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S2",
+      "op": "CopyIn beta",
+      "before": [
+        "ub_gamma"
+      ],
+      "during": [
+        "ub_beta",
+        "ub_gamma"
+      ],
+      "after": [
+        "ub_beta",
+        "ub_gamma"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S3",
+      "op": "CopyIn row",
+      "before": [
+        "ub_beta",
+        "ub_gamma"
+      ],
+      "during": [
+        "ub_beta",
+        "ub_gamma"
+      ],
+      "after": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_x.0"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S4",
+      "op": "ReduceSum groups",
+      "before": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_x.0"
+      ],
+      "during": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_mean"
+      ],
+      "after": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_mean",
+        "ub_x.0"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S5",
+      "op": "Scale mean",
+      "before": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_mean",
+        "ub_x.0"
+      ],
+      "during": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_mean"
+      ],
+      "after": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_mean",
+        "ub_x.0"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S6",
+      "op": "Sub centered",
+      "before": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_mean",
+        "ub_x.0"
+      ],
+      "during": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_mean"
+      ],
+      "after": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S7",
+      "op": "Mul square",
+      "before": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma"
+      ],
+      "during": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_sq"
+      ],
+      "after": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_sq"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S8",
+      "op": "ReduceSum variance",
+      "before": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_sq"
+      ],
+      "during": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_sq",
+        "ub_var"
+      ],
+      "after": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_var"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S9",
+      "op": "Scale variance",
+      "before": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_var"
+      ],
+      "during": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_var"
+      ],
+      "after": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_var"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S10",
+      "op": "Add epsilon",
+      "before": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_var"
+      ],
+      "during": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_var",
+        "ub_var_eps"
+      ],
+      "after": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_var_eps"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S11",
+      "op": "Sqrt variance",
+      "before": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_var_eps"
+      ],
+      "during": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_sqrt",
+        "ub_var_eps"
+      ],
+      "after": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_sqrt"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S12",
+      "op": "Reciprocal rstd",
+      "before": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_sqrt"
+      ],
+      "during": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_rstd",
+        "ub_sqrt"
+      ],
+      "after": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_rstd"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S13",
+      "op": "vf_norm_scale_bias",
+      "before": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_rstd"
+      ],
+      "during": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_rstd",
+        "ub_y"
+      ],
+      "after": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_y"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S14",
+      "op": "CopyOut row",
+      "before": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_y"
+      ],
+      "during": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_y"
+      ],
+      "after": [
+        "ub_beta",
+        "ub_gamma"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S15",
+      "op": "CopyIn row",
+      "before": [
+        "ub_beta",
+        "ub_gamma"
+      ],
+      "during": [
+        "ub_beta",
+        "ub_gamma"
+      ],
+      "after": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_x.0"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S16",
+      "op": "ReduceSum groups",
+      "before": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_x.0"
+      ],
+      "during": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_mean"
+      ],
+      "after": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_mean",
+        "ub_x.0"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S17",
+      "op": "Scale mean",
+      "before": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_mean",
+        "ub_x.0"
+      ],
+      "during": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_mean"
+      ],
+      "after": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_mean",
+        "ub_x.0"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S18",
+      "op": "Sub centered",
+      "before": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_mean",
+        "ub_x.0"
+      ],
+      "during": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_mean"
+      ],
+      "after": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S19",
+      "op": "Mul square",
+      "before": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma"
+      ],
+      "during": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_sq"
+      ],
+      "after": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_sq"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S20",
+      "op": "ReduceSum variance",
+      "before": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_sq"
+      ],
+      "during": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_sq",
+        "ub_var"
+      ],
+      "after": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_var"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S21",
+      "op": "Scale variance",
+      "before": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_var"
+      ],
+      "during": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_var"
+      ],
+      "after": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_var"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S22",
+      "op": "Add epsilon",
+      "before": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_var"
+      ],
+      "during": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_var",
+        "ub_var_eps"
+      ],
+      "after": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_var_eps"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S23",
+      "op": "Sqrt variance",
+      "before": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_var_eps"
+      ],
+      "during": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_sqrt",
+        "ub_var_eps"
+      ],
+      "after": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_sqrt"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S24",
+      "op": "Reciprocal rstd",
+      "before": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_sqrt"
+      ],
+      "during": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_rstd",
+        "ub_sqrt"
+      ],
+      "after": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_rstd"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S25",
+      "op": "vf_norm_scale_bias",
+      "before": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_rstd"
+      ],
+      "during": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_rstd",
+        "ub_y"
+      ],
+      "after": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_y"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S26",
+      "op": "CopyOut row",
+      "before": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_y"
+      ],
+      "during": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_y"
+      ],
+      "after": [
+        "ub_beta",
+        "ub_gamma"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S27",
+      "op": "CopyIn row",
+      "before": [
+        "ub_beta",
+        "ub_gamma"
+      ],
+      "during": [
+        "ub_beta",
+        "ub_gamma"
+      ],
+      "after": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_x.0"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S28",
+      "op": "ReduceSum groups",
+      "before": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_x.0"
+      ],
+      "during": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_mean"
+      ],
+      "after": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_mean",
+        "ub_x.0"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S29",
+      "op": "Scale mean",
+      "before": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_mean",
+        "ub_x.0"
+      ],
+      "during": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_mean"
+      ],
+      "after": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_mean",
+        "ub_x.0"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S30",
+      "op": "Sub centered",
+      "before": [
+        "ub_beta",
+        "ub_gamma",
+        "ub_mean",
+        "ub_x.0"
+      ],
+      "during": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_mean"
+      ],
+      "after": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S31",
+      "op": "Mul square",
+      "before": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma"
+      ],
+      "during": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_sq"
+      ],
+      "after": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_sq"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S32",
+      "op": "ReduceSum variance",
+      "before": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_sq"
+      ],
+      "during": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_sq",
+        "ub_var"
+      ],
+      "after": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_var"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S33",
+      "op": "Scale variance",
+      "before": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_var"
+      ],
+      "during": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_var"
+      ],
+      "after": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_var"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S34",
+      "op": "Add epsilon",
+      "before": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_var"
+      ],
+      "during": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_var",
+        "ub_var_eps"
+      ],
+      "after": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_var_eps"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S35",
+      "op": "Sqrt variance",
+      "before": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_var_eps"
+      ],
+      "during": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_sqrt",
+        "ub_var_eps"
+      ],
+      "after": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_sqrt"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S36",
+      "op": "Reciprocal rstd",
+      "before": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_sqrt"
+      ],
+      "during": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_rstd",
+        "ub_sqrt"
+      ],
+      "after": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_rstd"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S37",
+      "op": "vf_norm_scale_bias",
+      "before": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_rstd"
+      ],
+      "during": [
+        "ub_beta",
+        "ub_centered",
+        "ub_gamma",
+        "ub_rstd",
+        "ub_y"
+      ],
+      "after": [
+        "ub_y"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S38",
+      "op": "CopyOut row",
+      "before": [
+        "ub_y"
+      ],
+      "during": [
+        "ub_y"
+      ],
+      "after": [],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    }
+  ]
+}

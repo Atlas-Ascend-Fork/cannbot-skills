@@ -4,22 +4,61 @@
 >
 > 来源：adapters/ascendc/tiling-preprocess.md §2/§3（原 broadcast-standard-tiling-preprocess.md）。C++ 参考实现（PadAndSqueeze / BroadcastMergeAxis / CheckBroadcastShape）与错误上报接口在适配层。
 
+## 逐操作核对输入关系与坐标系
+
+输入关系以算子spec和权威公式为准。张量rank、算子接口输入数、一次计算操作的操作数分别确定，Broadcast范式没有固定的二输入上限。一般numpy广播允许size-1扩展；公式规定严格相等的轴则包括size-1维，不得用一般广播放宽该约束，也不得将某个算子的严格前缀要求推广到所有Broadcast算子。
+
+**补维前的输入关系表**：从公式或composition逐操作填写，包含实际中间值。不同广播点分别建模。
+
+| 项目 | 必须明确的内容 |
+|---|---|
+| 操作与分支 | 当前计算操作、适用布局/接口、optional输入存在或缺失时是否执行 |
+| 操作数 | 输入和中间值的名称及原始shape |
+| 轴映射 | 插入轴的位置、原轴对应的逻辑含义、允许扩展的轴 |
+| 相等关系 | 严格相等的前缀/长度，包括长度为1的情况 |
+| 输出与消费者 | 本操作结果shape、后续操作如何消费、与最终输出的关系 |
+| 收缩 | 收缩轴及更新顺序，由对应Contraction/Reduction范式承接 |
+
+**归一化规则**：
+
+- 关系确定后，再对当前广播点参与的输入推导广播轴、归一化shape、合轴和stride。输入数参与flag位图构造，rank决定坐标轴数，二者不得混用。
+- 融合公式包含不同广播点时，分别建立关系并核对中间结果连接。每组单独可广播，不代表整个融合公式相容；effective_shape与maximumBroShape不自动跨组共享。
+- 公式要求中间插轴时，先在数学DAG中明确轴映射，不能用左补1替代。归一化时的 PadAndSqueeze仍只在shape最前面补1，不通过修改该算法隐式增加中间插轴。
+- 含收缩或归约的融合公式按DAG分解。只有满足对应模板准入条件的子图才能选择Broadcast-standard，不能通过广播归一化消去收缩轴或改变累计顺序。
+- optional输入缺失时按spec执行对应分支；缺失不是维度为1，也不是单位矩阵。
+
+**融合计算示例**：设x为P+[I,D]，h_out为P+[D]，h_post为P+[J]，可选矩阵h_res为P+[I,J]，且I/J长度均为N。该示例所有P须逐维相等。
+
+| 广播点 | 操作数的轴映射 | 结果与后续用途 |
+|---|---|---|
+| 门控乘积 | h_post：P+[J]→P+[J,1]；h_out：P+[D]→P+[1,D] | gate为P+[J,D]，用于初始化累加值 |
+| 残差乘积 | h_res：P+[I,J]→P+[I,J,1]；x：P+[I,D]→P+[I,1,D] | products为P+[I,J,D]，按公式沿I累计到gate |
+
+核对h_out与x的D、h_post与h_res的J、h_res与x的I，以及示例要求的I/J等长关系。有矩阵分支按规定顺序沿I累计，结果为P+[J,D]；无矩阵分支执行gate+x，要求J与x的流轴相等，不读取h_res或执行残差乘积。不能将四个原始输入统一补维后当作一次elementwise操作。
+
+**验证范围**：
+
+- 按当前接口支持范围验证适用rank、合法size-1、空张量及optional存在/缺失；标准切分入口还须核对本模板的正维准入条件。
+- 反例覆盖严格相等轴的size-1失配、普通长度失配、组间结果失配和错误插轴，并由目标关系判据拒绝；setup异常不计作检出。
+- 对每项关系记录实际验证方式和范围。工具不支持、检查未执行或只验证一组时如实列明缺口，不能修改数学关系规避工具限制，也不能因范式支持多输入就宣称下游工具均已支持。
+- 关系表和计算DAG保留上述事实，shape检查也不证明设备分支执行、累计顺序或精度。
+
 ## 1 目标与产出
 
-输入预处理是每个 Broadcast 算子都要做的通用步骤。目标：将不同 shape 的入参和出参归一化，拉到同一个参照系 `maximumBroShape` 下。
+对公式中的每个广播点分别执行预处理。先按该操作的轴映射处理显式插轴，再将本组参与的操作数、中间值和输出归一到该广播点的 `maximumBroShape`。一个点的结果作为另一点的输入时，沿用其结果 shape，按消费操作重新确定坐标系。
 
 预处理产出三类 shape：
 
-- `maximumBroShape` — 坐标系，所有输入/输出的 broadcast 上界
-- `normalInputShapes` — 归一化后各输入 shape，与 maximumBroShape 同 rank
-- `normalOutputShapes` — 归一化后各输出 shape，与 maximumBroShape 同 rank，输出可能比坐标系小
+- `maximumBroShape` — 当前广播点参与输入和输出的 broadcast 上界
+- `normalInputShapes` — 本组归一化后各输入 shape，与 maximumBroShape 同 rank
+- `normalOutputShapes` — 本组归一化后各输出 shape，与 maximumBroShape 同 rank，输出可能比坐标系小
 
 ## 2 四步算法
 
 > **顺序：补 1 → 去 1 → 归一 → 合轴，顺序不可换**
 
-1. **补 1**：低 rank 入参/输出在 shape **最前面**补 1，拉齐到 maxRank（含入参+出参）。只能在 shape 最前面补 1，不允许在中间或末尾维度补 1
-2. **去 1**：对齐后，所有入参+出参在某轴都是 1 → squeeze 掉，消除废维度
+1. **补 1**：低 rank 入参/输出在 shape **最前面**补 1，拉齐到 maxRank（仅计当前广播点的入参和出参）。只能在 shape 最前面补 1，不允许在中间或末尾维度补 1
+2. **去 1**：对齐后，本组所有入参和出参在某轴都是 1 → squeeze 掉，消除废维度
 3. **归一**：去 1 后若 maximumBroShape 为空（全部均为标量），填 `(1,)`
 4. **合轴**：归一后从最后一维向前贪心合并相邻维。对候选组 [d..groupHighDim]（闭区间），每个入参/出参在组内的维度乘积必须为 **1**（整组广播）或等于**坐标系 maximumBroShape 在组内的乘积**（整组稠密）；组内部分维为 1、部分维稠密的混合模式不能合并。扩展失败时封闭当前组，从当前维重新开组
 

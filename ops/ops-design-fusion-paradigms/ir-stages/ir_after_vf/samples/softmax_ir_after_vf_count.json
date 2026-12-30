@@ -1,0 +1,164 @@
+{
+  "steps": [
+    {
+      "id": "S1",
+      "op": "ub_x[0, :td.h] = gm_x[row, :td.h]",
+      "reads": [],
+      "writes": [
+        "ub_x.0"
+      ]
+    },
+    {
+      "id": "S2",
+      "op": "maxv = ub_x[0, :td.h].max()",
+      "reads": [
+        "ub_x.0"
+      ],
+      "writes": []
+    },
+    {
+      "id": "S3",
+      "op": "vf_sub_exp(ub_exp, ub_x[0], maxv, td.h)",
+      "reads": [
+        "ub_x.0"
+      ],
+      "writes": [
+        "ub_exp"
+      ]
+    },
+    {
+      "id": "S4",
+      "op": "sumv = ub_exp[:td.h].sum()",
+      "reads": [
+        "ub_exp"
+      ],
+      "writes": []
+    },
+    {
+      "id": "S5",
+      "op": "vf_mul_scale(ub_y, ub_exp, scalev, td.h)",
+      "reads": [
+        "ub_exp"
+      ],
+      "writes": [
+        "ub_y"
+      ]
+    },
+    {
+      "id": "S6",
+      "op": "gm_y[row, :td.h] = ub_y[:td.h]",
+      "reads": [
+        "ub_y"
+      ],
+      "writes": []
+    },
+    {
+      "id": "S7",
+      "op": "ub_x[0, :td.h] = gm_x[row, :td.h]",
+      "reads": [],
+      "writes": [
+        "ub_x.0"
+      ]
+    },
+    {
+      "id": "S8",
+      "op": "maxv = ub_x[0, :td.h].max()",
+      "reads": [
+        "ub_x.0"
+      ],
+      "writes": []
+    },
+    {
+      "id": "S9",
+      "op": "vf_sub_exp(ub_exp, ub_x[0], maxv, td.h)",
+      "reads": [
+        "ub_x.0"
+      ],
+      "writes": [
+        "ub_exp"
+      ]
+    },
+    {
+      "id": "S10",
+      "op": "sumv = ub_exp[:td.h].sum()",
+      "reads": [
+        "ub_exp"
+      ],
+      "writes": []
+    },
+    {
+      "id": "S11",
+      "op": "vf_mul_scale(ub_y, ub_exp, scalev, td.h)",
+      "reads": [
+        "ub_exp"
+      ],
+      "writes": [
+        "ub_y"
+      ]
+    },
+    {
+      "id": "S12",
+      "op": "gm_y[row, :td.h] = ub_y[:td.h]",
+      "reads": [
+        "ub_y"
+      ],
+      "writes": []
+    },
+    {
+      "id": "S13",
+      "op": "ub_x[0, :td.h] = gm_x[row, :td.h]",
+      "reads": [],
+      "writes": [
+        "ub_x.0"
+      ]
+    },
+    {
+      "id": "S14",
+      "op": "maxv = ub_x[0, :td.h].max()",
+      "reads": [
+        "ub_x.0"
+      ],
+      "writes": []
+    },
+    {
+      "id": "S15",
+      "op": "vf_sub_exp(ub_exp, ub_x[0], maxv, td.h)",
+      "reads": [
+        "ub_x.0"
+      ],
+      "writes": [
+        "ub_exp"
+      ]
+    },
+    {
+      "id": "S16",
+      "op": "sumv = ub_exp[:td.h].sum()",
+      "reads": [
+        "ub_exp"
+      ],
+      "writes": []
+    },
+    {
+      "id": "S17",
+      "op": "vf_mul_scale(ub_y, ub_exp, scalev, td.h)",
+      "reads": [
+        "ub_exp"
+      ],
+      "writes": [
+        "ub_y"
+      ]
+    },
+    {
+      "id": "S18",
+      "op": "gm_y[row, :td.h] = ub_y[:td.h]",
+      "reads": [
+        "ub_y"
+      ],
+      "writes": []
+    }
+  ],
+  "pinned": [
+    "ub_x.0",
+    "ub_x.1"
+  ]
+}

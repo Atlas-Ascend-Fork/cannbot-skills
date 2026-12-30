@@ -13,6 +13,7 @@
 | [liveness-fusion.md](liveness-fusion.md) | value/index/key 等存活节点与物理 buffer 复用 | 分配临时空间、裁剪与融合 | L、P、alias、ping/pong、候选 |
 | [sync-model.md](sync-model.md) | RAW/WAR、阶段和跨核依赖 | 推导同步点和参与者 | inverse、merge、hist、lookback、barrier |
 | [compute-flow.md](compute-flow.md) | 各排序算法与不变量 | 推导排序主体 | insertion、two-stage、merge、radix |
+| [cross-sequence.md](cross-sequence.md) | 跨序列协作、全局位置与阶段间工作区交接 | 需要在行内排序之外计算全局排列时 | 跨行、多核排序、全局前缀、结果分发 |
 | [output-mapping.md](output-mapping.md) | 统一接口、名次区间与布局流程 | 生成 Sort、Argsort、TopK、KthValue | first_rank、output_length、transpose、keepdim |
 | [../source-map.md](../source-map.md) | 算法、Host 参数与 Kernel 的文件和函数导航 | 定位已选语言的具体实现 | 文件、函数、选路、模板 |
 

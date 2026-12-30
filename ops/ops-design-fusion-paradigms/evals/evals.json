@@ -1,0 +1,61 @@
+{
+  "skill_name": "ops-design-fusion-paradigms",
+  "eval_mode": "text",
+  "evals": [
+    {
+      "id": 1,
+      "title": "从切分结果构建计算流",
+      "config": {
+        "ascend_platforms": ["A2", "A3", "A5", "Kirin"]
+      },
+      "prompt": "请依据 ops-design-fusion-paradigms 回答。现有 ir_after_tiling.py，已能算出每个核的切分结果和尾块范围。现在要把每轮搬入、计算、搬出写成可执行的 IR，建立融合前的 UB 用量基线。应查哪一阶段的规则？请给出产物、应保留的上游内容和验证方法。只需文字说明。",
+      "expected_output": "定位到 ir-stages/ir_after_p0/，给出 ir_after_p0.py。保留数学 DAG、预处理、切分算法及依赖，按切分循环和尾块范围表达无 VF 的搬入、计算和搬出。说明如何根据具名 UB 实体的实际产生、消费及声明的双缓冲计算单核同时需求峰值 P0。使用 check_ir_after_p0.py 检查结构，另用算子验证文件核对结果与计数。",
+      "expectations": [],
+      "files": []
+    },
+    {
+      "id": 2,
+      "title": "数学 DAG 中的归约轴与数据计算",
+      "config": {
+        "ascend_platforms": ["A2", "A3", "A5", "Kirin"]
+      },
+      "prompt": "请依据 ops-design-fusion-paradigms 检视下面两行数学 DAG。x 和 z 均为形状 [B, N] 的浮点数组，b 为 [B]。逐行判断是否符合 C09，给出保持计算结果和输出形状的最小改写。\ns = np.sum(x + z, axis=x.ndim - 1)\ny = s + b",
+      "expected_output": "第一行包含加法和归约两个数学原语，第二行只有加法。可改为 t = x + z，s = np.sum(t, axis=x.ndim - 1)，y = s + b。允许等价的末轴写法。说明轴参数中的整数运算不单独计作数据计算，s 和 y 的形状均为 [B]。",
+      "expectations": [],
+      "files": []
+    },
+    {
+      "id": 3,
+      "title": "VF 融合后的中间值",
+      "config": {
+        "ascend_platforms": ["A2", "A3", "A5", "Kirin"]
+      },
+      "prompt": "请依据 ops-design-fusion-paradigms 检视一个已经选定的 VF 融合方案。原计算流为 t = x + y、u = t * scale、v = u + bias，三步合入同一条 VF 链。链结束后另一操作还要读取 t，v 是输出，u 没有其他消费者。实现只把 v 写回 UB。这个实现能否交付？请说明三个结果各应如何保存，以及如何核对融合后的 UB 峰值。已确定 t 只计算一次。",
+      "expected_output": "不能交付。t 有链外消费者，应在 VF 内保留供乘法使用的值并写回 UB，供链外操作读取。u 仅在链内消费，留在寄存器。v 作为输出写回 UB。结合实际读写和生命周期重新计数 P1，检查 P1 ≤ P0 + tol；不能由融合的操作数直接推断峰值下降量。",
+      "expectations": [],
+      "files": []
+    },
+    {
+      "id": 4,
+      "title": "同步保护的物理槽",
+      "config": {
+        "ascend_platforms": ["A2", "A3", "A5", "Kirin"]
+      },
+      "prompt": "请依据 ops-design-fusion-paradigms 检视以下同步方案。一个核有两个独立物理槽 A、B，循环按已有条件选择 dst，view 是 dst 的别名。每轮 MTE2 写 dst，Vector 读 view，二者都需要互斥保护。实现为 dst 和 view 分别申请一个固定 MutexID。请列出连续两轮分别选中 A、B 时，每次访问应该使用哪个 ID，并说明申请和释放的位置。",
+      "expected_output": "按物理槽分配 MutexID。第一轮 MTE2 写和 Vector 读均使用 A 的 ID，第二轮两次访问均使用 B 的 ID。view 与 dst 指向同一槽，共用该轮选中的 ID。每核每槽申请一次，各操作前后使用相应 ID 加锁和解锁，在该核完成相关访问后释放。沿用既有选槽条件。",
+      "expectations": [],
+      "files": []
+    },
+    {
+      "id": 5,
+      "title": "验证脚本的反例是否有效",
+      "config": {
+        "ascend_platforms": ["A2", "A3", "A5", "Kirin"]
+      },
+      "prompt": "请依据 ops-design-fusion-paradigms 评审一个切分校验。契约要求每块最多容纳 8 个元素，使用能容纳全部元素的最少块数。检查器对长度 16 调用被测函数两次，分别把返回的块数作为实际值和期望值。它还把源码注释里的“向上取整”改为“向下取整”，程序正常结束。这样的证据足够吗？给出一组最小补充用例、预期块数和一个可验证的反例。",
+      "expected_output": "两次调用同一被测实现无法独立验证块数，修改注释也未改变实际计算。按契约独立计算 ceil(n/8)，例如长度 16 应为 2 块，17 应为 3 块。将实际执行的向上取整表达式变异为向下取整，确认变异命中并执行，17 会错误得到 2 块，应由块数断言捕获。接受其他等价的非整除用例及有效变异。",
+      "expectations": [],
+      "files": []
+    }
+  ]
+}

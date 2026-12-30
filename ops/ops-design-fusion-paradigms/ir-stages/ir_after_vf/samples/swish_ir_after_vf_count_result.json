@@ -1,0 +1,150 @@
+{
+  "P": 3,
+  "peak_step": "S2",
+  "warnings": [],
+  "lower_bound_check": {
+    "P": 3,
+    "inputs": 0,
+    "outputs": 0,
+    "bound": 0,
+    "triggered": false,
+    "message": "通过（P=3 ≥ 输入0+输出0=0）"
+  },
+  "trace": [
+    {
+      "id": "S1",
+      "op": "ub_x[0, :td.h] = gm_x[row, :td.h]",
+      "before": [],
+      "during": [],
+      "after": [
+        "ub_x.0"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S2",
+      "op": "vf_swish(ub_y, ub_x[0], td.h)",
+      "before": [
+        "ub_x.0"
+      ],
+      "during": [
+        "ub_y"
+      ],
+      "after": [
+        "ub_y"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S3",
+      "op": "gm_y[row, :td.h] = ub_y[:td.h]",
+      "before": [
+        "ub_y"
+      ],
+      "during": [
+        "ub_y"
+      ],
+      "after": [],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S4",
+      "op": "ub_x[0, :td.h] = gm_x[row, :td.h]",
+      "before": [],
+      "during": [],
+      "after": [
+        "ub_x.0"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S5",
+      "op": "vf_swish(ub_y, ub_x[0], td.h)",
+      "before": [
+        "ub_x.0"
+      ],
+      "during": [
+        "ub_y"
+      ],
+      "after": [
+        "ub_y"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S6",
+      "op": "gm_y[row, :td.h] = ub_y[:td.h]",
+      "before": [
+        "ub_y"
+      ],
+      "during": [
+        "ub_y"
+      ],
+      "after": [],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S7",
+      "op": "ub_x[0, :td.h] = gm_x[row, :td.h]",
+      "before": [],
+      "during": [],
+      "after": [
+        "ub_x.0"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S8",
+      "op": "vf_swish(ub_y, ub_x[0], td.h)",
+      "before": [
+        "ub_x.0"
+      ],
+      "during": [
+        "ub_y"
+      ],
+      "after": [
+        "ub_y"
+      ],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    },
+    {
+      "id": "S9",
+      "op": "gm_y[row, :td.h] = ub_y[:td.h]",
+      "before": [
+        "ub_y"
+      ],
+      "during": [
+        "ub_y"
+      ],
+      "after": [],
+      "pinned": [
+        "ub_x.0",
+        "ub_x.1"
+      ]
+    }
+  ]
+}

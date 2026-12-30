@@ -27,6 +27,7 @@
 | 换行符     | `unit/test-line-endings.sh`                 | 全局 CRLF 检测                                                                                 |
 | 安装       | `unit/install/test-init-install.sh`         | init.sh 安装产物静态验证                                                                       |
 | 基础设施   | `unit/infra/test-gitcode-issue-workflow.sh` | GitCode 工作流 pytest 单元测试                                                                 |
+| 融合设计 | `unit/test-ops-design-fusion-paradigms.sh` | 公共闸门、各阶段 IR 校验器和跨阶段回归；Python 3.10+、NumPy，未安装 Fusion 插件时仅跳过插件集成用例 |
 | 进化诊断   | `unit/test-evolution-diagnosis-contract.sh` | Cube/FIXP/MTE1 事实、校验、检索与收益契约；Python 3.10+，可用 `EVOLUTION_TEST_PYTHON` 指定解释器，无 NPU/第三方依赖 |
 | 进化评测 | `unit/test-evolution-evaluation-contract.sh` | 多格式评测、质量阈值、产物检查与 ledger 一轮回放；Python 3.10+，无需 NPU |
 

@@ -1,0 +1,86 @@
+{
+  "steps": [
+    {
+      "id": "S1",
+      "op": "ub_x[0, :td.h] = gm_x[row, :td.h]",
+      "reads": [],
+      "writes": [
+        "ub_x.0"
+      ]
+    },
+    {
+      "id": "S2",
+      "op": "vf_swish(ub_y, ub_x[0], td.h)",
+      "reads": [
+        "ub_x.0"
+      ],
+      "writes": [
+        "ub_y"
+      ]
+    },
+    {
+      "id": "S3",
+      "op": "gm_y[row, :td.h] = ub_y[:td.h]",
+      "reads": [
+        "ub_y"
+      ],
+      "writes": []
+    },
+    {
+      "id": "S4",
+      "op": "ub_x[0, :td.h] = gm_x[row, :td.h]",
+      "reads": [],
+      "writes": [
+        "ub_x.0"
+      ]
+    },
+    {
+      "id": "S5",
+      "op": "vf_swish(ub_y, ub_x[0], td.h)",
+      "reads": [
+        "ub_x.0"
+      ],
+      "writes": [
+        "ub_y"
+      ]
+    },
+    {
+      "id": "S6",
+      "op": "gm_y[row, :td.h] = ub_y[:td.h]",
+      "reads": [
+        "ub_y"
+      ],
+      "writes": []
+    },
+    {
+      "id": "S7",
+      "op": "ub_x[0, :td.h] = gm_x[row, :td.h]",
+      "reads": [],
+      "writes": [
+        "ub_x.0"
+      ]
+    },
+    {
+      "id": "S8",
+      "op": "vf_swish(ub_y, ub_x[0], td.h)",
+      "reads": [
+        "ub_x.0"
+      ],
+      "writes": [
+        "ub_y"
+      ]
+    },
+    {
+      "id": "S9",
+      "op": "gm_y[row, :td.h] = ub_y[:td.h]",
+      "reads": [
+        "ub_y"
+      ],
+      "writes": []
+    }
+  ],
+  "pinned": [
+    "ub_x.0",
+    "ub_x.1"
+  ]
+}

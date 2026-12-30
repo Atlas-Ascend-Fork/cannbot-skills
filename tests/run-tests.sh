@@ -587,6 +587,10 @@ get_incremental_tests() {
             tests+="unit/test-model-infer-perf.sh:fast\n"
         fi
 
+        if [[ "${CHANGED_SKILLS[ops-design-fusion-paradigms]:-}" == "1" ]]; then
+            tests+="unit/test-ops-design-fusion-paradigms.sh:fast\n"
+        fi
+
         if [[ "${CHANGED_SKILLS[ascendc-cross-gen-migration]:-}" == "1" ]]; then
             tests+="unit/test-cross-gen-migration.sh:fast\n"
         fi
@@ -671,6 +675,7 @@ get_tests_for_category() {
             echo "unit/skills/test-content.sh:fast"
             echo "unit/skills/test-evals-required.sh:fast"
             echo "unit/test-model-infer-perf.sh:fast"
+            echo "unit/test-ops-design-fusion-paradigms.sh:fast"
             echo "unit/agents/test-structure.sh:fast"
             echo "unit/agents/test-content.sh:fast"
             echo "unit/teams/test-structure.sh:fast"

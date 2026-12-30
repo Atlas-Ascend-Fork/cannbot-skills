@@ -1,0 +1,214 @@
+{
+  "steps": [
+    {
+      "id": "S1",
+      "op": "ub_gamma[:td.h] = gm_gamma[:td.h]",
+      "reads": [],
+      "writes": [
+        "ub_gamma"
+      ]
+    },
+    {
+      "id": "S2",
+      "op": "ub_x[0, :td.h] = gm_x[row, :td.h]",
+      "reads": [],
+      "writes": [
+        "ub_x.0"
+      ]
+    },
+    {
+      "id": "S3",
+      "op": "ub_sq[:td.h] = ub_x[0, :td.h] * ub_x[0, :td.h]",
+      "reads": [
+        "ub_x.0",
+        "ub_x.0"
+      ],
+      "writes": [
+        "ub_sq"
+      ]
+    },
+    {
+      "id": "S4",
+      "op": "mean_sq = ub_sq[:td.h].sum() / td.h",
+      "reads": [
+        "ub_sq"
+      ],
+      "writes": []
+    },
+    {
+      "id": "S5",
+      "op": "ub_normed[:td.h] = ub_x[0, :td.h] * rstd",
+      "reads": [
+        "ub_x.0"
+      ],
+      "writes": [
+        "ub_normed"
+      ]
+    },
+    {
+      "id": "S6",
+      "op": "ub_scaled[:td.h] = ub_normed[:td.h] * ub_gamma[:td.h]",
+      "reads": [
+        "ub_normed",
+        "ub_gamma"
+      ],
+      "writes": [
+        "ub_scaled"
+      ]
+    },
+    {
+      "id": "S7",
+      "op": "ub_y[:td.h] = ub_scaled[:td.h]",
+      "reads": [
+        "ub_scaled"
+      ],
+      "writes": [
+        "ub_y"
+      ]
+    },
+    {
+      "id": "S8",
+      "op": "gm_y[row, :td.h] = ub_y[:td.h]",
+      "reads": [
+        "ub_y"
+      ],
+      "writes": []
+    },
+    {
+      "id": "S9",
+      "op": "ub_x[0, :td.h] = gm_x[row, :td.h]",
+      "reads": [],
+      "writes": [
+        "ub_x.0"
+      ]
+    },
+    {
+      "id": "S10",
+      "op": "ub_sq[:td.h] = ub_x[0, :td.h] * ub_x[0, :td.h]",
+      "reads": [
+        "ub_x.0",
+        "ub_x.0"
+      ],
+      "writes": [
+        "ub_sq"
+      ]
+    },
+    {
+      "id": "S11",
+      "op": "mean_sq = ub_sq[:td.h].sum() / td.h",
+      "reads": [
+        "ub_sq"
+      ],
+      "writes": []
+    },
+    {
+      "id": "S12",
+      "op": "ub_normed[:td.h] = ub_x[0, :td.h] * rstd",
+      "reads": [
+        "ub_x.0"
+      ],
+      "writes": [
+        "ub_normed"
+      ]
+    },
+    {
+      "id": "S13",
+      "op": "ub_scaled[:td.h] = ub_normed[:td.h] * ub_gamma[:td.h]",
+      "reads": [
+        "ub_normed",
+        "ub_gamma"
+      ],
+      "writes": [
+        "ub_scaled"
+      ]
+    },
+    {
+      "id": "S14",
+      "op": "ub_y[:td.h] = ub_scaled[:td.h]",
+      "reads": [
+        "ub_scaled"
+      ],
+      "writes": [
+        "ub_y"
+      ]
+    },
+    {
+      "id": "S15",
+      "op": "gm_y[row, :td.h] = ub_y[:td.h]",
+      "reads": [
+        "ub_y"
+      ],
+      "writes": []
+    },
+    {
+      "id": "S16",
+      "op": "ub_x[0, :td.h] = gm_x[row, :td.h]",
+      "reads": [],
+      "writes": [
+        "ub_x.0"
+      ]
+    },
+    {
+      "id": "S17",
+      "op": "ub_sq[:td.h] = ub_x[0, :td.h] * ub_x[0, :td.h]",
+      "reads": [
+        "ub_x.0",
+        "ub_x.0"
+      ],
+      "writes": [
+        "ub_sq"
+      ]
+    },
+    {
+      "id": "S18",
+      "op": "mean_sq = ub_sq[:td.h].sum() / td.h",
+      "reads": [
+        "ub_sq"
+      ],
+      "writes": []
+    },
+    {
+      "id": "S19",
+      "op": "ub_normed[:td.h] = ub_x[0, :td.h] * rstd",
+      "reads": [
+        "ub_x.0"
+      ],
+      "writes": [
+        "ub_normed"
+      ]
+    },
+    {
+      "id": "S20",
+      "op": "ub_scaled[:td.h] = ub_normed[:td.h] * ub_gamma[:td.h]",
+      "reads": [
+        "ub_normed",
+        "ub_gamma"
+      ],
+      "writes": [
+        "ub_scaled"
+      ]
+    },
+    {
+      "id": "S21",
+      "op": "ub_y[:td.h] = ub_scaled[:td.h]",
+      "reads": [
+        "ub_scaled"
+      ],
+      "writes": [
+        "ub_y"
+      ]
+    },
+    {
+      "id": "S22",
+      "op": "gm_y[row, :td.h] = ub_y[:td.h]",
+      "reads": [
+        "ub_y"
+      ],
+      "writes": []
+    }
+  ],
+  "pinned": [
+    "ub_x.0",
+    "ub_x.1"
+  ]
+}

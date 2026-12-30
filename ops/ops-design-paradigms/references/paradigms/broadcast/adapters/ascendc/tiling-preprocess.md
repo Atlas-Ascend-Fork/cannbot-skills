@@ -2,6 +2,8 @@
 
 > ub 切分前的预处理阶段
 
+归一化前，按[逐操作输入关系](../../generic/shape-preprocessing.md#逐操作核对输入关系与坐标系)核对当前广播点的操作数、分支与轴映射。
+
 ## 1 算子信息获取
 
 ### 1.1 平台信息获取
@@ -58,12 +60,13 @@ AscendC::Reg::Mul(regOCMin, regOCMin, fixedMinMul, mask);
 
 **Broadcast 场景特有校验**：
 
-输入预处理是每个 Broadcast 算子都要做的通用步骤。目标：将不同 shape 的入参和出参归一化，拉到同一个参照系 `maximumBroShape` 下。
+对公式中的每个广播点分别执行预处理。先按该操作的轴映射处理显式插轴，再将本组参与的操作数、中间值和输出归一到该广播点的 `maximumBroShape`。一个点的结果作为另一点的输入时，沿用其结果 shape，按消费操作重新确定坐标系。
 
 预处理产出三类 shape：
-- `maximumBroShape` — 坐标系，所有输入/输出的 broadcast 上界
-- `normalInputShapes` — 归一化后各输入 shape，与 maximumBroShape 同 rank
-- `normalOutputShapes` — 归一化后各输出 shape，与 maximumBroShape 同 rank，输出可能比坐标系小
+
+- `maximumBroShape` — 当前广播点参与输入和输出的 broadcast 上界
+- `normalInputShapes` — 本组归一化后各输入 shape，与 maximumBroShape 同 rank
+- `normalOutputShapes` — 本组归一化后各输出 shape，与 maximumBroShape 同 rank，输出可能比坐标系小
 
 ## 2 合轴
 
@@ -71,8 +74,8 @@ AscendC::Reg::Mul(regOCMin, regOCMin, fixedMinMul, mask);
 
 > 顺序：补 1 → 去 1 → 归一 → 合轴，**顺序不可换**
 
-(1) 补 1: 低 rank 入参/输出在 shape 最前面补 1，拉齐到 maxRank（含入参+出参）。**只能在 shape 最前面补 1**，不允许在中间或末尾维度补 1
-(2) 去 1: 对齐后，所有入参+出参在某轴都是 1 → squeeze 掉，消除废维度
+(1) 补 1: 低 rank 入参/输出在 shape 最前面补 1，拉齐到 maxRank（仅计当前广播点的入参和出参）。**只能在 shape 最前面补 1**，不允许在中间或末尾维度补 1
+(2) 去 1: 对齐后，本组所有入参和出参在某轴都是 1 → squeeze 掉，消除废维度
 (3) 归一: 去 1 后若 maximumBroShape 为空（全部均为标量），填 (1,)
 (4) 合轴: 归一后从最后一维向前贪心合并相邻维。对候选组 [d..groupHighDim]（闭区间），每个入参/出参在组内的维度乘积必须为 **1**（整组广播）或等于**坐标系 maximumBroShape 在组内的乘积**（整组稠密）；组内部分维为 1、部分维稠密的混合模式不能合并。扩展失败时封闭当前组，从当前维重新开组
 

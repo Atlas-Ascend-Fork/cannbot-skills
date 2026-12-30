@@ -1,0 +1,338 @@
+{
+  "steps": [
+    {
+      "id": "S1",
+      "op": "ub_x[0, :td.h] = gm_x[row, :td.h]",
+      "reads": [],
+      "writes": [
+        "ub_x.0"
+      ]
+    },
+    {
+      "id": "S2",
+      "op": "ub_x3[:td.h] = ub_x[0, :td.h] * ub_x[0, :td.h]",
+      "reads": [
+        "ub_x.0",
+        "ub_x.0"
+      ],
+      "writes": [
+        "ub_x3"
+      ]
+    },
+    {
+      "id": "S3",
+      "op": "ub_x3[:td.h] = ub_x3[:td.h] * ub_x[0, :td.h]",
+      "reads": [
+        "ub_x3",
+        "ub_x.0"
+      ],
+      "writes": [
+        "ub_x3"
+      ]
+    },
+    {
+      "id": "S4",
+      "op": "ub_coeff[:td.h] = COEFF * ub_x3[:td.h]",
+      "reads": [
+        "ub_x3"
+      ],
+      "writes": [
+        "ub_coeff"
+      ]
+    },
+    {
+      "id": "S5",
+      "op": "ub_inner[:td.h] = ub_x[0, :td.h] + ub_coeff[:td.h]",
+      "reads": [
+        "ub_x.0",
+        "ub_coeff"
+      ],
+      "writes": [
+        "ub_inner"
+      ]
+    },
+    {
+      "id": "S6",
+      "op": "ub_tanh_arg[:td.h] = SQRT_2_OVER_PI * ub_inner[:td.h]",
+      "reads": [
+        "ub_inner"
+      ],
+      "writes": [
+        "ub_tanh_arg"
+      ]
+    },
+    {
+      "id": "S7",
+      "op": "ub_tanh[:td.h] = np.tanh(ub_tanh_arg[:td.h])",
+      "reads": [
+        "ub_tanh_arg"
+      ],
+      "writes": [
+        "ub_tanh"
+      ]
+    },
+    {
+      "id": "S8",
+      "op": "ub_one_plus[:td.h] = 1.0 + ub_tanh[:td.h]",
+      "reads": [
+        "ub_tanh"
+      ],
+      "writes": [
+        "ub_one_plus"
+      ]
+    },
+    {
+      "id": "S9",
+      "op": "ub_half_x[:td.h] = 0.5 * ub_x[0, :td.h]",
+      "reads": [
+        "ub_x.0"
+      ],
+      "writes": [
+        "ub_half_x"
+      ]
+    },
+    {
+      "id": "S10",
+      "op": "ub_y[:td.h] = ub_half_x[:td.h] * ub_one_plus[:td.h]",
+      "reads": [
+        "ub_half_x",
+        "ub_one_plus"
+      ],
+      "writes": [
+        "ub_y"
+      ]
+    },
+    {
+      "id": "S11",
+      "op": "gm_y[row, :td.h] = ub_y[:td.h]",
+      "reads": [
+        "ub_y"
+      ],
+      "writes": []
+    },
+    {
+      "id": "S12",
+      "op": "ub_x[0, :td.h] = gm_x[row, :td.h]",
+      "reads": [],
+      "writes": [
+        "ub_x.0"
+      ]
+    },
+    {
+      "id": "S13",
+      "op": "ub_x3[:td.h] = ub_x[0, :td.h] * ub_x[0, :td.h]",
+      "reads": [
+        "ub_x.0",
+        "ub_x.0"
+      ],
+      "writes": [
+        "ub_x3"
+      ]
+    },
+    {
+      "id": "S14",
+      "op": "ub_x3[:td.h] = ub_x3[:td.h] * ub_x[0, :td.h]",
+      "reads": [
+        "ub_x3",
+        "ub_x.0"
+      ],
+      "writes": [
+        "ub_x3"
+      ]
+    },
+    {
+      "id": "S15",
+      "op": "ub_coeff[:td.h] = COEFF * ub_x3[:td.h]",
+      "reads": [
+        "ub_x3"
+      ],
+      "writes": [
+        "ub_coeff"
+      ]
+    },
+    {
+      "id": "S16",
+      "op": "ub_inner[:td.h] = ub_x[0, :td.h] + ub_coeff[:td.h]",
+      "reads": [
+        "ub_x.0",
+        "ub_coeff"
+      ],
+      "writes": [
+        "ub_inner"
+      ]
+    },
+    {
+      "id": "S17",
+      "op": "ub_tanh_arg[:td.h] = SQRT_2_OVER_PI * ub_inner[:td.h]",
+      "reads": [
+        "ub_inner"
+      ],
+      "writes": [
+        "ub_tanh_arg"
+      ]
+    },
+    {
+      "id": "S18",
+      "op": "ub_tanh[:td.h] = np.tanh(ub_tanh_arg[:td.h])",
+      "reads": [
+        "ub_tanh_arg"
+      ],
+      "writes": [
+        "ub_tanh"
+      ]
+    },
+    {
+      "id": "S19",
+      "op": "ub_one_plus[:td.h] = 1.0 + ub_tanh[:td.h]",
+      "reads": [
+        "ub_tanh"
+      ],
+      "writes": [
+        "ub_one_plus"
+      ]
+    },
+    {
+      "id": "S20",
+      "op": "ub_half_x[:td.h] = 0.5 * ub_x[0, :td.h]",
+      "reads": [
+        "ub_x.0"
+      ],
+      "writes": [
+        "ub_half_x"
+      ]
+    },
+    {
+      "id": "S21",
+      "op": "ub_y[:td.h] = ub_half_x[:td.h] * ub_one_plus[:td.h]",
+      "reads": [
+        "ub_half_x",
+        "ub_one_plus"
+      ],
+      "writes": [
+        "ub_y"
+      ]
+    },
+    {
+      "id": "S22",
+      "op": "gm_y[row, :td.h] = ub_y[:td.h]",
+      "reads": [
+        "ub_y"
+      ],
+      "writes": []
+    },
+    {
+      "id": "S23",
+      "op": "ub_x[0, :td.h] = gm_x[row, :td.h]",
+      "reads": [],
+      "writes": [
+        "ub_x.0"
+      ]
+    },
+    {
+      "id": "S24",
+      "op": "ub_x3[:td.h] = ub_x[0, :td.h] * ub_x[0, :td.h]",
+      "reads": [
+        "ub_x.0",
+        "ub_x.0"
+      ],
+      "writes": [
+        "ub_x3"
+      ]
+    },
+    {
+      "id": "S25",
+      "op": "ub_x3[:td.h] = ub_x3[:td.h] * ub_x[0, :td.h]",
+      "reads": [
+        "ub_x3",
+        "ub_x.0"
+      ],
+      "writes": [
+        "ub_x3"
+      ]
+    },
+    {
+      "id": "S26",
+      "op": "ub_coeff[:td.h] = COEFF * ub_x3[:td.h]",
+      "reads": [
+        "ub_x3"
+      ],
+      "writes": [
+        "ub_coeff"
+      ]
+    },
+    {
+      "id": "S27",
+      "op": "ub_inner[:td.h] = ub_x[0, :td.h] + ub_coeff[:td.h]",
+      "reads": [
+        "ub_x.0",
+        "ub_coeff"
+      ],
+      "writes": [
+        "ub_inner"
+      ]
+    },
+    {
+      "id": "S28",
+      "op": "ub_tanh_arg[:td.h] = SQRT_2_OVER_PI * ub_inner[:td.h]",
+      "reads": [
+        "ub_inner"
+      ],
+      "writes": [
+        "ub_tanh_arg"
+      ]
+    },
+    {
+      "id": "S29",
+      "op": "ub_tanh[:td.h] = np.tanh(ub_tanh_arg[:td.h])",
+      "reads": [
+        "ub_tanh_arg"
+      ],
+      "writes": [
+        "ub_tanh"
+      ]
+    },
+    {
+      "id": "S30",
+      "op": "ub_one_plus[:td.h] = 1.0 + ub_tanh[:td.h]",
+      "reads": [
+        "ub_tanh"
+      ],
+      "writes": [
+        "ub_one_plus"
+      ]
+    },
+    {
+      "id": "S31",
+      "op": "ub_half_x[:td.h] = 0.5 * ub_x[0, :td.h]",
+      "reads": [
+        "ub_x.0"
+      ],
+      "writes": [
+        "ub_half_x"
+      ]
+    },
+    {
+      "id": "S32",
+      "op": "ub_y[:td.h] = ub_half_x[:td.h] * ub_one_plus[:td.h]",
+      "reads": [
+        "ub_half_x",
+        "ub_one_plus"
+      ],
+      "writes": [
+        "ub_y"
+      ]
+    },
+    {
+      "id": "S33",
+      "op": "gm_y[row, :td.h] = ub_y[:td.h]",
+      "reads": [
+        "ub_y"
+      ],
+      "writes": []
+    }
+  ],
+  "pinned": [
+    "ub_x.0",
+    "ub_x.1"
+  ]
+}
