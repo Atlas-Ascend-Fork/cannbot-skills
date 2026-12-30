@@ -24,6 +24,7 @@
 | HOST-6 | Tiling 的容量与循环预算必须按 Kernel 实际计算 dtype 推导 | Tiling设计 | 高 | [适用: Host] |
 | HOST-7 | L2_DFX_PHASE_1/2 宏的接口名与参数列表必须与函数签名一致 | 编码规范 | 中 | [适用: Host] |
 | HOST-8 | 整型转 float32 等浮点类型前必须检查精度损失与取值范围 | 数值安全 | 高 | [适用: Host] |
+| HOST-9 | Host Tiling 定长数组写入必须证明容量覆盖所有动态维度 | 内存安全 | 高 | [适用: Host] |
 
 ---
 
@@ -686,3 +687,59 @@ float f = static_cast<float>(value);
 **步骤3 — 判定**：转换前无值域/精度校验且存在可合法触发丢精度/溢出的路径 → FAIL/HIGH；需转浮点但已校验范围/精度或已证明结果一致 → PASS；缺少输入范围证据 → SUSPICIOUS/MED。
 
 **步骤4 — 意见输出**：`problem_desc` 写明转换表达式、被转换的整型语义、代入的边界值与精确/实际结果；`fix_suggestion` 优先给出整数等价写法（如 `CeilDiv`），确需浮点时给出范围/精度校验代码。
+
+---
+
+## HOST-9: Host Tiling 定长数组写入必须证明容量覆盖所有动态维度
+
+**严重级别**：高
+
+### 问题描述
+
+Host Tiling 中的固定数组、`std::array`、固定 `resize` 的 vector 以及 TilingData 定长数组，其写入下标和循环上界必须在首次写入前证明不超过容量。`shapeInfo_.dim`、`permSize`、`GetDimNum()` 及其派生值都可能受输入 shape 影响，不能直接作为定长数组的写入上界。
+
+本条同时检查被调用函数继续写入同一数组的路径。对 `NDDMA_MAX_DIM_NUM` 等容量常量，必须比较简化后的有效维数，而不是只比较原始 rank。合法的高维输入存在独立模板或 TilingKey 路径时，不能通过把支持范围收窄为数组容量来替代路径保护。
+
+### 错误示例
+
+```cpp
+constexpr int64_t NDDMA_MAX_DIM_NUM = 5;
+int64_t expandedPerm_[NDDMA_MAX_DIM_NUM];
+
+void Expand(int64_t dim)
+{
+    for (int64_t i = 0; i < dim; ++i) {
+        expandedPerm_[i] = perm_[i];
+    }
+}
+```
+
+当 `dim` 为 6～8 时，合法输入会在 Host 侧写出数组边界。
+
+### 正确示例
+
+```cpp
+if (shapeInfo_.dim <= NDDMA_MAX_DIM_NUM) {
+    NDDMADimExpand();
+    GetInUbShapeInfo();
+    GetIntervalInfo();
+}
+```
+
+保护条件必须覆盖所有依赖五维数组的后续计算。若高维路径使用其他字段，仍需沿 TilingKey 和 Kernel 消费路径确认这些字段足以闭合该路径。
+
+### 注意事项
+
+1. 先检查数组声明和容量，再检查每个写入点。后续的 rank 或 shape 校验不能修复已经发生的越界写入。
+2. `RemoveAxis`、`MergeAxis` 或其他 shape 简化操作之后，应使用实际参与写入的有效维数进行比较。
+3. 不能把合法 rank 6～8 输入直接改成失败路径。需要确认算子契约、TilingKey 和对应 Kernel 是否提供其他实现。
+4. `RED-2` 负责实际数组访问越界，本条负责 Host Tiling 的定长数组与动态维度容量闭环。同一越界问题以 `RED-2` 为主结论时，本条作为 Host 专项依据，不重复计数。
+
+### 专属检视方法
+
+1. 列出当前类和 TilingData 中所有固定容量数组，记录数组名、容量常量、声明文件和用途。
+2. 搜索这些数组的全部写入点，记录下标表达式、循环上界、调用函数和保护条件。
+3. 沿调用链展开写入函数及其后续消费者，证明每条可达路径都满足 `index < capacity`。
+4. 对 `shapeInfo_.dim`、`permSize`、`GetDimNum()` 及派生计数分别构造边界值，至少覆盖容量、容量加一和算子声明的最大合法值。
+5. 对高维路径核对 BIG_DIM、SMALL_SHAPE 或其他模板分支，确认跳过的定长数组不会被后续路径读取。
+6. 只有找到位于首次写入前、保护同一个实际变量的上游校验时，才能将该路径作为有效防御证据。
