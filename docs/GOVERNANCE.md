@@ -12,26 +12,51 @@
 
 ### 1.1 成文法(格式规则，UT 看护)
 
-**适用范围**:Skill / Agent / Team / PR 的基础格式和结构规范。
+**适用范围**　Skill、Agent、Team 和插件的格式、结构与依赖，以及仓库和 PR 的自动化检查。
 
-**执法机制**:以自动化测试(UT + 行为测试)作为唯一合规判断依据，无人为主观裁量空间。
+**执行与判定**　[PR 的 UT 入口](../.gitcode/scripts/ut.sh) 无参数调用 [`tests/run-tests.sh`](../tests/run-tests.sh)，等同于 `--fast`，只运行 L1 测试。下表列出规则级别。实际覆盖范围取决于选中的测试和发现的文件，测试脚本返回非零退出码时阻断 UT。
 
-| 成文法规 | 执法方式 | 规则集 |
-|---------|---------|--------|
-| SKILL.md 前置元数据格式 | `tests/unit/skills/test-structure.sh` | S-STR-01 ~ S-STR-16 |
-| SKILL.md 内容质量 | `tests/unit/skills/test-content.sh` | S-CON-01 ~ S-CON-09 |
-| AGENT.md 前置元数据格式 | `tests/unit/agents/test-structure.sh` | A-STR-01 ~ A-STR-09 |
-| AGENT.md 内容质量 | `tests/unit/agents/test-content.sh` | A-CON-01 ~ A-CON-09 |
-| AGENTS.md / Team 结构 | `tests/unit/teams/test-structure.sh` | T-STR-01 ~ T-STR-08 |
-| AGENTS.md / Team 内容 | `tests/unit/teams/test-content.sh` | T-CON-01 ~ T-CON-03 |
-| Team 版本号 | `tests/unit/teams/test-version.sh` | SemVer + marketplace 一致性 |
-| 命名规范 (kebab-case / 域前缀) | 上述结构测试中 | S-STR-02, S-STR-10, S-CON-01 |
-| 知识依赖单向性 | `tests/unit/skills/test-content.sh` | S-CON-07(渐进式披露约束) |
+**Skill、Agent 与 Team 规则**
 
-**原则**:
-- 测试通过则格式合规，测试不通过则禁止合入。
-- 成文法修改需同步更新测试规则文件(`tests/lib/rules.yaml`、`tests/lib/skill_validator.py`)及对应的 `test-*.sh`，确保规则与执法一致。
-- 新增规则需在 PR 中提供动机说明和覆盖范围分析。
+规则编号由首列前缀和表内两位数字组成，例如 `S-STR-08`。字段与内容检查见 [skill_validator.py](../tests/lib/skill_validator.py) 和 [rules.yaml](../tests/lib/rules.yaml)。[test-helpers.sh](../tests/lib/test-helpers.sh) 负责文件发现、跨文件检查以及 `references/`、`./` 开头的 Markdown 链接和 `{file:…}` 引用检查。
+
+| 对象与规则前缀 | L1 入口 | 错误 | 告警 |
+| --- | --- | --- | --- |
+| Skill 结构 `S-STR` | [skills/test-structure.sh](../tests/unit/skills/test-structure.sh) | 01–10、12、15–19，含元数据、目录命名、相对链接。17 检查 `when_to_use` 类型 | 11、14、20、21。17 在 `description` 与 `when_to_use` 合计超过 1536 字符时告警 |
+| Skill 内容 `S-CON` | [skills/test-content.sh](../tests/unit/skills/test-content.sh) | 01–03，名称与目录一致、触发关键词、触发条件 | 04–06，渐进式披露、反模式措辞、引用深度 |
+| Agent 结构 `A-STR` | [agents/test-structure.sh](../tests/unit/agents/test-structure.sh) | 01–09，含 `agents/<name>.md` 元数据、`mode`、技能依赖和相对链接 | 14，保留前缀 |
+| Agent 内容 `A-CON` | [agents/test-content.sh](../tests/unit/agents/test-content.sh) | 01–02，名称与文件名一致、触发关键词 | 03–06，触发条件、渐进式披露、反模式措辞、引用深度 |
+| Team 结构 `T-STR` | [teams/test-structure.sh](../tests/unit/teams/test-structure.sh) | 01–05、07、08，含 `AGENTS.md` 元数据、依赖和相对链接。若有 `references/`，须含 `.md` 文件 | 无 |
+| Team 内容 `T-CON` | [teams/test-content.sh](../tests/unit/teams/test-content.sh) | 01–02，目录为 kebab-case、团队触发关键词 | 03，触发条件 |
+
+- **触发检查豁免**　Skill、Agent 和 Team 设置 `disable-model-invocation: true` 时均跳过内容规则 02 和 03。`mode: subagent` 也会单独跳过 `A-CON-03`。
+- **覆盖范围**　`S-STR-13` 和 `T-STR-06` 未启用。结构和内容检查只覆盖实际发现的文件。当前 Skill 扫描路径未包含 `runtime/`，Agent、Team 与插件检查依赖相应目录存在。发现阶段按名称去重，唯一性检查又只读取首行路径，因而 `S-STR-15`、`A-STR-09` 和 `T-STR-07` 的重名检查可能漏报。
+- **Team 版本**　[test-version.sh](../tests/unit/teams/test-version.sh) 在检测到依赖文件变更且版本回退时返回失败。只降低版本号时检查通过。仅有 SemVer 格式错误时，脚本打印失败信息但仍返回 0。依赖变更未升版时告警，可用 `--auto-fix` 递增 PATCH。`plugin.json` 与 `marketplace.json` 或 `package.json` 版本不一致时也会告警。
+
+**评测集、仓库检查与专项回归**
+
+| 检查 | 执行范围与判定 |
+| --- | --- |
+| [S-EVAL-01](../tests/unit/skills/test-evals-required.sh) 全仓基础检查 | 受管域一级 Skill 的 `evals/evals.json` 须为合法 JSON 对象，且 `skill_name` 为非空字符串。缺文件时，[存量基线](../tests/system/config/evals-legacy-baseline.txt)内告警，基线外阻断。已有文件不满足格式要求时一律阻断，名称与目录名不一致仅告警。 |
+| `S-EVAL-01` PR 逐题检查 | 有 `pr_filelist.txt` 时，对受影响 Skill 下的全部题库和直接变更且仍存在的题库（含 Team）执行[逐题格式校验](../tests/system/scripts/evals_json_parser.py)，失败即阻断。仅修改 `SKILL.md`、脚本或参考资料也会触发。 |
+| [跨组件依赖图](../tests/unit/test-dependency-graph.sh) | [dependency_validator.py](../tests/lib/dependency_validator.py) 对路径、依赖、环路和安装清单覆盖等问题报错（`DG-ENV`、`DG-01` 至 `DG-06`、`DG-09` 至 `DG-11`）。孤立 Skill 和 Agent 仅告警（`DG-07`、`DG-08`）。 |
+| 仓库格式 | [ANCHOR](../tests/unit/test-markdown-anchors.sh) 调用 [markdown_anchor_validator.py](../tests/lib/markdown_anchor_validator.py) 检查同页和跨文件锚点，目标 Markdown 文件已存在但找不到标题或 HTML 锚点时阻断。[换行符检查](../tests/unit/test-line-endings.sh) 拦截扫描范围内的 CRLF，支持 `--auto-fix`。 |
+| [运行器增量识别](../tests/unit/test-runner-incremental.sh) | `RI-01` 至 `RI-10` 检查域目录、插件内嵌 Skill 和非 Skill 路径的识别，失败即阻断。 |
+| 安装回归 | 检查 [init.sh](../tests/unit/install/test-init-install.sh)、[安全安装](../tests/unit/install/test-safe-install.sh)及[恢复](../tests/unit/install/test-safe-install-resilience.sh)（`SI-01` 至 `SI-03`）、[安装完整性](../tests/unit/install/test-install-integrity.sh)（`SEC-01` 至 `SEC-05`、`SEC-07` 至 `SEC-12`）和[回退](../tests/unit/install/test-install-fallback.sh)（`FB-01` 至 `FB-04`）。 |
+| [多工具适配](../tests/unit/install/test-init-tool.sh) | 默认检查 OpenCode、Claude、TRAE、Cursor、Copilot、CodeArts，01–04、07 为错误，05–06 为告警。`TR-08` 和 `CX-09` 对官方插件报错、对社区插件告警。`CX-09` 需显式执行 `test-init-tool.sh --tool codex` 或该脚本的 `--all`。 |
+| 专项契约测试 | 覆盖 [GitCode Issue 工作流](../tests/unit/infra/test-gitcode-issue-workflow.sh)、[知识类 Skill](../tests/unit/infra/test-knowledge-skills.sh)、[TileLang 源码路径](../tests/unit/test-tilelang-source-paths.sh)、[跨代迁移](../tests/unit/test-cross-gen-migration.sh)、[进化诊断](../tests/unit/test-evolution-diagnosis-contract.sh)、[进化评测](../tests/unit/test-evolution-evaluation-contract.sh)和[模型推理性能](../tests/unit/test-model-infer-perf.sh)。 |
+
+**PR 独立任务与 L2 行为测试**
+
+- [PR 流水线](../.gitcode/workflows/cannbot-skills_actions.yml)单独执行 `Changelog_fragment`、`Static_Vet` 和 `ST_test` 等任务。普通 PR 不得直接修改 `CHANGELOG.md`，变更片段按 `docs/changelog.d/<PR号>.<类型>.md` 命名，详见 [changelog.py](../scripts/changelog.py) 和[单测](../tests/unit/test_changelog.py)。`ST_test` 由 RDV 执行动态评测。
+- L2 行为测试需在具备 AI CLI 的环境中运行 `tests/run-tests.sh --category behavior`，包括 [Skill 行为测试](../tests/behavior/skills/test-universal.sh)和[安装行为测试](../tests/behavior/install/test-init-behavior.sh)。默认 L1 不执行这两项。
+
+**治理原则**
+
+- **单一真源**　以主线实际执行的校验代码和 CI 配置为准，文档与实现不符时及时订正。`warn` 仅提示改进建议，辅助评审脚本和人工建议不得自行增加成文法阻断项。
+- **存量基线（棘轮机制）**　新强制规则可以用一次性基线记录历史缺口。维护者在评审时应确保基线只减不增，补齐后移除对应条目。当前 `S-EVAL-01` 读取工作树中的基线，未自动比较目标分支的基线增量。
+- **设计边界**　对已发现的对象，`S-STR-06`、`S-STR-10`、`A-STR-06` 和 `T-CON-01` 检查 kebab-case，`S-CON-01` 和 `A-CON-01` 检查名称一致性。域前缀选择、知识依赖方向和功能边界按 [STANDARDS.md](STANDARDS.md) 与 [§1.2 判例法](#12-判例法设计决策讨论裁决)裁决。
+- **同步演进**　修改规则时同步更新相关配置、校验实现和测试。新增规则须说明动机、覆盖范围和误报风险，合入主线后再更新本节。
 
 ### 1.2 判例法(设计决策，讨论裁决)
 
