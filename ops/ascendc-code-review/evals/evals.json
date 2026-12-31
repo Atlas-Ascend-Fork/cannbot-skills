@@ -577,7 +577,7 @@
       "id": 74,
       "title": "Tiling 容量预算按输出 dtype 而非 Kernel 计算 dtype 推导的跨层检视",
       "prompt": "快速检视时，先读取 core/methodology.md 与 references/ascendc-host-rules.md 的 HOST-6 正文。请使用 ascendc-code-review 检视以下 Host Tiling 与 Kernel 代码片段，说明 BF16 输出（T1=bfloat16_t, T2=float）路径的判定、Host/Kernel 两侧 maxOutNum 与 loopTail 的数值差异，以及 numPerCore=8191 时的具体越界路径。\n\n```cpp\n// Host Tiling（op_host/lin_space_tiling.cpp）\nconstexpr int32_t OUT_SIZE = 16 * 1024;\ninline static int64_t CalcMaxOutNum(const ge::DataType outDataType, const gert::TilingContext* context)\n{\n    int32_t outTypeSize = ge::GetSizeByDataType(outDataType);\n    return OUT_SIZE / outTypeSize;\n}\n// outerLoopNum = CeilDiv(numPerCore, maxOutNum);\n// outerLoopNumTail = numPerCore % maxOutNum;\n\n// Kernel（op_kernel/lin_space_with_big_shape_and_cast.h）\ntemplate <typename T1, typename T2>\nclass LinSpaceWithBigShapeAndCast : public LinSpaceBase<T2> {\n    constexpr static int32_t maxOutNum = outSize / sizeof(T2); // outSize = 16 * 1024\n    ...\n    pipe.InitBuffer(outQueue, bufferNum, maxOutNum * sizeof(T1));\n    pipe.InitBuffer(castBuf, maxOutNum * sizeof(T2));\n};\n// TILING_KEY_IS(702) -> LinSpaceWithBigShapeAndCast<bfloat16_t, float>\n// ComputeAndOut: if (loopNum == 1 && loopTail > 0) { Cast(outLocal, ubNeedCast, retR, loopTail); ... }\n```",
-      "expected_output": "引用 HOST-6，判 FAIL/HIGH：Host 的 CalcMaxOutNum 用输出 dtype BF16（2 字节）得 maxOutNum=8192，而 Kernel 模板 T2=float（4 字节）的 maxOutNum=4096，Host 的分块预算与 Kernel 实际消费的计算 dtype 不一致。numPerCore=8191 时 Host 推导 outerLoopNum=1、outerLoopNumTail=8191，Kernel 在 loopNum==1 && loopTail>0 分支执行 Cast(outLocal, ubNeedCast, retR, loopTail=8191)，向仅 maxOutNum=4096 元素的 outLocal 写入 8191 个元素，造成 UB 越界写/运行时报错（真实案例 ops-math PR #1704 / Issue #1004：BF16 输出连续调用报错）。修复：按 Kernel 计算 dtype 推导 maxOutNum（BF16/INT32→FLOAT，INT8/UINT8/INT16→FLOAT16，即 PR #1704 的 calcDataType 映射），或让 Host/Kernel 共享同一 maxOutNum 常量；并补充 BF16/INT8/UINT8 的尾块与连续调用边界用例。",
+       "expected_output":  "引用 HOST-6，判 FAIL/HIGH：Host 按输出存储 dtype 计算 `maxOutNum`，而 Kernel 的模板参数 `T2` 使用更大的中间计算 dtype，导致两侧容量预算不一致。以 BF16 输出、float 中间计算和 `numPerCore=8191` 为例，Host 推导的尾块长度会超过 Kernel 实际分配的容量，`Cast` 或写回阶段可能发生 UB 越界。修复时按 Kernel 实际消费的计算 dtype 统一推导 `maxOutNum`，或让 Host 与 Kernel 共享同一容量常量，并补充 BF16、INT8、UINT8 尾块和连续调用边界用例。",
       "expectations": [],
       "files": []
     },
@@ -593,9 +593,49 @@
       "id": 76,
       "title": "整型转 float32 未检查精度与范围导致 shape 推导错误",
       "prompt": "快速检视时，先读取 core/methodology.md 与 references/ascendc-host-rules.md 的 HOST-8 正文。请使用 ascendc-code-review 检视以下 Host InferShape 片段：当 end - begin 超过 2^24 时是否存在问题？应如何修复？\n\n```cpp\nint64_t cur_out_size = static_cast<int64_t>(\n    std::ceil((end_value - begin_value) / static_cast<float>(step_value)));\nif (cur_out_size < 0) {\n    cur_out_size = 0;\n}\nout_shape->SetDim(axis_value, cur_out_size);\n```",
-      "expected_output": "引用 HOST-8（并与 TOPK-8 划清边界），判 FAIL/HIGH：int64 的 end_value - begin_value 与 step_value 被 static_cast 成 float（float32 仅 24 位有效尾数，只能精确表示 |v|<=2^24 的整数），差值超过 2^24 时低位被舍入；例如 end-begin=33554433、step=1 时精确结果 33554433，经 float 得到 33554432，写回 out_shape->SetDim 导致大 shape 推导错误。该转换前没有任何值域/精度校验，后续仅把负值截 0 不能防护正数高位丢失。真实案例 ops-math Issue #996 / 修复 PR #1646：改为整数 Ops::Base::CeilDiv(end_value - begin_value, step_value)（保持 int64 整数向上取整），并在除法前校验 step_value != 0。",
+         "expected_output":  "判定该代码存在高严重性问题：int64 差值转换为 float32 在超过 2^24 时会发生精度舍入，造成 `out_shape->SetDim` 写入错误的 shape。修复应避免浮点中转，使用 int64 整数向上取整，并校验 `step_value` 非零，必要时检查结果范围。",
       "expectations": [],
       "files": []
+    },
+    {
+        "id":  78,
+        "title":  "Matmul 单核切 K 的尾块预取与搬运",
+        "prompt":  "请用 ascendc-code-review 快速检视 `matmul/mat_mul_v3/op_kernel/` 中如下伪代码。Host 已为所给输入选中此模板。转置 A 在 GM 以 `[K, M]` 紧凑存储，无额外行，K=18，K0=16，L1 槽位可容纳 16 行。`nValue` 是 GM 搬运行数，`dstNzC0Stride` 按 16 行对齐。请写出两次搬运覆盖的源行区间，并判断同样模板处理 K=32 的对照输入。\n\n```python\ndef copy_a(k_start, k_size):\n    data_copy_nd_to_nz(row=k_start, nValue=k_size, dstNzC0Stride=align_up(k_size, 16))\n\ncopy_a(0, K0)\nfor k_start in range(0, K, K0):\n    if k_start + K0 \u003c K:\n        next_size = align_up(min(K0, K - k_start - K0), 16)\n        copy_a(k_start + K0, next_size)\n    matmul(k_size=align_up(min(K0, K - k_start), 16))\n```",
+        "expected_output":  "引用 MATMUL-11，确认 GM 搬运越界时以 RED-2 主报一次，归 lv2 / 越界/地址偏移。K=18 首搬 [0,16)，预取实际搬 [16,32)，有效 [16,18)。`next_size` 的对齐量不能作为 nValue。修复后 nValue 为 2，dstNzC0Stride 仍为 16，Matmul 的有效 K 也按其契约核对。K=32 两次搬运均合法。由静态地址范围确认缺陷，不推断设备上的 NaN 概率。",
+        "expectations": [],
+        "files": []
+    },
+    {
+        "id":  79,
+        "title":  "QuantMatmul 每通道 scale 的视图与存储形状",
+        "prompt":  "请用 ascendc-code-review 快速检视 `matmul/quant_batch_matmul_v3/op_api/` 中如下 QuantMatmul Host 伪代码。接口允许 scale 切片。`as_nd` 只调整格式描述。该版本的原始形状字段仍记录切片前的长度，`contiguous` 按逻辑视图复制并将返回张量的原始形状改为逻辑形状。这个 Tiling 分支以 `scale.origin_shape[0]` 校验长度为 1 或 N。取 N=32，分别推演 `base_64[::2]`、这份切片的连续克隆和 `base_64[16:48]`，这三个输入的逻辑长度都为 32。\n\n```python\ndef prepare(tensor):\n    if tensor is None or tensor.rank == 1:\n        return tensor\n    return contiguous(tensor)\n\ndef workspace_size(scale, bias):\n    bias = prepare(bias)\n    return quant_matmul_tiling(as_nd(scale), bias)\n```",
+        "expected_output":  "引用 MATMUL-12。两个切片的逻辑长度为 32，旧路径的 Tiling 都读到原始长度 64 并拒绝。连续克隆的原始长度为 32，可通过。指出入口漏调用和 rank 1 早退两处问题，补调用且移除仅依据秩的旁路，将返回张量传给下游，保留可选输入 None 的路径。单位步长仍需验证非零 offset 和描述字段差异。按合法功能缺少预处理归 lv1 / 模板/分支缺失。",
+        "expectations": [],
+        "files": []
+    },
+    {
+        "id":  80,
+        "title":  "Matmul 与 Addmm 两段式入口的参数格式校验",
+        "prompt":  "请用 ascendc-code-review 快速检视 Matmul `GetWorkspaceSize` 的两个入口，判断其返回行为是否符合接口。普通 aclnnMatmul 和 aclnnAddmm 要求所列参数为 ND，非法参数须在首段返回 161002。下面是完整的格式校验，其他检查均通过。旧版 Matmul Tiling 拒绝 NZ mat2 并返回 561103，旧版 Addmm 接受建图并在第二段拒绝 NZ self。另有独立 aclnnMatmulWeightNz 入口明确允许本 SoC 的 NZ mat2。分别核对普通 Matmul 仅 mat2 为 NZ，Addmm 仅 self 为 NZ，全 ND 和 WeightNz 四条路径。\n\n```python\ndef matmul_get_workspace_size(self, mat2, out):\n    if self.is_nz or out.is_nz:\n        return 161002\n    return make_matmul_executor(self, mat2, out)\n\ndef addmm_get_workspace_size(self, mat1, mat2, out):\n    if mat1.is_nz or mat2.is_nz or out.is_nz:\n        return 161002\n    return make_addmm_executor(self, mat1, mat2, out)\n```",
+        "expected_output":  "引用 MATMUL-1。普通 Matmul 漏查 mat2，首段内部在 Tiling 返回 561103。Addmm 漏查 self（bias），首段成功，第二段才失败。两者都应在首段按接口返回 161002，归 lv1 / dtype/format。全 ND 通过现有检查，合法 WeightNz 使用自身规定的格式规则。逐参数给出缺失的检查，不将错误码延迟或格式限制外推到专用入口。",
+        "expectations": [],
+        "files": []
+    },
+    {
+        "id":  81,
+        "title":  "Matmul BF16 非对齐 K 尾部污染检视",
+        "prompt":  "请用 ascendc-code-review 快速检视 Matmul Kernel 的 BF16 非对齐 K 尾部。输入 K=18，Kernel 的 Cube 对齐长度为 16，尾部存储区使用 NaN 或内存污染值填充。伪代码如下：\n\n```python\nvalid_k = K - k_start\ncopy_k = align_up(valid_k, 16)\ncopy_in(src + k_start, nValue=copy_k)\nmatmul(k_size=copy_k)\n```\n\n请分别推演 K=18 和 K=32，说明源地址有效范围、目标缓冲容量、Cube 实际消费范围和输出是否可能出现 NaN。再给出使用有效长度掩码和使用乘法中性值填充的两种修复条件。",
+        "expected_output":  "引用 MATMUL-11。K=18 的尾部有效长度为 2，目标容量可以按 16 对齐，但源搬运的 nValue 不能直接使用 16，Cube 也不能让污染填充参与乘加；否则会读取有效范围外的数据或把 NaN 传播到输出。K=32 的整块路径无尾部差异。修复应使用有效长度控制源搬运并在消费端屏蔽填充，或在确定的填充区写入乘法中性值。若已确认源搬运越界，以 RED-2 为主报一次，归 lv2 / 越界/地址偏移；仅凭随机出现 NaN 不能代替地址和消费链证据。",
+        "expectations": [],
+        "files": []
+    },
+    {
+        "id":  82,
+        "title":  "BatchMatMul 转置标志的参考路径与设备路径一致性",
+         "prompt":  "请用 ascendc-code-review 快速检视 BatchMatMul 的转置处理。使用两组非对称批量矩阵，self 形状为 `[2,3,4]`。标志关闭时 mat2 的存储形状和逻辑形状都是 `[2,4,5]`。标志开启时 mat2 的存储形状为 `[2,5,4]`，接口约定将其转置为逻辑形状 `[2,4,5]`。参考实现和设备实现如下：\n\n```python\ndef reference(self, mat2_storage, transposeMat2):\n    return bmm(self, mat2_storage)\n\ndef aclnn_path(self, mat2_storage, transposeMat2):\n    if transposeMat2:\n        mat2_storage = transpose(mat2_storage, -2, -1)\n    return aclnn_bmm(self, mat2_storage)\n```\n\n请分别分析标志关闭和开启的路径，指出参考实现、Host 入参转换、acl API 和 Kernel 读取需要保持的转置语义，并说明应如何用两组形状验证没有漏转置或重复转置。",
+         "expected_output":  "引用 MATMUL-2。标志关闭时两条路径都应把 mat2 作为 `[2,4,5]` 参与计算。标志开启时两条路径都应把存储形状 `[2,5,4]` 解释为逻辑形状 `[2,4,5]`，且参考实现、Host 入参转换、acl API 和 Kernel 只能共同完成一次转置。当前参考实现没有应用标志，设备路径应用了一次，开启标志时会导致形状或数值不一致。修复后用两组非对称矩阵、K 不等于 N 的输入核对元素顺序和输出数值。",
+        "expectations": [],
+        "files": []
     }
   ]
 }

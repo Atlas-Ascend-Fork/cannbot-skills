@@ -27,7 +27,7 @@
     <tr><td>16</td><td>gmm_integration.md</td><td>6</td><td>GMM 实现、接入及合入证据核对</td><td>GMM</td><td>不限</td><td>All</td></tr>
     <tr><td>17</td><td>shmem_code-review.md</td><td>4</td><td>SHMEM 库的传输、同步、资源复用和精度验收</td><td>SHMEM</td><td>不限</td><td>All</td></tr>
     <tr><td>18</td><td>bsa_specific.md</td><td>9</td><td>BSA/GBSA 块稀疏注意力领域规则</td><td>BSA</td><td>不限</td><td>All</td></tr>
-    <tr><td>19</td><td>matmul_specific.md</td><td>10</td><td>Matmul 编码规范，覆盖接口契约、资源、分核、同步、规约和精度回归</td><td>MATMUL</td><td>不限</td><td>All</td></tr>
+    <tr><td>19</td><td>matmul_specific.md</td><td>12</td><td>Matmul 编码规范，覆盖接口校验、辅助张量视图、尾块对齐、批量转置、资源、分核、同步、规约和精度回归</td><td>MATMUL</td><td>不限</td><td>All</td></tr>
   </tbody>
 </table>
 

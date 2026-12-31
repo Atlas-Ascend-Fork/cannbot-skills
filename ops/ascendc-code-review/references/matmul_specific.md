@@ -7,7 +7,7 @@
 默认启用: true
 
 领域: true
-触发: Matmul, MatMul, matmul, matMul, mat_mul, MATMUL, MAT_MUL
+触发: Matmul, MatMul, matmul, matMul, mat_mul, MATMUL, MAT_MUL, BatchMatMul, batch_mat_mul, batchMatMul, BMM, QuantMatmul, quant_batch_matmul
 关联适用: 检视输入的文件路径（PR 使用变更文件路径）明确位于 Matmul 算子目录，例如路径中的独立目录名为 matmul 或 mat_mul，忽略大小写；也可依据已有的调用、注册、构建证据确认归属。记录证据来源，按实际受影响的分支应用条款。
 </适用>
 ```
@@ -16,7 +16,7 @@
 
 | 规范编号 | 规范名称 | 类别 | 严重级别 | 适用范围 |
 |---------|---------|------|---------|---------|
-| MATMUL-1 | Matmul 各入口的 shape 和 dtype 契约必须一致 | 类型安全 | 高 | [适用: All] |
+| MATMUL-1 | Matmul 各入口的 shape、dtype 和 format 契约必须一致 | 类型安全 | 高 | [适用: All] |
 | MATMUL-2 | Matmul 转置标志必须与源布局和搬运偏移一致 | 数据搬运 | 高 | [适用: Kernel] |
 | MATMUL-3 | Matmul 写回须按回调单位和实际布局计算 | 数据搬运 | 高 | [适用: Kernel] |
 | MATMUL-4 | Matmul 的 UB 和 workspace 预算须覆盖实际消费区间 | 内存安全 | 高 | [适用: All] |
@@ -26,16 +26,20 @@
 | MATMUL-8 | Matmul 流水须按缓冲区与槽位闭合同步依赖 | 核内同步 | 高 | [适用: Kernel] |
 | MATMUL-9 | Matmul Tiling 改造须保留分支选择与失败回退语义 | Tiling设计 | 高 | [适用: Host] |
 | MATMUL-10 | Matmul 精度回归须验证完整产物与失败传播 | 精度保护 | 中 | [适用: All] |
+| MATMUL-11 | Matmul 尾块的有效长度与对齐长度须按消费端区分 | 数据搬运 | 高 | [适用: Kernel] |
+| MATMUL-12 | QuantMatmul 的 scale 等辅助张量切片须按视图消费 | 类型安全 | 高 | [适用: Host] |
 
 ---
 
-## MATMUL-1: Matmul 各入口的 shape 和 dtype 契约必须一致
+## MATMUL-1: Matmul 各入口的 shape、dtype 和 format 契约必须一致
 
 **严重级别**：高
 
 ### 问题描述
 
 适用于 Matmul 的 InferShape、InferDataType、aclnn、Tiling 和 Kernel 选择逻辑。对每条可达路径核对 rank、转置后的 K、batch 广播、dtype/format 和辅助张量形态。图模式和 eager 模式各自的入口约束须与其下游实现和公开接口一致。
+
+两段式 aclnn 接口须在 `GetWorkspaceSize` 阶段按参数契约拒绝已知的非法输入，并返回规定的状态码。普通 Matmul 和 Addmm 的非法格式输入须在首段返回 `161002`，不能把格式错误延迟到 Tiling 或第二段执行。允许切片的辅助输入按 [MATMUL-12](#matmul-12-quantmatmul-的-scale-等辅助张量切片须按视图消费) 核对视图消费链。
 
 ### 错误示例
 
@@ -71,6 +75,7 @@ def check_matmul_shape(a, b):
 1. 沿同一个入口与 SoC 核对逻辑 shape、存储 shape、format 和派发分支。NZ、低位打包等路径须按实际 format 选择折叠规则，核对 padding 后的 K/N、逻辑 K/N 和承载 dtype。在形状归一化使用 perm 之前校验列表长度、取值和输入 rank。动态路径同时检查未知维及其取定值后的契约。
 2. 找到造成不同判定的最小输入，写出最先接受它的入口和下游拒绝或误读的位置。文档改动应对照参数表、示例、接口定义和入口实现，区分推荐值、实测值与强制约束。推荐迁移到其他接口时，核对目标接口支持的 SoC、逻辑 dtype、承载类型转换及输出布局。
 3. 按入口首次偏离契约的位置确定主根因。若遗漏或用错 format 分流，导致输入进入另一种格式的形状推导路径，归 `lv1 / dtype/format`。若 format 分流正确，仅该分支缺少秩或维度约束，归 `lv1 / shape/校验缺失`。
+4. 对两段式入口逐个将主输入、bias 等辅助输入及输出替换为该参数明确不支持的格式，其余参数保持合法。进入 `CheckFormat`、共用检查器和平台分支，记录本参数的格式判断、首段实际返回路径与下游消费点。重点检查未使用的形参、仅检查乘数而遗漏 bias、格式专用入口与普通入口共用检查等场景。普通 `aclnnMatmul` 的 `mat2` 和 `aclnnAddmm` 的 `self`（bias）传入 FRACTAL_NZ 时，须在首段返回 `ACLNN_ERR_PARAM_INVALID`，数值错误码为 `161002`。分别核对首段内部 Tiling 抛出其他错误、首段成功后第二段执行失败两种路径。用同一规格的合法 ND 输入和接口、SoC 明确允许的 WeightNz 路径作对照。
 
 ---
 
@@ -109,6 +114,8 @@ bind_matmul_b(b[offset:], transpose=True)  # ✅ 偏移与运行时转置对应�
 ### 专属检视方法
 
 取 `K != N` 的小矩阵，分别推导至少两个 `B[k, n]` 的实际内存索引，并核对尾块起始地址。用该路径的布局说明或源码确认已有重排是否使表面不同的标志等价。
+
+BatchMatMul 的 `transposeMat2`、`transposeX2` 或等价标志须只作用一次。分别核对参考计算、Host 入参转换、acl API 调用和 Kernel 读取的转置状态，避免参考路径未转置而设备路径已转置，或 Host 与 Kernel 重复转置。使用非对称的批量矩阵和 `K != N` 的输入，分别覆盖标志关闭、标志开启及连续批次布局，比较逻辑输出和实际读取的元素顺序。
 
 ---
 
@@ -425,3 +432,94 @@ for case in ("case_a", "case_b"):
 ### 专属检视方法
 
 核对每个新增生产分支是否有对应测试，并沿 case → golden → 实际输出 → 比较 → 断言检查覆盖。验证至少一个缺文件或比较失败的负例能让整条测试链失败。
+
+---
+
+## MATMUL-11: Matmul 尾块的有效长度与对齐长度须按消费端区分
+
+**严重级别**：高
+
+### 问题描述
+
+适用于有非对齐尾块的 Matmul Kernel。追踪逻辑剩余量、物理容量和指令对齐量在 GM 搬运、预取、Cube 计算与写回中的使用。某个消费者按有效元素数解释长度时，须提供对应 tile 的逻辑尺寸。按物理尺寸搬运或计算时，核对实际分配、填充及其数值语义。tile 数量与分核归属按 [MATMUL-5](#matmul-5-matmul-分核须覆盖所有有效-tile-和尾块) 检查。
+
+### 错误示例
+
+以下为伪代码。转置输入 A 的 ND 源按 `[K, M]` 存储，`K=18`，尾块从第 `16` 行开始。源只有 `18` 行，L1 的行方向容量按 `16` 对齐。
+
+```python
+tail_k = align_up(18 - 16, 16)
+load_rows(a, row=16, row_count=tail_k, l1_rows=tail_k)  # ❌ 源只剩 2 行。
+```
+
+尾块和预取使用同一错误长度时，搬运可读取有效范围之外的数据。源数据有效长度、对齐后的目标容量、Fixpipe 的有效宽度和目标步长分别按消费端契约核对，不能把对齐后的容量直接当作源数据有效长度。
+
+### 正确示例
+
+```python
+# 伪代码。搬运源的有效行数是 2，目标 L1 容量是 16 行。
+tail_k = 18 - 16
+load_rows(a, row=16, row_count=tail_k, l1_rows=align_up(tail_k, 16))  # ✅
+```
+
+当 Cube 需要读取对齐后的区域时，核对搬运、显式填充或掩码保证了额外元素的语义。传入计算形状和写回指令的有效 K/N 分别按目标 API 的契约确定。
+
+BF16 K 维非对齐时，额外的对齐元素必须在参与乘加前填入乘法中性值，或由有效长度掩码排除。用 NaN 或内存污染值填充尾部做负向验证，检查尾部不会进入结果，再用同形状的对齐 K 输入作为对照。结果出现 NaN 时，沿尾块有效长度、预取长度、填充初始化和 Cube 消费范围逐层闭合证据，不能只根据随机复现概率判定。
+
+### 注意事项
+
+分别核对 ND/NZ、转置和非转置分支的尺寸单位。NZ 有合法填充的场景须验证填充区的实际范围和初始化。未初始化的填充区按 [RED-5](ascendc-red-line.md) 的证据标准判断。
+
+### 专属检视方法
+
+1. 确认目标 SoC 的 Tiling 选择、Kernel 入口及 ND/NZ 分支，再取一个能进入该模板的非对齐 K 或 N。写出当前 tile 与下一次预取 tile 的起点、逻辑长度、物理容量及对齐量。对照对齐输入确认边界差异。
+2. 追踪长度到具体 DataCopy 源尺寸与目标步长、Cube 有效计算形状和 Fixpipe 写回宽度。重点检查倒数第二块预取、末块及本地槽位复用，逐一核对读写区间和填充是否在消费前有效。
+3. 给出首次混用长度的表达式和受影响的消费者，说明实际读写范围或额外参与计算的元素。只有触发条件和消费链均闭合才确认缺陷。若实际搬运越界，引用 RED-2 作为主结论并用本条补足尾块证据，归 `lv2 / 越界/地址偏移`。实际 NaN 表现和出现频率由设备用例验证。
+
+---
+
+## MATMUL-12: QuantMatmul 的 scale 等辅助张量切片须按视图消费
+
+**严重级别**：高
+
+### 问题描述
+
+适用于按接口契约接受张量视图的 QuantMatmul Host 入口。`scale`、`offset`、`pertokenScaleOptional` 和 `bias` 的逻辑 shape、stride 与 offset 须在实际消费链中保持一致。下游仅支持紧凑布局时，应在依赖该布局前完成连续化，并把返回的张量传给后续 Cast 和算子。接口明确禁止的格式按 [MATMUL-1](#matmul-1-matmul-各入口的-shapedtype-和-format-契约必须一致) 核对首段校验。
+
+### 错误示例
+
+以下为伪代码。输入 `scale` 为每通道缩放张量，逻辑长度为 `N=32`，由长度为 64 的存储以 `::2` 取出。传给 Tiling 的描述仍把原始长度记录为 64。
+
+```python
+def prepare_aux(tensor):
+    if tensor is None or tensor.rank == 1:  # ❌ 一维切片仍可具有非单位步长。
+        return tensor
+    return contiguous(tensor)
+
+scale = prepare_aux(scale)
+launch_quant_matmul(scale)  # ❌ Tiling 仍读到存储长度 64。
+```
+
+如果入口只对 bias 做连续化而直接把切片后的 `scale` 交给 Tiling，Tiling 可能读到切片前的存储形状并错误拒绝合法输入。辅助函数按 rank 早退时，一维视图的 stride 和 offset 仍须单独核对，仅补充调用点不能修复绕过分支。
+
+### 正确示例
+
+```python
+def prepare_aux(tensor):
+    if tensor is None:
+        return tensor
+    return contiguous(tensor)  # ✅ 返回值符合该分支的紧凑布局契约。
+
+scale = prepare_aux(scale)
+launch_quant_matmul(scale)  # ✅ 消费连续化返回的张量。
+```
+
+### 注意事项
+
+连续化允许对已满足消费端契约的张量复用原描述。单位步长的切片仍可能有非零 offset 或更大的底层存储，是否可直传取决于消费方是否按视图寻址并使用逻辑形状。单纯更改 format 标签不构成搬运或连续化证据。
+
+### 专属检视方法
+
+1. 从 `GetWorkspaceSize` 追踪每个实际使用的辅助张量。记录视图 shape、存储 shape、stride 和 offset，并核对入口是否调用连续化、函数内早退及连续化返回值是否被下游使用。若有类型转换或别名描述，继续追踪到 L0 调用与 Tiling 实际读取的维度，确认取的是原始形状、存储形状还是视图形状。
+2. 以 `N=32` 比较长度 64 的存储上的 `::2` 视图、连续克隆及带非零 offset 的单位步长视图。取非恒定 scale 验证收集顺序。对允许缺省的参数同时核对 `nullptr` 路径。只有消费端支持原视图或能收到满足契约的连续化结果，原路径才可通过。
+3. 指出最早丢失或绕过视图语义的位置，以及消费端实际读到的值或维度。Tiling 报 shape 不匹配时，若合法视图因预处理分支缺失而失败，归 `lv1 / 模板/分支缺失`。
