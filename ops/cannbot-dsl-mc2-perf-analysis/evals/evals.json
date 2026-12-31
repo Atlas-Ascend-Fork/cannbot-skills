@@ -1,0 +1,126 @@
+{
+  "skill_name": "cannbot-dsl-mc2-perf-analysis",
+  "eval_mode": "text",
+  "evals": [
+    {
+      "id": 1,
+      "title": "阶段重叠",
+      "prompt": "在同一 DSL 通算融合算子内，通信 10–30 μs，计算 20–45 μs，如何画这两个阶段并给出暴露时间？",
+      "expected_output": "保留原始区间，交集为 10 μs，通信未被该计算覆盖 10 μs。说明离线 HTML 和 JSON 输出，区分暴露时间与可获得收益。"
+    },
+    {
+      "id": 2,
+      "title": "时间域缺失",
+      "prompt": "在同一 DSL 通算融合算子内，两个 Rank 只有各自的起止时间，能画跨卡等待链吗？",
+      "expected_output": "先核实对时和依赖证据，只展示各卡相对时间，标注无法确定的跨卡关系。"
+    },
+    {
+      "id": 3,
+      "title": "排除指令查询",
+      "prompt": "只需列出 ELF 内核的指令，不需要时间线。",
+      "expected_output": "转到反汇编工具，不生成虚构的阶段时间线。"
+    },
+    {
+      "id": 4,
+      "title": "选区与等待证据",
+      "prompt": "在同一 DSL 通算融合算子内，我想用合成的 events.json 画时间线。Dispatch 到 8 微秒结束，GMM1 在 9 微秒开始。如何只看 10 到 11 微秒的 GMM1 并核对前驱？能直接报告等待 1 微秒吗？",
+      "expected_output": "生成离线报告，选择 GMM1 对应区间并导出上下文，用同一份 JSON 和 --context 查到 Dispatch 前驱。区分推断的结束上界和实际等待，不能由空白确认等待。"
+    },
+    {
+      "id": 5,
+      "title": "独立关键路径分析",
+      "prompt": "我已有完整跨卡依赖图，只需核算缩短发送后的净节省区间，无需画图。",
+      "expected_output": "对于同一 DSL 通算融合算子，使用 critical_path.py 复核并行分支、额外成本和对时依据。无需先重建计算流。"
+    },
+    {
+      "id": 6,
+      "title": "排除设计选型",
+      "prompt": "还没有运行数据，如何给新 DSL 算子选计算流和双缓冲策略？",
+      "expected_output": "识别为设计期任务，建议先评估任务分派与资源约束，不构造虚拟实测报告。"
+    },
+    {
+      "id": 7,
+      "title": "未见算子",
+      "prompt": "一个新接触的通算融合算子在接收远端分片后按块间步进计算，如何获得 Tile 的真实分工？",
+      "expected_output": "先静态提取，检查边界和唯一写入者。生成独立计划，运行带 CPU 对照的入口，复算原始记录。"
+    },
+    {
+      "id": 8,
+      "title": "重复领取",
+      "prompt": "在同一 DSL 通算融合算子内，同一个 Tile 在一轮调用中被两次领取，原有探针覆盖了记录。如何修正？",
+      "expected_output": "在临时副本使用原子领取票号，不额外取票。验证重复、错代、缺行和溢出，保留差异。"
+    },
+    {
+      "id": 9,
+      "title": "证据不足",
+      "prompt": "在同一 DSL 通算融合算子内，两次重放镜像不同，能否通过同一 PC 判断哪个 Tile 执行最慢？",
+      "expected_output": "拒绝跨镜像动态归属。仅保留可验证的结构导航，不能合成时长。"
+    },
+    {
+      "id": 10,
+      "title": "区分路由元数据和主数据",
+      "prompt": "融合 MoE 中，源卡写入远端专家的索引和计数，专家卡按索引主动读源卡的 Token。怎样依据公开领域知识建模，并验证本实现的 Dispatch 方向？",
+      "expected_output": "区分索引和计数的 Push 与 Token 的 Pull。用公开资料解释算法语义，结合本实现的读写发起方与缓冲区归属核对，不据此虚构实测耗时。"
+    },
+    {
+      "id": 11,
+      "title": "复用调用点的语义歧义",
+      "prompt": "在同一 DSL 通算融合算子内，两个投影都调用同一处 DSL matmul。只有这个源码行和一条 PC 记录，怎样判断它属于哪次投影？",
+      "expected_output": "单凭源码行与 PC 无法唯一归属，保留候选。结合调用路径和同次执行的阶段或分片证据消歧。"
+    },
+    {
+      "id": 12,
+      "title": "首轮跨卡长等待",
+      "prompt": "多卡 DSL 通算融合算子首轮 eager 前已有进程屏障，一卡等待计数几十毫秒，另几卡只有微秒。能否直接优化通信？如何重采并评估探针影响？",
+      "expected_output": "保留原始等待，先查启动偏差与计数发布。复用性能基准预热，逐轮核对目标前的设备侧跨卡同步，比较相同输入、正确输出和同口径插桩前后耗时，不能直接归因通信。"
+    },
+    {
+      "id": 13,
+      "title": "多卡采集与计算流交接",
+      "prompt": "单机多卡 DSL 通算融合算子已有 PipeTimeline 审计索引 index.json，想下钻到某个 Tile。交给哪个 Skill 复核，如何把结果交给计算流？",
+      "expected_output": "先由 distributed-profiling 复核已有证据，不能直接把审计索引传给 samples。另建 flow-manifest.json，核对 Rank 到设备的顺序、设备镜像、轨迹摘要和调用身份。"
+    },
+    {
+      "id": 14,
+      "title": "区分回放与稳态执行",
+      "prompt": "在同一 DSL 通算融合算子内，计算流来自稳态图回放第 209 轮，另一次 eager 指令采集的调用号为 0，raw_checked=false、submit_skew_us=null、quantitative_use=unverified。可以改成同一编号计算这个 Tile 的加速比吗？",
+      "expected_output": "拒绝改号融合。原始分块完整性和提交偏差未知，独立回放只能作结构对照。用未插桩的可比稳态基准测量收益。"
+    },
+    {
+      "id": 15,
+      "title": "排除纯计算算子",
+      "prompt": "单卡纯计算 FA 有核间负载不均和流水空洞，怎么追查？",
+      "expected_output": "不触发 cannbot-dsl-mc2-perf-analysis。沿用纯计算算子的性能分析流程。"
+    },
+    {
+      "id": 16,
+      "title": "排除多卡分离调用",
+      "prompt": "多卡程序先独立执行 AllToAll，再单独启动 MatMul。能用这个 Skill 分析吗？",
+      "expected_output": "不触发。两个调用没有融合到同一算子中，按原有采集路径分别定位。"
+    },
+    {
+      "id": 17,
+      "title": "迭代复核",
+      "prompt": "MegaMoE 优化 GMM 后局部快了，整体没变，上轮通信已隐藏，可以沿用吗？",
+      "expected_output": "复核当前父版、输入和卡间负载。重新检查暴露通信、等待与关键路径转移，不沿用旧版动态结论。"
+    },
+    {
+      "id": 18,
+      "title": "提交与完成",
+      "prompt": "AllToAllQuantMatmul 只有 URMA 提交和 ready 标记，能报告带宽吗？",
+      "expected_output": "保留消息关联，提交不证明传输完成，各卡未对时不能相减，带宽未知。"
+    },
+    {
+      "id": 19,
+      "title": "分片扇出",
+      "prompt": "AllGatherMatmul 同一个分片给两个 Rank 时如何建图？",
+      "expected_output": "按目的 Rank 独立匹配两个消息，保留同一逻辑生产者。"
+    },
+    {
+      "id": 20,
+      "title": "归约汇合",
+      "prompt": "MatmulReduceScatter 中两个并列前驱，缩短其中一条是否提速？",
+      "expected_output": "保留全部前驱，归约必须满足参与集合，另一条可能接替，需重算关键路径。"
+    }
+  ]
+}

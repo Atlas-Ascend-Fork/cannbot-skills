@@ -1,0 +1,200 @@
+<!--
+Copyright (c) 2026 Huawei Technologies Co., Ltd.
+This program is free software, you can redistribute it and/or modify it under the terms and conditions of
+CANN Open Software License Agreement Version 2.0 (the "License").
+Please refer to the License for details. You may not use this file except in compliance with the License.
+THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED,
+INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
+See LICENSE in the root of the software repository for the full text of the License.
+-->
+<style>
+#depth{width:min(1440px,97vw);max-width:none;padding:0;border:0;border-radius:15px;background:#f2f6fa;color:#172942;box-shadow:0 20px 60px #07172c40}
+#depth::backdrop{background:#10203599}
+#depth .bar,#depth .line{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+#depth .bar{background:#122c44;color:white;padding:14px 20px;position:sticky;top:0;z-index:3}
+#depth .bar b{margin-right:auto}
+#depth article{background:white;border:1px solid #dce4ef;border-radius:10px;margin:12px 18px;padding:14px 18px}
+#depth h3{margin:0 8px 0 0;font-size:15px}
+#depth .muted{color:#546d84;font-size:13px;overflow-wrap:anywhere;margin:6px 0}
+#depth button,#depth select{font:inherit;padding:5px 10px;min-height:30px;max-width:100%}
+#depth button.active,#goSelection{color:white;background:#126e69;border-color:#126e69}
+#depth .path{margin:10px 0;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+#depth .path button{white-space:pre-line;text-align:left;padding:8px 16px}
+#depth .rail{display:grid;grid-template-columns:130px minmax(0,1fr);gap:8px;align-items:center;margin-top:5px;font-size:12px;font-variant-numeric:tabular-nums}
+#depth .track{height:26px;background:repeating-linear-gradient(90deg,#edf2f8 0,#edf2f8 calc(10% - 1px),#d4deea calc(10% - 1px),#d4deea 10%);position:relative}
+#depth button.span{position:absolute;height:100%;min-height:0;min-width:2px;padding:0;overflow:hidden;white-space:nowrap;border:1px solid white;border-radius:4px;color:white;font-size:11px}
+#depth button.picked{outline:2px solid #ea9628;z-index:1}
+#depth .rail label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#hardware[hidden]{display:none}
+#hardware{display:block;width:100%;touch-action:none;cursor:crosshair}
+#hardwareBox{max-height:42vh;overflow:auto}
+#depth .note{background:#fff6df;color:#875411;padding:7px 10px;border-radius:5px;margin:8px 0}
+#depth output{display:block;overflow-wrap:anywhere;font:13px/1.7 ui-monospace,monospace}
+@media(max-width:720px){#depth article{padding:8px;margin:6px}#depth .rail{grid-template-columns:80px 1fr}}
+</style>
+
+<button id="goSelection">选区下钻 ↗</button>
+<dialog id="depth" aria-label="流水下钻">
+<div class="bar"><b id="crumb"></b><button id="jumpStage">定位业务色块</button><button id="returnStage">返回原选区　Esc</button></div>
+<article>
+<div class="line"><h3>01　计算图</h3><select id="tilePick" aria-label="选区内的 Tile"></select></div>
+<div id="graphPath" class="path"></div><div id="sourceInfo" class="muted"></div><div id="tileRails"></div>
+</article>
+<article>
+<div class="line"><h3>02　Tile 内部</h3><select id="slice" aria-label="K 归约"></select></div>
+<div id="sliceRail"></div><output id="sliceInfo"></output>
+</article>
+<article>
+<div class="line"><h3>03　硬件流水</h3><button id="pipes">Pipe</button><button id="instructions">指令</button><select id="sample" aria-label="采集通道"></select></div>
+<div id="boundary" class="note"></div><div id="hardwareBox"><canvas id="hardware"></canvas></div>
+<output id="eventInfo"></output><div class="muted" id="provenance"></div>
+</article>
+</dialog>
+<script type="application/json" id="detailData">__DETAIL__</script>
+<script>
+const detailedStages = new Set();
+(()=>{
+ const data=JSON.parse($("detailData").textContent);
+ $("detailData").dataset.identity=data.identity;
+ const nodes=new Map(data.nodes.map(n=>[n.id,n])), grouped=new Map(), children=new Map();
+ const key=x=>x.pickup;
+ const add=(map,k,x)=>{if(!map.has(k))map.set(k,[]);map.get(k).push(x)};
+ const roots=data.rows.filter(x=>!x.parent);
+ for(const x of data.rows) x.parent?add(children,x.parent,x):add(grouped,key(x),x);
+ const length=x=>x.end-x.start;
+ const labelOf=x=>nodes.get(x.node).op||x.node;
+ const us=n=>fmt(n/D.cycles_per_us)+" µs";
+ const rowText=x=>x.engine+" · C"+x.core+(x.ticket==null?"":" · ticket "+x.ticket);
+ const write=(id,text)=>$(id).textContent=text;
+ const option=(id,list,fn)=>$(id).replaceChildren(...list.map((x,i)=>new Option(fn(x),i)));
+ const colors=["#3365ad","#13847e","#795bb5","#bc6b38","#3a809f"];
+ let choices,active,parts,kids,slice,kind="Pipe";
+ for(const x of roots)detailedStages.add(x.stage);
+ $("showCode").before($("goSelection"));
+ $("returnStage").onclick=()=>$("depth").close();
+ $("jumpStage").onclick=()=>{
+   const t=byID.get(active.stage);
+   $("depth").close();
+   $("rank").value=t.rank;rank();$("core").value=t.core;core();
+   choose(t.start,t.end,[t],t.lane);$("zoomSelected").click();
+   $("chart").scrollIntoView({block:"center"});
+ };
+ function open(){
+   const ids=new Set(ctx.tasks);
+   choices=roots.filter(x=>ids.has(x.stage)).sort((a,b)=>a.start-b.start);
+   if(!choices.length)return;
+   option("tilePick",choices,x=>(x.tile??x.id)+" · B"+x.block+" · "+rowText(x)+" · "+us(length(x)));
+   $("depth").showModal();$("depth").scrollTop=0;
+   pick(choices[0]);
+ }
+ $("goSelection").onclick=()=>open();
+ $("tilePick").onchange=()=>pick(choices[$("tilePick").selectedIndex]);
+ function rail(id,title,items,a,b,selected,click,text){
+   const line=document.createElement("div"),track=document.createElement("div"),name=document.createElement("label");
+   line.className="rail";track.className="track";name.textContent=name.title=title;
+   items.forEach((x,i)=>{
+     const btn=document.createElement("button"),scale=100/Math.max(1,b-a);
+     btn.className="span"+(selected===x?" picked":"");
+     btn.style.left=(x.start-a)*scale+"%";btn.style.width=length(x)*scale+"%";
+     btn.style.background=colors[(items.length===1?parts.indexOf(x):i)%colors.length];btn.textContent=text(x);
+     btn.title=text(x)+" · "+us(length(x))+" · +"+us(x.start-a);
+     btn.onclick=()=>click(x);track.append(btn);
+   });
+   line.append(name,track);$(id).append(line);
+ }
+ function pick(x){
+   active=x;parts=grouped.get(key(x)).slice().sort((a,b)=>a.start-b.start);
+   if(!choices.includes(x)) {
+     choices.push(x);
+     $("tilePick").add(new Option((x.tile??x.id)+" · "+rowText(x)+" · 关联节点",choices.length-1));
+   }
+   $("tilePick").selectedIndex=choices.indexOf(x);
+   write("crumb","业务流水　/　Rank "+x.rank+"　/　"+byID.get(x.stage).name+"　/　"+(x.tile??x.id)+"　/　"+rowText(x));
+   const path=$("graphPath");path.replaceChildren();$("tileRails").replaceChildren();
+   const a=Math.min(...parts.map(p=>p.start)),b=Math.max(...parts.map(p=>p.end));
+   const ids=new Set(parts.map(p=>p.id));
+   const edges=data.edges.filter(e=>ids.has(e.from)&&ids.has(e.to));
+   const byId=new Map(parts.map(p=>[p.id,p]));
+   for(const p of parts){
+     const btn=document.createElement("button");
+     btn.textContent=labelOf(p)+"\n"+rowText(p)+"   "+us(length(p));
+     btn.className=x===p?"active":"";btn.onclick=()=>pick(p);path.append(btn);
+     rail("tileRails",rowText(p),[p],a,b,x,pick,labelOf);
+   }
+   const n=nodes.get(x.node);
+   write("sourceInfo", (n.file||"")+" L"+(n.line??"?")+"　·　"+(edges.map(e=>labelOf(byId.get(e.from))+" → "+labelOf(byId.get(e.to))+" ("+e.kind+" / "+e.evidence+")").join("　·　")||"未提供块内依赖")+"　·　各轨按本 Rank 的设备标记对齐");
+   kids=(children.get(x.id)||[]).slice().sort((a,b)=>a.start-b.start);
+   option("slice",kids,q=>"K "+q.k+" · "+us(length(q)));
+   $("slice").disabled=!kids.length;
+   selectK(kids[0]);
+ }
+ $("slice").onchange=()=>selectK(kids[$("slice").selectedIndex]);
+ function selectK(q){
+   slice=q;$("sliceRail").replaceChildren();
+   if(q){
+     $("slice").selectedIndex=kids.indexOf(q);
+     rail("sliceRail",labelOf(q)+" × "+kids.length,kids,active.start,active.end,q,selectK,p=>p.k);
+     write("sliceInfo","K "+q.k+"　"+Object.entries(q.loops||{}).map(([k,v])=>k+"="+v).join("　")+"　·　Tile 内 +"+us(q.start-active.start)+" → +"+us(q.end-active.start)+"　·　"+length(q)+" ticks　·　"+q.id+"　·　L"+(nodes.get(q.node).line??"?"));
+   }else write("sliceInfo","此节点没有 K 标记。可切换同一 Tile 的其他节点。");
+   loadTracks(kind);
+ }
+ let samples=[],sample,start,endTime,first,last,lanes;
+ const canvas=$("hardware");
+ function loadTracks(mode){
+   kind=mode;
+   samples=data.samples.filter(s=>s.rank===active.rank&&s.kind===kind);
+   option("sample",samples,s=>s.channel+" · "+s.capture);
+   $("sample").hidden=samples.length<2;
+   $("pipes").className=kind==="Pipe"?"active":"";
+   $("instructions").className=kind==="Instr"?"active":"";
+   show();
+ }
+ function show(){
+   sample=samples[$("sample").selectedIndex];
+   canvas.hidden=!sample;
+   write("eventInfo","");write("provenance","");
+   if(!sample){write("boundary","当前 Rank 没有可核验的 "+kind+" 采样。");return}
+   write("boundary",(sample.capture===D.capture?"同轮采样":"独立回放")+" · Rank "+sample.rank+" · "+sample.channel+" · 独立时间轴，采样通道未绑定到所选实例");
+   write("provenance",sample.capture+" · 设备映像 "+sample.image.slice(0,12)+" · 程序标识 "+sample.binary.slice(0,12)+" · "+sample.source+" · "+sample.events.length+" 个事件　滚轮缩放，双击复位");
+   first=Infinity;last=-Infinity;
+   const names=new Set();
+   for(const [lane,a,d] of sample.events){names.add(lane);first=Math.min(first,a);last=Math.max(last,a+d)}
+   lanes=Array.from(names);reset();
+ }
+ function reset(){start=first;endTime=Math.max(first+.001,last);paint()}
+ function paint(){
+   if(!sample||!$("depth").open)return;
+   const w=canvas.clientWidth,h=30+lanes.length*25;
+   canvas.width=w*2;canvas.height=h*2;canvas.style.height=h+"px";
+   const c=canvas.getContext("2d"),scale=(w-115)/(endTime-start);
+   c.scale(2,2);c.font="12px system-ui";c.fillStyle="#465c74";
+   for(let j=0;j<5;j++)c.fillText(fmt(start+j*(endTime-start)/5)+" µs",110+(w-115)*j/5,15);
+   lanes.forEach((l,i)=>{c.fillStyle="#eef2f8";c.fillRect(110,25+i*25,w-115,22);c.fillStyle="#32475f";c.fillText(l,0,41+i*25,106)});
+   for(const [l,a,d,name] of sample.events){
+     if(a>endTime||a+d<start)continue;
+     const i=lanes.indexOf(l),width=(Math.min(a+d,endTime)-Math.max(a,start))*scale,x=110+Math.max(0,a-start)*scale;
+     c.fillStyle=colors[i%colors.length];c.fillRect(x,25+i*25,Math.max(1,width-.5),22);
+     if(width>40){c.fillStyle="white";c.fillText(name,x+3,41+i*25,width-6)}
+   }
+ }
+ const at=e=>start+(endTime-start)*(e.offsetX-110)/(canvas.clientWidth-115);
+ canvas.onmousemove=e=>{
+   const t=at(e),lane=lanes[Math.floor((e.offsetY-25)/25)];
+   const hit=sample.events.find(([l,a,d])=>l===lane&&a<=t&&a+d>=t);
+   write("eventInfo",hit?hit[0]+" · "+hit[3]+" · "+hit[1]+" µs　+"+hit[2]+" µs　"+(hit[4]??""):"");
+ };
+ canvas.onwheel=e=>{
+   if(e.offsetX<110)return;
+   e.preventDefault();
+   const p=at(e),f=e.deltaY>0?1.5:.67;
+   if(f<1&&endTime-start<.001)return;
+   start=Math.max(first,p-(p-start)*f);endTime=Math.min(last,p+(endTime-p)*f);
+   if(endTime<=start)reset();else paint();
+ };
+ canvas.ondblclick=reset;
+ $("sample").onchange=show;
+ $("pipes").onclick=()=>loadTracks("Pipe");
+ $("instructions").onclick=()=>loadTracks("Instr");
+ window.addEventListener("resize",paint);
+})();
+</script>

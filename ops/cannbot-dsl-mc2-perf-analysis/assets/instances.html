@@ -1,0 +1,65 @@
+<!doctype html>
+<!--
+Copyright (c) 2026 Huawei Technologies Co., Ltd.
+This program is free software, you can redistribute it and/or modify it under the terms and conditions of
+CANN Open Software License Agreement Version 2.0 (the "License").
+Please refer to the License for details. You may not use this file except in compliance with the License.
+THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED,
+INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
+See LICENSE in the root of the software repository for the full text of the License.
+-->
+<html lang="zh"><meta charset="utf-8"><title>DSL · 实例证据</title>
+<style>
+body{max-width:1150px;margin:32px auto;background:#f5f7fa;color:#183250;font:16px/1.55 system-ui}h1{font-size:23px}select,input{font:inherit;padding:4px;max-width:35%}
+button{font:inherit;border:0;padding:5px;background:#14685e;color:white;cursor:pointer}section{background:white;border:1px solid #d2dce2;padding:15px;margin:12px 0}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.5 monospace}
+table{width:100%;font-size:14px;text-align:left}td{border-bottom:1px solid #eee}td:last-child{width:28%}i{display:block;background:teal;min-width:2px;height:12px}
+</style>
+<h1>DSL 计算流 · 执行实例</h1>
+<p id="summary"></p>
+<label>Rank <select id="rank"></select></label>
+<label>节点 <select id="node"></select></label>
+<label>Tile <input id="tile" size="8"></label>
+<button id="prev">上一页</button> <button id="next">下一页</button>
+<section><span id="status"></span><table><thead><tr><th>实例</th><th>节点</th><th>核 / Block</th><th>Tile</th><th>票号</th><th>起点</th><th>跨度</th><th>本 Rank 时间轴</th></tr></thead><tbody id="entries"></tbody></table></section>
+<section><strong>源码、实例、依赖、硬件候选</strong><pre id="detail"></pre></section>
+<script>
+const report=__FLOW_DATA__, $=id=>document.getElementById(id), rows=report.instances;
+const nodes=new Map(report.graph.nodes.map(n=>[n.id,n]));
+let page=0;
+$('summary').textContent=report.meta.capture+' · '+rows.length+' 条记录 · '+(report.meta.unit||'原始时钟')+'。设备标记跨度含调度，跨卡不共用时间轴。';
+if(report.meta.synthetic) $('summary').textContent='合成示例，无设备测量。'+$('summary').textContent;
+const groups=new Map();
+for(const c of report.correlations){
+  const k=c.op+' / '+c.status;
+  groups.set(k,(groups.get(k)||0)+1);
+}
+const mode=report.meta.mode;
+$('summary').textContent+=' '+(mode==='replay'?'独立重放 replay，不能代表原调用逐 Tile 耗时。':mode||'未声明同次硬件采样。');
+$('summary').textContent+=' '+(groups.size?'已采事件分组（未采指令数未知） '+Array.from(groups,([k,v])=>k+' × '+v).join('，'):'没有硬件关联，不能据此判断指令耗时。');
+for(const r of new Set(rows.map(x=>x.rank))) $('rank').add(new Option(r,r));
+$('node').add(new Option('全部',''));
+for(const [k,v] of nodes)$('node').add(new Option(v.op+' · '+k,k));
+function details(x){
+ $('detail').textContent=JSON.stringify([nodes.get(x.node),x,report.dependencies.filter(e=>e.from===x.id||e.to===x.id),report.correlations.filter(e=>e.candidates.includes(x.id))],null,2);
+}
+function draw(){
+ const a=rows.filter(x=>x.rank===Number($('rank').value)&&(!$('node').value||x.node===$('node').value)&&(!$('tile').value||String(x.tile)===$('tile').value));
+ a.sort((x,y)=>x.start-y.start);
+ const start=a.length?a[0].start:0, span=a.reduce((w,x)=>Math.max(w,(x.end??x.start)-start),1);
+ const ix=page*50, slice=a.slice(ix,ix+50);
+ $('status').textContent=a.length+' 条 · 第 '+(page+1)+' 页';
+ $('prev').disabled=!page;$('next').disabled=ix+50>=a.length;
+ $('entries').replaceChildren();$('detail').textContent='';
+ for(const x of slice){
+ const tr=$('entries').insertRow(), b=document.createElement('button');
+ b.textContent=x.id;b.onclick=()=>details(x);tr.insertCell().append(b);
+ const duration=x.end==null?null:x.end-x.start;
+ for(const v of [nodes.get(x.node).op,(x.core??'–')+' / '+(x.block??'–'),x.tile,x.ticket,x.start,duration])tr.insertCell().textContent=v??'–';
+ const bar=document.createElement('i');bar.style.marginLeft=100*(x.start-start)/span+'%';bar.style.width=100*(duration||0)/span+'%';tr.insertCell().append(bar)
+ }
+ if(slice.length)details(slice[0])
+}
+for(const id of ['rank','node','tile'])$(id).oninput=()=>{page=0;draw()};
+$('prev').onclick=()=>{page--;draw()};$('next').onclick=()=>{page++;draw()};draw()
+</script></html>

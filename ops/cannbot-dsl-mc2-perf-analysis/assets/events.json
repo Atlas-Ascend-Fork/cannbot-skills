@@ -1,0 +1,41 @@
+{
+  "capture": "example",
+  "call": "0",
+  "operator": "示例",
+  "clock": "device",
+  "tasks": [
+    {
+      "id": "a",
+      "rank": 0,
+      "core": 0,
+      "lane": "AIV-UB",
+      "name": "Dispatch",
+      "unit": "E1 slice 0",
+      "start": 2,
+      "end": 8,
+      "evidence": "inferred",
+      "reason": "同一批次在 8 µs 确认完成"
+    },
+    {
+      "id": "b",
+      "rank": 0,
+      "core": 0,
+      "lane": "AIC",
+      "name": "路由专家 GMM1",
+      "unit": "E1 slice 0",
+      "start": 9,
+      "end": 21,
+      "evidence": "measured",
+      "reason": "配对阶段标记"
+    }
+  ],
+  "edges": [
+    {
+      "from": "a",
+      "to": "b",
+      "kind": "data",
+      "reason": "相同专家、有效行和发布代次",
+      "hypothesis": "核对按片发布是否可行"
+    }
+  ]
+}

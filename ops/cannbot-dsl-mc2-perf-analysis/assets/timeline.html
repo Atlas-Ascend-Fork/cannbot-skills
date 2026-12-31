@@ -1,0 +1,1148 @@
+<!doctype html>
+<!--
+Copyright (c) 2026 Huawei Technologies Co., Ltd.
+This program is free software, you can redistribute it and/or modify it under the terms and conditions of
+CANN Open Software License Agreement Version 2.0 (the "License").
+Please refer to the License for details. You may not use this file except in compliance with the License.
+THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED,
+INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
+See LICENSE in the root of the software repository for the full text of the License.
+-->
+
+<html lang="zh-CN">
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Compute Flow · 业务计算流</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #f4f6fa;
+      color: #172942;
+      font:
+        14px/1.6 system-ui,
+        sans-serif;
+    }
+    main {
+      max-width: 1800px;
+      margin: auto;
+      padding: 2vw;
+    }
+    header,
+    nav,
+    footer,
+    .row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    small,
+    footer,
+    #note {
+      color: #536782;
+      font-size: 13px;
+    }
+    strong {
+      color: #087568;
+      letter-spacing: 2px;
+      font-size: 12px;
+    }
+    h1 {
+      font-size: 26px;
+      margin: 6px 0;
+      overflow-wrap: anywhere;
+    }
+    section,
+    aside {
+      background: white;
+      border: 1px solid #dae1eb;
+      border-radius: 14px;
+      margin: 20px 0;
+      overflow: hidden;
+      box-shadow: 0 6px 26px #192b4e06;
+    }
+    nav,
+    footer,
+    aside {
+      padding: 16px 20px;
+    }
+    #facts {display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:16px}
+    #facts b {display:block;font-size:22px;font-variant-numeric:tabular-nums}
+    #facts div:first-child b {color:#087568}
+    #metrics {padding:14px 20px}
+    #bias:not(:empty) {color:#87520c;background:#fff6e2;padding:6px 10px;margin:10px 0}
+    #metrics details {color:#536782;font-size:13px;overflow-wrap:anywhere}
+    #evidence {white-space:pre-line}
+    summary {cursor:pointer}
+    nav {
+      border-bottom: 1px solid #e3e9ee;
+    }
+    footer {
+      border-top: 1px solid #e3e9ee;
+    }
+    button,
+    select {
+      border: 1px solid #d5deea;
+      border-radius: 7px;
+      background: white;
+      color: #223952;
+      padding: 7px 12px;
+      font: inherit;
+      cursor: pointer;
+    }
+    button:hover,
+    select:hover {
+      background: #eff5fc;
+    }
+    #copy {
+      background: #12594e;
+      color: white;
+    }
+    svg {
+      display: block;
+      user-select: none;
+      touch-action: none;
+    }
+    #tip {
+      position: fixed;
+      pointer-events: none;
+      background: #13253af5;
+      color: white;
+      padding: 10px 14px;
+      white-space: pre-wrap;
+      max-width: 340px;
+      border-radius: 8px;
+      font-size: 13px;
+    }
+    #chart {
+      overflow: auto;
+    }
+    #panel:not([hidden]) {position:fixed;bottom:0;left:2vw;right:2vw;margin:auto;max-width:1728px;
+      z-index:5;max-height:46vh;overflow:auto;box-shadow:0 -6px 26px #192b4e22;padding:10px 16px}
+    main:has(#panel:not([hidden])) {padding-bottom:48vh}
+    #panel button, #sources select {font-size:13px;padding:4px 9px;max-width:100%}
+    #panel button[aria-pressed=true] {background:#105e56;color:white;border-color:#105e56}
+    #sources select {margin:6px 0}
+    .functions {display:flex;gap:5px;flex-wrap:wrap;margin-bottom:4px}
+    #sources pre {position:relative;max-height:20vh;margin:3px 0}
+    #sourceHint {color:#087568;font-weight:600}
+    #sources pre {overflow:auto;background:#142c41;color:#eef6fa;border-radius:8px;padding:10px}
+    #sources mark {background:#ffe2a1;color:#1a3144}
+    #detail {
+      max-height: 360px;
+      overflow: auto;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    article {
+      padding: 10px 0;
+      border-top: 1px solid #e5eaf1;
+    }
+    textarea {
+      width: 100%;
+      height: 105px;
+    }
+    #range {
+      font-variant-numeric: tabular-nums;
+    }
+    #note {
+      margin-top: 12px;
+    }
+    b {
+      font-weight: 600;
+    }
+  </style>
+  <main>
+    <header>
+      <div>
+        <strong>COMPUTE FLOW　/　业务计算流</strong>
+        <h1 id="title"></h1>
+        <small id="meta"></small>
+      </div>
+      <div class="row">
+        <label
+          >视图
+          <select id="view">
+            <option>分核概况</option>
+            <option>全核概况</option>
+          </select></label
+        ><label
+          >Rank
+          <select id="rank"></select></label
+        ><label
+          >核组
+          <select id="core"></select
+        ></label>
+      </div>
+    </header>
+    <section id="metrics" hidden>
+      <div id="facts"></div>
+      <div id="bias"></div>
+      <details><summary id="coverage"></summary><div id="evidence"></div></details>
+    </section>
+
+    <section>
+      <nav>
+        <b id="range"></b>
+        <div class="row">
+          <label hidden id="checksOption"
+            ><input type="checkbox" id="expandChecks" /> 展开 Combine 检查</label
+          ><label hidden id="urmaOption"
+            ><input type="checkbox" id="expandUrma" /> 展开 URMA 各批上界</label
+          >
+          <select id="align" aria-label="时间轴基准" disabled><option value="raw">原始时间</option><option value="align">业务对齐</option></select>
+          <button id="minus">−</button
+          ><button id="plus">＋</button><button id="reset">重置视图</button>
+        </div>
+      </nav>
+      <div style="padding: 10px 20px 0; color: #364f6b; font-size: 13px">
+        <span id="sourceHint" hidden>点业务色块看源码，点函数名切换实现　·　</span>滚轮上下浏览　·　Shift + 拖动或横向滚动平移　·　Ctrl / ⌘ + 滚轮缩放　·　A / D 平移　W / S 缩放
+      </div>
+      <div id="hint" style="padding: 8px 20px 0; color: #536782; font-size: 13px"></div>
+      <div id="chart"></div>
+      <footer>
+        <div id="legend" class="row" style="width: 100%; justify-content: flex-start"></div>
+        <span>浅 → 深　覆盖核数　　▧ 推断　　◆ 结束未知</span
+        ><span>拖动框选 · F 聚焦选区 · Esc 取消</span>
+      </footer>
+    </section>
+    <aside hidden id="panel">
+      <div class="row">
+        <div><button id="showCode">关联源码</button> <button id="showEdges">依赖详情</button></div>
+        <b id="selection"></b>
+        <div>
+          <button id="zoomSelected">放大选区</button> <button id="copy">复制分析上下文</button>
+          <button id="close">关闭</button>
+        </div>
+      </div>
+      <textarea hidden readonly id="fallback"></textarea>
+      <div id="sources"></div>
+      <div id="detail"></div>
+    </aside>
+    <div id="note"></div>
+  </main>
+  <div id="tip" hidden></div>
+  <script type="application/json" id="data">
+    __REPORT__
+  </script>
+  <script>
+    const $ = (id) => document.getElementById(id),
+      D = JSON.parse($("data").textContent);
+    const lanes = ["AIV-UB", "AIV-URMA", "AIC", "AIV0", "AIV1"],
+      kinds = { data: "数据依赖", sync: "同步约束", resource: "资源约束", buffer: "缓冲区复用" };
+    const esc = (x) =>
+      String(x)
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;")
+        .replaceAll('"', "&quot;");
+    const uniq = (a) => [...new Set(a)].sort((x, y) => x - y),
+      fmt = (x) => +x.toFixed(3),
+      end = (t) => t.end ?? t.start;
+    // Legacy captures use the original probe name. Keep raw JSON and selection IDs unchanged.
+    if (D.operator === "ep8" && D.manifest)
+      for (const task of D.tasks) if (task.name === "归约") task.name = "Token 输出融合";
+    const unitText = (t) => String(t.unit).replace(/^E(\d+) \+(\d+)$/, "从专家$1 第$2行起"),
+      label = (t) => t.name + (/^S[0-9]+ #/.test(t.unit) ? "" : " · " + unitText(t)),
+      info = (t) =>
+        label(t) +
+        "　" +
+        t.lane +
+        " / 核组 " +
+        t.core + (t.physical_core == null ? "" : " · 物理核 " + t.physical_core) +
+        "\n" +
+        axis(t.start) +
+        " µs · " +
+        (t.evidence === "unknown"
+          ? "结束未知"
+          : (t.evidence === "inferred" ? "推断上界 ≤ " : "实测 ") + fmt(t.end - t.start) + " µs") +
+        " · " +
+        t.reason;
+    const byID = new Map(D.tasks.map((t) => [t.id, t]));
+    let tracksByY = [],
+      rows,
+      all,
+      lo,
+      hi,
+      base,
+      limit,
+      N,
+      W,
+      H,
+      blocks,
+      ctx = null,
+      drag = null;
+    let L = 210;
+    const X = (t) => L + ((t - lo) / (hi - lo)) * W,
+      T = (x) => lo + Math.max(0, Math.min(1, (x - L) / W)) * (hi - lo);
+    function options(id, a) {
+      $(id).innerHTML = a.map((v) => "<option>" + v + "</option>").join("");
+    }
+    $("title").textContent =
+      { ep8: "MegaMoE · 通用 EP8", v4: "MegaMoE · DeepSeek V4" }[D.operator] || D.operator;
+    $("meta").textContent = D.capture + "　/　调用 " + D.call + "　/　" + D.clock;
+    $("note").textContent = D.note || "空白表示没有已记录的业务块，是否等待需核对事件。";
+    options("rank", uniq(D.tasks.map((t) => t.rank)));
+    let zero = 0;
+    const axis = (us) => fmt(us - zero);
+    function measurement() {
+      const m = D.measurement, q = m?.ranks[$("rank").value];
+      if (!q) return;
+      const values = Object.values(m.ranks), b = m.benchmark;
+      const anchor = q.anchor_us, known = anchor != null;
+      $("metrics").hidden = false;
+      $("align").disabled = !known;
+      if (!known) $("align").value = "raw";
+      $("align").options[1].textContent = m.anchor + "结束对齐";
+      zero = $("align").value === "align" ? anchor : 0;
+      const facts = [
+        ["正式完整调用", b ? b.us + " µs" : "未提供", b ? b.revision + " · 未插桩" : "不以插桩耗时替代"],
+        ["Rank " + $("rank").value + " · 记录窗口", fmt(limit-base) + " µs", m.capture_mode || "已记录边界跨度"],
+        [m.anchor + " · 结束时刻", known ? fmt(anchor) + " µs" : "不可对齐", "本 Rank 各核组中位数"],
+        ["锚点后跨度", known ? fmt(limit-anchor) + " µs" : "—", "仅供诊断 · 保留同步等待"],
+      ];
+      $("facts").innerHTML = facts.map(([k,v,h]) =>
+        "<div><small>" + esc(k) + "</small><b>" + esc(v) + "</b><small>" + esc(h) + "</small></div>").join("");
+      const times = values.map(x => x.duration_us).filter(x => x != null);
+      const spread = times.length > 1 ? Math.max(...times)-Math.min(...times) : 0;
+      $("bias").textContent = spread > 0 && m.anchor === "等待路由表"
+        ? "各 Rank 路由等待中位数 " + fmt(Math.min(...times)) + "–" + fmt(Math.max(...times)) +
+          " µs，可能受启动偏差或负载影响。记录窗口不能用于性能验收。" : "";
+      const mismatch = (m.expected_ranks && values.length !== m.expected_ranks) ||
+        (D.expected && values.some(x => x.cores !== D.expected));
+      $("coverage").textContent = (mismatch ? "覆盖异常" : "采集与计时依据") +
+        "　Rank " + values.length + " / " + (m.expected_ranks || "?") +
+        "　当前核组 " + q.cores + " / " + (D.expected || "?") +
+        "　结束未知 " + (q.timing.unknown || 0) + "　·　展开详情";
+      $("evidence").textContent = [
+        "当前 Rank 共 " + q.records + " 条记录，实测 " + (q.timing.measured || 0) +
+        "，推断计时 " + (q.timing.inferred || 0) + "，推断专家范围 " + q.inferred_ranges + "。",
+        "时钟 " + D.clock + " · " + (m.clock_basis || "未提供换算依据"),
+        known ? "对齐只改变刻度，选区导出保留原始时间。负值表示锚点之前。" :
+          "未找到每个核组唯一实测的锚点，已禁用对齐。",
+        b ? [b.case, b.protocol, b.evidence, "二进制 " + b.binary].join(" · ") : "",
+      ].join("\n");
+    }
+    $("align").onchange = () => { measurement(); clearSelection(); };
+    function rank() {
+      all = D.tasks.filter((t) => t.rank === +$("rank").value);
+      const cores = uniq(all.map((t) => t.core));
+      N = cores.length;
+      options("core", ["全部", ...cores]);
+      base = all.reduce((x, t) => Math.min(x, t.start), Infinity);
+      limit = Math.max(
+        base + 0.001,
+        all.reduce((x, t) => Math.max(x, end(t)), -Infinity),
+      );
+      lo = base;
+      hi = limit;
+      measurement();
+      core();
+    }
+    let bands,
+      linked = new Set();
+    const openBands = new Set();
+    function coreList(ids) {
+      if (ids.length < 2) return ids.join("");
+      const stride = ids[1] - ids[0];
+      if (ids.every((v, i) => v === ids[0] + i * stride))
+        return ids[0] + "–" + ids.at(-1) + (stride === 1 ? "" : "/" + stride);
+      return ids.join(",");
+    }
+    function makeBands() {
+      const result = [],
+        grouped = !$("core").selectedIndex && !$("view").selectedIndex;
+      L = grouped ? 252 : 110;
+      $("hint").hidden = !grouped;
+      $("hint").textContent =
+        "点行名关联物理核，绿线标出相关区间 · 点 ＋ 局部展开 · 深浅按行内覆盖核数占比" +
+        (D.manifest && D.operator === "ep8"
+          ? " · 输出融合指按 Token 合并路由专家与共享专家结果，仅标注记录到该阶段的核"
+          : "") +
+        (D.manifest && D.operator === "v4" ? " · 跨卡同步为源码职责，未单独计时" : "");
+      for (const lane of lanes) {
+        const tasks = rows.filter((t) => t.lane === lane),
+          ids = uniq(tasks.map((t) => t.core));
+        if (!grouped || !tasks.length || lane.startsWith("AIV-")) {
+          result.push({ lane, tasks, ids });
+          continue;
+        }
+        // Use a stable assignment for the whole call. Never split by duration.
+        const roles = new Map(),
+          reducers = new Set(),
+          writers = new Set(),
+          custom = new Map();
+        for (const t of tasks) {
+          if (t.name === "Token 输出融合") reducers.add(t.core);
+          if (t.name === "URMA 排空") writers.add(t.core);
+          if (t.role_group) custom.set(t.core, t.role_group);
+        }
+        for (const id of ids) {
+          let title =
+            D.manifest && lane === "AIC" && ["v4", "ep8"].includes(D.operator)
+              ? "专家矩阵计算"
+              : "未细分";
+          if (D.manifest && D.operator === "ep8" && lane !== "AIC" && reducers.size) {
+            const role = lane === "AIV0" ? "权重展开" : "收发与激活";
+            title = role + (reducers.has(id) ? " + 输出融合" : "");
+          }
+          if (D.manifest && D.operator === "v4" && lane === "AIV1") {
+            title = writers.has(id) ? "URMA 写入" : writers.size ? "Dispatch" : "收发调度";
+            if (id === 0) title = writers.has(id) ? "写入 + 跨卡同步" : "收发 + 跨卡同步";
+          }
+          title = custom.get(id) || title;
+          if (!roles.has(title)) roles.set(title, []);
+          roles.get(title).push(id);
+        }
+        for (const [title, members] of roles) {
+          const key = JSON.stringify([lane, title]),
+            expanded = openBands.has(key);
+          const subset = tasks.filter((t) => members.includes(t.core));
+          for (const part of expanded ? members.map((id) => [id]) : [members]) {
+            result.push({
+              lane,
+              title,
+              key,
+              ids: part,
+              count: members.length,
+              expanded,
+              tasks: expanded ? subset.filter((t) => t.core === part[0]) : subset,
+            });
+          }
+        }
+      }
+      return result;
+    }
+    function core() {
+      openBands.clear();
+      linked.clear();
+      $("view").disabled = !!$("core").selectedIndex;
+      rows = all.filter((t) => $("core").selectedIndex === 0 || t.core === +$("core").value);
+      bands = makeBands();
+      const palette = new Set(rows.map((t) => color(t.name)));
+      $("legend").innerHTML = ["Dispatch", "GMM1", "GMM2", "Combine", "等待", "Quant", "其他"]
+        .filter((n) => palette.has(color(n)))
+        .map((n) => '<span style="color:' + color(n) + '">■ ' + n + "</span>")
+        .join("");
+      clearSelection();
+    }
+    function clearSelection() {
+      ctx = null;
+      $("panel").hidden = true;
+      $("tip").hidden = true;
+      draw();
+    }
+    function color(n) {
+      if (/Dispatch/i.test(n)) return "#087e82";
+      if (/Combine/i.test(n)) return "#aa561b";
+      if (/GMM1/i.test(n)) return "#3859bc";
+      if (/GMM2/i.test(n)) return "#7546ae";
+      if (/Quant/i.test(n)) return "#864975";
+      if (/等待|wait/i.test(n)) return "#ad3757";
+      return "#357347";
+    }
+    // Sweep exact interval endpoints; no fill across holes, even for a repeated name.
+    const upperUrma = (t) => t.lane === "AIV-URMA" && t.evidence === "inferred";
+    const isCheck = (t) =>
+      t.lane === "AIV1" &&
+      t.name === "Combine 检查" &&
+      /^S[0-9]+ #/.test(t.unit) &&
+      !$("core").selectedIndex;
+    const collapsed = (t) =>
+      (upperUrma(t) && !$("expandUrma").checked) || (isCheck(t) && !$("expandChecks").checked);
+    const caption = (t) => (collapsed(t) && upperUrma(t) ? t.name + " · 批次上界" : label(t));
+    function layout() {
+      $("checksOption").hidden = !rows.some(isCheck);
+      $("urmaOption").hidden = !rows.some(upperUrma);
+      blocks = [];
+      tracksByY = [];
+      let y = 48,
+        labels = "";
+      for (const band of bands) {
+        const { lane, ids, title, key, count, expanded } = band;
+        const groups = new Map(),
+          tracks = [];
+        for (const t of band.tasks) {
+          const key = JSON.stringify([t.name, collapsed(t) ? null : t.unit, t.evidence]);
+          if (!groups.has(key)) groups.set(key, []);
+          groups.get(key).push(t);
+        }
+        let pieces = [];
+        for (const group of groups.values()) {
+          const events = group
+            .flatMap((t) => [
+              [t.start, 1, t],
+              [end(t), -1, t],
+            ])
+            .sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+          let active = new Set(),
+            prev;
+          for (const [time, sign, t] of events) {
+            if (end(t) === t.start) {
+              if (sign > 0) pieces.push({ a: time, b: time, ts: [t] });
+              continue;
+            }
+            if (active.size && time > prev) pieces.push({ a: prev, b: time, ts: [...active] });
+            if (sign > 0) active.add(t);
+            else active.delete(t);
+            prev = time;
+          }
+        }
+        // Keep each contiguous unit on one subtrack across changes in core count.
+        const spans = [],
+          tails = new Map();
+        for (const p of pieces.sort((a, b) => a.a - b.a)) {
+          const t = p.ts[0],
+            key = JSON.stringify([t.name, collapsed(t) ? null : t.unit, t.evidence]),
+            r = tails.get(key);
+          if (r && r.b === p.a) {
+            r.parts.push(p);
+            r.b = p.b;
+          } else {
+            const span = { parts: [p], b: p.b };
+            spans.push(span);
+            tails.set(key, span);
+          }
+        }
+        for (const span of spans) {
+          let j = tracks.findIndex((x) => x <= span.parts[0].a);
+          if (j < 0) j = tracks.length;
+          tracks[j] = span.b;
+          for (const p of span.parts) {
+            p.capacity = title ? ids.length : $("core").selectedIndex ? 1 : N;
+            p.y = y + 8 + 29 * j;
+            blocks.push(p);
+          }
+        }
+        let h = 46 + Math.max(0, tracks.length - 1) * 29;
+        const mid = y + h / 2,
+          i = tracksByY.length,
+          match = ids.filter((id) => linked.has(id)).length;
+        labels += '<path d="M0 ' + y + "h" + (W + L + 20) + '" stroke="#e5e9ee"/>';
+        if (match)
+          labels +=
+            '<rect data-match="' +
+            match +
+            '" y="' +
+            y +
+            '" width="' +
+            (W + L) +
+            '" height="' +
+            h +
+            '" fill="#eaf7f5"/>';
+        if (!title) labels += '<text x="18" y="' + (mid + 5) + '" font-weight="600">' + lane + "</text>";
+        else {
+          const range = coreList(ids),
+            info = range.length > 17 ? "非连续" : range;
+          labels +=
+            '<rect data-link="' +
+            i +
+            '" cursor="pointer" x="0" y="' +
+            y +
+            '" width="' +
+            (L - 36) +
+            '" height="' +
+            h +
+            '" fill="transparent"><title>' +
+            esc(title) +
+            " · 核组 " +
+            ids.join(", ") +
+            '</title></rect><text pointer-events="none" x="14" y="' +
+            (mid - 3) +
+            '" font-weight="600" fill="' +
+            (match ? "#00766a" : "#223952") +
+            '"><title>' +
+            esc(title) +
+            " · 核组 " +
+            ids.join(", ") +
+            "</title>" +
+            lane +
+            " · " +
+            esc(title.length > 12 ? title.slice(0, 11) + "…" : title) +
+            '<tspan x="14" dy="17" font-weight="400" font-size="12">核组 ' +
+            info +
+            " · " +
+            ids.length +
+            " 核" +
+            (match ? " · 关联 " + match : "") +
+            "</tspan></text>";
+          if (count > 1)
+            labels +=
+              '<text data-expand="' +
+              i +
+              '" cursor="pointer" fill="#087568" x="' +
+              (L - 29) +
+              '" y="' +
+              (mid + 6) +
+              '" font-size="19"><title>' +
+              (expanded ? "收起" : "展开") +
+              "本组</title>" +
+              (expanded ? "−" : "＋") +
+              "</text>";
+        }
+        if (!pieces.length)
+          labels += '<text x="' + (L + 8) + '" y="' + (y + 28) + '" fill="#8190a5">未记录</text>';
+        tracksByY.push({ lane, y, h, band });
+        y += h;
+      }
+      H = y + 4;
+      return labels;
+    }
+    let cachedBands, cachedLinks, cachedLayout, cachedWidth, cachedFlags;
+    function draw() {
+      W = Math.max(500, $("chart").clientWidth - L - 20);
+      const flags = Number($("expandChecks").checked) + 2 * Number($("expandUrma").checked);
+      if (
+        bands !== cachedBands ||
+        linked !== cachedLinks ||
+        W !== cachedWidth ||
+        flags !== cachedFlags
+      ) {
+        cachedLayout = layout();
+        cachedBands = bands;
+        cachedLinks = linked;
+        cachedWidth = W;
+        cachedFlags = flags;
+      }
+      let svg = cachedLayout;
+      $("range").textContent =
+        axis(lo) +
+        " – " +
+        axis(hi) +
+        " µs　·　记录 " +
+        N +
+        " 个核组" +
+        (D.expected ? " / 采集目标 " + D.expected : "");
+      for (let i = 0; i <= Math.floor(W / 132); i++) {
+        let a = i / Math.floor(W / 132),
+          x = L + W * a;
+        svg +=
+          '<path stroke="#dee6ef" stroke-dasharray="4 4" d="M' +
+          x +
+          " 40V" +
+          H +
+          '"/><text text-anchor="' +
+          (a === 1 ? "end" : a === 0 ? "start" : "middle") +
+          '" x="' +
+          x +
+          '" y="28">' +
+          axis(lo + a * (hi - lo)) +
+          "</text>";
+      }
+      if (zero && lo <= zero && zero <= hi)
+        svg += '<path stroke="#087568" stroke-width="2" d="M' + X(zero) + ' 34V' + H +
+          '"/><text x="' + (X(zero)+4) + '" y="13" fill="#087568">0 µs</text>';
+      const selected = new Set(ctx?.tasks),
+        edges = D.edges.filter((e) => selected.has(e.from) || selected.has(e.to));
+      const related = new Set(edges.flatMap((e) => [e.from, e.to])),
+        pos = new Map();
+      if (ctx && ctx.interval[1] >= lo && ctx.interval[0] <= hi)
+        svg +=
+          '<rect fill="#4267ca12" x="' +
+          Math.max(L, X(ctx.interval[0])) +
+          '" y="40" width="' +
+          (Math.min(L + W, X(ctx.interval[1])) - Math.max(L, X(ctx.interval[0]))) +
+          '" height="' +
+          H +
+          '"/>';
+      blocks.forEach((p, i) => {
+        if (p.a > hi || p.b < lo) return;
+        const t = p.ts[0],
+          x = Math.max(L, X(p.a)),
+          w = Math.max(0.1, Math.min(W + L, X(p.b)) - x),
+          y = p.y;
+        const n = new Set(p.ts.map((t) => t.core)).size,
+          alpha = 0.22 + (0.78 * n) / p.capacity;
+        const hit = p.ts.some((t) => selected.has(t.id)),
+          rel = p.ts.some((t) => related.has(t.id));
+        for (const t of p.ts) pos.set(t.id, [x + w / 2, y + 12]);
+        const rect = ' x="' + x + '" y="' + y + '" width="' + w + '" height="25" rx="1"';
+        svg +=
+          '<g data-i="' + i + '" cursor="pointer" opacity="' + (ctx && !hit && !rel ? 0.32 : 1) + '">';
+        if (t.evidence === "unknown")
+          svg += '<path fill="#985118" d="M' + x + " " + y + 'l4 12 -4 12 -4 -12Z"/>';
+        else
+          svg +=
+            "<rect" +
+            rect +
+            ' fill="' +
+            color(t.name) +
+            '" fill-opacity="' +
+            alpha +
+            '" stroke="' +
+            (hit ? "#13253a" : "white") +
+            '" stroke-width="' +
+            (hit ? 1.5 : 0) +
+            '"/>';
+        if (t.evidence === "inferred") svg += "<rect" + rect + ' fill="url(#stripe)"/>';
+        if (linked.size && p.ts.some((t) => linked.has(t.core)))
+          svg +=
+            '<path data-linked="1" d="M' +
+            x +
+            " " +
+            (y + 26) +
+            "h" +
+            w +
+            '" stroke="#006456" stroke-width="2"/>';
+        svg += "</g>";
+      });
+      // Labels span adjacent shades; hit testing stays at the original resolution.
+      const runs = [],
+        last = new Map();
+      for (const p of blocks) {
+        const t = p.ts[0],
+          key = JSON.stringify([p.y, t.name, collapsed(t) ? null : t.unit, t.evidence]),
+          r = last.get(key);
+        if (r && r.b === p.a) {
+          r.b = p.b;
+          r.n++;
+        } else {
+          const span = { ...p, n: 1 };
+          runs.push(span);
+          last.set(key, span);
+        }
+      }
+      for (const p of runs) {
+        const t = p.ts[0],
+          x = Math.max(L, X(p.a)),
+          w = Math.min(W + L, X(p.b)) - x;
+        if (t.evidence === "inferred" && w > 0)
+          svg +=
+            '<rect x="' +
+            x +
+            '" y="' +
+            p.y +
+            '" width="' +
+            w +
+            '" height="25" stroke="#405167" stroke-dasharray="4 3" fill="none" pointer-events="none"/>';
+        const full =
+          caption(t) +
+          " · " +
+          (t.evidence === "inferred" ? "≤" : p.n > 1 ? "跨度 " : "") +
+          fmt(p.b - p.a) +
+          " µs";
+        const text = [full, caption(t), caption(t).replace(/^路由专家 /, ""), t.name, t.name.split(" ").pop()].find(
+          (s) => s.replace(/[^\x00-\xff]/g, "aa").length * 7 + 10 < w,
+        );
+        if (text && w > 15)
+          svg +=
+            '<text pointer-events="none" x="' +
+            (x + 5) +
+            '" y="' +
+            (p.y + 17) +
+            '" fill="#142538" stroke="white" stroke-opacity=".86" stroke-width="3" paint-order="stroke" font-weight="600">' +
+            esc(text) +
+            "</text>";
+      }
+      const paths = new Set();
+      for (const e of edges) {
+        let u = pos.get(e.from),
+          v = pos.get(e.to);
+        if (!u || !v) continue;
+        const key = JSON.stringify(
+          [e.from, e.to]
+            .map((id) => {
+              const t = byID.get(id);
+              return [t.lane, t.name, unitText(t)];
+            })
+            .concat(e.kind),
+        );
+        if (paths.has(key)) continue;
+        paths.add(key);
+        svg +=
+          '<path pointer-events="none" fill="none" stroke="' +
+          (e.kind === "data" ? "#112b52" : "#c94423") +
+          '" stroke-width="2" marker-end="url(#arrow)" d="M' +
+          u.join(" ") +
+          " Q" +
+          u[0] +
+          " " +
+          (v[1] - 30) +
+          " " +
+          v.join(" ") +
+          '"/>';
+      }
+      $("chart").innerHTML =
+        '<svg width="' +
+        (W + L + 20) +
+        '" height="' +
+        H +
+        '" fill="#334661" font-size="13"><defs><pattern id="stripe" width="7" height="7" patternUnits="userSpaceOnUse"><path stroke="#fff9" stroke-width="2" d="M0 7L7 0"/></pattern><marker id="arrow" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0 0L6 3L0 6Z"/></marker></defs>' +
+        svg +
+        '<rect id="brush" fill="#215cbe30" y="40" height="' +
+        H +
+        '"/></svg>';
+    }
+    function switchPanel(source) {
+      $("sources").hidden = !source;
+      $("detail").hidden = source;
+      $("showCode").setAttribute("aria-pressed", String(source));
+      $("showEdges").setAttribute("aria-pressed", String(!source));
+      $("panel").scrollTop = 0;
+    }
+    $("showCode").onclick = () => switchPanel(true);
+    $("showEdges").onclick = () => switchPanel(false);
+    $("sourceHint").hidden = !D.source_map;
+    function showSource(hits, direct) {
+      const box = $("sources");
+      box.replaceChildren();
+      $("showCode").hidden = !D.source_map;
+      $("showEdges").hidden = !D.source_map;
+      switchPanel(Boolean(D.source_map && direct));
+      if (!D.source_map) return;
+      const seen = new Set(), items = [];
+      for (const t of hits) {
+        const key = JSON.stringify([t.source, t.name]);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const parts = D.source_map[t.source]?.[t.name];
+        items.push({title: t.name + " · " + (t.source || "无位置"), parts});
+      }
+      const select = document.createElement("select");
+      select.setAttribute("aria-label", "所选业务阶段");
+      items.forEach((item, i) => select.add(new Option(item.title, i)));
+      const buttons = document.createElement("div"), snippet = document.createElement("div");
+      buttons.className = "functions";
+      box.append(select, buttons, snippet);
+      function stage() {
+        buttons.replaceChildren();
+        const parts = items[select.selectedIndex]?.parts;
+        if (!parts?.length) {
+          snippet.textContent = "未关联已核验源码";
+          return;
+        }
+        function display(p, button) {
+          for (const el of buttons.children)
+            el.setAttribute("aria-pressed", String(el === button));
+          const code = p.lines.map((line, i) => {
+            const n = p.start + i, text = String(n).padStart(5) + "  " + esc(line);
+            return p.focus.includes(n) ? "<mark>" + text + "</mark>" : text;
+          }).join("\n");
+          snippet.innerHTML = '<small title="' + esc(p.sha256) + '">' +
+            esc(p.path + ":" + p.start) + ' · 静态调用关系，黄色标记关键语句</small><pre>' + code + '</pre>';
+          const pre = snippet.querySelector("pre"), mark = pre.querySelector("mark");
+          if (mark) pre.scrollTop = Math.max(0, mark.offsetTop - 40);
+        }
+        for (const p of parts) {
+          const button = document.createElement("button");
+          button.textContent = p.label;
+          button.onclick = () => display(p, button);
+          buttons.append(button);
+        }
+        display(parts[0], buttons.firstChild);
+      }
+      select.onchange = stage;
+      stage();
+    }
+    function choose(a, b, ts, lane) {
+      const hits = ts || rows.filter((t) => t.start <= b && end(t) >= a);
+      const ids = hits.map((t) => t.id),
+        set = new Set(ids),
+        edges = D.edges.filter((e) => set.has(e.from) || set.has(e.to));
+      ctx = {
+        lane,
+        role_groups: bands
+          .filter((b) => b.title && b.tasks.some((t) => set.has(t.id)))
+          .map((b) => ({ lane: b.lane, role: b.title, cores: b.ids })),
+        identity: D.identity,
+        fusion: $("detailData")?.dataset.identity,
+        version: D.version,
+        file: "compute-flow.json",
+        capture: D.capture,
+        call: D.call,
+        clock: D.clock,
+        time_unit: "us",
+        rank: +$("rank").value,
+        core: $("core").selectedIndex ? +$("core").value : null,
+        interval: [a, b],
+        focus: ts ? ids : null,
+        tasks: ids,
+        edges: edges.map((e) => e.id),
+        resources: [...new Set(hits.map((t) => t.lane))],
+      };
+      $("tip").hidden = true;
+      if ($("goSelection")) $("goSelection").hidden = !ids.some(id => detailedStages.has(id));
+      $("panel").hidden = false;
+      $("fallback").hidden = true;
+      $("copy").textContent = "复制分析上下文";
+      $("selection").textContent =
+        axis(a) +
+        " – " +
+        axis(b) +
+        " µs · " +
+        ids.length +
+        " 个业务记录 · " +
+        edges.length +
+        " 条直接依赖";
+      const neighbors = [];
+      if (!ts && lane) {
+        const track = rows.filter((t) => t.lane === lane);
+        for (const core of uniq(track.map((t) => t.core))) {
+          const local = track.filter((t) => t.core === core);
+          if (local.some((t) => t.start < b && end(t) > a)) continue;
+          const prev = local.filter((t) => t.end != null && t.end <= a).sort((x, y) => y.end - x.end)[0];
+          const next = local.filter((t) => t.start >= b).sort((x, y) => x.start - y.start)[0];
+          if (prev || next)
+            neighbors.push(
+              "核组 " +
+                core +
+                " · " +
+                lane +
+                "　" +
+                (prev ? label(prev) + " 结束于 " + axis(prev.end) : "无前序") +
+                " → " +
+                (next ? label(next) + " 开始于 " + axis(next.start) : "无后序"),
+            );
+        }
+      }
+      const grouped = new Map();
+      for (const e of edges) {
+        const x = byID.get(e.from),
+          y = byID.get(e.to);
+        const key = JSON.stringify([
+          x.name,
+          x.end, x.evidence, x.reason,
+          unitText(x),
+          x.lane,
+          y.name,
+          unitText(y),
+          y.lane,
+          e.kind,
+          e.reason,
+          e.source,
+          e.wait_event,
+          e.hypothesis,
+        ]);
+        if (!grouped.has(key)) grouped.set(key, { e, x, y, cores: [] });
+        grouped.get(key).cores.push(x.core);
+      }
+      const summaries = [...grouped.values()].sort(
+        (a, b) => (a.e.kind === "resource") - (b.e.kind === "resource"),
+      );
+      showSource(hits, ts);
+      $("detail").scrollTop = 0;
+      $("detail").innerHTML =
+        neighbors.map((x) => "<article>" + esc(x) + "</article>").join("") +
+        "<p>" +
+        (edges.length
+          ? "深蓝为数据依赖，橙红为实现约束。"
+          : "没有直接依赖证据，不能根据空白判断等待原因。") +
+        "</p>" +
+        summaries
+          .map(
+            ({ e, x, y, cores }) =>
+              "<article><b>" +
+              kinds[e.kind] +
+              " · " +
+              esc(x.lane + " " + label(x) + " → " + y.lane + " " + label(y)) +
+              "</b>　" +
+              esc(e.reason) +
+              "<br>前驱结束 · " +
+              esc(x.evidence === "unknown" ? "未知" :
+                (x.evidence === "inferred" ? "推断上界 ≤ " : "实测 ") + axis(x.end) + " µs") +
+              " · " + esc(x.reason) +
+              "<br>" +
+              esc(e.wait_event || "实际等待未确认") +
+              "　" +
+              esc(e.source || x.source || "") +
+              "　· 来源核组 " +
+              uniq(cores).join(", ") +
+              (e.hypothesis ? "<br>待验证 · " + esc(e.hypothesis) : "") +
+              "</article>",
+          )
+          .join("") +
+        hits.map((t) => "<article>" + esc(info(t)) + "　" + esc(t.source || "") + "</article>").join("");
+      draw();
+    }
+    const chart = $("chart"),
+      px = (e) => e.clientX - chart.firstChild.getBoundingClientRect().left;
+    function zoom(k, p = 0.5) {
+      const w = Math.min(limit - base, Math.max(0.001, (hi - lo) * k));
+      lo = Math.max(base, Math.min(limit - w, lo + p * (hi - lo - w)));
+      hi = lo + w;
+      draw();
+    }
+    $("view").onchange = core;
+    chart.onclick = (e) => {
+      const el = e.target.closest("[data-expand],[data-link]");
+      if (!el) return;
+      const { expand, link } = el.dataset;
+      const { key, ids } = tracksByY[+(expand ?? link)].band;
+      if (expand !== undefined) {
+        if (openBands.has(key)) openBands.delete(key);
+        else openBands.add(key);
+        bands = makeBands();
+      } else
+        linked =
+          linked.size === ids.length && ids.every((id) => linked.has(id)) ? new Set() : new Set(ids);
+      draw();
+    };
+    let cursor = 0.5;
+    function panBy(fraction) {
+      const w = hi - lo;
+      const next = Math.max(base, Math.min(limit - w, lo + fraction * w));
+      if (next === lo) return;
+      lo = next;
+      hi = lo + w;
+      draw();
+    }
+    chart.addEventListener(
+      "wheel",
+      (e) => {
+        $("tip").hidden = true;
+        const scale = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? W : 1;
+        const dx = e.deltaX,
+          dy = e.deltaY;
+        if (e.ctrlKey || e.metaKey) {
+          e.preventDefault();
+          if (!drag && dy)
+            zoom(Math.exp(Math.max(-1, Math.min(1, dy * scale * 0.003))), (T(px(e)) - lo) / (hi - lo));
+        } else if (e.shiftKey || Math.abs(dx) > Math.abs(dy)) {
+          e.preventDefault();
+          if (!drag) panBy(((Math.abs(dx) > Math.abs(dy) ? dx : dy) * scale) / W);
+        }
+        // Ordinary vertical wheels scroll the document, even over the SVG.
+      },
+      { passive: false },
+    );
+    chart.onpointerdown = (e) => {
+      if (e.button !== 0) return;
+      if (document.activeElement.matches("select,input")) document.activeElement.blur();
+      if (px(e) < L) return;
+      const y = e.clientY - chart.firstChild.getBoundingClientRect().top;
+      drag = {
+        lane: tracksByY.find((t) => y >= t.y && y < t.y + t.h)?.lane,
+        x: px(e),
+        i: e.target.closest("g")?.dataset.i,
+        pan: e.shiftKey,
+        start: lo,
+      };
+      chart.setPointerCapture(e.pointerId);
+      $("tip").hidden = true;
+    };
+    chart.onpointermove = (e) => {
+      const x = px(e),
+        tip = $("tip");
+      tip.hidden = true;
+      cursor = (T(x) - lo) / (hi - lo);
+      if (drag) {
+        if (drag.pan) {
+          let w = hi - lo;
+          lo = Math.max(base, Math.min(limit - w, drag.start + ((drag.x - x) * w) / W));
+          hi = lo + w;
+          draw();
+        } else {
+          $("brush").setAttribute("x", Math.min(x, drag.x));
+          $("brush").setAttribute("width", Math.abs(x - drag.x));
+        }
+        return;
+      }
+      const p = blocks[e.target.closest("g")?.dataset.i];
+      if (!p) return;
+      tip.textContent =
+        (p.ts.length > 1
+          ? caption(p.ts[0]) +
+            (p.ts[0].evidence === "inferred" ? " · 可能覆盖 " : " · 并发区间 ") +
+            axis(p.a) +
+            "–" +
+            axis(p.b) +
+            " µs\n" +
+            p.ts[0].reason
+          : info(p.ts[0])) +
+        "\n核组 " +
+        uniq(p.ts.map((t) => t.core)).join(", ") +
+        " · 共 " +
+        new Set(p.ts.map((t) => t.core)).size;
+      tip.hidden = false;
+      tip.style.left = Math.max(0, Math.min(innerWidth - tip.offsetWidth - 6, e.clientX + 14)) + "px";
+      tip.style.top = Math.max(0, Math.min(innerHeight - tip.offsetHeight - 6, e.clientY + 14)) + "px";
+    };
+    chart.onpointerleave = () => {
+      cursor = 0.5;
+      $("tip").hidden = true;
+    };
+    chart.onpointerup = (e) => {
+      if (!drag) return;
+      const { x, i, pan, lane } = drag;
+      drag = null;
+      if (pan) return;
+      const y = px(e),
+        p = blocks[i];
+      if (Math.abs(x - y) > 3) choose(T(Math.min(x, y)), T(Math.max(x, y)), null, lane);
+      else if (p) {
+        choose(Math.min(...p.ts.map((t) => t.start)), Math.max(...p.ts.map(end)), p.ts, lane);
+        const overlap = e.clientY + 36 - $("panel").getBoundingClientRect().top;
+        if (overlap > 0) window.scrollBy(0, overlap);
+      }
+      else clearSelection();
+    };
+    chart.onpointercancel = () => {
+      drag = null;
+      draw();
+    };
+    $("zoomSelected").onclick = () => {
+      const [a, b] = ctx.interval,
+        pad = Math.max(0.002, Math.min((b - a) * 0.08, (limit - base - (b - a)) * 0.1));
+      lo = Math.max(base, a - pad);
+      hi = Math.min(limit, b + pad);
+      draw();
+    };
+    $("copy").onclick = async () => {
+      const text = JSON.stringify(ctx, null, 2);
+      try {
+        await navigator.clipboard.writeText(text);
+        $("copy").textContent = "已复制";
+      } catch {
+        $("fallback").hidden = false;
+        $("fallback").value = text;
+        $("fallback").select();
+      }
+    };
+    $("minus").onclick = () => zoom(1.5);
+    $("plus").onclick = () => zoom(1 / 1.5);
+    $("expandChecks").onchange = draw;
+    $("expandUrma").onchange = draw;
+    $("rank").onchange = rank;
+    $("core").onchange = core;
+    $("close").onclick = clearSelection;
+    $("reset").onclick = () => {
+      linked.clear();
+      openBands.clear();
+      bands = makeBands();
+      lo = base;
+      hi = limit;
+      clearSelection();
+    };
+    onkeydown = (e) => {
+      if (document.querySelector("dialog[open]")) return;
+      if (e.key === "Escape") {
+        drag = null;
+        clearSelection();
+        return;
+      }
+      if (
+        drag ||
+        e.ctrlKey ||
+        e.metaKey ||
+        e.altKey ||
+        e.isComposing ||
+        e.target.closest("input,textarea,select,[contenteditable]")
+      )
+        return;
+      const key = e.key.toLowerCase();
+      if (!["w", "a", "s", "d", "f"].includes(key)) return;
+      e.preventDefault();
+      $("tip").hidden = true;
+      if (key === "f") {
+        if (ctx) $("zoomSelected").click();
+      } else if (key === "a" || key === "d") panBy(key === "a" ? -0.2 : 0.2);
+      else zoom(key === "w" ? 1 / 1.4 : 1.4, cursor);
+    };
+    onresize = draw;
+    rank();
+  </script>
+  <!--DRILL-->
+</html>
