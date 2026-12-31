@@ -20,6 +20,7 @@
 | 数值稳定化公式、累加精度、Pass 结构与额外 Buffer 预算 | [NumericalStable 入口](paradigms/numerical_stable/patterns.md) |
 | 输入值依赖、host 读值契约、未知维回退与运行期 shape 补齐 | [DynamicShape 入口](paradigms/dynamic_shape/patterns.md) |
 | ArgReduce 选择语义、场景分类（AR/ARA）与模式映射 | [ArgReduce 入口](paradigms/argreduce/patterns.md) |
+| Spectral 频域变换：FFT 家族（C2C/R2C/C2R）、Cooley-Tukey/Bluestein、Tiling/Kernel 约束 | [Spectral 入口](paradigms/spectral/patterns.md) |
 | Contraction 指标映射、选块、任务调度与分层缓冲 | [Contraction 入口](paradigms/contraction/patterns.md) |
 | IndexGather 读收集（A/B/C 三型解码、越界、合轴、SIMT 线程排布） | [IndexGather 入口](paradigms/indexgather/patterns.md) |
 | ScatterUpdate 写散射 assign 覆盖写（nondet 直写 / det 段尾覆盖、双模板、冲突域） | [ScatterUpdate 入口](paradigms/scatterupdate/patterns.md) |

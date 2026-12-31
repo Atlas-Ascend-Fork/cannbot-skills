@@ -81,3 +81,6 @@ routes:
     NumericalStable:
       dsl:
         - references/paradigms/numerical_stable/adapters/dsl/example/stable_sigmoid
+    Spectral:
+      ascendc:
+        - references/paradigms/spectral/adapters/ascendc/example/rfft1d_package

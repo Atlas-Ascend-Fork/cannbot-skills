@@ -24,7 +24,6 @@
 #
 # 未配置路由的 paradigm（按 fallback 走通用方法论）：
 #   AtomicUpdate,
-#   Spectral,
 #   CollectiveCommunication, FusedComposite,
 #   以及 ReductionComposite,
 #   Recurrence,
@@ -78,3 +77,5 @@ routes:
       - references/paradigms/numerical_stable/patterns.md
     VariableOutput:
       - references/paradigms/variable_output/patterns.md
+    Spectral:
+      - references/paradigms/spectral/patterns.md
