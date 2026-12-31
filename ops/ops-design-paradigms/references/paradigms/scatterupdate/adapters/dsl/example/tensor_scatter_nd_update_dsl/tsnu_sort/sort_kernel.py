@@ -11,7 +11,7 @@
 """tensor_scatter_nd_update 自包含排序库（tsnu_sort，超发核支持，ASC sort_lib 同构）。
 
 来源：vendor 自 custom_scatter_add_dsl/sort_kernel.py + lib/（radix_tiling/radix_passes/sort_dsl）——
-仅改 import 行为包内相对导入，逻辑零改动。
+包内使用相对导入，阶段间使用纯 AIV 集体同步。
 
 ASC 同构结构（每算子内嵌 sort_lib/）+ 库化超发支持（用户知识）：
 - **多核路径**：active_cores 为运行期参数——计算分块按 active_cores 步进
@@ -51,7 +51,7 @@ from cannbotdsl.ops import simt
 from cannbotdsl.ops import reg
 from cannbotdsl.ops.arch import get_block_idx, get_block_num
 from cannbotdsl.ops.memcpy import mem_copy
-from cannbotdsl.ops.sync import global_sync_all
+from cannbotdsl import BlockSync, PIPE, vec_pipe_barrier
 from cannbotdsl.tensor import MemLoc as _ML  # noqa: F401
 
 from .radix_tiling import radix_tiling, DCACHE_SIZE
@@ -71,7 +71,11 @@ def _mask8_table(ds, signed, desc):
 
 def _barrier():
     """核间屏障——全核无条件到达（超发安全的根基）。"""
-    global_sync_all()
+    # 纯 AIV 单波驻留，空任务核也按相同顺序参与。
+    vec_pipe_barrier(PIPE.ALL)
+    ready = BlockSync("all_vec_to_vec", flag_id=1)
+    ready.arrive(PIPE.MTE3)
+    ready.wait(PIPE.S)
 
 
 @jit
@@ -81,8 +85,8 @@ def stub_pass(src, ov, oi, n):
     """
     nblk = cannbotdsl.ceil_div(n, 256)
     with vf(mode="simd"):
-        reg.full_mask(elem_bits=8)
-        reg.full_mask(elem_bits=32)
+        reg.create_mask(elem_bits=8)
+        reg.create_mask(elem_bits=32)
         c8 = reg.mask_counter(n)
         for i in cannbotdsl.range(nblk):
             bm, c8 = reg.update_mask(c8, elem_bits=8)
@@ -200,14 +204,14 @@ def sort_multicore_phase(
         # ── A 相：预扫描 ──
         with vf(mode="simd"):
             if const_expr(cfg.counter8):
-                m64 = reg.full_mask(elem_bits=64)
-                z32 = reg.vdups(0, dtypes.int32, mask=reg.full_mask(elem_bits=32))
+                m64 = reg.create_mask(elem_bits=64)
+                z32 = reg.vdups(0, dtypes.int32, mask=reg.create_mask(elem_bits=32))
                 _zr, _ = reg.vinterleave(z32, z32)
                 z64 = reg.vreinterpret_lanes(_zr, dtypes.int64)
                 for _k in range_constexpr(8):
                     reg.vstore(excl_acc, _k * 32, z64, m64)
             else:
-                m32 = reg.full_mask(elem_bits=32)
+                m32 = reg.create_mask(elem_bits=32)
                 z = reg.vdups(0, dtypes.int32, mask=m32)
                 for _k in range_constexpr(4):
                     reg.vstore(excl_acc, _k * 64, z, m32)
@@ -245,7 +249,7 @@ def sort_multicore_phase(
         slot2 = ch_excl.next_write()
         if const_expr(cfg.counter8):
             with vf(mode="simd"):
-                m64 = reg.full_mask(elem_bits=64)
+                m64 = reg.create_mask(elem_bits=64)
                 for _k in range_constexpr(8):
                     reg.vstore(slot2, _k * 32, reg.vload(excl_acc, _k * 32), m64)
             _s2c = ch_excl.next_read()
@@ -254,7 +258,7 @@ def sort_multicore_phase(
                 simt.atomic_add(ws_excl_flat.ptr(excl_off + _t), dtypes.int64(_s2c[_t]))
         else:
             with vf(mode="simd"):
-                m32 = reg.full_mask(elem_bits=32)
+                m32 = reg.create_mask(elem_bits=32)
                 for _k in range_constexpr(4):
                     reg.vstore(slot2, _k * 64, reg.vload(excl_acc, _k * 64), m32)
             mem_copy(

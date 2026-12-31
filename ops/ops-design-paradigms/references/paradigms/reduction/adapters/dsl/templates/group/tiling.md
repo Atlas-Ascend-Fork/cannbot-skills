@@ -14,7 +14,7 @@
 - `totalOuter = aOuter × rOuter`；`perCoreNum = CeilDiv(totalOuter, maxCores)`；`numBlocks = CeilDiv(totalOuter, perCoreNum)`
 - 向上对齐后的块数若超过有效 `maxCores` 就改为向下对齐，得到 `aOuter` 的整数倍。`usedCoreNum = numBlocks`，`rGroupCnt = numBlocks / aOuter`
 - DSL 无 2D 调度：kernel 内 `aGroup = block // rGroupCnt`、`rGroup = block % rGroupCnt`
-- 跨核栅栏要求本次启动的全部 block 执行 `global_sync_all()`。`maxCores` 取实际 launch stream 上 `get_platform_info(stream=stream).vector_core_num`，先检查平台可用、配额大于零并保证 `block_dim ≤ maxCores`
+- 跨核栅栏要求本次启动的全部 block 执行 `all_vec_to_vec` 通知与等待。`maxCores` 取实际 launch stream 上 `get_platform_info(stream=stream).vector_core_num`，先检查平台可用、配额大于零并保证 `block_dim ≤ maxCores`
 
 ## 3 切分策略微调
 
@@ -35,7 +35,10 @@ kernel(blockIdx):
   aGroup, rGroup = divmod(blockIdx, rGroupCnt)
   for aIndex in aGroup 对应的有效输出下标:
       ws[rGroup, aIndex] = 按 reducer 合并该 R 组对 aIndex 的 partial
-  global_sync_all()                              # 全部 block
+  vec_pipe_barrier(PIPE.ALL)
+  ready = BlockSync("all_vec_to_vec", flag_id=1)
+  ready.arrive(PIPE.MTE3)
+  ready.wait(PIPE.S)
   small, extra = divmod(tilesP2, numBlocks)
   first = blockIdx * small + min(blockIdx, extra)
   for tile in range(first, first + small + (blockIdx < extra)):
@@ -67,4 +70,4 @@ kernel(blockIdx):
 
 ### 5.5 ScheduleMode 设置
 
-DSL 用 `global_sync_all()` 表达跨核栅栏，实际启动规模受同一执行 stream 单波驻留上限约束。
+DSL 用 `all_vec_to_vec` 通知与等待 表达跨核栅栏，实际启动规模受同一执行 stream 单波驻留上限约束。

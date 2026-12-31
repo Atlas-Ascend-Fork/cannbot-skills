@@ -20,7 +20,7 @@
 与 ../conv2d/ascendc 参考实现同构，但走**底层接口**，与 AscendC 指令一一对应：
     c.load3d(Load3DFeatureMap/Window/Destination)   L1 → L0A 滑窗展开（对应 Load3D/FMatrix）
     from_tensor(..., physical_layout=...)         手写 NZ 物理布局（对应 DataCopy 分形排布）
-    cube_fill_l1_zero + cube_sync_pipe             行带/权重零填充与 MTE2 屏障
+    cube_fill_l1_zero + cube_pipe_barrier             行带/权重零填充与 MTE2 屏障
     c.mem_copy / c.matmul / tensor.convert         L1→L0B、MMAD、L0C→GM
 不使用 cannbotdsl.ops.conv 的 Conv2dSpec/conv2d_load_* 专用接口：该组接口在 N 方向
 尾块（BN > n_actual）上存在数值缺陷（见 ../../capability-mapping.md §5 G1）。
@@ -543,7 +543,7 @@ class ConvKernel:
         # 上一步/上一条任务残留（可能含 NaN/Inf），0×NaN 仍会污染输出，必须确定性清零。
         if padded or outside or count < self.ct:
             cube_fill_l1_zero(feature, blk_num=self.feature_elements // C0)
-            c.cube_sync_pipe(PIPE.MTE2)
+            c.cube_pipe_barrier(PIPE.MTE2)
         if not outside and valid_end > valid_begin:
             source = c.from_tensor(
                 x,
@@ -584,7 +584,7 @@ class ConvKernel:
         # 驻留缓冲每步是独立分块且启动时已整体清零，无需 scrub。
         if c.const_expr(scrub) and count < self.ct:
             cube_fill_l1_zero(packed, blk_num=self.weight_elements // C0)
-            c.cube_sync_pipe(PIPE.MTE2)
+            c.cube_pipe_barrier(PIPE.MTE2)
         weight_source = c.from_tensor(
             weight,
             layout=make_layout(
@@ -630,7 +630,7 @@ class ConvKernel:
         channel_count,
     ):
         cube_fill_l1_zero(bias_l1, blk_num=self.nt // C0)
-        c.cube_sync_pipe(PIPE.MTE2)
+        c.cube_pipe_barrier(PIPE.MTE2)
         channel_end = channel_start + channel_count
         c.mem_copy(
             bias_l1[0:channel_count],
@@ -715,7 +715,7 @@ class ConvKernel:
         else:
             for _ in c.range_constexpr(self.pipe_depth):
                 self._fill_zero(weights.next_write(), self.weight_elements // C0)
-        c.cube_sync_pipe(PIPE.MTE2)
+        c.cube_pipe_barrier(PIPE.MTE2)
 
         # 每核处理一段连续任务区间：n 分组在外、输出平面/行在内，权重按分组复用。
         block = c.get_block_idx()

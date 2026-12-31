@@ -27,7 +27,7 @@
 | 标量参数 | `@host`/`@kernel` 形参使用 `dtypes.float32` / `dtypes.int64` 描述符 | Nudge 的 5 个 fp32 标量与 `block_dim` 直接作为参数传入，无 TilingData 载体；`blockFactor/blockTail` 由 Kernel 按 `get_block_num()` 复算 |
 | RingBuffer | `RingBuffer(MemLoc.UB, dtype, make_layout((1, base_len)), depth=2)` | x/y 各 depth 2，共 4 槽；槽位推进只在 `@kernel/@jit`；`vload/vstore` 用 `.view(-1)`（0.8.3 可编译写法） |
 | GM↔UB 搬运 | `cannbotdsl.ops.memcpy.mem_copy` | 搬运绑定 `[0, actual)`；目的侧 32B 补齐，补齐 lane 由 mask 排除 |
-| 掩码 | `full_mask` / `mask_counter` / `update_mask(elem_bits=32)` | 一个余数掩码贯穿 clamp/quantize/dequant/NaN 直通/writeback |
+| 掩码 | `create_mask` / `mask_counter` / `update_mask(elem_bits=32)` | 一个余数掩码贯穿 clamp/quantize/dequant/NaN 直通/writeback |
 | 编译与导出 | `cannbotdsl.compile` + `cannbotdsl.aot.export` | 运行与 Native 导出共用同一 build factory；不生成 TilingKey/TilingData |
 
 ## 3 AscendC 不可照搬项与 DSL 替代

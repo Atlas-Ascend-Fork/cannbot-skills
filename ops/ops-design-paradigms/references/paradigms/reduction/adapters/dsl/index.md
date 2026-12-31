@@ -63,7 +63,7 @@
 
 | 参数或语义 | 来源 | 用法 |
 |------|------|------|
-| 纯 AIV 的可用核数 | 在普通 Python 入口按本次执行 stream 查询 `get_platform_info(stream=stream).vector_core_num` | 结合 tile 数计算启动数。含 `global_sync_all()` 的 kernel 限于单波驻留，全部启动 block 均须到达栅栏。 |
+| 纯 AIV 的可用核数 | 在普通 Python 入口按本次执行 stream 查询 `get_platform_info(stream=stream).vector_core_num` | 结合 tile 数计算启动数。含 `all_vec_to_vec` 通知与等待 的 kernel 限于单波驻留，全部启动 block 均须到达栅栏。 |
 | UB 容量 | `get_mem_size("ub")` 查询编译目标的容量表 | 确认结果有效后，按实际物理分配、RingBuffer 深度和对齐开销制定切分。 |
 | VL 和对齐 | kernel 的 `get_vf_len()`、目标 SDK 的寄存器及访存指令契约 | 按元素宽度换算 lane 数及行跨步。尾段的有效元素数、UB 填充和 GM 原始 stride 分开处理。 |
 | 归约结果和 dtype | `ops/reg/reduce.py` 的前端返回类型、目标指令支持、算子规格 | 按 VL、DataBlock 或 pair 选择结果布局。掩码分别匹配归约输入、数值转换及写回指令。 |

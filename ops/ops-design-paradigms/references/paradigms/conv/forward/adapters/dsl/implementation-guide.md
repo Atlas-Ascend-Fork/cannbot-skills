@@ -20,7 +20,7 @@
 
 | 通用层阶段 | DSL 落地 | 备注 |
 |-----------|----------|------|
-| fmap：GM → L1（整行带） | 仅在上下/深度越界时 `cube_fill_l1_zero(band)` + `cube_sync_pipe(MTE2)`；随后一条 `mem_copy(band[row0·W : row1·W, 0:count], x[ci, plane, row0·W:row1·W].permute(1,0))` | 行带按**输入整行宽 W** 存放，连续多行一次搬完（`row1-row0 = band_rows`）；左右越界由 load3d 的 `pad_left/pad_right` 处理，不再逐行搬运 |
+| fmap：GM → L1（整行带） | 仅在上下/深度越界时 `cube_fill_l1_zero(band)` + `cube_pipe_barrier(MTE2)`；随后一条 `mem_copy(band[row0·W : row1·W, 0:count], x[ci, plane, row0·W:row1·W].permute(1,0))` | 行带按**输入整行宽 W** 存放，连续多行一次搬完（`row1-row0 = band_rows`）；左右越界由 load3d 的 `pad_left/pad_right` 处理，不再逐行搬运 |
 | weight：GM → L1（OIHW → NZ） | 启动时整块零填一次 → 每个 `(kd, ci)` 步 `mem_copy(NZ 视图, weight[co, ci, kd·rs:(kd+1)·rs].permute(0,2,1))` | 分形尾部的零只在启动时写一次；驻留模式下每个 `(batch,n)` 分组搬一次整组权重 |
 | fmap：L1 → L0A（滑窗展开） | `load3d(dst, band, feature=Load3DFeatureMap(height=band_rows, width=W, channels=CT, pad_left=pad_left, pad_right=pad_right), window=Load3DWindow(m_start=out_col, m_extent=rows, k_extent=K), filter=(Kh, Kw), stride=(Sh, Sw), dilation=(Dh, Dw), destination=Load3DDestination(k_stride_fractals=MT//16))` | `m_start` 以**输出坐标**计（步长由硬件乘）；左右 pad 由硬件零填充；上下/深度越界由行带零填承担 |
 | weight：L1 → L0B | `mem_copy(b_write, from_tensor(packed, layout=make_layout((NT, K)), data_format="nz"))` | 每个归约步只读一次（`next_read()` 与写入配对），供全部 M 子块复用 |
@@ -136,7 +136,7 @@ def kernel(self, x, weight, bias, output):
     if resident: _fill_zero(weights, steps*weight_elements//C0)
     else:
         for _ in c.range_constexpr(depth): _fill_zero(weights.next_write(), weight_elements//C0)
-    c.cube_sync_pipe(PIPE.MTE2)
+    c.cube_pipe_barrier(PIPE.MTE2)
 
     # 本核连续任务区间
     base, extra = tasks // block_num, tasks % block_num
@@ -209,7 +209,7 @@ def kernel(self, x, weight, bias, output):
 
 - **L1 行带**：`RingBuffer(depth=2)` 时第 i+1 步的搬入可覆盖第 i 步的消费之前的 WAR 依赖；`RingBuffer(depth=1)` 为纯串行。
 - **L0A/L0B**：与行带同深度；`depth=2` 需要 `2·MT·K ≤ L0A`、`2·NT·K ≤ L0B`，否则搜索自动退回 1。
-- **同步**：Tensor 访问依赖由编译器推导；显式屏障只剩「整块零填 → 后续覆盖」之间的 `cube_sync_pipe(PIPE.MTE2)`（启动时的权重、上下/深度越界时的行带、bias）。
+- **同步**：Tensor 访问依赖由编译器推导；显式屏障只剩「整块零填 → 后续覆盖」之间的 `cube_pipe_barrier(PIPE.MTE2)`（启动时的权重、上下/深度越界时的行带、bias）。
 - **零填策略**：左右 pad 由 load3d 硬件零填充，行带只在上下/深度越界时清零；权重分形尾部只在启动时清零。实测这一步在 22 例上带来 1.0~1.6×（G 7%、B 13%、S 17%）。
 - **行带布局与 load3d**：`(band, CT)` 逻辑视图 + `(CT/C0, ceil16(band)/16, 16, C0)` 物理布局；`Load3DFeatureMap.height` 取 `band_rows`（`mrows>1` 时允许窗口跨行），`pad_left/pad_right` 直接传真实 pad。
 

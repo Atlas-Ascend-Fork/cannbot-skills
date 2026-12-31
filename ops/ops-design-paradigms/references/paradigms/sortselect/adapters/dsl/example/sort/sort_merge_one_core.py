@@ -82,7 +82,7 @@ class MergeOneCore:
     def _score(self, total, p: cb.Constexpr[int]):
         u32, i32, f32 = cb.dtypes.uint32, cb.dtypes.int32, cb.dtypes.float32
         with cb.vf(mode="simd"):
-            dense = reg.full_mask(32)
+            dense = reg.create_mask(elem_bits=32)
             counter = reg.mask_counter(total)
             lane = reg.varange(0, i32)
             pad = reg.vneg(
@@ -131,7 +131,7 @@ class MergeOneCore:
     def _score_numeric(self, total):
         u32, i32, f32 = cb.dtypes.uint32, cb.dtypes.int32, cb.dtypes.float32
         with cb.vf(mode="simd"):
-            dense = reg.full_mask(32)
+            dense = reg.create_mask(elem_bits=32)
             counter = reg.mask_counter(total)
             lane = reg.varange(0, i32)
             pad = reg.vneg(
@@ -171,7 +171,7 @@ class MergeOneCore:
     def _extract(self):
         u32 = cb.dtypes.uint32
         with cb.vf(mode="simd"):
-            dense = reg.full_mask(32)
+            dense = reg.create_mask(elem_bits=32)
             for seg in range(self.width // 64):
                 _scores, index = reg.vload_deinterleave(self.result, seg * 128)
                 reg.vstore(self.ord, seg * 64, reg.vreinterpret(index, u32), dense)
@@ -182,7 +182,7 @@ class MergeOneCore:
         out_idx = self.rec_b.view(u32)
         out_val = self.rec_a.view(u32)
         with cb.vf(mode="simd"):
-            dense = reg.full_mask(32)
+            dense = reg.create_mask(elem_bits=32)
             zero = reg.vdups(0, u32)
             one = reg.vdups(1, u32)
             for seg in range(self.width // 64):
@@ -240,7 +240,7 @@ class MergeOneCore:
             with cb.vf(mode="simd"):
                 zero = reg.vdups(0, cb.dtypes.uint32)
                 for seg in range(self.load_width // 64):
-                    reg.vstore(self.ord, seg * 64, zero, reg.full_mask(32))
+                    reg.vstore(self.ord, seg * 64, zero, reg.create_mask(elem_bits=32))
         for row in range(cb.get_block_idx(), rows, blocks):
             total = cb.dtypes.int32(length)
             row_base = row // inner * length * inner + row % inner

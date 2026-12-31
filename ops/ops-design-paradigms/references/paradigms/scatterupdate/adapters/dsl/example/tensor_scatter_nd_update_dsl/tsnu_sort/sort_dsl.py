@@ -141,8 +141,8 @@ class SortDSL:
         """全局直方图 + 值/索引初始化（= AscendC GetExclusiveSum + init 循环）。"""
         nblk = ceil_div(n, VL8)  # 静态 n 折叠为 Python 值；运行时 n 设备侧计算
         with vf(mode="simd"):
-            reg.full_mask(elem_bits=8)
-            m16 = reg.full_mask(elem_bits=16)
+            reg.create_mask(elem_bits=8)
+            m16 = reg.create_mask(elem_bits=16)
             c8 = reg.mask_counter(n)
             hist0 = reg.vdups(0, dtypes.uint16, mask=m16)
             hist1 = reg.vdups(0, dtypes.uint16, mask=m16)
@@ -184,7 +184,7 @@ class SortDSL:
         """
         nblk = ceil_div(n, VL8)
         with vf(mode="simd"):
-            reg.full_mask(elem_bits=8)
+            reg.create_mask(elem_bits=8)
             for r in range_constexpr(4):
                 vi = r % 2
                 vo = (r + 1) % 2
@@ -231,7 +231,7 @@ class SortDSL:
         vi = r % 2
         vo = (r + 1) % 2
         with vf(mode="simd"):
-            reg.full_mask(elem_bits=8)
+            reg.create_mask(elem_bits=8)
             ui = reg.vsqueeze_and_storeunalign_init(bufs.idx8[vo])
             c8j = reg.mask_counter(n)
             for b in cannbotdsl.range(nblk):
@@ -254,7 +254,7 @@ class SortDSL:
             reg.vsqueeze_and_storeunalign_finalize(bufs.idx8[vo], 0, ui)
         # 值置换（从 pristine gather——索引域为原始位置；掩码存储 = StoreAlign(maskReg)）
         with vf(mode="simd"):
-            reg.full_mask(elem_bits=8)
+            reg.create_mask(elem_bits=8)
             c8p = reg.mask_counter(n)
             for b in cannbotdsl.range(nblk):
                 bm, c8p = reg.update_mask(c8p, elem_bits=8)
@@ -269,8 +269,8 @@ class SortDSL:
         nblk = ceil_div(n, VL8)  # 静态 n 折叠为 Python 值；运行时 n 设备侧计算
         cnt_sc = self.index_dtype
         with vf(mode="simd"):
-            reg.full_mask(elem_bits=8)
-            m16 = reg.full_mask(elem_bits=16)
+            reg.create_mask(elem_bits=8)
+            m16 = reg.create_mask(elem_bits=16)
             zero16 = reg.vdups(0, dtypes.uint16, mask=m16)
             bo0 = reg.vload(bufs.excl16, 0)
             bo1 = reg.vload(bufs.excl16, 128)
@@ -339,8 +339,8 @@ class SortDSL:
         nblk = ceil_div(n, VL8)  # 静态 n 折叠为 Python 值；运行时 n 设备侧计算
         cnt_sc = self.index_dtype
         with vf(mode="simd"):
-            reg.full_mask(elem_bits=8)
-            reg.full_mask(elem_bits=16)
+            reg.create_mask(elem_bits=8)
+            reg.create_mask(elem_bits=16)
             c8o = reg.mask_counter(n)
             c16o = reg.mask_counter(n)
             for b in cannbotdsl.range(nblk):
@@ -505,8 +505,8 @@ class SortDSL:
         """
         nblk = ceil_div(n, VL8)
         with vf(mode="simd"):
-            m16 = reg.full_mask(elem_bits=16)
-            m32 = reg.full_mask(elem_bits=32)
+            m16 = reg.create_mask(elem_bits=16)
+            m32 = reg.create_mask(elem_bits=32)
             hist0 = reg.vdups(0, dtypes.uint16, mask=m16)
             hist1 = reg.vdups(0, dtypes.uint16, mask=m16)
             cum0 = reg.vdups(0, dtypes.uint16, mask=m16)
@@ -635,7 +635,7 @@ class SortDSL:
                 dst_val, dtype=dtypes.uint16, layout=make_layout((2 * _c,))
             )
             with vf(mode="simd"):
-                reg.full_mask(elem_bits=16)
+                reg.create_mask(elem_bits=16)
                 c16 = reg.mask_counter(n)
                 for b in cannbotdsl.range(nrep):
                     bm16, c16 = reg.update_mask(c16, elem_bits=16)
@@ -650,7 +650,7 @@ class SortDSL:
         elif const_expr(ds == 4):
             nrep = ceil_div(n, VL32)
             with vf(mode="simd"):
-                m32 = reg.full_mask(elem_bits=32)
+                m32 = reg.create_mask(elem_bits=32)
                 c32 = reg.mask_counter(n)
                 for b in cannbotdsl.range(nrep):
                     bm, c32 = reg.update_mask(c32, elem_bits=32)
@@ -666,7 +666,7 @@ class SortDSL:
             src32 = from_tensor(src, dtype=dtypes.uint32, layout=make_layout((_c,)))
             dst32 = from_tensor(dst_val, dtype=dtypes.uint32, layout=make_layout((_c,)))
             with vf(mode="simd"):
-                m32 = reg.full_mask(elem_bits=32)
+                m32 = reg.create_mask(elem_bits=32)
                 c32 = reg.mask_counter(n)
                 c64 = reg.mask_counter(2 * n)
                 ones = reg.vdups(1, dtypes.uint32, mask=m32)
@@ -704,7 +704,7 @@ class SortDSL:
                 curr_val, dtype=dtypes.uint16, layout=make_layout((2 * _c,))
             )
             with vf(mode="simd"):
-                reg.full_mask(elem_bits=16)
+                reg.create_mask(elem_bits=16)
                 allf16 = reg.create_mask(pattern="allf", elem_bits=16)
                 c16 = reg.mask_counter(n)
                 for b in cannbotdsl.range(nrep):
@@ -726,7 +726,7 @@ class SortDSL:
         elif const_expr(ds == 4):
             nrep = ceil_div(n, VL32)
             with vf(mode="simd"):
-                m32 = reg.full_mask(elem_bits=32)
+                m32 = reg.create_mask(elem_bits=32)
                 c32 = reg.mask_counter(n)
                 for b in cannbotdsl.range(nrep):
                     bm, c32 = reg.update_mask(c32, elem_bits=32)
@@ -741,7 +741,7 @@ class SortDSL:
             pv32 = from_tensor(prev_val, dtype=dtypes.uint32, layout=make_layout((_c,)))
             cv32 = from_tensor(curr_val, dtype=dtypes.uint32, layout=make_layout((_c,)))
             with vf(mode="simd"):
-                m32 = reg.full_mask(elem_bits=32)
+                m32 = reg.create_mask(elem_bits=32)
                 c32 = reg.mask_counter(n)
                 c64 = reg.mask_counter(2 * n)
                 ones = reg.vdups(1, dtypes.uint32, mask=m32)

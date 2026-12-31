@@ -27,7 +27,7 @@ See LICENSE in the root of the software repository for the full text of the Lice
 
 | # | 待验证项 | 说明 |
 |---|---------|------|
-| A1 | `vmull` 返回 (high, low) 序 | 高低位序反了不报错、序列完全错误——对拍锁死 |
+| A1 | `vmull` 返回 (low, high) 序 | 高低位序反了不报错、序列完全错误——对拍锁死 |
 | A2 | `vdups` 接受运行期标量（`base_words`） | key 字已改构图期常量消除该依赖；counter 起点仍需运行期广播，不可用时改 UB 中转 + vload_broadcast |
 | A3 | 尾块掩码 | 本草稿按整 chunk 写出；真实接入按 simd-path.md §2 用 update_mask/mask_counter 处理非整除尾块 |
 | A4 | counter/key 装配与 offset 换算 | 草稿只示意（c0 = j*VL + base + lane）；按 prng-model §1.1 接口族布局与 ⌈offset/4⌉ 口径逐位核对 |

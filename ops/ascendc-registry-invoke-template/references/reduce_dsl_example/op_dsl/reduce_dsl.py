@@ -71,7 +71,7 @@ def _reduce_dsl_kernel(x, y):
             first = reg.vselect(
                 reg.vload(x_ub, 0), reg.vdups(0.0, dtypes.float32), cond_mask=mask
             )
-            reg.vstore(acc_ub, 0, first, mask=reg.full_mask())
+            reg.vstore(acc_ub, 0, first, mask=reg.create_mask())
         for tile in cbd.range(1, tile_count):
             x_tile = cbd.tile_slice(x, (1, TILE), (row, tile))
             valid = x_tile.shape[1]
@@ -81,10 +81,10 @@ def _reduce_dsl_kernel(x, y):
                 part = reg.vselect(
                     reg.vload(x_ub, 0), reg.vdups(0.0, dtypes.float32), cond_mask=mask
                 )
-                merged = reg.vadd(reg.vload(acc_ub, 0), part, mask=reg.full_mask())
-                reg.vstore(acc_ub, 0, merged, mask=reg.full_mask())
+                merged = reg.vadd(reg.vload(acc_ub, 0), part, mask=reg.create_mask())
+                reg.vstore(acc_ub, 0, merged, mask=reg.create_mask())
         with vf(mode="simd"):
-            total = reg.vreduce_sum(reg.vload(acc_ub, 0), mask=reg.full_mask())
+            total = reg.vreduce_sum(reg.vload(acc_ub, 0), mask=reg.create_mask())
             reg.vstore_first(res_ub, 0, total)
         mem_copy(cbd.tile_slice(y, (1,), (row,)), res_ub)
 

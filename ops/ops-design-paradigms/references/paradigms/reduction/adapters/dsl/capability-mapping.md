@@ -20,9 +20,9 @@
 | `FUSED_ARITH` | `ops/reg/arith.py` 提供融合算术接口。 | 检查所选接口的舍入语义、dtype 组合和目标支持。 |
 | `REG_CHAIN_FUSION` | 同一 VF 内可传递 RawVReg。跨 VF 的中间结果需写 UB 并计入预算。 | `lang/vf.py` 与编译器 VF 作用域约束。 |
 | `BUFFER_MODEL` | `Buffer(mem_loc, dtype, layout)` 静态分配一个缓冲。`RingBuffer(..., depth=n)` 分配 n 个槽。写、读游标独立，在 VF 外选槽。 | `buffer.py`、`ring_buffer.py`。按物理布局、深度与对齐计算字节数。 |
-| `SYNC_PRIMITIVE` | 编译器根据 Tensor 访问建立核内依赖。需要显式排序时使用相应的 `vec_sync_*`；跨核阶段交接可用 `global_sync_all()`。 | `ops/sync.py`。检查 RAW/WAR、同 pipe 覆盖与栅栏参与集。 |
+| `SYNC_PRIMITIVE` | 编译器根据 Tensor 访问建立核内依赖。需要显式排序时使用相应的 `vec_pipe_barrier` 或配对流水事件；跨核阶段交接可用 `all_vec_to_vec` 通知与等待。 | `ops/sync.py`。检查 RAW/WAR、同 pipe 覆盖与栅栏参与集。 |
 | `EXEC_UNITS` | 根据 GM↔UB 搬运和向量运算识别生产/消费关系，显式同步以 `PIPE` 表达流水线。 | 所用指令对执行单元与同步原语的要求以目标 SDK 为准。 |
-| `CROSS_CORE_FENCE` | `global_sync_all()` 要求所有启动 block 能同时驻留且都到达栅栏。使用其他显式跨核协议时，检查 flag ID 是否重叠。 | `ops/sync.py`。启动前按参与核型和执行 stream 的有效配额限制 block 数。 |
+| `CROSS_CORE_FENCE` | `all_vec_to_vec` 通知与等待 要求所有启动 block 能同时驻留且都到达栅栏。使用其他显式跨核协议时，检查 flag ID 是否重叠。 | `ops/sync.py`。启动前按参与核型和执行 stream 的有效配额限制 block 数。 |
 | `WORKSPACE_MODEL` | 普通 Python 入口分配 GM Tensor，传入 `@host`。Group 为每个后续读取的 partial 指定完整写入者。 | 见 [buffer-sync.md](buffer-sync.md)。 |
 | `MULTICORE_BALANCE` | 纯 AIV 路径在普通 Python 入口用 `get_platform_info(stream=torch.npu.current_stream(x.device)).vector_core_num` 查询有效配额，再按 tile 数分配工作。kernel 以 `get_block_idx()` / `get_block_num()` 读取本次 launch 的索引和逻辑 block 数。 | `ops/info.py`、`ops/arch.py`。检查平台信息可用、核数为正，且查询和提交使用同一 stream。 |
 | `SCHEDULE_2D` | 本适配层使用 `op[blocks](...)` 以一维 block 数启动 Group，在 kernel 将 blockIdx 解码为 (aGroup, rGroup)。 | launch 接口与 [scenarios.md](scenarios.md)。 |
@@ -43,7 +43,7 @@
 | 视图与切块 | `tile_slice(input, tiler, coord)`，`coord` 是 **tile 序号**；区间切片 `x[a:b, c:d]` 为 rank 保持视图 |
 | 目标参数 | 普通 Python 入口按执行 stream 查询有效核数，按编译目标用 `get_mem_size("ub")` 查询容量。寄存器宽度由目标 SDK 或 kernel 的 `get_vf_len()` 取得，按该目标接口的单位换算为字节。访问对齐以所用指令和物理布局契约为准。 |
 | 启动坐标 | kernel 用 `get_block_idx()` / `get_block_num()` 取得本次 launch 的 block 索引和总数。 |
-| 跨核栅栏 | `global_sync_all(*, flag_ids=...)` |
+| 跨核栅栏 | `all_vec_to_vec` 通知与等待 |
 | 编译与启动 | `@kernel` 类 + `@host` 方法内 `op[blocks](...)`；`@jit` 只做内联辅助 |
 | GM workspace | 普通 `Tensor` 形参，host `torch.empty` 分配 |
 
@@ -60,7 +60,7 @@
 
 ## 4 版本基线
 
-本适配层以 cannbotdsl 0.8.4 的接口为准，不维护更早版本的迁移对照。当前口径：`Buffer(mem_loc, dtype, layout)`，`layout` 必须是 `Layout`；`RingBuffer(..., depth=n)` 配 `next_write()/next_read()`，选槽在 VF 外；`mem_copy`；`@kernel` 类 + `@host` 内 `op[blocks](...)` 启动，`@host` 是唯一 Python→DSL 入口；workspace 用普通 GM `Tensor` 形参，Buffer/RingBuffer 只覆盖片上位置。`full_mask` 在 0.8.4 是 `create_mask(pattern="all")` 的 deprecated 别名，新代码直接用 `create_mask`。换 SDK 版本时按 §5 第 6 条重新核对全部真值。
+本适配层使用以下接口：`Buffer(mem_loc, dtype, layout)`，`layout` 必须是 `Layout`；`RingBuffer(..., depth=n)` 配 `next_write()/next_read()`，选槽在 VF 外；`mem_copy`；`@kernel` 类 + `@host` 内 `op[blocks](...)` 启动，`@host` 是唯一 Python→DSL 入口；workspace 用普通 GM `Tensor` 形参，Buffer/RingBuffer 只覆盖片上位置。`full_mask` 在 0.8.4 是 `create_mask(pattern="all")` 的 deprecated 别名，新代码直接用 `create_mask`。换 SDK 版本时按 §5 第 6 条重新核对全部真值。
 
 ## 5 收敛规则与验证义务
 

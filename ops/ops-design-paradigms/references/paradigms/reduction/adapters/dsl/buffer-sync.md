@@ -17,17 +17,22 @@
 | 范围 | DSL 机制 | 说明 |
 |------|---------|------|
 | 核内 | 编译器按 Buffer/Tensor 访问自动插入同步 | 不手写 event id；跨 VF 复用同一 Buffer 的 RAW/WAR 由自动同步处理 |
-| 同 pipe 覆盖 | `vec_sync_pipe(PIPE.MTE2)` 等显式屏障 | 同一 Buffer 连续两次 MTE2 纯写等场景，自动同步可能不覆盖 |
-| 跨核 | `global_sync_all()` | Group Phase 1→2；全部启动 block 必须执行 |
+| 同 pipe 覆盖 | `vec_pipe_barrier(PIPE.MTE2)` 等显式屏障 | 同一 Buffer 连续两次 MTE2 纯写等场景，自动同步可能不覆盖 |
+| 跨核 | `all_vec_to_vec` 通知与等待 | Group Phase 1→2；全部启动 block 必须执行 |
 | EMPTY_A | 无计算、无同步 | kernel 早退即可 |
 
 同步点推导仍按通用层持有法则（[../../generic/sync-model.md](../../generic/sync-model.md)），DSL 自动同步降低手写量，但设计文档必须说明跨核/跨阶段依赖和栅栏参与集。
 
 ## 3 Group 两阶段
 
+以下示例仅适用于纯 AIV 路径。仅构造 BlockSync 不产生同步。flag_id 为示例值，须与仍在使用的通知隔离。
+
 ```text
 Phase 1: 本核负责的 R 片 -> partial -> ws[rGroup, aGroup 所辖的全部有效 A 位置]
-global_sync_all()                 # 全部启动 block
+vec_pipe_barrier(PIPE.ALL)
+ready = BlockSync("all_vec_to_vec", flag_id=1)
+ready.arrive(PIPE.MTE3)
+ready.wait(PIPE.S)
 Phase 2: 读 ws 的 rGroupCnt 行 -> 二次归约 -> 输出
 ```
 

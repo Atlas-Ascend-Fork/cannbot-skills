@@ -648,7 +648,7 @@ def _gather_chunks(self, kv_lo, kv_hi, key_flat, chunk_start, chunk_end, desc_sl
             self._gather_chunk_rows(stage, key_flat, desc_slot, chunk, local_rows, True)
         else:
             with vf(mode="simd"):
-                mask = rr.full_mask(elem_bits=16)
+                mask = rr.create_mask(elem_bits=16)
                 zero = rr.vdups(0.0, self.dtype_16, mask=mask)
                 for elem in range(GATHER_CHUNK_ROWS * DIM_NOPE // 128):
                     rr.vstore(stage, elem * 128, zero, mask)

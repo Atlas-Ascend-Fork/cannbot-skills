@@ -26,7 +26,7 @@ from cannbotdsl.buffer import Buffer
 from cannbotdsl.lang.vf import vf
 from cannbotdsl.lang.host import host
 from cannbotdsl.lang.kernel import kernel
-from cannbotdsl.ops.reg import full_mask, vdups, vstore
+from cannbotdsl.ops.reg import create_mask, vdups, vstore
 
 STATUS_ELEMS = 8  # [8]×fp32 固定契约（CAP_STATUS_LAYOUT）
 STATUS_THREADS = 32  # 8 元素最小有效档
@@ -69,7 +69,7 @@ def _clear_side_effect(data: Tensor, output: Tensor, dup_size: cbd.Constexpr[int
     """
     buf = Buffer(MemLoc.UB, dtypes.float16, cbd.make_layout((dup_size,)))
     with vf(mode="simd"):  # ① 副作用段：向量单元活动（值无意义）
-        m = full_mask()
+        m = create_mask()
         for i in cbd.range_constexpr(SIDE_EFFECT_DUPS):
             vstore(buf, 0, vdups(3 + i, dtypes.float16, mask=m), m)
     with vf(mode="simt", thread=CLEAR_THREADS):  # ② 数据面段：写 [8] 零值

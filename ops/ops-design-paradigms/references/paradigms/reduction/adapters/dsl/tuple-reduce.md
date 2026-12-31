@@ -31,7 +31,7 @@
 | 过程独有计算 | 按 `processIdx` 分支，分支粒度 = 归约过程 | 显式共享槽位时取各分支所需容量的最大值；独立分配的存储分别计入预算 |
 | 输出选择 | 多个 GM Tensor 形参，或一个带前导维的输出 Tensor；按过程选择目标 | 输出指针/行与过程一一对应；不要把所有过程写到同一输出 |
 | Buffer 复用 | 所有过程共用同一份 stage/cache/out | Buffer 形状不含 `N_REDUCES`；生命周期不重叠 |
-| Group 同步 | 每轮 Phase 1 后和轮末各一次 `global_sync_all()` | 所有启动 block 同序参与，两处分别保护本轮读和下一轮写 |
+| Group 同步 | 每轮 Phase 1 后和轮末各一次 `all_vec_to_vec` 通知与等待 | 所有启动 block 同序参与，两处分别保护本轮读和下一轮写 |
 
 ## 4 结构示意
 
@@ -50,7 +50,10 @@ for p in range_constexpr(N_REDUCES):
         用共享 stage/cache 对本 rGroup 所有 R chunk 做过程 p 的归约前运算和局部归约
         将 n 个结果写入 gm_ws[rGroup:rGroup+1, start:start+n]
 
-    global_sync_all()                        # 全体 block，读本轮 partial 前
+    vec_pipe_barrier(PIPE.ALL)
+    ready = BlockSync("all_vec_to_vec", flag_id=1)
+    ready.arrive(PIPE.MTE3)
+    ready.wait(PIPE.S)
     if rGroup == 0:                          # 每个 aGroup 有一个输出写者
         for t in 本 aGroup 负责的所有 A tile:
             start = t * aTile
@@ -58,7 +61,10 @@ for p in range_constexpr(N_REDUCES):
             读取 gm_ws[:, start:start+n]，沿全部 rGroups 按过程 p 的算子归约
             将归约后运算结果写入共享 out 的前 n 个位置
             mem_copy(gm_y[p:p+1, start:start+n], out[0:1, 0:n])
-    global_sync_all()                        # 全体 block，下一过程覆盖 workspace 前
+    vec_pipe_barrier(PIPE.ALL)
+    ready = BlockSync("all_vec_to_vec", flag_id=1)
+    ready.arrive(PIPE.MTE3)
+    ready.wait(PIPE.S)
 ```
 
 - 目标和源都是形状为 `(1, n)` 的二维视图。多 GM 输出参数时也须让源与目标 rank 和有效长度一致。
@@ -72,7 +78,7 @@ for p in range_constexpr(N_REDUCES):
 |------|-----------|------|
 | Base | 核内自动同步 | 同一 Buffer 的 WAR/RAW 由编译器插入；入口循环不额外加栅栏 |
 | Empty | 按算子语义处理 | EMPTY_A 早退；EMPTY_R 生成归约初值，继续执行各自的归约后段 |
-| Group | 每轮两次 `global_sync_all()` | 覆盖跨核读写依赖；共享 UB 内的流水访问还需核内同步 |
+| Group | 每轮两次 `all_vec_to_vec` 通知与等待 | 覆盖跨核读写依赖；共享 UB 内的流水访问还需核内同步 |
 
 容量：
 

@@ -22,7 +22,7 @@
 | 切分（UB 双切分、多核 A 分核、Group 2D） | Host 计算切分参数（compile-time 常量/按 shape 特化），kernel 用 `get_block_idx()/get_block_num()` 取坐标 | Buffer 形状必须静态；动态 tiling 需特化或 max-capacity + 动态 view |
 | 二分缓存树 | UB `Buffer` 存 partial；跨 VF 通过 Buffer 传递，不传 RawVReg | 树缓存容量按物理行跨步和实际分配的行数计算 |
 | 存活节点/融合 | `Buffer`/`RingBuffer` + VF 内寄存器链 | 跨 VF 的中间值必须落 UB；VF 内可链式融合 |
-| 同步模型 | 核内自动同步；跨核 `global_sync_all` | 不手写 event id；Group 栅栏要求全部 block 参与 |
+| 同步模型 | 核内自动同步；跨核 `all_vec_to_vec` 通知与等待 | 不手写 event id；Group 栅栏要求全部 block 参与 |
 | 空 tensor | Host 短路或 kernel 早退；EMPTY_R 用空集合归约结果继续执行后处理并写出 | 不在 host 用 torch 补算 |
 | Tuple Reduce | 多轮独立归约复用 Buffer/workspace；按 processIdx 分发 | N 不进模板键/预算；Group 每轮末尾栅栏 |
 
@@ -31,7 +31,7 @@
 | 模板 | 适用 | DSL 落地 |
 |------|------|---------|
 | Base | 非空，A 轴可开多核 | A 分核；tail-R 走 `vreduce` + UB 缓存，tail-A 按 reducer 做向量合并；见 [scenarios.md](scenarios.md) §2 |
-| Group | A 并行度不足，借 R 补 | R 拆组写 GM workspace，`global_sync_all` 后二次归约；DSL 无 2D 调度，1D `block_idx` 手工编码；见 [scenarios.md](scenarios.md) §3 |
+| Group | A 并行度不足，借 R 补 | R 拆组写 GM workspace，`all_vec_to_vec` 通知与等待 后二次归约；DSL 无 2D 调度，1D `block_idx` 手工编码；见 [scenarios.md](scenarios.md) §3 |
 | Empty | 空 tensor | EMPTY_A host 短路；EMPTY_R 按 A 分核，用 DSL 写算子规定的空 R 结果并执行适用的后处理；见 [scenarios.md](scenarios.md) §4 |
 
 模板 tiling 细则见 [templates/base/tiling.md](templates/base/tiling.md)、[templates/group/tiling.md](templates/group/tiling.md)、[templates/empty/tiling.md](templates/empty/tiling.md)。
@@ -69,8 +69,8 @@ index.md
 | `TPipe` + `TBuf`，`LocalTensor`/`GlobalTensor` | `Buffer`/`RingBuffer` + `Tensor` 视图 |
 | `DataCopyPad` 搬运与排布 | `mem_copy(dst, src)` + `tile_slice`/区间切片（rank 一致、dtype 一致） |
 | `ReduceSum` 等 ReduceXxx 高阶 API | `vreduce_sum/max/min`，结果取 lane 0 |
-| `SetFlag/WaitFlag`、`Mutex Lock/Unlock` 手写同步 | 编译器按 Tensor 访问自动插入；特殊场景 `vec_sync_*` |
-| `SyncAll()` + host `SetScheduleMode(1)` | `global_sync_all()` + `block_dim ≤ vector_core_num`（单波驻留） |
+| `SetFlag/WaitFlag`、`Mutex Lock/Unlock` 手写同步 | 编译器按 Tensor 访问自动插入；特殊场景 `vec_pipe_barrier` 或配对流水事件 |
+| `SyncAll()` + host `SetScheduleMode(1)` | `all_vec_to_vec` 通知与等待 + `block_dim ≤ vector_core_num`（单波驻留） |
 | `SetBlockDim` + `PlatformAscendC` 查 coreNum | `op[blocks](...)` + `get_platform_info(stream=...).vector_core_num` |
 | workspace = 用户部分 + `GetLibApiWorkSpaceSize()` | 普通 Python 入口 `torch.empty` 分配用户部分，作为 `Tensor` 形参传入 |
 | `cacheBuf` 固定 16 KB | 按实际 L 行或 M 个 partial 分配 `Buffer` |

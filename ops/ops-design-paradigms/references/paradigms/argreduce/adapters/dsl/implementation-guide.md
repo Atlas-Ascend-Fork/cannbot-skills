@@ -2,7 +2,7 @@
 
 > **层级**：CANNBotDSL 语言适配层叶子文档。通用层算法见 [../../generic/index.md](../../generic/index.md)；谓词真值见 [capability-mapping.md](capability-mapping.md)。
 >
-> **版本锚**：CANNBotDSL **0.8.0**（Ascend 950PR/950DT，arch35）。API 实体按 0.8 口径；`Channel`/`ops.memcpy`/`ops.sync`/`build_program` 等 0.7.x 名称不再使用，差异见 [capability-mapping.md](capability-mapping.md) §5。
+> **适用平台**：Ascend 950PR/950DT（arch35）。`Channel`/`ops.memcpy`/`ops.sync`/`build_program` 等 0.7.x 名称不再使用，差异见 [capability-mapping.md](capability-mapping.md) §5。
 >
 > 本指引把 ArgReduce 通用层三层知识（选择语义 / 场景分类 / 切分资源）落到 DSL 的公开入口 / Host launcher / Kernel 三层结构。具体 API 签名与设备能力以调用方提供的 DSL 资料为准，本文不复制 API 签名。
 
@@ -14,7 +14,7 @@
 | 选择语义（主规则/平局/NaN） | **Kernel 内 `vf(mode="simd")` 作用域中的 `ops.reg` 比较 + mask 显式构造**：比较方向（argmin 用"小于等于保留前者"类方向）、NaN 掩码（自比较检测 + OR 并入）逐项落地 | 平局规则三处同源（块内/跨块/跨核）；NaN 不依赖 API 原生行为（[capability-mapping.md](capability-mapping.md) §3 规则 3 强制穿刺） |
 | 位置流（等差生成/偏移拼接） | Kernel 内 `ops.reg` 算术构造；块基址在生成侧一次施加。**首选 `vdups` 常量广播**（int16 dtype 保持，比 `varange` 逐 lane 增量更高效——段内常量 + 标量基址即可覆盖等差场景）；`varange` 为等价备选（适合非常量位置模式）。**位置→输出转换**：`vload_unpack(..., unpack_mode=UnpackMode.B16_TO_B32)` 展宽（int16 lane 向量展宽为 int32 双 half-lane 写出）+ `vcast` int16→int32（含 RoundingMode）；回写 16 位用 `vstore_pack(UnpackMode.B32_TO_B16)` | 位置元素宽度按 [../../generic/selection-semantics.md](../../generic/selection-semantics.md) §5 等宽原则选型；DSL 不暴露 lane 时声明等价机制并核对块内偏移上界 |
 | 切分（FullLoad/Split/多核） | Host 计算切分参数（余数摊派均衡）传入 kernel，或经 tiler 表达 | UB 三通道预算（值+位置+输出/暂存）以运行时查询容量反解；容量假设值代入须声明 |
-| GroupReduce（R 借多核） | Phase 1 局部 (值,位置) → GM workspace 普通 `Tensor` → 跨核同步（`global_sync_all(flag_ids=...)`；默认占 flag id 0/1/2）→ Phase 2 聚合 | 聚合三要素（偏移一次施加/平局参与/无空块核）语言中立直接沿用；GroupReduce 属性能特化，默认不纳入，启用前须按 0.8 flag id 规则验证 |
+| GroupReduce（R 借多核） | Phase 1 局部 (值,位置) → GM workspace 普通 `Tensor` → 跨核同步（`BlockSync`；全部参与者单波驻留）→ Phase 2 聚合 | 聚合三要素（偏移一次施加/平局参与/无空块核）语言中立直接沿用；GroupReduce 属性能特化，默认不纳入，启用前须按 0.8 flag id 规则验证 |
 
 ## 2 代码组织（三层职责）
 
@@ -45,7 +45,7 @@
 
 1. 尾块掩码在 kernel 内处理；不把无效尾行写入输出
 2. 跨块合并（Split 模式）与跨核聚合（GroupReduce）的平局规则与块基址偏移一次施加原则语言中立，直接沿用通用层
-3. 跨核同步（全核到齐）用 `global_sync_all(flag_ids=...)`（0.8 默认占用 flag id 0/1/2）；GroupReduce 设计默认按保守串行聚合兜底，启用栅栏前须验证 flag id 避让并声明假设
+3. 跨核同步（全核到齐）用 `BlockSync`（所有参与核同序到达）；GroupReduce 设计默认按保守串行聚合兜底，启用栅栏前须验证 flag id 避让并声明假设
 
 ## 6 产出与验证义务
 

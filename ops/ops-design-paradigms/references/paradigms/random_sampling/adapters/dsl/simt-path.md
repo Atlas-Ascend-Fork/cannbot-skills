@@ -58,7 +58,7 @@ def run(seed: Tensor, offset: Tensor, out: Tensor, ...) -> None:
     _read_offset_and_generate[dim3(cores), dim3(512)](...)      # ① 各核读 offset
     _writeback_offset[dim3(1), dim3(1)](...)                    # ② 唯一写者递进（顺序保证）
 
-# 方案 B：单 kernel 内 global_sync_all() 后唯一线程写 + cbd.simt.threadfence
+# 方案 B：纯 AIV 在 VF 外完成全流水屏障和 all_vec_to_vec 通知与等待后，由唯一线程写 + cbd.simt.threadfence
 ```
 
 - 写者唯一性：`block_idx==0 and thread_idx==0`（或尾核，算子内一致）

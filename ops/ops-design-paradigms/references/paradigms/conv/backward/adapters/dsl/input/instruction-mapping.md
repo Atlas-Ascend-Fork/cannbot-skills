@@ -37,7 +37,7 @@ cbd.mem_copy(row_batch, src)
 
 外轴 H 表示一次 ND2NZ/DN2NZ 的矩阵数（`ndNum/dnNum`）；目的矩阵间距承载 Sh，目的空间步幅承载 Sw。生成后检查矩阵数与两个步幅，不能默认任意三维视图都会得到同一指令。如果参数超出硬件单指令范围，才按该范围拆段。
 
-插零清理可用 `cannbotdsl.ops.memcpy.cube_fill_l1_zero`，`blk_num` 的单位是 32B；在清零与随后 MTE2 写入间保留 `cbd.cube_sync_pipe(cbd.PIPE.MTE2)` 的同流水顺序。对齐通道尾部、H/W 插零孔洞和 Load3D 越界 padding 是三件事：padding 不会替你初始化 L1 内部的孔洞。完整无插零且所有读取元素已由 DMA 定义时，不额外全量清零。
+插零清理可用 `cannbotdsl.ops.memcpy.cube_fill_l1_zero`，`blk_num` 的单位是 32B；在清零与随后 MTE2 写入间保留 `cbd.cube_pipe_barrier(cbd.PIPE.MTE2)` 的同流水顺序。对齐通道尾部、H/W 插零孔洞和 Load3D 越界 padding 是三件事：padding 不会替你初始化 L1 内部的孔洞。完整无插零且所有读取元素已由 DMA 定义时，不额外全量清零。
 
 ## 3 weight 的三种准备方式
 

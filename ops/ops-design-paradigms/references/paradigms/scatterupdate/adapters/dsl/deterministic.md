@@ -90,8 +90,8 @@ k = q - b * n_idx
 
 | # | 事项 | AscendC（sort_radix_more_core.h / det_simt.h） | 本适配层（tsnu_sort / kernel） | 状态 |
 |---|---|---|---|---|
-| 1 | Phase1 读 index / 写 lin | 普通 `__gm__` 读写 + `SetFlag<V_S>+WaitFlag<V_S>+SyncAll` | tracked 读 + `l2cache_store`（stcg）写 + `global_sync_all` | 等价（写侧更强） |
-| 2 | Phase1→Phase2 同步 | `SetFlag<V_S>(0)+WaitFlag<V_S>(0)+SyncAll()` | `global_sync_all()`（= `asc_sync` + MTE3 跨核同步 + `block_wait(S)`） | 等价 |
+| 1 | Phase1 读 index / 写 lin | 普通 `__gm__` 读写 + `SetFlag<V_S>+WaitFlag<V_S>+SyncAll` | tracked 读 + `l2cache_store`（stcg）写 + `_barrier()` | 等价（写侧更强） |
+| 2 | Phase1→Phase2 同步 | `SetFlag<V_S>(0)+WaitFlag<V_S>(0)+SyncAll()` | `_barrier()`（核内全流水屏障 + 全 AIV 的 MTE3 通知与 S 等待） | 等价 |
 | 3 | Phase2 边界 | `pipe.Reset()`×2 + `SyncAll()` | `_barrier()` | 等价 |
 | 4 | Phase3 读 sorted/perm | 普通读（前提：SortInvoke 以 MTE 写出，不经过他核 DCache） | 普通读（前提不成立：内嵌 sort 以 SIMT stcg 写出） | 结构差异→已修（改 `l2cache_load`） |
 | 5 | A 相 per-tile hist/cumsum/字节行 | CopyUbToGm 落 GM workspace，B 相 MTE 回读 | `mem_copy` 写 ws_b8/ws_hist/ws_cumsum 行，B 相 `mem_copy` 回读 | 等价 |

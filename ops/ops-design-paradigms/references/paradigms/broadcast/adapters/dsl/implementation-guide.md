@@ -54,7 +54,7 @@
 - `ALIGN_GRANULARITY=32 B`（访存对齐；Buffer/RingBuffer 分配粒度待确认）；`COMPUTE_PRECISION` 待确认，由算子规格/数值契约决定；
 - `FUSION_CHAIN_MAX_LEN` 待确认，按寄存器压力/VF 作用域拆分；
 - `BUFFER_MODEL=Buffer+RingBuffer`，多槽位 depth 计入容量；
-- `SYNC_PRIMITIVE` / `EXEC_UNITS` 按官方 `vec_sync_intra_arrive/wait`、`vec_sync_block_arrive/wait`、`global_sync_all`、`cube_sync_*` 落地；`vec_sync_notify/wait` 仅见于 patterns，使用前核对版本。
+- `SYNC_PRIMITIVE` / `EXEC_UNITS`：使用核内流水屏障和事件。仅在有跨核依赖时选择对应的 `BlockSync` 场景。
 
 剩余验证义务（至少包括以下项；证据到位后回填映射表并重算受影响预算）：
 

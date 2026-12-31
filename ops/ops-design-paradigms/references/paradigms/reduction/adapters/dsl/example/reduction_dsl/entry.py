@@ -41,7 +41,7 @@ from cannbotdsl.ops.reg import (
     vstore,
     vstore_first,
 )
-from cannbotdsl.ops.sync import global_sync_all
+from cannbotdsl import BlockSync, PIPE, vec_pipe_barrier
 from cannbotdsl.tensor import make_layout, tile_slice
 
 from host_preprocess import VectorLayout, parse_layout
@@ -182,7 +182,7 @@ class ReduceMidTailA:
 
 @kernel
 class _GroupKernel:
-    """Group：[A, R] 按 R 拆组写 workspace，global_sync_all 后二次归约。"""
+    """Group：[A, R] 按 R 拆组写 workspace，BlockSync 后二次归约。"""
 
     def __init__(self, rows, per_block, blocks, lanes):
         self._lanes = lanes
@@ -211,7 +211,11 @@ class _GroupKernel:
                 vstore_first(self._part, 0, acc)
             mem_copy(tile_slice(gm_ws, (1, 1), (bi, row)), self._part)
 
-        global_sync_all()
+        # 纯 AIV 单波驻留，空任务核也按相同顺序参与。
+        vec_pipe_barrier(PIPE.ALL)
+        ready = BlockSync("all_vec_to_vec", flag_id=1)
+        ready.arrive(PIPE.MTE3)
+        ready.wait(PIPE.S)
 
         if bi == 0:
             for row in range(self._rows):
@@ -426,7 +430,7 @@ def main():
     torch.testing.assert_close(
         group_sum_last_dim(x, layout=layout).cpu(), x.cpu().sum(dim=-1)
     )
-    print("group + global_sync_all: PASS")
+    print("group + BlockSync: PASS")
 
     x = torch.randn(1, 16 * lanes, dtype=torch.float32, device=dev)
     torch.testing.assert_close(

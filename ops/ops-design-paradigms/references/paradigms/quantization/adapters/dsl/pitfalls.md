@@ -24,7 +24,7 @@
 ### 1.4 未赋值/未更新的掩码
 - **现象**：尾段或某些 lane 结果随机、越界读写。
 - **根因**：带 `mask` 的 `v*` 接口使用了未初始化的掩码寄存器。
-- **规避**：掩码一律由 `full_mask` / `mask_counter` / `update_mask(elem_bits=32)` 产出；整个链共享同一个 `lane_mask`；`vstore` 用该掩码。不要用分支代替尾块掩码。
+- **规避**：掩码一律由 `create_mask` / `mask_counter` / `update_mask(elem_bits=32)` 产出；整个链共享同一个 `lane_mask`；`vstore` 用该掩码。不要用分支代替尾块掩码。
 
 ### 1.5 读 `mem_copy` 补齐区
 - **现象**：尾块相邻元素被污染或结果多出垃圾。

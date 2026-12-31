@@ -38,10 +38,10 @@ from sparse_flash_attention_validation import (
 
 from cannbotdsl import (
     Array, Buffer, MemLoc, PIPE, RingBuffer, Tensor,
-    const_expr, copy_options, cube_sync_block_wait, dtypes, from_tensor,
+    const_expr, copy_options, dtypes, from_tensor,
     get_block_idx, get_subblock_id, host, jit, kernel, make_layout,
     make_tiler, matmul, mem_copy, range_constexpr, tile_slice,
-    vec_sync_block_arrive, vf,
+    vf,
 )
 from cannbotdsl import reg as rr
 from cannbotdsl.ops.cube import set_mmad_direction

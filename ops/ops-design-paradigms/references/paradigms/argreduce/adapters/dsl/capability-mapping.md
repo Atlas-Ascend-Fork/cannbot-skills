@@ -2,7 +2,7 @@
 
 > **层级**：CANNBotDSL 语言适配层。对 [../../generic/capability-contract.md](../../generic/capability-contract.md) 中全部能力谓词给出 DSL 真值与 API 实体。
 >
-> **版本锚**：CANNBotDSL **0.8.0**（Ascend 950PR/950DT，arch35）。下表 API 实体按 0.8 口径；0.7.x 的 `Channel`/`ChannelKind`/`ops.memcpy`/`build_program` 已不适用，迁移差异见 §5。
+> **适用平台**：Ascend 950PR/950DT（arch35）。0.7.x 的 `Channel`/`ChannelKind`/`ops.memcpy`/`build_program` 已不适用，迁移差异见 §5。
 >
 > **怎么读**：左列是通用层用的"空位名"（见 [../../generic/capability-contract.md](../../generic/capability-contract.md) §2 的白话解释）；中间是 DSL 这边的答案（填什么 API/什么数值）；右列是证据来源。
 >
@@ -20,7 +20,7 @@
 | `MULTICORE_BALANCE` | **已收敛**：**Host 侧自制**（余数摊派）——`blkFactor = aTotal / usedCoreNum; blkTailFactor = aTotal % usedCoreNum`，前 N 核各 +1；DSL 无内建均衡原语（确认）；核数 `get_block_num()` 运行时获取 | workflow7 Host 切分真机 64 核验证 |
 | `ONCHIP_CAPACITY` | **已收敛**：`get_mem_size("ub")` 返回 **253952 B**（Ascend950PR 实测）；单 buffer 上限同源查询；**运行时获取纪律**沿用——严禁硬编码 | host/platform-profiling/get-mem-size.md + workflow7 真机实测 |
 | `DATA_ALIGNMENT` | **已收敛**：32 字节（BLOCK_SIZE）搬运/存储对齐；Buffer 构造按 shape×dtype 计占 | workflow7 尾块 padding 验证 |
-| `CROSS_CORE_SYNC` | **已收敛（本范式不消费）**：0.8 跨核同步为 `global_sync_all(flag_ids=...)`（默认占用 flag id 0/1/2）及 `*_sync_block_*`/`*_sync_intra_*`；ArgReduce 的 A 切分路径不使用跨核同步；GroupReduce 若在 DSL 实现，用 `global_sync_all` 栅栏而非调度模式 | synchronization.md；workflow7 不使用 |
+| `CROSS_CORE_SYNC` | A 切分不需要跨核同步。纯 AIV GroupReduce 先在每核完成流水，再用 `BlockSync("all_vec_to_vec", flag_id=1)` 配对通知和等待。 | `cannbotdsl/ops/sync.py` |
 | `WORKSPACE_MODEL` | **已收敛（本范式不消费）**：GM workspace 用普通 `Tensor`（Host 分配后经 Kernel 形参传入）；`Buffer`/`RingBuffer` 只用于片上位置，不含 GM；A 切分路径无 workspace（核间独立） | hardware-model.md（Buffer 可申请位置 8 个，不含 GM） |
 
 ## 2 通用术语 → DSL 实体对照
@@ -38,7 +38,7 @@
 | 多核/架构参数 | `get_block_num()` / `get_block_idx()`（核数/核索引） |
 | 编译与启动 | `cbd.compile(kernel, *TensorSpec)` → `ProviderCallable`；`@host` 函数体内直接 `kernel[block](...)`（0.8 公开口径；`build_program` 不再作为文档化入口） |
 | 导出 | `from cannbotdsl.aot import export` + `@export("op_name")`（无参函数体内列编译配置；`export_operator()` 不再作为文档化入口；Native 打包见 aot-packaging） |
-| 跨核同步 | `global_sync_all(flag_ids=...)` / `*_sync_block_*` / `*_sync_intra_*`（本范式 A 切分不使用） |
+| 跨核同步 | `BlockSync`（本范式 A 切分不使用） |
 
 ## 3 收敛规则（已全部收敛，保留为后续修订指引）
 
@@ -55,16 +55,16 @@
 4. **平台参数运行时获取**：核数 `get_block_num()` / UB 容量 `get_mem_size("ub")` 运行时获取，严禁写死
 5. **R 超 UB 单块容量时声明义务**：设计必须显式声明处理策略（R 切块循环 / 显式上界限制 + 报错 / 降级路径），不得隐式默认（语言中立原则，见 [../../generic/splitting.md](../../generic/splitting.md) §2）
 
-## 5 0.8.0 迁移差异（与 0.7.x 不兼容项）
+## 5 接口迁移（与 0.7.x 不兼容项）
 
-| 0.7.x | 0.8.0 | 影响 |
+| 0.7.x | 当前接口 | 影响 |
 |------|------|------|
 | `Channel` / `ChannelKind` / `kind` | `RingBuffer`（`next_write()` / `next_read()`） | 生产/消费交接；`ChannelKind`/`RingBufferKind`/`kind` 入口已删除 |
 | `Channel.produce()` / `consume()` | `RingBuffer.next_write()` / `next_read()` | VF 作用域内禁止选槽/交接 |
 | `Buffer(MemLoc.UB, shape, dtype)` | `Buffer(MemLoc.UB, dtype, make_layout(shape))`；Buffer/RingBuffer 仅静态 shape | 构造签名与容量预算（depth 因子） |
 | `Buffer(MemLoc.GM, ...)` 表示 workspace | 普通 GM `Tensor` 形参 | Buffer/RingBuffer 仅 8 个片上位置，不含 GM |
 | `ops.memcpy` | `mem_copy`（+ `copy_options`；layout 用 `Tensor.permute`/`reshape`/`partition`） | 搬运与布局重排（ARA 路径） |
-| `ops.sync` / 调度模式 | `global_sync_all(flag_ids=...)` / `*_sync_block_*` / `*_sync_intra_*` | 跨核同步；flag id 默认占 0/1/2，手写协议须避开 |
+| `ops.sync` / 调度模式 | `BlockSync` | 跨核同步；显式选择不与在途通知冲突的 flag_id |
 | `from cannbotdsl.lang.kernel import kernel, host` | `from cannbotdsl.lang.host import host` + `from cannbotdsl.lang.kernel import kernel`（或顶层 `host`） | 导入路径 |
 | `build_program(scenario, ...)` | `cbd.compile(kernel, *TensorSpec)` → `ProviderCallable` | JIT 编译入口（0.8 公开口径） |
 | `@export` + `export_operator()` | `from cannbotdsl.aot import export` + `@export("op_name")`（无参发布入口） | AOT / Native 打包（0.8 公开口径） |

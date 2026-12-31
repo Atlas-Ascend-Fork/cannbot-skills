@@ -37,12 +37,15 @@ Host:
 Kernel:
   blockIdx → (aGroup, rGroup)
   Phase 1: 本核归约该 R 分组，为 aGroup 负责的每个 A 元素写入 ws[rGroup, aIndex]
-  global_sync_all()                 # 全部启动 block 必须执行
+  vec_pipe_barrier(PIPE.ALL)
+  ready = BlockSync("all_vec_to_vec", flag_id=1)
+  ready.arrive(PIPE.MTE3)
+  ready.wait(PIPE.S)
   Phase 2: 在全部 block 间分配覆盖 [0, aTotal) 的 A tile，各自逐 tile 归约全部 workspace 行，再做后处理并写出
 ```
 
 - 本适配层用一维启动入口 `op[blocks](...)`：`(aGroup, rGroup)` 必须由一维 `block_idx` 手工编码
-- `global_sync_all` 不能在互斥分支内；`block_dim` 不得超过 launch stream 的有效 AIV 配额
+- `all_vec_to_vec` 通知与等待 不能在互斥分支内；`block_dim` 不得超过 launch stream 的有效 AIV 配额
 - 每个 partial 有独立的 workspace 单元，Phase 1 覆盖 Phase 2 需要的所有单元，workspace 可用 `torch.empty` 分配
 - Phase 2 的第二次归约按 `RA` pattern 处理，无 R 切分、无二分树；槽位复用规则见 [survival-node.md](survival-node.md)
 

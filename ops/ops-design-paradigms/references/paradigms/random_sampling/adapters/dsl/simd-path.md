@@ -34,7 +34,7 @@ def _uniform_simd(seed_key: Tensor, out: Tensor, params: Tensor,
     out_buf = Buffer(MemLoc.UB, dtypes.float32, cb.make_layout((PER_BLOCK,)))
     # key/counter 经 params 读出（运行期）或 Constexpr（构图期已知）
     with vf(mode="simd"):
-        full = full_mask()
+        full = create_mask()
         for blk in range(block_loops):                        # Hardware Loop 纪律（§4）
             philox_round_chain(...)                           # vmull 轮链 → uint32 批量
             vstore(buf, 0, ..., full)

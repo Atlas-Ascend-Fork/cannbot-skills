@@ -28,7 +28,7 @@ Kernel 内的 Cube 操作发到 AIC，Vector/VF 操作发到 AIV，混合程序�
 
 保留默认自动同步，由 Tensor 的存储身份、布局和访问决定片上依赖。单份 Buffer 也不能靠函数调用先后推定异步完成。改用别名视图时保留同一存储身份；对完全经 GM 交接的跨核阶段，按分支另行建立依赖。
 
-`cube_sync_all()` / `vec_sync_all()` 是对应核内的流水屏障；`global_sync_all()` 是整个 launch 的集体屏障。不要把局部的 Load→MMAD 或 MMAD→Fixpipe 依赖升级成全核同步。使用集体屏障时，空任务核也必须到达相同轮数，并保证 launch 的参与 block 能同时驻留。
+`cube_pipe_barrier(PIPE.ALL)` / `vec_pipe_barrier(PIPE.ALL)` 同步本核流水；核间通知按参与方向选择 `BlockSync`。不要把局部的 Load→MMAD 或 MMAD→Fixpipe 依赖升级成全核同步。使用集体屏障时，空任务核也必须到达相同轮数，并保证 launch 的参与 block 能同时驻留。
 
 ## 3 核对生成指令
 

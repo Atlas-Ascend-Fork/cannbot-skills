@@ -172,7 +172,7 @@ python tests/test_device.py -v      # 设备验收（需 NPU；不在仓库普�
 | B 侧游标配对 | kernel | 每归约步 `next_write()` 一次、`next_read()` 一次；子块复用同一个 `b` |
 | D 轴平面越界 | `_load_feature` | `0 ≤ input_depth < D` 才搬，否则整块保持零填 |
 | 行带钳制 | `_load_feature` | 只搬有效行 `[max(0,input_row), min(H,input_row+band_rows))`；左右列由 load3d pad 承担 |
-| 零填后必须屏障 | `_load_feature`/kernel | 行带/权重清零与随后的 MTE2 拷贝之间 `cube_sync_pipe(PIPE.MTE2)` |
+| 零填后必须屏障 | `_load_feature`/kernel | 行带/权重清零与随后的 MTE2 拷贝之间 `cube_pipe_barrier(PIPE.MTE2)` |
 | 权重只清零一次 | kernel | 驻留：启动时整块清零（分形尾部保持零）；流式：缓冲被复用，Ci 尾块写入前需重新清零 |
 | Ci 尾块确定性 | `_load_feature`/`_load_weight` | `count < CT` 时行带整体清零（避免 0×NaN）；流式权重同样在写入前清零，避免 K 尾块残留上一步权重 |
 | 仅首个归约步初始化 | kernel | `init=True` 只在 `step==0`（`kd=0, ci=0`），其余 `init=False` |

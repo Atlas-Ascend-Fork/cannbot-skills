@@ -20,14 +20,14 @@ Philox 轮 = `mulhilo32(单乘) + Weyl 常数加 + key 提升`，DSL reg 算子�
 
 | Philox 步骤（prng-model §1） | SIMD 算子（`vf(mode="simd")` 内） | 备注 |
 |------|------|------|
-| `mulhilo32(a, M)`：32×32→64 高低位 | `vmull(a, m, dtype=dtypes.uint32, mask=...) -> (hi, lo)` | 返回 (high, low) 对——**高低序以实测对拍锁死** |
+| `mulhilo32(a, M)`：32×32→64 高低位 | `vmull(a, m, dtype=dtypes.uint32, mask=...) -> (lo, hi)` | 返回 (low, high) 对——**高低序以实测对拍锁死** |
 | Weyl 序列加（counter + W32_A/B） | `vadd`；需进位链时 `vaddc(src0, src1, carry_src, mask) -> (carry, sum)` | uint32 域回绕 |
 | key 提升 `k ^ W` | `vbitwise_xor` | |
 | 高低混合（位移拼接） | `vshl` / `vshr` + `vbitwise_or` | |
 | 位级重解释（u ↔ bits） | `vreinterpret(src, dtype)` | u 构造核心（§3） |
 | dtype 域转换 | `vcast`（配 `RoundingMode`）；标量操作数版 `vadds/vmuls` | |
 
-- 掩码纪律：所有带 `mask` 参数的接口，mask 必须先经掩码寄存器操作（`full_mask`/`update_mask`/`mask_counter`）**预先赋值**；未赋值掩码内容不确定
+- 掩码纪律：所有带 `mask` 参数的接口，mask 必须先经掩码寄存器操作（`create_mask`/`update_mask`/`mask_counter`）**预先赋值**；未赋值掩码内容不确定
 - 常数经 `vdups` 广播到全 lane；常数池见 [capability-mapping.md](capability-mapping.md) §2
 - 10 轮展开为直线代码或 `cbd.range_constexpr(10)`（编译期循环）；**轮数 10 显式登记**，不留隐式默认
 

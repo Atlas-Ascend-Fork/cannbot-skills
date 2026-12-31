@@ -108,6 +108,8 @@ load_q_tail(token)                  # 尾段 128 单代（旧尾段消费完才�
 链式发射（同一流水内背靠背的 matmul/fixpipe，前一发完成即触发下一发）时：
 
 ```python
+# 本例用整数设置 unit_flag；若目标包导出 UnitFlagMode，
+# 将 2、3 分别换为 ENABLE_KEEP、ENABLE_UPDATE，搬出与末次乘加配对。
 # matmul 链：非末尾 chunk 发 unit_flag=2，最后一个发 3
 matmul(score, a, b, init=(feature == 0),
        unit_flag=3 if feature + MM_FEATURE_CHUNK == DIM_NOPE else 2)

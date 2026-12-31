@@ -59,7 +59,7 @@ class WeightGradient:
                 blk_num=ceildiv(align16(area) * self.ct * 2, 32),
                 dst_gap=0,
             )
-            cbd.cube_sync_pipe(cbd.PIPE.MTE2)
+            cbd.cube_pipe_barrier(cbd.PIPE.MTE2)
         if mv < self.bm:
             cube_fill_l1_zero(
                 yb,
@@ -68,7 +68,7 @@ class WeightGradient:
                 blk_num=align16(points) * self.bm // 16,
                 dst_gap=0,
             )
-            cbd.cube_sync_pipe(cbd.PIPE.MTE2)
+            cbd.cube_pipe_barrier(cbd.PIPE.MTE2)
         # Source is CHW; permutation does NOT pack bytes. This DN2NZ does.
         # Physical order [C1,H*W,C0], not a dense HWC reinterpretation.
         src = cbd.from_tensor(

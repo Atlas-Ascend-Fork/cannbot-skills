@@ -36,7 +36,7 @@ from cannbotdsl.lang.host import host
 from cannbotdsl.lang.kernel import kernel
 from cannbotdsl.tensor import tile_slice
 from cannbotdsl.ops.reg import (
-    full_mask,
+    create_mask,
     varange,
     vdups,
     vmull,
@@ -104,16 +104,16 @@ def _random_uniform_v2_simd(
 
     buf = Buffer(MemLoc.UB, dtypes.float32, cbd.make_layout((CHUNK_ELEMS,)))
 
-    k0 = vdups(key_w0, dtypes.uint32, mask=full_mask())  # seed 字：构图期常量
-    k1 = vdups(key_w1, dtypes.uint32, mask=full_mask())  # seed2 字：构图期常量
     # counter 起点换算（示意：⌈offset/4⌉ 字；逐位对拍锁死——README A4）
     base_words = dtypes.int64(offset_in[0]) // 4
-    lane_i = varange(0, dtypes.int32)  # varange 不支持 uint32
-    lane = vreinterpret(lane_i, dtypes.uint32)  # int32 → uint32 位等价
 
     for j in range(chunk_loops):  # Hardware Loop：从 0 步长 1，体内无运行期分支
         with vf(mode="simd"):
-            m = full_mask()
+            # 寄存器只在当前 VF 内创建和使用。
+            m = create_mask()
+            k0 = vdups(key_w0, dtypes.uint32, mask=m)
+            k1 = vdups(key_w1, dtypes.uint32, mask=m)
+            lane = vreinterpret(varange(0, dtypes.int32), dtypes.uint32)
             # counter 字装配（示意：c0 = j*VL + base + lane；c1..c3 由流位置派生）
             c0 = vadd(lane, vdups(j * VL + base_words, dtypes.uint32, mask=m), mask=m)
             c1 = vdups(0, dtypes.uint32, mask=m)
@@ -123,9 +123,9 @@ def _random_uniform_v2_simd(
             m1 = vdups(M4X32_B, dtypes.uint32, mask=m)
 
             for _r in cbd.range_constexpr(PHILOX_ROUNDS):
-                # mulhilo32 —— vmull 返回 (high, low) 序：待对拍锁死（README §A1）
-                hi0, lo0 = vmull(c0, m0, dtypes.uint32, mask=m)
-                hi1, lo1 = vmull(c1, m1, dtypes.uint32, mask=m)
+                # mulhilo32 —— vmull 返回 (low, high) 序（README §A1）
+                lo0, hi0 = vmull(c0, m0, dtypes.uint32, mask=m)
+                lo1, hi1 = vmull(c1, m1, dtypes.uint32, mask=m)
                 # 单轮：n0 = hi1^c2^k0; n1 = hi0^c3^k1; n2 = lo1; n3 = lo0
                 n0 = vbitwise_xor(vbitwise_xor(hi1, c2, mask=m), k0, mask=m)
                 n1 = vbitwise_xor(vbitwise_xor(hi0, c3, mask=m), k1, mask=m)
@@ -144,7 +144,7 @@ def _random_uniform_v2_simd(
 
 @host
 def random_uniform_v2(
-    offset_in: Tensor, offset_out: Tensor, out: Tensor, seed: int = 0, seed2: int = 0
+    offset_in: Tensor, offset_out: Tensor, out: Tensor, seed: cbd.Constexpr[int] = 0, seed2: cbd.Constexpr[int] = 0
 ) -> None:
     """host 入口：seed/seed2 折叠 Constexpr；chunk_loops 由 out 形状推导。"""
     chunk_loops = (out.shape[0] + CHUNK_ELEMS - 1) // CHUNK_ELEMS

@@ -27,7 +27,11 @@ kernel:  [det] metadata 直读(VF 外) → Phase1(nd 直读 + 哨兵 skip) → �
 launcher: 结构键懒编译 ×2 族（det/nondet）；自包含 sys.path 注入
 ```
 
-## 0.8.3 适配说明
+## 同步与掩码
+
+纯 AIV 排序使用 `reg.create_mask(elem_bits=...)`。阶段交接统一调用 `tsnu_sort/sort_kernel.py` 的 `_barrier()`。所有启动核（含无任务核）必须单波驻留并按相同顺序到达。
+
+## 0.8.3 初版适配说明
 
 - 本基例按 cannbot-dsl 0.8.3 编写：片上流水用 `RingBuffer`（`next_write()/next_read()`）、`Buffer` 新签名、dtype 视图用 `view(dtype=)`/`from_tensor`、原子累加用 `copy_options`
 - det Phase1/Phase3 的 grid-stride 三边界全部提升到 i64（0.8.3 已支持 SIMT VF 内 i64 归纳变量，issue #79 已修）

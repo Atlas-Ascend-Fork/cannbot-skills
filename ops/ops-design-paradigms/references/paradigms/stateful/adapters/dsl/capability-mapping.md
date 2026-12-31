@@ -18,7 +18,7 @@
 | `COPYOUT_AFTER_COPYIN`：同一区域先读后写 | **语义要求；由结构保证** | 单参数：读/写同一 Tensor，编译期可见 RAW/WAR；双参数：按区域执行"全部 CopyIn → Compute → CopyOut"，区域间不重叠。无数据依赖的纯搬运路径需额外结构或显式同步，不得依赖编译器猜测别名 |
 | `ONCHIP_INPLACE_RMW`：片上存储原位读改写 | **支持（寄存器/累加器域）；非任意 Buffer/`mem_copy` 重叠** | arch35 FA 实践使用"O 原地 vmadd"（UB 驻留累加器、寄存器读写回同一地址）；`mem_copy` 的 src/dst 重叠未文档化，禁止依赖。通用层"AscendC 单次二元操作需 3 块独立 buffer"不是 DSL 事实，DSL 按主范式 Buffer 规划执行 |
 | `COPY_IO_BUFFER_INDEPENDENCE`：CopyIn/CopyOut buffer 独立 | **非硬件强制；按依赖可见性** | 阶段内用 `Buffer`，跨阶段交接用 `RingBuffer`；同一 Buffer 可在消费者完成后复用。`mem_copy` 单次调用的 src/dst 必须非重叠；不得用 `from_tensor` 或手工视图构造重叠 Buffer（UB 别名待验证） |
-| `MULTICORE_WRITE_OWNERSHIP`：多核写回归属 | **设计责任，无自动别名排序** | `get_block_num()` / `get_block_idx()` 获取核数/核索引；同一 in-place 区域的读与写必须由同一核完成；归属不一致时用 `global_sync_all(flag_ids=...)` 或重映射。跨核 GM 别名不在编译器依赖分析内 |
+| `MULTICORE_WRITE_OWNERSHIP`：多核写回归属 | **设计责任，无自动别名排序** | `get_block_num()` / `get_block_idx()` 获取核数/核索引；同一 in-place 区域的读与写必须由同一核完成；归属不一致时用 `BlockSync` 或重映射。跨核 GM 别名不在编译器依赖分析内 |
 | `BUFFER_BUDGET_UNCHANGED`：不改变主范式 buffer 预算 | **true** | in-place 是 GM 层关系；Buffer/RingBuffer 数量与容量按主范式计划，寄存器域原位更新不新增 buffer。为满足先读后写而调整流水深度属于主范式的深度选择，不写成 Stateful 字段 |
 | `TILING_NO_STATEFUL_FIELDS`：Tiling 不新增字段 | **true** | Host 复用主范式的切分参数；不新增 Stateful 结构键、TilingData/TilingKey 或 kernel 特化维度。读写区域归属是 Host/kernel 的绑定不变量，不是新 tiling 字段 |
 | `WORKSPACE_NO_PERSISTENT_STATE`：场景 A 不消费持久状态 | **true（场景 A）；场景 B 缺口** | 主范式若需 workspace，使用普通 GM `Tensor`，且与 in-place 操作数不重叠；in-place 不作为跨 launch 状态载体。场景 B 仍按 [../../patterns.md](../../patterns.md) 的缺口声明上报 |
@@ -37,7 +37,7 @@
 | 设备计算 | `@kernel` / `@jit`；`vf(mode="simd"/"simt")`、`ops.reg` 按主范式 |
 | tile / 区域 | `tile_slice` / `make_tiler` 或显式下标算术；区域划分跟主范式 |
 | 多核/架构参数 | `get_block_num()` / `get_block_idx()` / `get_mem_size("ub")` |
-| 跨核同步 | 已有示例在 VF 外调用 `cb.global_sync_all(flag_ids=...)`，所有核须按相同顺序到达。此接口已弃用，新实现按同步域选择 `cb.BlockSync` |
+| 跨核同步 | 在 VF 外按参与核与方向选 `BlockSync`，生产方完成读写后 arrive，消费方使用相同场景和 flag_id 等待。全核场景须单波驻留，空任务核同序参与。 |
 | workspace | Host 分配的普通 GM `Tensor`；不是 Buffer/RingBuffer 的片上位置 |
 | 设备侧零拷贝视图 | `Tensor.view` / `reshape` / `permute` 或 `cb.from_tensor(t, layout=...)`，保留实际跨度和地址范围 |
 
@@ -47,7 +47,7 @@
 2. **单参数优先**：同一 in-place 操作数只作为一个 kernel `Tensor` 形参传入，读与写都落到该形参；编译器可依据同一 Tensor 的访问建立 RAW/WAR 依赖
 3. **双参数保底**：外部 ABI 固定为独立输入/输出形参时，按区域执行"该区域全部输入 CopyIn → Compute → CopyOut"；区域之间不得重叠，且不得在写后通过另一形参回读旧值
 4. **后置再读**：若算法需要在写回后再次读取原值，必须在写前保留片上副本，或把两次访问收敛到同一形参并显式排序；无法满足时报告输入缺口
-5. **多核**：同一区域的读与写必须同核完成；跨核归属不一致时使用 `global_sync_all(flag_ids=...)` 建立全核顺序，或重映射切分。不得假设编译器会跨核推导 GM 别名
+5. **多核**：同一区域的读与写必须同核完成；跨核归属不一致时使用 `BlockSync` 建立全核顺序，或重映射切分。不得假设编译器会跨核推导 GM 别名
 6. **纯搬运/无计算依赖**：in-place 的 assign 更新若无实际计算（纯写同值），应在 Host 早退；其他纯搬运用例必须用区域化结构或显式同步保证顺序，不得依赖编译器从无依赖路径中推断顺序
 7. **待验证边界**：`mem_copy` 的 src/dst 重叠、UB Buffer 别名、GM 别名显式屏障均未在本版本证实；设计不得依赖这些形态，遇到时必须给出验证义务或替代方案
 

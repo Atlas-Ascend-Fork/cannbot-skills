@@ -175,7 +175,7 @@ def build_keys(
     u32 = cb.dtypes.uint32
     size = dtype_bytes(dtype)
     with cb.vf(mode="simd"):
-        dense = reg.full_mask(32)
+        dense = reg.create_mask(elem_bits=32)
         if size == 2:
             for m in range(width // 256):
                 even, odd = reg.vload_deinterleave(raw, 128 * m, width="b16")

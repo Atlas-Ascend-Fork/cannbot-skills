@@ -27,7 +27,7 @@ See LICENSE in the root of the software repository for the full text of the Lice
 ### 1.3 未赋值掩码
 - **现象**：SIMD 路线有效元素位置随机错
 - **根因**：带 `mask` 参数的接口传入了未预先赋值的掩码寄存器（内容不确定）
-- **规避**：掩码一律经 `full_mask`/`update_mask`/`mask_counter` 产出后传入；尾块用掩码不用分支
+- **规避**：掩码一律经 `create_mask`/`update_mask`/`mask_counter` 产出后传入；尾块用掩码不用分支
 
 ### 1.4 运行期值进 `range_constexpr`
 - **现象**：编译报错或轮数/循环边界异常

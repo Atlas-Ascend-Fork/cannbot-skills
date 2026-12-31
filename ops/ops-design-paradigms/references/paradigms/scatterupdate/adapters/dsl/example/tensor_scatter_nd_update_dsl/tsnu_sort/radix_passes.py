@@ -48,7 +48,7 @@ def publish_agg_pass(hist32, slot):
     T4-bare 验证的跨核可见通路）。末 tile 行无人回看，守卫省略（无害偏差）。
     """
     with vf(mode="simd"):
-        m32 = reg.full_mask(elem_bits=32)
+        m32 = reg.create_mask(elem_bits=32)
         f = reg.vdups(AGG_FLAG, dtypes.int32, mask=m32)
         reg.vstore(slot, 0, reg.vadd(reg.vload(hist32, 0), f, mask=m32), m32)
         reg.vstore(slot, 64, reg.vadd(reg.vload(hist32, 64), f, mask=m32), m32)
@@ -63,8 +63,8 @@ def widen_hist_pass(hist_ub, cumsum_ub, hist32, cumsum32):
     Interleave(x, 0) 宽化 = ASC EncodeHistVF 的前半（无标志位）。
     """
     with vf(mode="simd"):
-        m16 = reg.full_mask(elem_bits=16)
-        m32 = reg.full_mask(elem_bits=32)
+        m16 = reg.create_mask(elem_bits=16)
+        m32 = reg.create_mask(elem_bits=32)
         z = reg.vdups(0, dtypes.uint16, mask=m16)
         h0 = reg.vload(hist_ub, 0)
         h1 = reg.vload(hist_ub, 128)
@@ -96,8 +96,8 @@ def prescan_pass(slot, b8_stage, hist_ub, cumsum_ub, excl_acc, n, ds, shift, xor
     """
     nblk = ceil_div(n, VL8)
     with vf(mode="simd"):
-        m16 = reg.full_mask(elem_bits=16)
-        m32 = reg.full_mask(elem_bits=32)
+        m16 = reg.create_mask(elem_bits=16)
+        m32 = reg.create_mask(elem_bits=32)
         hist0 = reg.vdups(0, dtypes.uint16, mask=m16)
         hist1 = reg.vdups(0, dtypes.uint16, mask=m16)
         cum0 = reg.vdups(0, dtypes.uint16, mask=m16)
@@ -242,7 +242,7 @@ def _dup_i64(value_lo32, value_hi32):
     interleave(lo32, hi32) → [lo,hi,lo,hi...] → reinterpret i64 →
     每 lane = (hi<<32)|lo。仅可用全掩码（常量广播无尾块）。
     """
-    m32 = reg.full_mask(elem_bits=32)
+    m32 = reg.create_mask(elem_bits=32)
     lo = reg.vdups(value_lo32 & 0xFFFFFFFF, dtypes.int32, mask=m32)
     hi = reg.vdups(value_hi32 & 0xFFFFFFFF, dtypes.int32, mask=m32)
     r0, _r1 = reg.vinterleave(lo, hi)
@@ -257,7 +257,7 @@ def publish_agg_pass_c8(hist64, slot64):
     均为 P1a 实证支持项。
     """
     with vf(mode="simd"):
-        m64 = reg.full_mask(elem_bits=64)
+        m64 = reg.create_mask(elem_bits=64)
         f = _dup_i64(0, 2**30)  # 2^62 = (2^30 << 32) | 0
         for k in range(8):
             reg.vstore(
@@ -274,9 +274,9 @@ def widen_hist_pass_c8(hist_ub, cumsum_ub, hist64, cum64):
     256 bins：每源寄存器（128 u16）→ 4 i64 寄存器，共 8 store。
     """
     with vf(mode="simd"):
-        m16 = reg.full_mask(elem_bits=16)
-        m32 = reg.full_mask(elem_bits=32)
-        m64 = reg.full_mask(elem_bits=64)
+        m16 = reg.create_mask(elem_bits=16)
+        m32 = reg.create_mask(elem_bits=32)
+        m64 = reg.create_mask(elem_bits=64)
         z16 = reg.vdups(0, dtypes.uint16, mask=m16)
         z32 = reg.vdups(0, dtypes.int32, mask=m32)
 
@@ -306,9 +306,9 @@ def prescan_pass_c8(
     """
     nblk = ceil_div(n, VL8)
     with vf(mode="simd"):
-        m16 = reg.full_mask(elem_bits=16)
-        m32 = reg.full_mask(elem_bits=32)
-        m64 = reg.full_mask(elem_bits=64)
+        m16 = reg.create_mask(elem_bits=16)
+        m32 = reg.create_mask(elem_bits=32)
+        m64 = reg.create_mask(elem_bits=64)
         hist0 = reg.vdups(0, dtypes.uint16, mask=m16)
         hist1 = reg.vdups(0, dtypes.uint16, mask=m16)
         cum0 = reg.vdups(0, dtypes.uint16, mask=m16)

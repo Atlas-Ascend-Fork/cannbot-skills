@@ -5,11 +5,11 @@
 ## 同步顺序
 
 ```text
-全部 AIV：分片清零 GM → MTE3 mode 0 arrive/wait → MTE3 mode 2 arrive
-全部 AIC：                                      FIXPIPE mode 2 wait → 首次写回
+全部 AIV：分片清零 GM → MTE3 汇合全部 AIV（8）→ MTE3 通知配对 AIC（9）
+全部 AIC：FIXPIPE 等待配对 AIV（9） → 首次写回
 ```
 
-mode 0 先汇合全部 AIV，mode 2 再通知各自配对的 AIC。清零分片与卷积输出任务的归属未必相同，只通知本核对应的 AIC 不能证明其他区域已清零。AIC 在 FIXPIPE 流水等待；不为此额外阻塞 MTE2 或 MMAD，也不叠加 `global_sync_all()`。实际能重叠多少计算，仍须看生成代码和 profiling。
+先用 `all_vec_to_vec` 汇合全部 AIV，再用 `block_vec_to_cube` 通知各自配对的 AIC。清零分片与卷积输出任务的归属未必相同，只通知本核对应的 AIC 不能证明其他区域已清零。AIC 在 FIXPIPE 流水等待；不为此额外阻塞 MTE2 或 MMAD，也不叠加额外的全核栅栏。实际能重叠多少计算，仍须看生成代码和 profiling。
 
 ## DSL 接口片段
 
@@ -42,9 +42,10 @@ class FusedOutputInit:
             cbd.mem_copy(dst, zeros[:count])
 
         # 没有清零数据的 AIV 也参与；事件必须放在清零循环外。
-        cbd.vec_sync_block_arrive(cbd.PIPE.MTE3, 8, mode=0)
-        cbd.vec_sync_block_wait(cbd.PIPE.MTE3, 8, mode=0)
-        cbd.vec_sync_block_arrive(cbd.PIPE.MTE3, 9, mode=2)
+        cleared = cbd.BlockSync("all_vec_to_vec", flag_id=8)
+        cleared.arrive(cbd.PIPE.MTE3)
+        cleared.wait(cbd.PIPE.MTE3)
+        cbd.BlockSync("block_vec_to_cube", flag_id=9).arrive(cbd.PIPE.MTE3)
 ```
 
 256B 是便于展示的一次向量写入，不是推荐的 GM 清零分片大小。上例已经复用同一片 UB 零数据，但每片 GM 仍由循环单独发起 copy；性能实现可进一步评估用 DMA 硬件循环批量重复读取该 UB 区域。保留默认自动同步来保证 VF 写零与 MTE3 读 UB 的依赖；GM 跨核依赖使用上面的显式事件。
@@ -77,7 +78,7 @@ DSL 能否将源零步幅视图直接降为上述硬件循环，须核对当前�
 def main(self, x, dy, output, output_flat, init_output):
     if init_output:
         self.clear_and_notify(output_flat)
-        cbd.cube_sync_block_wait(cbd.PIPE.FIXPIPE, 9, mode=2)
+        cbd.BlockSync("block_vec_to_cube", flag_id=9).wait(cbd.PIPE.FIXPIPE)
     self.compute_convolution(x, dy, output)
 
 @cbd.host
@@ -89,11 +90,11 @@ def run(self, x, dy, output, output_flat, init_output, blocks):
 
 ## 集成约束与验证
 
-默认调度下，本例按无其他竞争核资源任务的场景验证；多流并发的 mode 0 全核汇合仍受 [ASC 核间同步约束](https://asc.gitcode.com/api/SIMD-API/basic_api/sync_control/inter_core_sync/CrossCoreSetFlag_ISASI.html) 限制。
+默认调度下，本例按无其他竞争核资源任务的场景验证；多流并发的全 AIV 汇合仍受 [ASC 核间同步约束](https://asc.gitcode.com/api/SIMD-API/basic_api/sync_control/inter_core_sync/CrossCoreSetFlag_ISASI.html) 限制。
 
 - FIXPIPE 等待放在全部 AIC 都经过的公共路径，每次调用执行一次，位于首次写回之前；不能在每个输出块内反复消费同一个通知。
 - 没有计算任务的 AIC、没有清零分片的 AIV 仍完成上述协议，不提前返回。950 的 MIX 1:2 启动块数不超过有效 AIC 数及有效 AIV 数除以 2，不写死 32/36 核。
-- 示例事件 8/9 需在完整 kernel 中预留，与其他手动或自动跨核事件不冲突。DSL 的 mode 0 等待也显式传 `mode=0`，不能依赖默认值。
+- 示例事件 8/9 需在完整 kernel 中预留，与其他手动或自动跨核事件不冲突。创建 `BlockSync` 时用 `all_vec_to_vec` 指定全部 AIV 汇合，等待时只传流水参数，即 `cleared.wait(cbd.PIPE.MTE3)`。
 - 性能统计整个融合 kernel，包含清零。检查生成代码中的 AIV MTE3 汇合/通知、AIC FIX 等待以及实际 MIX 核配比。
 
-上述接口组合已在 950 编译并运行：用小矩阵计算验证 FP32 两次原子写回，以及 FP16/BF16 普通写回；覆盖初始化开关、任务少于启动核数、非对齐尾块和输出后哨兵。15 组配置各连续执行 3 次，输出预置非零值，结果与哨兵检查通过。示例采用默认调度；生成代码保留 `asc_sync_block_wait(PIPE_FIX, 9)`。此验证针对初始化和写回协议，不代表完整卷积的精度或性能验证。
+迁移前的同步协议曾在 950 编译并运行：用小矩阵计算验证 FP32 两次原子写回，以及 FP16/BF16 普通写回；覆盖初始化开关、任务少于启动核数、非对齐尾块和输出后哨兵。15 组配置各连续执行 3 次，输出预置非零值，结果与哨兵检查通过。示例采用默认调度；生成代码保留 `asc_sync_block_wait(PIPE_FIX, 9)`。此验证针对初始化和写回协议，不代表完整卷积的精度或性能验证。

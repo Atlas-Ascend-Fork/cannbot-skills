@@ -817,26 +817,7 @@ A1 结果与 QR payload/scale 分别发布，消费者应等待各自的信号�
 <details>
 <summary>A1 与 QR 的跨核通知和等待</summary>
 
-旧实现的两次跨核发布共用编号 `1`，并依赖全核同步。
-
-```python
-@jit
-def _publish_a1(self):
-    cube_sync_all()
-    cube_sync_block_arrive(PIPE.FIXPIPE, 0, mode=0)
-    cube_sync_block_wait(PIPE.S, 0, mode=0)
-    cube_sync_block_arrive(PIPE.FIXPIPE, 1, mode=2)
-    vec_sync_block_wait(PIPE.S, 1, mode=2)
-
-
-@jit
-def _publish_qr(self):
-    vec_sync_all()
-    vec_sync_block_arrive(PIPE.MTE3, 0, mode=0)
-    vec_sync_block_wait(PIPE.S, 0, mode=0)
-    vec_sync_block_arrive(PIPE.MTE3, 1, mode=2)
-    cube_sync_block_wait(PIPE.S, 1, mode=2)
-```
+旧实现的两次跨核发布共用编号 `1`，并依赖全核同步。检视时先区分同类核之间的汇合与同一 block 内的交接，核对每一对通知和等待是否匹配。仅构造 `BlockSync` 不会发出通知。
 
 调整后，A1 在 FIXPIPE 完成时发布，QR 在 MTE3 写回完成时发布，两条路径的消费者分别在 MTE2 等待。
 

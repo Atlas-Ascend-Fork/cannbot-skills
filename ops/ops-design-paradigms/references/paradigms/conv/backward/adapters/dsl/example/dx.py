@@ -50,7 +50,7 @@ class InputGradient:
                 blk_num=ceildiv(eh * ew * co * 2, 32),
                 dst_gap=0,
             )
-            cbd.cube_sync_pipe(cbd.PIPE.MTE2)
+            cbd.cube_pipe_barrier(cbd.PIPE.MTE2)
         src = cbd.from_tensor(
             dy,
             layout=make_layout((oh, ow, co), stride=(ow, 1, od * oh * ow)),
@@ -81,7 +81,7 @@ class InputGradient:
                 blk_num=kd * taps * co * self.bn // 16,
                 dst_gap=0,
             )
-            cbd.cube_sync_pipe(cbd.PIPE.MTE2)
+            cbd.cube_pipe_barrier(cbd.PIPE.MTE2)
         for kz in range(kd):
             src = cbd.from_tensor(
                 w,
