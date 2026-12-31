@@ -1,45 +1,50 @@
 // SPDX-License-Identifier: CANN-2.0
 const fs = require('fs');
 const path = require('path');
-const { appendOk, writeError } = require('./intermediate_writer');
+const { writeError } = require('./intermediate_writer');
 
 /**
- * MixedLanguageChecker - 中英文标点混用检查器
+ * MixedLanguageChecker - 中英文标点混用检查器（两阶段：脚本确定可机械判定的部分，其余交 LLM 判定）
  *
- * 检查 Markdown 文档中中英文标点符号混用问题：
- * - 中文为主的文本中使用中文全角标点
- * - 夹在其中的英文片段，其内部标点保持英文半角习惯
- * - 句末标点归整句主语言
- * - 括号判定看内容语言
- * - 数字内部标点一律半角
- * - 结构串例外：取值范围、shape、数学式等结构串（如 (0, 100)、(2, 3, 4)）整体保持半角
- * - 结构串半角（主动方向）：全角括号包裹的结构串（如 （0，100））应改半角 (0, 100)
- * - 数字半角：数字应使用半角字符（全角数字０-９判定为问题）
+ * 阶段 1（脚本）node mixed_language_checker.js <输入> <候选信封.json>
+ *   - 直接报出（不依赖判断）：全角数字（数字半角）；全角括号包裹的结构串（结构串半角）；
+ *     含两个及以上英文功能词的分句（英文句子）中的全角标点（英文文档中不含汉字的分句同此）；
+ *     中文分句里的英文省略号 "..."
+ *   - 中文文档里不含汉字、也无英文功能词证据的分句（如参数表单元格"x（const aclTensor*）"）按文档主导
+ *     语言先视为中文语境——仅在不会因此报出问题时直接采用；否则列入候选信封的 context_request，分两类：
+ *       type=context    上述分句的语境会影响报出结果 → 其语境是中文还是英文
+ *       type=punctuation 中文分句里按跳过规则（数字内部、时间/代码冒号、缩写点、章节号、扩展名、列表编号、
+ *                       结构串、函数调用、成员访问、占位符、撇号）处理后仍存在的半角标点 → 是否可接受
+ *                       （如"维度(shape)"这类模板写法）
+ *   待判定分句按文本去重，同一写法只判一次
+ * 阶段 2（LLM，见 SKILL.md 步骤 2.1.3.1）对每个待判定分句给出结论，以编号对应写入判定文件
+ * 阶段 3（脚本）node mixed_language_checker.js <输入> <最终信封.json> --context=<判定文件.json>
+ *   按结论完成检查：context 项判为英文语境 → 其中的全角标点报出，判为中文语境 → 其中（经跳过规则后的）
+ *   半角标点报出；punctuation 项判为 wrong → 对应半角标点报出。未获结论或 unsure 的分句跳过并计数
  *
- * 跳过区域：代码块、行内代码、YAML front matter、HTML 注释/标签
+ * 跳过区域：代码块、行内代码、YAML front matter、HTML 注释/标签、链接 URL
  *
  * 参考：markdown-punctuation-quality-checker/scripts/miss_space_checker.js (MissSpaceChecker)
  *       markdown-punctuation-quality-checker/scripts/path_checker.js (PathChecker)
  */
 class MixedLanguageChecker {
   /**
-    * @param {string} inputPath  Markdown 文件/文件夹路径
-    * @param {string} outputPath 中间信封文件路径（如 <中间目录>/intermediate/mixed_language_checker.json；
-    *   兼容旧用法：传目录时自动落到其下 mixed_language_checker.json——与其他 6 个脚本的文件参数约定对齐）
-    */
-  constructor(inputPath, outputPath) {
+   * @param {string[]} inputPaths  Markdown 文件/文件夹路径数组
+   * @param {string} outputPath    信封文件路径
+   * @param {Map<number, {lang:string, verdict:string}>|null} contextLabels  阶段 3 的 LLM 判定（编号 → 结论）；阶段 1 传 null
+   */
+  constructor(inputPaths, outputPath, contextLabels) {
     // G.NOD.02 安全规范：对外部输入路径进行规范化处理，防范目录遍历
-    this.inputPath = path.resolve(inputPath);
+    this.inputPaths = inputPaths.map(p => path.resolve(p));
     this.outputPath = path.resolve(outputPath);
-    // 目录用法兼容兜底（直接 new 场景）：outputPath 为已存在目录时落到其下 mixed_language_checker.json
-    try {
-      if (fs.statSync(this.outputPath).isDirectory()) {
-        this.outputPath = path.join(this.outputPath, 'mixed_language_checker.json');
-      }
-    } catch (e) { /* 路径不存在：按文件路径处理（父目录须存在） */ }
+    this.contextLabels = contextLabels || null;
     this.errors = [];
     this.excludeList = [];
     this.excludeFilePath = path.join(__dirname, '..', 'assets', 'exclude-files.json');
+    this.clauseSeq = 0;            // 待判定分句编号（按文本去重；阶段 1 与阶段 3 的遍历顺序一致，编号可对应）
+    this.pendingByKey = new Map(); // 分句文本 → 编号
+    this.contextRequest = [];      // 阶段 1 输出：待 LLM 判定的分句
+    this.unresolvedClauses = 0;    // 阶段 3 统计：未获结论或 unsure 而跳过的分句数
 
     // 标点对照表：英文半角 → 中文全角（11 组）
     this.punctuationMap = {
@@ -55,19 +60,25 @@ class MixedLanguageChecker {
       ']': '】',
       '{': '｛',   // 花括号
       '}': '｝',
-      '"': '\u201c\u201d',    // 直引号 → 弯引号（中文段落中）
-      "'": '\u2018\u2019',    // 直单引号 → 弯单引号（中文段落中）
+      '"': '\u201c\u201d',    // 直引号 → 弯引号（中文语境中）
+      "'": '\u2018\u2019',    // 直单引号 → 弯单引号（中文语境中）
       '...': '……', // 省略号
     };
 
-    // 反向对照表：中文全角 → 英文半角（用于检查英文段落中的全角标点）
-    // CR-001 修复：将多字符 value（如弯引号""、省略号……）拆成单字符 key
+    // 反向对照表：中文全角 → 英文半角（用于检查英文语境中的全角标点）
     this.reversePunctuationMap = {};
     for (const [en, cn] of Object.entries(this.punctuationMap)) {
       for (const cnChar of [...cn]) {
         this.reversePunctuationMap[cnChar] = en;
       }
     }
+
+    // 分句边界（中文句末与分句标点）
+    this.clauseBoundaries = '。！？；：';
+    this.cjkRe = /[\u4E00-\u9FFF]/;
+    // 受检标点：分句不含受检标点时无需判定
+    this.checkablePunct = new RegExp('[,.:;?!()\\[\\]{}"\''
+      + Object.keys(this.reversePunctuationMap).join('').replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ']|\\.\\.\\.');
 
     // 缩写白名单（3.9 从严校验）
     this.abbreviations = [
@@ -101,46 +112,69 @@ class MixedLanguageChecker {
   }
 
   /**
-   * 主入口：执行完整检查流程
-   * 对应 delta-spec.md UC007 基本操作流程、delta-design.md 6.1.1 执行流程图
-   * @returns {Array} 检查结果数组
+   * 主入口：收集文件并执行检查
+   * @returns {Array} 检查结果数组（阶段 1 为可直接确定的检出；阶段 3 为全部检出）
    */
   checkFile() {
-    // 步骤3-4: 路径类型识别与文件收集
     let mdFiles = [];
-    const stat = fs.statSync(this.inputPath);
-    if (stat.isFile()) {
-      mdFiles = [this.inputPath];
-    } else if (stat.isDirectory()) {
-      mdFiles = this.getMdFiles(this.inputPath);
-      this.loadExcludeList();
-      // 按文件名排除白名单文件
-      mdFiles = mdFiles.filter(filePath => {
-        const fileName = path.basename(filePath);
-        return !this.excludeList.includes(fileName);
-      });
+    for (const inputPath of this.inputPaths) {
+      const stat = fs.statSync(inputPath);
+      if (stat.isFile()) {
+        mdFiles.push(inputPath);
+      } else if (stat.isDirectory()) {
+        this.loadExcludeList();
+        mdFiles.push(...this.getMdFiles(inputPath).filter(fp => !this.excludeList.includes(path.basename(fp))));
+      }
     }
+    // 多路径重叠时去重，避免重复检出
+    mdFiles = [...new Set(mdFiles.map(fp => path.resolve(fp)))];
 
-    // 步骤5: 逐文件检查
     this.errors = [];
+    this.clauseSeq = 0;
+    this.pendingByKey = new Map();
+    this.contextRequest = [];
+    this.unresolvedClauses = 0;
     mdFiles.forEach(filePath => {
       this.checkFileContent(filePath);
     });
 
-    // 步骤6: 结果汇总输出 — 单写者中间文件（状态信封＋原子发布＋累积语义，零检出也落盘）
-    // 注意：本文件是脚本的原始检出（供 SKILL.md 步骤 2.1.3.1 二次校验读取），
-    // 不在合并器（merge_results.js）的预期来源清单内——未经 LLM 校验采纳的条目不得进入最终结果
     const results = this.formatResults();
-    appendOk(this.outputPath, 'mixed_language_checker', results);
-
+    if (this.contextLabels) {
+      // 阶段 3：最终结果（合并器预期来源 mixed_language_verified）
+      this.writeEnvelope({
+        status: 'ok',
+        worker: 'mixed_language_verified',
+        findings: results,
+        error: null,
+        context_unresolved: this.unresolvedClauses,
+      });
+    } else {
+      // 阶段 1：候选信封——findings 为可直接确定的检出；context_request 为待 LLM 判定的分句。
+      // 本文件不在合并器预期来源清单内；待判定分句未经 LLM 判定前不产出任何混用检出
+      this.writeEnvelope({
+        status: 'ok',
+        worker: 'mixed_language_checker',
+        findings: results,
+        error: null,
+        context_request: this.contextRequest,
+      });
+    }
     return results;
   }
 
   /**
+   * 写状态信封（原子发布：先写 .tmp 再 rename；覆盖写——两阶段均须对整个文档列表只调用一次）
+   */
+  writeEnvelope(envelope) {
+    const target = path.resolve(this.outputPath);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    const tmpPath = target + '.tmp';
+    fs.writeFileSync(tmpPath, JSON.stringify(envelope, null, 2), 'utf8');
+    fs.renameSync(tmpPath, target);
+  }
+
+  /**
    * 递归遍历目录收集所有 .md 文件的绝对路径
-   * 参考：miss_space_checker.js getMdFiles
-   * @param {string} dirPath
-   * @returns {Array} .md 文件绝对路径数组
    */
   getMdFiles(dirPath) {
     const mdFiles = [];
@@ -150,41 +184,39 @@ class MixedLanguageChecker {
       if (entry.isDirectory()) {
         mdFiles.push(...this.getMdFiles(fullPath));
       } else if (entry.isFile() && entry.name.endsWith('.md')) {
-        mdFiles.push(fullPath);
+        mdFiles.push(path.resolve(fullPath));
       }
     }
     return mdFiles;
   }
 
   /**
-   * 加载排除文件列表
-   * 读取 assets/exclude-files.json，try-catch 处理异常
-   * 对应 delta-spec.md UC007 规则说明、delta-design.md 异常场景设计
+   * 加载排除文件列表（assets/exclude-files.json，异常时跳过排除逻辑）
    */
   loadExcludeList() {
     try {
       if (fs.existsSync(this.excludeFilePath)) {
-        const content = fs.readFileSync(this.excludeFilePath, 'utf8');
-        this.excludeList = JSON.parse(content);
+        this.excludeList = JSON.parse(fs.readFileSync(this.excludeFilePath, 'utf8'));
       }
     } catch (e) {
-      // exclude-files.json 不存在或格式错误，跳过排除逻辑
       this.excludeList = [];
     }
   }
 
   /**
    * Markdown 结构解析
-   * 逐行状态机解析，标记每行区域类型，返回可检查文本
-   * 对应 delta-spec.md 4.3 Markdown 结构区域处理、delta-design.md DD-003
-   * @param {Array} lines 文件行数组
-   * @returns {Array} 每行解析结果 { lineNum, type, text }
+   * 逐行状态机解析，标记每行区域类型，返回可检查文本（已剥离代码块、front matter、HTML 注释/标签、
+   * 行内代码、链接 URL、表格分隔符、标题/列表/引用块语法标记）
+   * @param {string[]} lines 文件行数组
+   * @param {boolean} [maskInlineCode] 为 true 时行内代码不删除，而是等长替换为占位符 \uE000（供结构串半角检查使用：
+   *   括注内含行内代码即为混合内容，不是"取值范围/shape/数学式"结构串）
+   * @returns {Array<{lineNum:number,type:string,text:string}>}
    */
-  parseMarkdownStructure(lines) {
+  parseMarkdownStructure(lines, maskInlineCode = false) {
     const result = [];
     let inCodeBlock = false;
     let inFrontMatter = false;
-    let frontMatterStarted = false;
+    let inMathBlock = false;
 
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
@@ -194,92 +226,74 @@ class MixedLanguageChecker {
 
       // 代码块状态机（围栏 ``` 标记）
       if (line.trim().startsWith('```')) {
-        if (!inCodeBlock) {
-          inCodeBlock = true;
-          type = 'codeBlock';
-          text = '';
-        } else {
-          inCodeBlock = false;
-          type = 'codeBlock';
-          text = '';
-        }
-        result.push({ lineNum, type, text });
+        inCodeBlock = !inCodeBlock;
+        result.push({ lineNum, type: 'codeBlock', text: '' });
+        continue;
+      }
+      if (inCodeBlock) {
+        result.push({ lineNum, type: 'codeBlock', text: '' });
         continue;
       }
 
-      // 代码块内行：整体跳过
-      if (inCodeBlock) {
-        result.push({ lineNum, type: 'codeBlock', text: '' });
+      // 公式块状态机（$$ ... $$ 可跨行；公式内的括号、逗号等属数学语法，不按正文标点检查）
+      if (/^\s*\$\$/.test(line)) {
+        const opens = !inMathBlock;
+        // 同一行内闭合的 $$...$$ 不改变块状态
+        inMathBlock = opens ? !/\$\$\s*$/.test(line.trim().slice(2)) : false;
+        result.push({ lineNum, type: 'mathBlock', text: '' });
+        continue;
+      }
+      if (inMathBlock) {
+        result.push({ lineNum, type: 'mathBlock', text: '' });
         continue;
       }
 
       // YAML front matter（文件开头 --- ... ---）
       if (i === 0 && line.trim() === '---') {
         inFrontMatter = true;
-        frontMatterStarted = true;
-        type = 'frontMatter';
-        text = '';
-        result.push({ lineNum, type, text });
+        result.push({ lineNum, type: 'frontMatter', text: '' });
         continue;
       }
       if (inFrontMatter) {
         if (line.trim() === '---' || line.trim() === '...') {
           inFrontMatter = false;
-          type = 'frontMatter';
-          text = '';
-        } else {
-          type = 'frontMatter';
-          text = '';
         }
-        result.push({ lineNum, type, text });
+        result.push({ lineNum, type: 'frontMatter', text: '' });
         continue;
       }
 
       // HTML 注释（<!-- -->）
-      const htmlCommentRegex = /<!--[\s\S]*?-->/g;
-      text = text.replace(htmlCommentRegex, '');
-
+      text = text.replace(/<!--[\s\S]*?-->/g, '');
       // HTML 标签（<br>, <img>, 等）
-      const htmlTagRegex = /<\/?[a-zA-Z][^>]*>/g;
-      text = text.replace(htmlTagRegex, '');
-
-      // GitHub 引用块告警标记（[!NOTE]/[!TIP]/[!CAUTION]/[!WARNING]/[!IMPORTANT]）
-      // 属引用块语法标记而非文档标点，剥离后仅检查内容文本
-      const alertRegex = /\[!(?:NOTE|TIP|CAUTION|WARNING|IMPORTANT)\]/gi;
-      text = text.replace(alertRegex, '');
-
-      // 行内代码（反引号包裹内容）——跳过反引号内内容
-      const inlineCodeRegex = /`[^`]+`/g;
-      text = text.replace(inlineCodeRegex, '');
-
-      // 图片 alt 文本：![alt](url) —— 保留 alt 文本（CR-002 修复：必须先于 linkRegex）
-      const imgRegex = /!\[([^\]]*)\]\([^)]*\)/g;
-      text = text.replace(imgRegex, '$1');
-
-      // 链接 URL：[text](url) —— 跳过 URL 部分，保留 text（CR-002 修复：在 imgRegex 之后）
-      const linkRegex = /\[([^\]]*)\]\([^)]*\)/g;
-      text = text.replace(linkRegex, '$1');
+      text = text.replace(/<\/?[a-zA-Z][^>]*>/g, '');
+      // GitHub 引用块告警标记（[!NOTE] 等）属语法标记，剥离后仅检查内容文本
+      text = text.replace(/\[!(?:NOTE|TIP|CAUTION|WARNING|IMPORTANT)\]/gi, '');
+      // 行内代码（反引号包裹内容）
+      text = maskInlineCode
+        ? text.replace(/`[^`]+`/g, (m) => '\uE000'.repeat(m.length))
+        : text.replace(/`[^`]+`/g, '');
+      // 行内公式（$...$）—— 数学语法不按正文标点检查
+      text = text.replace(/\$[^$\n]+\$/g, '').replace(/\\\([\s\S]*?\\\)/g, '');
+      // 图片 alt 文本：![alt](url) —— 保留 alt 文本（须先于链接处理）
+      text = text.replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1');
+      // 链接 URL：[text](url) —— 跳过 URL 部分，保留 text
+      text = text.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1');
 
       // 表格结构符（| --- |）—— 跳过结构符行
       if (/^\|[\s-:|]+\|?\s*$/.test(text.trim())) {
-        type = 'tableSeparator';
-        text = '';
-        result.push({ lineNum, type, text });
+        result.push({ lineNum, type: 'tableSeparator', text: '' });
         continue;
       }
-
       // 表格单元格内容：剥离 | 分隔符，保留单元格内容
       if (text.trim().startsWith('|') && text.trim().endsWith('|')) {
         text = text.replace(/^\|/, '').replace(/\|$/, '').replace(/\|/g, ' ');
       }
-
-      // 标题标记（#）—— 跳过 #，检查标题文本
+      // 标题标记（#）—— 检查标题文本
       const headingMatch = text.match(/^(#{1,6})\s+(.*)$/);
       if (headingMatch) {
         text = headingMatch[2];
       }
-
-      // 列表标记（-、*、1.）—— 跳过标记符，检查列表项内容
+      // 列表标记（-、*、1.）—— 检查列表项内容
       const unorderedListMatch = text.match(/^(\s*)([-*+])\s+(.*)$/);
       if (unorderedListMatch) {
         text = unorderedListMatch[3];
@@ -288,7 +302,6 @@ class MixedLanguageChecker {
       if (orderedListMatch) {
         text = orderedListMatch[3];
       }
-
       // 引用块（>）—— 剥离 > 语法符后检查内容
       const blockquoteMatch = text.match(/^(\s*)>\s?(.*)$/);
       if (blockquoteMatch) {
@@ -301,137 +314,68 @@ class MixedLanguageChecker {
     return result;
   }
 
-  /**
-   * 段落主语言判定
-   * 统计 CJK 字符数与英文字母数，判定段落主语言
-   * 对应 delta-design.md DD-004
-   * @param {string} text
-   * @returns {string} "chinese" | "english" | "mixed"
-   */
-  detectParagraphLanguage(text) {
-    let cjkCount = 0;
-    let enCount = 0;
+  // ============================================================
+  // 分句切分
+  // ============================================================
 
-    for (const char of text) {
-      const code = char.charCodeAt(0);
-      // CJK 统一表意文字范围：U+4E00–U+9FFF
-      if (code >= 0x4E00 && code <= 0x9FFF) {
-        cjkCount++;
-      }
-      // 英文字母：a-z, A-Z
-      if ((code >= 0x41 && code <= 0x5A) || (code >= 0x61 && code <= 0x7A)) {
-        enCount++;
+  /**
+   * 按分句边界（。！？；：）切分一行可检查文本，边界字符归其前一个分句
+   * @returns {Array<{start:number,end:number,text:string}>}（过滤掉空白分句）
+   */
+  splitClauses(text) {
+    const clauses = [];
+    let start = 0;
+    for (let i = 0; i < text.length; i++) {
+      if (this.clauseBoundaries.includes(text[i])) {
+        clauses.push({ start, end: i + 1, text: text.substring(start, i + 1) });
+        start = i + 1;
       }
     }
-
-    if (cjkCount > enCount) return 'chinese';
-    if (enCount > 0 && cjkCount === 0) return 'english';
-    if (cjkCount > 0 && enCount > 0) return 'mixed';
-    return 'mixed';
-  }
-
-  /**
-   * 识别英文片段
-   * 在文本中按字符类型切分，识别由英文字母/数字/半角点连成的连续串
-   * 对应 delta-spec.md 3.4 中英文边界判定、delta-design.md 6.1.2
-   * @param {string} text
-   * @returns {Array} 英文片段起止位置数组 { start, end }
-   */
-  findEnglishFragments(text) {
-    const fragments = [];
-    // 匹配连续的英文字母、数字、下划线组成的片段（不含标点）
-    const regex = /[a-zA-Z0-9_]+/g;
-    let match;
-    while ((match = regex.exec(text)) !== null) {
-      fragments.push({ start: match.index, end: match.index + match[0].length });
+    if (start < text.length) {
+      clauses.push({ start, end: text.length, text: text.substring(start) });
     }
-    return fragments;
+    return clauses.filter(c => c.text.trim().length > 0);
   }
 
   /**
-   * 获取紧邻字符
-   * 从标点位置向左/右扫描，跳过其他标点和空格，返回第一个非标点非空格字符
-   * @param {string} text
-   * @param {number} pos 标点位置
-   * @param {string} direction "left" | "right"
-   * @returns {string} 紧邻字符（可能为空字符串）
+   * 文档主导语言：正文中汉字字符数不少于 20 → 中文文档；否则 → 英文文档。
+   * 刻意偏向中文：中文文档可能以格式名、数据类型等表格为主，汉字占字符比例可以很低（如 aclnnNpuFormatCast.md），
+   * 按比例判定会把它误判为英文文档，进而把其中不含汉字的单元格当成英文语境误报；
+   * 反之，英文文档即使被误判为中文，其中真正的英文句子仍会因含英文功能词而被识别，不会产生误报。
+   * 文档主导语言作为先验，用于修正局部歧义：中文文档里不含汉字的片段（如参数表单元格）默认按中文语境处理
    */
-  getAdjacentChar(text, pos, direction) {
-    const punctuations = '.,;:?!()[]{}"\'' + '\u2026\u3002\uff0c\uff1b\uff1a\uff1f\uff01\uff08\uff09'
-      + '\u3010\u3011\uff5b\uff5d\u201c\u201d\u2018\u2019\u2026\u2026';
-    if (direction === 'left') {
-      for (let i = pos - 1; i >= 0; i--) {
-        const char = text[i];
-        if (char === ' ' || char === '\t') continue;
-        if (punctuations.includes(char)) continue;
-        return char;
-      }
-    } else {
-      for (let i = pos + 1; i < text.length; i++) {
-        const char = text[i];
-        if (char === ' ' || char === '\t') continue;
-        if (punctuations.includes(char)) continue;
-        return char;
+  detectDocumentLanguage(structure) {
+    let cjk = 0;
+    for (const l of structure) {
+      if (l.type !== 'normal' || !l.text) continue;
+      for (const ch of l.text) {
+        if (this.cjkRe.test(ch)) cjk++;
       }
     }
-    return '';
+    return cjk >= 20 ? 'chinese' : 'english';
   }
 
   /**
-   * 判断是否句末标点
-   * 判断字符是否为句号/问号/感叹号且位于行尾或句尾
-   * 对应 delta-spec.md 裁决规则 2.1
-   * @param {string} char
-   * @param {string} text
-   * @param {number} pos
-   * @returns {boolean}
+   * 英文功能词计数：英文语境须由片段自身的证据确定——含两个及以上英文功能词（the/of/and/is/must/not…）
+   * 的片段才是英文句子；只由标识符、类型名、格式名组成的片段（如"x（const aclTensor*）"、"aclnnStatus："）
+   * 不构成英文语境
    */
-  isSentenceEndPunctuation(char, text, pos) {
-    const sentenceEndChars = '。.?？！!';
-    if (!sentenceEndChars.includes(char)) return false;
-    // 检查是否在行尾（后面只有空格或到行末）
-    for (let i = pos + 1; i < text.length; i++) {
-      if (text[i] !== ' ' && text[i] !== '\t') return false;
-    }
-    return true;
+  countEnglishFunctionWords(text) {
+    const re = /\b(the|of|and|or|is|are|was|were|be|been|being|not|no|for|with|to|in|on|at|by|from|as|that|this|these|those|it|its|if|then|when|must|should|can|cannot|will|shall|may|which|where|while|than|into|each|all|any|only|also|has|have|had|do|does|did)\b/gi;
+    return (text.match(re) || []).length;
   }
 
-  /**
-   * 判断标点是否在英文片段内
-   * @param {number} pos 标点位置
-   * @param {Array} fragments 英文片段数组
-   * @returns {boolean}
-   */
-  isInEnglishFragment(pos, fragments) {
-    for (const frag of fragments) {
-      // 严格内部检查：标点位置在英文片段的起止范围内（不含边界）
-      if (pos >= frag.start && pos < frag.end) return true;
-    }
-    return false;
-  }
+  // ============================================================
+  // 不依赖语境的跳过规则
+  // ============================================================
 
-  /**
-   * 判断是否数字内部标点
-   * 标点两侧均为数字 → 半角（小数点、千分位逗号、版本号点）
-   * 对应 delta-spec.md 裁决规则 2.4
-   * @param {string} leftChar
-   * @param {string} rightChar
-   * @returns {boolean}
-   */
+  /** 标点两侧均为数字 → 半角（小数点、千分位逗号、版本号点） */
   isNumberInternalPunctuation(leftChar, rightChar) {
     return /\d/.test(leftChar) && /\d/.test(rightChar);
   }
 
-  /**
-   * 判断是否时间冒号
-   * 正则 \d{1,2}:\d{2} 识别时间格式
-   * 对应 delta-spec.md 裁决规则 2.6
-   * @param {string} text
-   * @param {number} pos 冒号位置
-   * @returns {boolean}
-   */
+  /** 时间冒号：\d{1,2}:\d{2} */
   isTimeColon(text, pos) {
-    // 向左查找数字
     let leftStart = pos;
     for (let i = pos - 1; i >= 0; i--) {
       if (/\d/.test(text[i])) {
@@ -440,7 +384,6 @@ class MixedLanguageChecker {
         break;
       }
     }
-    // 向右查找数字
     let rightEnd = pos;
     for (let i = pos + 1; i < text.length; i++) {
       if (/\d/.test(text[i])) {
@@ -451,28 +394,15 @@ class MixedLanguageChecker {
     }
     const leftDigits = text.substring(leftStart, pos);
     const rightDigits = text.substring(pos + 1, rightEnd);
-    // 时间格式：1-2位数字:2位数字
-    if (leftDigits.length >= 1 && leftDigits.length <= 2 && rightDigits.length === 2) {
-      return true;
-    }
-    return false;
+    return leftDigits.length >= 1 && leftDigits.length <= 2 && rightDigits.length === 2;
   }
 
-  /**
-   * 判断是否缩写点
-   * 检查标点位置是否匹配缩写白名单
-   * 对应 delta-spec.md 从严校验 3.9
-   * @param {string} text
-   * @param {number} pos 标点位置
-   * @returns {boolean}
-   */
+  /** 缩写点（白名单内） */
   isAbbreviation(text, pos) {
-    // 检查当前位置是否在缩写白名单的任意位置内
     for (const abbr of this.abbreviations) {
       for (let start = Math.max(0, pos - abbr.length + 1); start <= pos; start++) {
         if (start + abbr.length > text.length) continue;
-        const substr = text.substring(start, start + abbr.length);
-        if (substr === abbr && pos >= start && pos < start + abbr.length) {
+        if (text.substring(start, start + abbr.length) === abbr && pos >= start && pos < start + abbr.length) {
           return true;
         }
       }
@@ -480,22 +410,13 @@ class MixedLanguageChecker {
     return false;
   }
 
-  /**
-   * 判断是否章节号
-   * 正则 \d+\.\d+(\.\d+)* 识别章节号（如 3.2.1）
-   * 对应 delta-spec.md 从严校验 3.2
-   * @param {string} text
-   * @param {number} pos 点号位置
-   * @returns {boolean}
-   */
+  /** 章节号：\d+\.\d+(\.\d+)* */
   isChapterNumber(text, pos) {
-    // 向左查找数字
     let leftStart = pos;
     for (let i = pos - 1; i >= 0; i--) {
       if (/\d/.test(text[i])) {
         leftStart = i;
       } else if (text[i] === '.') {
-        // 继续向左查找，可能是多级章节号
         let hasDigitBefore = false;
         for (let j = i - 1; j >= 0; j--) {
           if (/\d/.test(text[j])) {
@@ -508,20 +429,17 @@ class MixedLanguageChecker {
         if (hasDigitBefore) {
           i = leftStart - 1;
           continue;
-        } else {
-          break;
         }
+        break;
       } else {
         break;
       }
     }
-    // 向右查找数字
     let rightEnd = pos;
     for (let i = pos + 1; i < text.length; i++) {
       if (/\d/.test(text[i])) {
         rightEnd = i + 1;
       } else if (text[i] === '.') {
-        // 继续向右查找
         let hasDigitAfter = false;
         for (let j = i + 1; j < text.length; j++) {
           if (/\d/.test(text[j])) {
@@ -534,33 +452,19 @@ class MixedLanguageChecker {
         if (hasDigitAfter) {
           i = rightEnd - 1;
           continue;
-        } else {
-          break;
         }
+        break;
       } else {
         break;
       }
     }
-    const leftDigits = text.substring(leftStart, pos);
-    const rightDigits = text.substring(pos + 1, rightEnd);
-    // 章节号格式：数字.数字（至少一位数字在两侧）
-    return leftDigits.length >= 1 && rightDigits.length >= 1;
+    return pos - leftStart >= 1 && rightEnd - pos - 1 >= 1;
   }
 
-  /**
-   * 判断是否文件扩展名
-   * 正则 \.\w+ 识别文件扩展名（如 .json、.md、.js）
-   * 对应 delta-spec.md 从严校验 3.2
-   * @param {string} text
-   * @param {number} pos 点号位置
-   * @returns {boolean}
-   */
+  /** 文件扩展名：\.\w{2,5}，点号前不是数字 */
   isFileExtension(text, pos) {
-    // 点号后必须是字母（扩展名）
     const after = text[pos + 1];
     if (!after || !/[a-zA-Z]/.test(after)) return false;
-
-    // 查找扩展名结束位置
     let extEnd = pos + 1;
     for (let i = pos + 1; i < text.length; i++) {
       if (/[a-zA-Z]/.test(text[i])) {
@@ -569,329 +473,315 @@ class MixedLanguageChecker {
         break;
       }
     }
-    // 扩展名长度 2-5 个字母
     const ext = text.substring(pos + 1, extEnd);
     if (ext.length < 2 || ext.length > 5) return false;
-
-    // 点号前不能是数字（数字的话是章节号或版本号）
     const before = text[pos - 1];
     if (before && /\d/.test(before)) return false;
-
-    // 点号前可以是字母（如 "file.json"）、空格（如 "读取 .json"）、或行首
     return true;
   }
 
-  /**
-   * 判断是否列表编号
-   * 正则 ^\d+\. 识别有序列表编号（如 1. 2.）
-   * 对应 delta-spec.md 裁决规则 2.8
-   * @param {string} text
-   * @param {number} pos 点号位置
-   * @returns {boolean}
-   */
+  /** 列表编号：^\s*\d+\. */
   isListItemNumber(text, pos) {
-    // 点号前是数字，且数字在行首（前面只有空格）
-    let digitStart = pos;
     for (let i = pos - 1; i >= 0; i--) {
-      if (/\d/.test(text[i])) {
-        digitStart = i;
-      } else if (text[i] === ' ' || text[i] === '\t') {
-        continue;
-      } else {
-        return false;
-      }
+      if (/\d/.test(text[i]) || text[i] === ' ' || text[i] === '\t') continue;
+      return false;
     }
-    // 点号后是空格（列表项格式）
     const after = text[pos + 1];
     return after === ' ' || after === '\t';
   }
 
   /**
-   * 判断括号内容是否为结构串（取值范围、shape、数学式、代码、版本号等）
-   * 依据《文档写作规范》"文字表述规范·标点符号"：凡是具有语法或语义结构的符号串
-   * （取值范围、shape、数学式、代码、路径、URL 等）应整体保持其半角格式，
-   * 不按中文标点规则转换（如 (0, 100)、[0, 1]、(2, 3, 4)、(batch, seq_len, dim)）。
-   * 判定标准：内容不含 CJK 字符，仅由字母/数字/下划线/空白/常见半角符号组成，
-   * 且含数字、逗号、下划线、等号或嵌套括号之一（纯英文短语注解不算结构串）。
-   * @param {string} content 括号内文本
-   * @returns {boolean}
+   * 括号内容是否为结构串（取值范围、shape、数学式、代码、版本号等）：内容不含 CJK，仅由字母/数字/下划线/
+   * 空白/常见半角符号组成，且含数字、逗号、下划线、等号或嵌套括号之一（纯英文短语注解不算结构串）
    */
   isStructuredContent(content) {
     if (!content || content.trim() === '') return false;
-    // 含 CJK 字符 → 中文内容，非结构串
-    if (/[\u4E00-\u9FFF]/.test(content)) return false;
-    // 仅允许：字母/数字/下划线/空白/逗号/点/加减/冒号分号/嵌套括号/等号/斜杠
+    if (this.cjkRe.test(content)) return false;
     if (!/^[\w\s,.\-+:;()\[\]{}<>=\/]*$/.test(content)) return false;
-    // 结构特征：数字、逗号、下划线、等号或嵌套括号（纯单词短语不算）
     return /[\d,_=()\[\]{}]/.test(content);
   }
 
-  /**
-   * 标点应属语言判定
-   * 按优先级判定标点应属语言
-   * 对应 delta-design.md DD-005、delta-spec.md 裁决规则 2.1-2.2
-   * @param {string} text
-   * @param {number} pos 标点位置
-   * @param {string} paragraphLang 段落主语言
-   * @param {Array} englishFragments 英文片段数组
-   * @returns {string} "chinese" | "english" | "skip"
-   */
-  judgePunctuationLanguage(text, pos, paragraphLang, englishFragments) {
-    const char = text[pos];
-
-    // 1. 启发式跳过检查（这些场景标点一律半角，不报错）
-    const leftChar = this.getAdjacentChar(text, pos, 'left');
-    const rightChar = this.getAdjacentChar(text, pos, 'right');
-
-    // 1a. 数字内部标点（小数点、千分位、版本号）—— 裁决 2.4
-    if (this.isNumberInternalPunctuation(leftChar, rightChar)) {
-      return 'skip';
-    }
-
-    // 1b. 时间冒号 —— 裁决 2.6
-    if (char === ':' && this.isTimeColon(text, pos)) {
-      return 'skip';
-    }
-
-    // 1c. 缩写点 —— 从严 3.9
-    if (char === '.' && this.isAbbreviation(text, pos)) {
-      return 'skip';
-    }
-
-    // 1d. 章节号 —— 从严 3.2
-    if (char === '.' && this.isChapterNumber(text, pos)) {
-      return 'skip';
-    }
-
-    // 1e. 文件扩展名 —— 从严 3.2
-    if (char === '.' && this.isFileExtension(text, pos)) {
-      return 'skip';
-    }
-
-    // 1f. 列表编号 —— 裁决 2.8
-    if (char === '.' && this.isListItemNumber(text, pos)) {
-      return 'skip';
-    }
-
-    // 1g. 结构串括号例外 —— 《文档写作规范》"标点符号"：取值范围、shape、数学式等
-    // 具有语法或语义结构的符号串整体保持半角（如 (0, 100)、[0, 1]、(2, 3, 4)），
-    // 括号内容为结构串时判为 english，不报中英文标点混用。
-    // 取值范围允许混用括号（如 (-20, 50]、[0, 100)），开/闭括号均按"就近跨类型"匹配对侧
-    if (char === '(' || char === '[' || char === '{') {
-      let closePos = -1;
-      for (let i = pos + 1; i < text.length; i++) {
-        if (text[i] === ')' || text[i] === ']' || text[i] === '}') {
-          closePos = i;
-          break;
-        }
-        if (text[i] === '(' || text[i] === '[' || text[i] === '{') {
-          break; // 中途遇到其他开括号 → 嵌套场景，交由后续规则判定
-        }
-      }
-      if (closePos > 0 && this.isStructuredContent(text.substring(pos + 1, closePos))) {
-        return 'english';
-      }
-    }
-    if (char === ')' || char === ']' || char === '}') {
-      let openPos = -1;
-      for (let i = pos - 1; i >= 0; i--) {
-        if (text[i] === '(' || text[i] === '[' || text[i] === '{') {
-          openPos = i;
-          break;
-        }
-        if (text[i] === ')' || text[i] === ']' || text[i] === '}') {
-          break; // 中途遇到其他闭括号 → 嵌套场景，交由后续规则判定
-        }
-      }
-      if (openPos >= 0 && this.isStructuredContent(text.substring(openPos + 1, pos))) {
-        return 'english';
-      }
-    }
-
-    // 2. 句末标点归整句主语言 —— 裁决 2.1
-    if (this.isSentenceEndPunctuation(char, text, pos)) {
-      return paragraphLang === 'english' ? 'english' : 'chinese';
-    }
-
-    // 3. 英文片段边界法 —— 标点在英文片段内部 → english
-    if (this.isInEnglishFragment(pos, englishFragments)) {
-      return 'english';
-    }
-
-    // 4. 紧邻字符法 —— 标点左右第一个非标点字符的语言
-    const leftIsCJK = leftChar && /[\u4E00-\u9FFF]/.test(leftChar);
-    const rightIsCJK = rightChar && /[\u4E00-\u9FFF]/.test(rightChar);
-    const leftIsEN = leftChar && /[a-zA-Z]/.test(leftChar);
-    const rightIsEN = rightChar && /[a-zA-Z]/.test(rightChar);
-
-    // 5. 括号判定看内容语言 —— 裁决 2.2
-    if (char === '(' || char === '（') {
-      // 查看括号内容语言
-      let contentEnd = -1;
-      const closeChar = char === '(' ? ')' : '）';
-      for (let i = pos + 1; i < text.length; i++) {
-        if (text[i] === closeChar) {
-          contentEnd = i;
-          break;
-        }
-      }
-      if (contentEnd > 0) {
-        const content = text.substring(pos + 1, contentEnd);
-        const contentLang = this.detectParagraphLanguage(content);
-        if (contentLang === 'chinese') return 'chinese';
-        if (contentLang === 'english') {
-          // 英文内容：检查是否包含内部标点（如逗号）→ 技术标记 → 半角
-          if (/[,;:]/.test(content)) return 'english';
-          // 单个英文词：看周围上下文
-          const before = this.getAdjacentChar(text, pos, 'left');
-          if (before && /[\u4E00-\u9FFF]/.test(before)) return 'chinese';
-          return 'english';
-        }
-      }
-      // 无法确定内容语言时，归段落主语言
-      return paragraphLang === 'english' ? 'english' : 'chinese';
-    }
-
-    if (char === ')' || char === '）') {
-      // 闭括号与对应开括号一致
-      const openChar = char === ')' ? '(' : '（';
-      let openPos = -1;
-      let depth = 0;
-      for (let i = pos - 1; i >= 0; i--) {
-        if (text[i] === char) depth++;
-        if (text[i] === openChar) {
-          if (depth === 0) {
-            openPos = i;
-            break;
-          }
-          depth--;
-        }
-      }
-      if (openPos >= 0) {
-        return this.judgePunctuationLanguage(text, openPos, paragraphLang, englishFragments);
-      }
-    }
-
-    // 6. 紧邻字符法判定
-    // 两侧都是英文 → 英文标点
-    if (leftIsEN && rightIsEN) {
-      return 'english';
-    }
-    // 两侧都是中文 → 中文标点
-    if (leftIsCJK && rightIsCJK) {
-      return 'chinese';
-    }
-    // 一侧英文一侧中文 → 边界标点，归段落主语言
-    if (leftIsEN && rightIsCJK) {
-      return paragraphLang === 'english' ? 'english' : 'chinese';
-    }
-    if (leftIsCJK && rightIsEN) {
-      return paragraphLang === 'english' ? 'english' : 'chinese';
-    }
-    // 单侧有英文
-    if (leftIsEN || rightIsEN) {
-      return 'english';
-    }
-    // 单侧有中文
-    if (leftIsCJK || rightIsCJK) {
-      return 'chinese';
-    }
-
-    // 7. 默认归段落主语言
-    return paragraphLang === 'english' ? 'english' : 'chinese';
-  }
-
-  /**
-   * 结构串半角检查（主动方向）
-   * 依据《文档写作规范》"标点符号"：取值范围、shape、数学式等具有语法或语义结构的符号串
-   * 应整体保持半角格式——中文行文中用全角括号包裹的结构串（如 （0，100））判定为问题，
-   * 正确写法为半角 (0, 100)。
-   * 判定标准：全角开括号（（【｛）至最近闭括号（任意类型，兼容 （0, 100] 混用宽度）之间内容，
-   * 经全角逗号归一化后为"含分隔符的结构串"才报告；普通中文括注（如"（约100）"、"（参见第3章）"）
-   * 与纯数字括注"（100）"不判
-   * @param {string} text 可检查文本
-   * @param {number} lineNum 行号
-   * @param {string} filePath 文件路径
-   */
-  checkStructuredFullWidth(text, lineNum, filePath) {
-    const openers = { '（': '）', '【': '】', '｛': '｝' };
-    const closers = '）】｝]';
-    for (let i = 0; i < text.length; i++) {
-      const ch = text[i];
-      if (!openers[ch]) {
-        continue;
-      }
-      // 找最近的闭括号（任意类型）
-      let closePos = -1;
-      for (let j = i + 1; j < text.length; j++) {
-        if (closers.includes(text[j])) {
-          closePos = j;
-          break;
-        }
-        if (openers[text[j]]) {
-          break; // 嵌套开括号 → 非简单结构串，放弃
-        }
-      }
-      if (closePos === -1) {
-        continue;
-      }
-      const content = text.substring(i + 1, closePos);
-      // 全角逗号/分号归一化后判定
-      const normalized = content.replace(/，/g, ',').replace(/；/g, ';');
-      if (this.isStructuredRange(normalized)) {
-        this.errors.push({
-          type: 'structured_fullwidth',
-          message: '结构串"' + text[i] + content + text[closePos] + '"应整体保持半角格式（全角括号包裹的取值范围/shape/数学式，如（0，100）应为(0, 100)）',
-          line: lineNum,
-          filePath: filePath,
-          snippet: this.extractSnippet(text, i)
-        });
-      }
-      i = closePos; // 跳过已处理区间
-    }
-  }
-
-  /**
-   * 判断内容（全角逗号已归一化）是否为"含分隔符的结构串"（取值范围/shape/数学式形态）
-   * 比豁免方向（isStructuredContent）更严格：必须含逗号/分号分隔且无 CJK 与其他中文标点，
-   * 避免误伤普通中文括注
-   * @param {string} content
-   * @returns {boolean}
-   */
+  /** 内容（全角逗号已归一化）是否为"含分隔符的结构串"：必须含逗号/分号分隔且无 CJK 与其他中文标点 */
   isStructuredRange(content) {
     if (!content || content.trim() === '') return false;
     if (/[\u4e00-\u9fff]/.test(content)) return false;
-    // 仅允许结构字符（字母/数字/下划线/空白/逗号/分号/点/加减/冒号/等号/比较符/半角括号/斜杠/星号）
     if (!/^[\w\s,;.\-+:;=()<>*\/]+$/.test(content)) return false;
-    // 必须含分隔符（逗号或分号）——纯数字/单词括注不判
     return /[,;]/.test(content);
   }
 
   /**
-   * 标点混用检查核心
-   * 对文本中每个标点字符执行检查
-   * 对应 delta-design.md 6.1.2 checkPunctuation
-   * @param {string} text 可检查文本
-   * @param {number} lineNum 行号
-   * @param {string} filePath 文件路径
-   * @param {string} regionType 区域类型
+   * 从 openPos（开括号位置）起查找配对的闭括号位置（不越过 end）；找不到返回 -1
    */
-  checkPunctuation(text, lineNum, filePath, regionType) {
-    if (!text || text.trim().length === 0) return;
+  matchClose(text, openPos, open, close, end) {
+    let depth = 0;
+    for (let i = openPos; i < end; i++) {
+      if (text[i] === open) depth++;
+      else if (text[i] === close) {
+        depth--;
+        if (depth === 0) return i;
+      }
+    }
+    return -1;
+  }
 
-    // 判定段落主语言
-    const paragraphLang = this.detectParagraphLanguage(text);
-    // 不跳过英文段落：英文段落可能错误使用中文全角标点（反例2），需检查 reversePunctuationMap
+  /**
+   * 半角开括号是否属于"整体保持半角"的结构串/代码（取值范围、shape、函数调用、下标、占位符）
+   * @returns {number} 闭括号位置；不属于时返回 -1
+   */
+  halfWidthGroupEnd(text, pos, end) {
+    const open = text[pos];
+    const close = { '(': ')', '[': ']', '{': '}' }[open];
+    // 混用括号的取值范围（左闭右开 [0, N)、左开右闭 (0, N]）：闭括号为另一种类型，内容以逗号分隔，
+    // 边界可为数值、标识符或描述文字（如 [0, varRef首维大小)）——整体保持半角
+    const crossClose = open === '[' ? ')' : (open === '(' ? ']' : null);
+    if (crossClose) {
+      let j = pos + 1;
+      while (j < end && text[j] !== close && text[j] !== crossClose && !'([{'.includes(text[j])) j++;
+      if (j < end && text[j] === crossClose && /[,，]/.test(text.substring(pos + 1, j))) return j;
+    }
+    const closePos = this.matchClose(text, pos, open, close, end);
+    if (closePos === -1) return -1;
+    const content = text.substring(pos + 1, closePos);
+    const before = pos > 0 ? text[pos - 1] : '';
+    if (this.isStructuredContent(content)) return closePos;                      // (0, 100)、(batch, seq_len, dim)、[0, 1]
+    if (/[A-Za-z0-9_]/.test(before)) return closePos;                             // len(perm)、numel(self)、x[0]
+    if (open === '{' && before === '$') return closePos;                          // ${op_name}
+    return -1;
+  }
 
-    // 识别英文片段
-    const englishFragments = this.findEnglishFragments(text);
+  /**
+   * 全角开括号包裹的是"含分隔符的结构串"时，归"结构串半角"规则报告，本规则跳过整组
+   * @returns {number} 闭括号位置；不属于时返回 -1
+   */
+  fullWidthGroupEnd(text, pos, end) {
+    const openers = { '（': '）', '【': '】', '｛': '｝' };
+    if (!openers[text[pos]]) return -1;
+    const closePos = this.matchClose(text, pos, text[pos], openers[text[pos]], end);
+    if (closePos === -1) return -1;
+    const normalized = text.substring(pos + 1, closePos).replace(/，/g, ',').replace(/；/g, ';');
+    return this.isStructuredRange(normalized) ? closePos : -1;
+  }
 
-    // 遍历每个字符检查标点
-    for (let i = 0; i < text.length; i++) {
+  /**
+   * 中文语境中的半角标点是否属于不检查的情形
+   * @returns {number|boolean} 需跳过整组时返回闭括号位置；仅需跳过当前字符时返回 true；否则 false
+   */
+  skipHalfWidth(text, pos, start, end) {
+    const char = text[pos];
+    const left = pos > start ? text[pos - 1] : '';
+    const right = pos + 1 < end ? text[pos + 1] : '';
+    if (this.isNumberInternalPunctuation(left, right)) return true;
+    switch (char) {
+      case ':':
+        if (this.isTimeColon(text, pos)) return true;
+        // URL 协议（http://）与无空格的代码式冒号（key:value）
+        if (right === '/' || (/[A-Za-z0-9]/.test(left) && /[A-Za-z0-9/]/.test(right))) return true;
+        return false;
+      case '.':
+        if (this.isAbbreviation(text, pos) || this.isChapterNumber(text, pos)) return true;
+        if (this.isFileExtension(text, pos) || this.isListItemNumber(text, pos)) return true;
+        // 标识符之间的点：成员访问/路径（如 self.shape、torch.nn）
+        if (/[A-Za-z0-9_]/.test(left) && /[A-Za-z0-9_]/.test(right)) return true;
+        return false;
+      case ',':
+        // 无空格的代码式逗号（如 a,b）
+        if (/[A-Za-z0-9]/.test(left) && /[A-Za-z0-9]/.test(right)) return true;
+        return false;
+      case '(':
+      case '[':
+      case '{': {
+        const groupEnd = this.halfWidthGroupEnd(text, pos, end);
+        return groupEnd !== -1 ? groupEnd : false;
+      }
+      case "'":
+        // 字母之间的撇号（缩写/所有格，如 don't、Tensor's）
+        return /[A-Za-z]/.test(left) && /[A-Za-z]/.test(right);
+      default:
+        return false;
+    }
+  }
+
+  /** 位置 pos 处是否为英文省略号 "..." 的起点 */
+  isEllipsisAt(text, pos) {
+    return text[pos] === '.' && text[pos + 1] === '.' && text[pos + 2] === '.';
+  }
+
+  /**
+   * 分句中经跳过规则处理后仍存在的半角受检标点位置（"..." 按省略号整体处理，返回其起始位置）
+   * @returns {number[]}
+   */
+  residualHalfWidth(text, start, end) {
+    const positions = [];
+    for (let i = start; i < end; i++) {
       const char = text[i];
+      if (char === '.' && text[i + 1] === '.' && text[i + 2] === '.' && i + 2 < end) {
+        positions.push(i);
+        i += 2;
+        continue;
+      }
+      if (!this.punctuationMap[char]) continue;
+      const skip = this.skipHalfWidth(text, i, start, end);
+      if (skip === true) continue;
+      if (typeof skip === 'number') {
+        i = skip;
+        continue;
+      }
+      positions.push(i);
+    }
+    return positions;
+  }
 
-      // 检查全角数字（数字应使用半角字符，连续全角数字合并为一处报告）
-      if (char >= '\uFF10' && char <= '\uFF19') {
+  // ============================================================
+  // 检查
+  // ============================================================
+
+  /**
+   * 登记一个待 LLM 判定的分句（按分句文本去重：同一写法只判一次），返回其编号
+   * @param {string} type "context" | "punctuation"
+   */
+  registerPending(type, clauseText, lineText, lineNum, filePath, punct) {
+    const key = type + '\u0000' + clauseText.trim();
+    if (!this.pendingByKey.has(key)) {
+      this.pendingByKey.set(key, ++this.clauseSeq);
+      this.contextRequest.push({
+        id: this.pendingByKey.get(key),
+        type,
+        file: path.basename(filePath),
+        line: lineNum,
+        text: clauseText.trim(),
+        context: lineText.trim().slice(0, 200),
+        occurrences: 1,
+        ...(punct ? { punctuation: punct } : {}),
+      });
+    } else {
+      this.contextRequest.find(r => r.id === this.pendingByKey.get(key)).occurrences += 1;
+    }
+    return this.pendingByKey.get(key);
+  }
+
+  /** 取 LLM 对某编号分句的结论；阶段 3 之外的调用返回 null */
+  labelOf(id) {
+    if (!this.contextLabels) return null;
+    return this.contextLabels.get(id) || null;
+  }
+
+  /**
+   * 对单个文件执行检查
+   */
+  checkFileContent(filePath) {
+    try {
+      const content = fs.readFileSync(filePath, 'utf8');
+      // 统一换行符：按 \n 切分会残留 \r
+      const lines = content.split(/\r?\n/);
+      const structure = this.parseMarkdownStructure(lines);
+      // 结构串半角检查使用"行内代码占位"版本：括注内含行内代码（如（`[...,ceil(D/64),2]`，FLOAT8_E8M0））属混合内容，不按结构串报告
+      const structureMasked = this.parseMarkdownStructure(lines, true);
+      const docLang = this.detectDocumentLanguage(structure);
+
+      for (let idx = 0; idx < structure.length; idx++) {
+        const line = structure[idx];
+        if (line.type === 'codeBlock' || line.type === 'frontMatter' || line.type === 'tableSeparator' || line.type === 'mathBlock') continue;
+        if (!line.text || line.text.trim().length === 0) continue;
+
+        // 不依赖语境的检查
+        this.checkFullWidthDigits(line.text, line.lineNum, filePath);
+        this.checkStructuredFullWidth(structureMasked[idx].text, line.lineNum, filePath);
+
+        for (const clause of this.splitClauses(line.text)) {
+          if (!this.checkablePunct.test(clause.text)) continue;
+          const hasCJK = this.cjkRe.test(clause.text);
+          if (hasCJK) {
+            this.processChineseClause(line, clause, filePath);
+          } else if (docLang === 'english' || !/[A-Za-z]/.test(clause.text)) {
+            // 英文文档中不含汉字的分句 → 英文语境；中文文档里无汉字也无英文字母的分句（纯数字/标点）→ 中文语境
+            if (docLang === 'english') {
+              this.reportFullWidthInEnglish(line.text, clause.start, clause.end, line.lineNum, filePath);
+            } else {
+              this.processChineseClause(line, clause, filePath);
+            }
+          } else {
+            // 中文文档里不含汉字但含英文字母的分句：
+            // 含两个及以上英文功能词 → 英文句子，按英文语境处理；
+            // 否则按文档主导语言先视为中文语境（仅在不会因此报出任何问题时直接采用，见 processContextPending）
+            if (this.countEnglishFunctionWords(clause.text) >= 2) {
+              this.reportFullWidthInEnglish(line.text, clause.start, clause.end, line.lineNum, filePath);
+            } else {
+              this.processContextPending(line, clause, filePath);
+            }
+          }
+        }
+      }
+    } catch (e) {
+      // 单文件读取失败，跳过该文件继续检查其他文件
+    }
+  }
+
+  /**
+   * 中文语境分句：全角标点正确；"..." 直接报省略号问题；经跳过规则后仍存在的半角标点是否可接受交 LLM 判定
+   */
+  processChineseClause(line, clause, filePath) {
+    const residual = this.residualHalfWidth(line.text, clause.start, clause.end);
+    const ellipsis = residual.filter(p => this.isEllipsisAt(line.text, p));
+    const halfWidth = residual.filter(p => !this.isEllipsisAt(line.text, p));
+    for (const p of ellipsis) {
+      this.reportEllipsis(line.text, p, line.lineNum, filePath);
+    }
+    if (halfWidth.length === 0) return;
+    if (!this.contextLabels) {
+      const punct = [...new Set(halfWidth.map(p => line.text[p]))];
+      this.registerPending('punctuation', clause.text, line.text, line.lineNum, filePath, punct);
+      this.unresolvedClauses++;
+      return;
+    }
+    const id = this.registerPending('punctuation', clause.text, line.text, line.lineNum, filePath, []);
+    const label = this.labelOf(id);
+    if (!label || !['ok', 'wrong'].includes(label.verdict)) {
+      this.unresolvedClauses++;
+      return;
+    }
+    if (label.verdict === 'wrong') {
+      this.reportHalfWidth(line.text, halfWidth, line.lineNum, filePath);
+    }
+  }
+
+  /**
+   * 中文文档里不含汉字、也无英文功能词证据的分句（如参数表单元格"x（const aclTensor*）"、"aclnnStatus："）：
+   * - 按文档主导语言先视为中文语境；若这样处理不会报出任何问题（分句中没有经跳过规则后仍存在的
+   *   半角标点与英文省略号），直接采用，无需 LLM
+   * - 否则语境会影响报出结果 → 交 LLM 判定：判为英文语境 → 其中的全角标点报出；
+   *   判为中文语境 → 其中（经跳过规则后的）半角标点与英文省略号报出
+   */
+  processContextPending(line, clause, filePath) {
+    const residual = this.residualHalfWidth(line.text, clause.start, clause.end);
+    if (residual.length === 0) return;
+    if (!this.contextLabels) {
+      this.registerPending('context', clause.text, line.text, line.lineNum, filePath);
+      this.unresolvedClauses++;
+      return;
+    }
+    const id = this.registerPending('context', clause.text, line.text, line.lineNum, filePath);
+    const label = this.labelOf(id);
+    if (!label || !['chinese', 'english'].includes(label.lang)) {
+      this.unresolvedClauses++;
+      return;
+    }
+    if (label.lang === 'english') {
+      this.reportFullWidthInEnglish(line.text, clause.start, clause.end, line.lineNum, filePath);
+    } else {
+      const halfWidth = residual.filter(p => !this.isEllipsisAt(line.text, p));
+      for (const p of residual.filter(p => this.isEllipsisAt(line.text, p))) {
+        this.reportEllipsis(line.text, p, line.lineNum, filePath);
+      }
+      this.reportHalfWidth(line.text, halfWidth, line.lineNum, filePath);
+    }
+  }
+
+  /**
+   * 全角数字检查（数字应使用半角字符；连续全角数字合并为一处报告）
+   */
+  checkFullWidthDigits(text, lineNum, filePath) {
+    for (let i = 0; i < text.length; i++) {
+      if (text[i] >= '\uFF10' && text[i] <= '\uFF19') {
         let runEnd = i;
         while (runEnd < text.length && text[runEnd] >= '\uFF10' && text[runEnd] <= '\uFF19') {
           runEnd++;
@@ -904,76 +794,100 @@ class MixedLanguageChecker {
           snippet: this.extractSnippet(text, i),
         });
         i = runEnd - 1;
-        continue;
-      }
-
-      // 检查半角标点（英文标点出现在中文上下文中）
-      if (this.punctuationMap[char]) {
-        const shouldLang = this.judgePunctuationLanguage(text, i, paragraphLang, englishFragments);
-        if (shouldLang === 'chinese') {
-          // 中文上下文中使用了半角标点 → 报错
-          const cnChar = this.punctuationMap[char];
-          const suggestionKey = this.getSuggestionKey(char);
-          const snippet = this.extractSnippet(text, i);
-
-          this.errors.push({
-            type: suggestionKey,
-            message: `中文段落中使用了英文半角"${char}"，应使用中文全角"${cnChar}"`,
-            line: lineNum,
-            filePath: filePath,
-            snippet: snippet,
-            actualChar: char,
-            expectedChar: cnChar,
-          });
-        }
-      }
-
-      // 检查全角标点（中文标点出现在英文片段中）
-      if (this.reversePunctuationMap[char]) {
-        const shouldLang = this.judgePunctuationLanguage(text, i, paragraphLang, englishFragments);
-        if (shouldLang === 'english') {
-          // 英文上下文中使用了全角标点 → 报错
-          const enChar = this.reversePunctuationMap[char];
-          const suggestionKey = 'en_' + this.getSuggestionKey(enChar);
-          const snippet = this.extractSnippet(text, i);
-
-          this.errors.push({
-            type: suggestionKey,
-            message: `英文片段中使用了中文全角"${char}"，应使用英文半角"${enChar}"`,
-            line: lineNum,
-            filePath: filePath,
-            snippet: snippet,
-            actualChar: char,
-            expectedChar: enChar,
-          });
-        }
-      }
-
-      // 检查省略号
-      if (char === '.' && text[i + 1] === '.' && text[i + 2] === '.') {
-        // 英文省略号 ... 在中文段落中 → 报错
-        const shouldLang = this.judgePunctuationLanguage(text, i, paragraphLang, englishFragments);
-        if (shouldLang === 'chinese') {
-          const snippet = this.extractSnippet(text, i);
-          this.errors.push({
-            type: 'ellipsis',
-            message: '中文段落中应使用中文省略号"……"，不应使用英文"..."',
-            line: lineNum,
-            filePath: filePath,
-            snippet: snippet,
-            actualChar: '...',
-            expectedChar: '……',
-          });
-        }
-        i += 2; // 跳过后续两个点
       }
     }
   }
 
   /**
+   * 结构串半角检查（主动方向）：全角括号包裹的"含分隔符的结构串"（如 （0，100））应整体改半角；
+   * 普通中文括注（如"（约100）"、"（参见第3章）"）与纯数字括注不判。
+   * text 为行内代码等长占位（\uE000）后的版本：括注内含行内代码（如（`[...,ceil(D/64),2]`，FLOAT8_E8M0））
+   * 属混合内容，占位符不在结构串字符集内，自然不判
+   */
+  checkStructuredFullWidth(text, lineNum, filePath) {
+    const openers = { '（': '）', '【': '】', '｛': '｝' };
+    for (let i = 0; i < text.length; i++) {
+      if (!openers[text[i]]) continue;
+      const closePos = this.matchClose(text, i, text[i], openers[text[i]], text.length);
+      // 嵌套开括号 → 非简单结构串，交由后续位置处理
+      if (closePos === -1 || text.substring(i + 1, closePos).match(/[（【｛]/)) continue;
+      const content = text.substring(i + 1, closePos);
+      const normalized = content.replace(/，/g, ',').replace(/；/g, ';');
+      if (this.isStructuredRange(normalized)) {
+        // 展示时把行内代码占位符还原为可读形式
+        const shown = content.replace(/\uE000+/g, '`…`');
+        this.errors.push({
+          type: 'structured_fullwidth',
+          message: '结构串"' + text[i] + shown + text[closePos] + '"应整体保持半角格式（全角括号包裹的取值范围/shape/数学式，如（0，100）应为(0, 100)）',
+          line: lineNum,
+          filePath: filePath,
+          snippet: this.extractSnippet(text, i).replace(/\uE000+/g, '`…`'),
+        });
+        i = closePos;
+      }
+    }
+  }
+
+  /**
+   * 英文语境分句中的全角标点 → 应使用半角（结构串半角规则负责的整组除外）
+   */
+  reportFullWidthInEnglish(text, start, end, lineNum, filePath) {
+    for (let i = start; i < end; i++) {
+      const char = text[i];
+      if (!this.reversePunctuationMap[char]) continue;
+      const groupEnd = this.fullWidthGroupEnd(text, i, end);
+      if (groupEnd !== -1) {
+        i = groupEnd;
+        continue;
+      }
+      const enChar = this.reversePunctuationMap[char];
+      this.errors.push({
+        type: 'en_' + this.getSuggestionKey(enChar),
+        message: `英文片段中使用了中文全角"${char}"，应使用英文半角"${enChar}"`,
+        line: lineNum,
+        filePath: filePath,
+        snippet: this.extractSnippet(text, i),
+        actualChar: char,
+        expectedChar: enChar,
+      });
+    }
+  }
+
+  /**
+   * 中文语境分句中的半角标点 → 应使用对应全角
+   * @param {number[]} positions residualHalfWidth 返回的半角标点位置（不含省略号）
+   */
+  reportHalfWidth(text, positions, lineNum, filePath) {
+    for (const p of positions) {
+      const char = text[p];
+      const cnChar = this.punctuationMap[char];
+      this.errors.push({
+        type: this.getSuggestionKey(char),
+        message: `中文段落中使用了英文半角"${char}"，应使用中文全角"${cnChar}"`,
+        line: lineNum,
+        filePath: filePath,
+        snippet: this.extractSnippet(text, p),
+        actualChar: char,
+        expectedChar: cnChar,
+      });
+    }
+  }
+
+  /** 中文语境中的英文省略号 ... → 应为中文省略号 */
+  reportEllipsis(text, pos, lineNum, filePath) {
+    this.errors.push({
+      type: 'ellipsis',
+      message: '中文段落中应使用中文省略号"……"，不应使用英文"..."',
+      line: lineNum,
+      filePath: filePath,
+      snippet: this.extractSnippet(text, pos),
+      actualChar: '...',
+      expectedChar: '……',
+    });
+  }
+
+  /**
    * 获取建议 key
-   * @param {string} char 标点字符
-   * @returns {string}
    */
   getSuggestionKey(char) {
     const keyMap = {
@@ -996,11 +910,7 @@ class MixedLanguageChecker {
   }
 
   /**
-   * 提取问题片段
-   * 从标点位置前后各取若干字符作为 snippet
-   * @param {string} text
-   * @param {number} pos
-   * @returns {string}
+   * 提取问题片段：从标点位置前后各取若干字符作为 snippet
    */
   extractSnippet(text, pos) {
     const start = Math.max(0, pos - 10);
@@ -1009,44 +919,11 @@ class MixedLanguageChecker {
   }
 
   /**
-   * 对单个文件执行检查
-   * 读取文件内容，解析 Markdown 结构，对可检查区域执行标点检查
-   * 对应 delta-design.md 6.1.2 checkFileContent
-   * @param {string} filePath
-   */
-  checkFileContent(filePath) {
-    try {
-      const content = fs.readFileSync(filePath, 'utf8');
-      const lines = content.split('\n');
-      const structure = this.parseMarkdownStructure(lines);
-
-      for (const line of structure) {
-        // 跳过代码块、front matter、表格结构符
-        if (line.type === 'codeBlock' || line.type === 'frontMatter' || line.type === 'tableSeparator') {
-          continue;
-        }
-        // 对可检查文本执行标点检查
-        if (line.text && line.text.trim().length > 0) {
-          this.checkPunctuation(line.text, line.lineNum, filePath, line.type);
-          // 结构串半角检查（主动方向：全角括号包裹的结构串应改半角）
-          this.checkStructuredFullWidth(line.text, line.lineNum, filePath);
-        }
-      }
-    } catch (e) {
-      // 单文件读取失败，跳过该文件继续检查其他文件
-    }
-  }
-
-  /**
-   * 格式化输出结果
-   * 将 errors 数组转换为指定的 JSON 结构，生成 location 字段
-   * 对应 delta-spec.md 4.3 输出格式、delta-design.md DD-007
-   * 参考：miss_space_checker.js formatResults、tag_checker.js:447
-   * @returns {Array}
+   * 格式化输出结果（统一 11 字段）
    */
   formatResults() {
     return this.errors.map(error => {
-      const filePath = error.filePath || this.inputPath;
+      const filePath = error.filePath || this.inputPaths[0];
       const fileName = path.basename(filePath);
       const absolutePath = path.resolve(filePath);
       const location = `${absolutePath.replace(/\\/g, "/")}:${error.line}`;
@@ -1055,8 +932,7 @@ class MixedLanguageChecker {
         rule_group: '通用规则',
         rule_item: 'punctuation-check',
         rule_type: '规范性',
-        // 结构串半角为独立规则名（对应 references/rules.md 第 2 节"结构串半角"），其余类型归"中英文标点混用检查"
-        // （D5 合并：主检测方向与第 1 节 LLM 规则统一为同名，"中英文符号混用"为已废弃旧名）
+        // 结构串半角、数字半角为独立规则名，其余类型归"中英文标点混用检查"
         rule_name: error.type === 'structured_fullwidth' ? '结构串半角'
           : (error.type === 'fullwidth_digit' ? '数字半角' : '中英文标点混用检查'),
         snippet: error.snippet || '',
@@ -1072,88 +948,127 @@ class MixedLanguageChecker {
 
   /**
    * 输出检查报告
-   * 对应 delta-design.md 6.1.7 DFX设计-可观测性
-   * 参考：miss_space_checker.js printReport
    */
   printReport() {
-    if (this.errors.length === 0) {
-      console.log('✅ 中英文标点混用检查通过，没有发现错误！');
-      return;
-    }
-
-    console.log(`❌ 发现 ${this.errors.length} 个中英文标点混用错误：\n`);
-
-    const groupedErrors = {};
-    this.errors.forEach(error => {
-      if (!groupedErrors[error.type]) {
-        groupedErrors[error.type] = [];
-      }
-      groupedErrors[error.type].push(error);
-    });
-
-    Object.keys(groupedErrors).forEach(type => {
-      console.log(`【${type}】`);
-      groupedErrors[type].forEach(error => {
-        const fileName = path.basename(error.filePath || this.inputPath);
-        console.log(`  - ${fileName} 第 ${error.line} 行: ${error.message} (${error.snippet})`);
+    const stage = this.contextLabels ? '阶段 3（按判定结果检查）' : '阶段 1（切分与分类）';
+    if (this.errors.length > 0) {
+      console.log(`❌ [${stage}] 发现 ${this.errors.length} 个问题：`);
+      const groupedErrors = {};
+      this.errors.forEach(error => {
+        (groupedErrors[error.type] = groupedErrors[error.type] || []).push(error);
       });
-      console.log('');
-    });
-
-    const resultFile = this.outputPath;
-    console.log(`检查结果已保存到: ${resultFile}`);
+      Object.keys(groupedErrors).forEach(type => {
+        console.log(`【${type}】`);
+        groupedErrors[type].forEach(error => {
+          console.log(`  - ${path.basename(error.filePath || this.inputPaths[0])} 第 ${error.line} 行: ${error.message} (${error.snippet})`);
+        });
+      });
+    } else {
+      console.log(`✅ [${stage}] 可直接确定的问题：0 个`);
+    }
+    if (!this.contextLabels) {
+      const ctx = this.contextRequest.filter(r => r.type === 'context').length;
+      const pun = this.contextRequest.filter(r => r.type === 'punctuation').length;
+      console.log(ctx + pun > 0
+        ? `📋 待 LLM 判定：语境判定 ${ctx} 项、半角标点可接受性判定 ${pun} 项（已按分句文本去重，见信封 context_request）`
+        : '📋 无需 LLM 判定的分句');
+    } else if (this.unresolvedClauses > 0) {
+      console.log(`⚠️ 未获 LLM 判定或判定为 unsure 而跳过的分句：${this.unresolvedClauses} 个`);
+    }
+    console.log(`结果已保存到: ${this.outputPath}`);
   }
 }
 
 /**
- * CLI 入口函数
- * 对应 delta-design.md 6.1.5 API接口设计、delta-spec.md UC007 前置条件
- * 调用方式：node mixed_language_checker.js <Markdown文件/文件夹路径> <中间信封文件路径（如 <中间目录>/intermediate/mixed_language_checker.json）>
- * 兼容旧用法：第二个参数传目录时，信封落到该目录下的 mixed_language_checker.json
+ * CLI 入口（两阶段，均须对整个文档列表只调用一次）
+ *   阶段 1：node mixed_language_checker.js <Markdown文件/文件夹路径，多个用英文逗号分隔> <候选信封.json>
+ *   阶段 3：node mixed_language_checker.js <同上> <最终信封.json> --context=<LLM判定.json>
+ *   判定文件为 JSON 数组（或 {"labels": [...]}），每项 {"id": <分句编号>, ...}：
+ *     context 类分句用 "lang": "chinese"|"english"；punctuation 类分句用 "verdict": "ok"|"wrong"；无法判定用 "unsure"
+ *   兼容旧用法：第二个参数传目录时，信封落到该目录下的 mixed_language_checker.json
+ * 退出码：0 = 无可直接确定的检出；1 = 有检出；2 = 执行异常（待判定分句的数量以信封 context_request 为准）
  */
 function main() {
   const args = process.argv.slice(2);
 
-  // 步骤1: 参数校验
   if (args.length < 2) {
-    console.log('使用方法: node mixed_language_checker.js <Markdown文件/文件夹路径> '
-      + '<中间信封文件路径（如 <中间目录>/intermediate/mixed_language_checker.json）>');
+    console.log('使用方法: node mixed_language_checker.js <Markdown文件/文件夹路径（多个用英文逗号分隔）> <信封文件路径> [--context=<LLM判定.json>]');
     console.log('示例: node mixed_language_checker.js ./docs ./intermediate/mixed_language_checker.json');
-    console.log('示例: node mixed_language_checker.js ./README.md ./intermediate/mixed_language_checker.json');
+    console.log('示例: node mixed_language_checker.js ./docs ./intermediate/mixed_language_verified.json --context=./intermediate/mixed_language_context.json');
     process.exit(1);
   }
 
-  const inputPath = args[0];
-  const outputPath = args[1];
+  // 解析 --context
+  let contextPath = null;
+  const positional = [];
+  for (const arg of args) {
+    if (arg.startsWith('--context=')) {
+      contextPath = arg.slice('--context='.length).trim();
+    } else if (arg === '--context') {
+      contextPath = '';
+    } else {
+      positional.push(arg);
+    }
+  }
+  if (positional.length < 2) {
+    console.log('错误: 缺少输入路径或信封文件路径');
+    process.exit(1);
+  }
+  const inputPaths = positional[0].split(',').map(s => s.trim()).filter(Boolean);
+  const outputPath = positional[1];
 
-  // G.NOD.02: 规范化路径，防范目录遍历
-  const normalizedInput = path.resolve(path.normalize(inputPath));
+  // G.NOD.02: 规范化路径并校验不含 ..
+  const normalizedInputs = inputPaths.map(p => path.resolve(path.normalize(p)));
   const normalizedOutput = path.resolve(path.normalize(outputPath));
-
-  // G.NOD.02: 校验规范化后路径不含 .. 防止目录遍历
-  if (normalizedInput.includes('..') || normalizedOutput.includes('..')) {
+  if (normalizedInputs.some(p => p.includes('..')) || normalizedOutput.includes('..')) {
     console.log('错误: 路径包含非法的目录遍历字符 ".."');
     process.exit(1);
   }
-
-  // 步骤1: 输入路径必须存在
-  if (!fs.existsSync(normalizedInput)) {
-    console.log(`错误: 输入路径 ${inputPath} 不存在`);
-    process.exit(1);
+  for (const p of normalizedInputs) {
+    if (!fs.existsSync(p)) {
+      console.log(`错误: 输入路径 ${p} 不存在`);
+      process.exit(1);
+    }
   }
 
-  // 输出目标自适应（与其他 6 个脚本的文件参数约定对齐）：
-  // .json 结尾 → 信封文件路径；其他（目录或无后缀）→ 兼容旧用法，落到其下 mixed_language_checker.json
+  // 输出目标自适应：.json 结尾 → 信封文件路径；其他 → 落到其下 mixed_language_checker.json
   const envelopeTarget = /\.json$/i.test(normalizedOutput)
     ? normalizedOutput
     : path.join(normalizedOutput, 'mixed_language_checker.json');
-  const envelopeDir = path.dirname(envelopeTarget);
-  if (!fs.existsSync(envelopeDir)) {
-    fs.mkdirSync(envelopeDir, { recursive: true });
+  fs.mkdirSync(path.dirname(envelopeTarget), { recursive: true });
+
+  // 读取 LLM 判定（阶段 3）
+  let contextLabels = null;
+  if (contextPath !== null) {
+    try {
+      if (!contextPath) {
+        throw new Error('缺少 --context 文件路径');
+      }
+      const raw = JSON.parse(fs.readFileSync(path.resolve(contextPath), 'utf8').replace(/^\uFEFF/, ''));
+      const list = Array.isArray(raw) ? raw : (Array.isArray(raw.labels) ? raw.labels : null);
+      if (!list) {
+        throw new Error('判定文件须为 JSON 数组或 {"labels": [...]} 结构');
+      }
+      contextLabels = new Map();
+      for (const item of list) {
+        if (item && typeof item.id !== 'undefined' && item.id !== null) {
+          contextLabels.set(Number(item.id), {
+            lang: item.lang ? String(item.lang).toLowerCase() : '',
+            verdict: item.verdict ? String(item.verdict).toLowerCase() : '',
+          });
+        }
+      }
+    } catch (e) {
+      // 判定文件不可用 → 阶段 3 无法执行，写 error 信封（按异常来源处理）
+      writeError(envelopeTarget, 'mixed_language_verified', `LLM 判定文件读取失败: ${e.message}`);
+      console.error(`检查执行异常：LLM 判定文件读取失败: ${e.message}`);
+      process.exit(2);
+    }
+    // 判定为空是合法情况（文档中没有待判定分句时，LLM 写入空数组）；有待判定项而未获判定时在信封 context_unresolved 中体现
   }
 
   try {
-    const checker = new MixedLanguageChecker(normalizedInput, envelopeTarget);
+    const checker = new MixedLanguageChecker(normalizedInputs, envelopeTarget, contextLabels);
     checker.checkFile();
     checker.printReport();
 
@@ -1161,8 +1076,7 @@ function main() {
       process.exit(1);
     }
   } catch (e) {
-    // 异常落信封（status=error），供二次校验步骤感知脚本失败（无有效原始检出可校验）
-    writeError(envelopeTarget, 'mixed_language_checker', e.message || String(e));
+    writeError(envelopeTarget, contextLabels ? 'mixed_language_verified' : 'mixed_language_checker', e.message || String(e));
     console.error(`检查执行异常：${e.message}`);
     process.exit(2);
   }

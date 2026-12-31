@@ -53,9 +53,9 @@
    1. 术语存在性：术语和缩略语必须在参考资料[术语/缩略语]列和[产品名术语]章节中存在
       - 正例：UnalignRegForLoad（存在参考资料）
       - 反例：nalignRegForLoad（不存在参考资料）
-   2. 大小写一致性：术语和缩略语的字母大小写必须与参考资料完全一致
-      - 正例：UEFI、AllGather
-      - 反例：uefi、allgather
+   2. 大小写一致性：**仅对普通英文单词放宽**——参考资料中的写法为首字母大写或全小写的单个英文单词（如 Tensor、Shape、Format），不区分大小写、大小写差异不报告（如 tensor/Tensor、shape/Shape），其术语存在性判定同样不区分大小写。**以下三类仍必须与参考资料的字母大小写完全一致**：①缩略语（参考资料中的写法为全大写，如 NPU、CANN、UEFI、ARM）；②首字母之后仍含大写字母的术语（代码标识符/类型名/算子名，如 GlobalTensor、LocalTensor、aclTensor、AllGather、AI Core）；③[产品名术语]章节中的产品名（如 Ascend、Atlas）
+      - 正例：tensor 与 Tensor 不报告；NPU、CANN、GlobalTensor、AllGather、Ascend 与参考资料一致
+      - 反例：npu、cann（缩略语，应为 NPU、CANN）；globaltensor（类型名，应为 GlobalTensor）；allgather（算子名，应为 AllGather）；atlas（产品名，应为 Atlas）
 
 ### 隐私信息检查
 
@@ -160,9 +160,9 @@
 - 例外场景：无 [!TYPE] 标记的普通引用块不检查类型语义；代码块内的引用标记文字。
 - 判断标准：引用块类型与内容语义是否匹配、引用块内嵌套元素是否合规。
 
-## 2. 工具检查规则（SKILL.md 步骤 2.3 ~ 2.12 由脚本执行）
+## 2. 工具检查规则（SKILL.md 步骤 2.3 ~ 2.12 由脚本执行；代码块格式检查另含 LLM 复核）
 
-以下规则由 scripts/ 目录下对应脚本执行，脚本输出的 rule_name、rule_type、rule_level 必须与本节定义完全一致，脚本检出的问题直接追加写入最终结果文件：
+以下规则由 scripts/ 目录下对应脚本执行，脚本输出的 rule_name、rule_type、rule_level 必须与本节定义完全一致，脚本检出的问题直接追加写入最终结果文件。唯一例外是"代码块格式检查"：脚本只产出候选，须经 LLM 复核（纯事实类直接采纳、语义依赖类逐条复核），仅采纳项进入最终结果（见该规则条目的"两段式"说明）：
 
 | 规则项名称 | 规则名称 | 规则类型 | 描述 | 级别 |
 | --- | --- | --- | --- | --- |
@@ -173,7 +173,7 @@
 | compliance-check | 章节规范 | 规范性 | 检查单个 md 文件标题（章节）：①目录层级是否合法（不超过 4 级）；②标题中不能手工添加序号，如"## 1. 安装CANN"应改为"## 安装CANN"；③章节不能为空——章节标题下无任何内容且无子章节（仅有子章节的容器型章节不算空章节；代码块计为内容，HTML 注释不计为内容）（scripts/section_checker.js） | 提示 |
 | compliance-check | 公式格式检查 | 规范性 | 检查行内/块级公式定界符使用：行内公式 $ 包裹、块级 $$ 单独成行且成对（scripts/formula_checker.js） | 一般 |
 | compliance-check | 表图编号连续 | 规范性 | 检查表格/图片描述（表 N/图 N）编号在单 md 内是否连续递增（间隔1）（scripts/caption_num_checker.js） | 提示 |
-| compliance-check | 代码块格式检查 | 规范性 | 检查代码块内的格式问题：通用规则（行宽超限——各语言统一上限 120 字符、可按语言差异化配置，行尾空白、Tab 空格混用、括号不配对、连续空行）覆盖 python/cpp/shell/cmake/makefile/java/javascript/typescript/go/rust 围栏代码块，其中 python/cpp/shell 附加语言专项规则（缩进与空格风格；缩进 %4 检查仅作用于逻辑行起始——对齐续行、多行字符串与块注释内容行豁免，符合 PEP 8 续行规则；行内空格风格检查基于"代码视图"——字符串字面量与注释内容不参与判定，三引号字符串/块注释/原始字符串/heredoc 内容行整体跳过，消除帮助文本与注释示例的误报；**未闭合结构诊断**：三引号字符串/块注释/原始字符串/heredoc 至代码块末尾仍未闭合时显性报错，防止状态机静默吞掉后续检查）；展示类块（text/json/yaml/mermaid/output/tree/markdown/diff/log/ini 等）与无标注块跳过（scripts/code_lint.js） | 提示 |
+| compliance-check | 代码块格式检查 | 规范性 | 检查代码块内的格式问题：通用规则（行宽超限——各语言统一上限 120 字符、可按语言差异化配置，行尾空白、Tab 空格混用、括号不配对、连续空行；其中行宽、行尾空白、Tab 空格混用、连续空行与各语言 Tab 缩进规则跳过多行字符串与 heredoc 内容行——数据不是代码，注释行照常检查）覆盖 python/cpp/shell/cmake/makefile/java/javascript/typescript/go/rust 围栏代码块，其中 python/cpp/shell 附加语言专项规则（缩进与空格风格；缩进检查仅作用于逻辑行起始——对齐续行、多行字符串与块注释内容行豁免，符合 PEP 8 续行规则；缩进判定为意图级——缩进须为本块缩进单位的倍数：python 固定按 PEP 8 的 4 空格，cpp 按块内开括号后的缩进增量推断本块缩进单位（候选 4/2，references/code-lint-config.json 可配置），整块统一 2 空格缩进的示例不误报，块内孤立的非单位倍数行仍检出；行内空格风格检查基于"代码视图"——字符串字面量与注释内容不参与判定，三引号字符串/块注释/原始字符串/heredoc 内容行整体跳过，消除帮助文本与注释示例的误报；**未闭合结构诊断**：三引号字符串/块注释/原始字符串/heredoc 至代码块末尾仍未闭合时显性报错，防止状态机静默吞掉后续检查）；展示类块（text/json/yaml/mermaid/output/tree/markdown/diff/log/ini 等）与无标注块跳过。围栏识别遵循 CommonMark：带缩进的围栏（如列表项内的代码块）同样识别，内容行去掉与开围栏等长的缩进后再检查；带语言标注的围栏行属代码块内容而非闭合围栏。Python 交互式示例的提示符（`>>>`、`...`）与其后的解释器回显行不参与检查。**两段式**：scripts/code_lint.js 只产出候选（`<中间目录>/code_lint_check_result.json`，整个文档列表只调用一次、覆盖写，不进入合并）。候选带 `review_required` 字段：**纯事实类规则**（行尾多余空格、Tab 空格混用、行宽超限、连续空行、Tab 缩进；`review_required` 为 false）的候选直接采纳、不经复核；**语义依赖类规则**（缩进、括号配对、未闭合结构、空格风格；`review_required` 为 true）的候选由 LLM 逐条复核，命中下列**误报情形**之一的剔除：①代码块语言误判或围栏错配（被标记行所在内容并非该语言代码——围栏语言标注与内容不符，或围栏未按预期闭合导致正文、HTML 或其他语言代码被并入本块）；②缩进类候选：被标记行是不在括号内的对齐续行（跨行字符串拼接、链式调用、多行模板参数、运算符后换行等），或代码块为无开括号的片段且各行缩进彼此一致（无法推断缩进单位）；③括号配对/未闭合结构类候选：代码块是有意截取的片段（含 `...` 或"省略"类标记、上文缺失致结构不完整）；④空格风格类候选：空格是为对齐相邻行有意保留且不影响语义。不属于任何误报情形（行宽确实超限、行尾确有多余空白、Tab 与空格混用、与同层级语句相比确实错位的缩进、完整代码块中真实的不配对括号等）以及无法确定是否为误报的候选一律采纳；复核须逐条留痕 `[CODE-LINT-VERIFY]`，采纳项字段逐字照抄候选 | 提示 |
 | compliance-check | 产品型号命名合规检查 | 规范性 | 检查描述类说明中产品型号是否使用规范命名全称，不允许任何变体（如 Ascend 950、950PR系列、Atlas A3系列、Ascend950 无空格、950PR & 950DT 等）；允许拆分形式（Ascend 960PR系列产品/Ascend 960DT系列产品/Ascend 950PR系列产品/Ascend 950DT系列产品）；接口/命令参数的传值上下文（赋值、CLI 参数、"如："示例值等，按代码实际）不检查；**对全部待检文档生效**（不限产品文档，任何 .md 提及产品型号均须规范）；数据源 references/npus.json，权威来源为 [文档写作规范-产品型号命名规范](https://gitcode.com/cann/docs/blob/master/specification/document_writing_specs.md)（scripts/product_model_naming_checker.js） | 一般 |
 | compliance-check | 产品文档规范 | 规范性 | 检查产品文档的组织结构规范（3 个子项，由 3 个脚本分担执行）：①产品标签覆盖——产品文档中未被产品标签覆盖的正文提及产品型号，提及即属产品定制点，须用 `<!-- npu="950" id1 -->...<!-- end id1 -->` 形式包裹（仅产品标签块内内容不参与，其余全部内容均参与扫描，含代码块及其注释、行内代码、链接 URL、"产品支持情况"章节）（一般；仅产品文档生效；scripts/product_delta_checker.js）；②索引文件同步——产品文档增删文件时索引须同步修改：删除被索引链接的文件后索引仍链接、新增文件所在目录同类文档属产品文档范围但未被索引链接均判定为问题（严重；仅产品文档生效；scripts/product_delta_checker.js）；③索引文件规范——多个目录项链接至同一个 md 文件（严重）；目录树深度超过 5 级，`<a name="sub_menu"></a>` 标识须递归展开（跨文件跨仓延续），超过 5 级（提示）（严重/提示；仅产品文档生效；scripts/product_delta_checker.js）。全部子项依赖 comterms.md 判定产品文档范围，comterms.md 不可用时自动跳过不产误报。产品标签取值一致性不属本规则——归"芯片标签的合法性检查"（标签语义维度）（scripts/product_delta_checker.js、scripts/product_delta_checker.js、scripts/product_delta_checker.js） | 严重/一般/提示 |
 

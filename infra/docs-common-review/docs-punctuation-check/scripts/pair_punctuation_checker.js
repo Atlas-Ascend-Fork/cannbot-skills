@@ -170,6 +170,28 @@ class PairPunctuationChecker {
   }
 
   /**
+   * 判断是否处于公式块（$$ ... $$，可跨行；同一行内闭合的 $$...$$ 自成一块）
+   * 公式内的 < > ( ) 等属数学语法，不按正文标点配对规则检查
+   * @param {string[]} lines
+   * @returns {boolean[]}
+   */
+  isInMathBlock(lines) {
+    const flags = new Array(lines.length).fill(false);
+    let inMath = false;
+    for (let i = 0; i < lines.length; i++) {
+      const t = lines[i].trim();
+      if (/^\$\$/.test(t)) {
+        if (!inMath && /\$\$\s*$/.test(t.slice(2))) { flags[i] = true; continue; }
+        inMath = !inMath;
+        flags[i] = true;
+        continue;
+      }
+      flags[i] = inMath;
+    }
+    return flags;
+  }
+
+  /**
    * 预处理行内容，标记例外场景
    * 依次调用 removeInlineCode、removeHtmlTags、removeBlockquoteMarker、removeRangePatterns
    * 对应 delta-design.md §6.1.2 preprocessLine 方法说明
@@ -181,6 +203,7 @@ class PairPunctuationChecker {
     let processed = line;
     processed = this.removeTripleAngleBrackets(processed);
     processed = this.removeInlineCode(processed);
+    processed = this.removeInlineMath(processed);
     processed = this.removeHtmlComments(processed);
     processed = this.removeHtmlTags(processed);
     processed = this.removeBlockquoteMarker(processed);
@@ -246,6 +269,42 @@ class PairPunctuationChecker {
   }
 
   /**
+   * 移除行内公式（$...$、$$...$$、\(...\)）
+   * 有定界符的数学内容按数学解释：其中的 ( ) [ ] < > 是数学语法而非行文标点，
+   * 替换为等长空格以保持位置对齐（跨行 $$ 公式块已由 isInMathBlock 整体跳过）
+   * @param {string} line
+   * @returns {string}
+   */
+  removeInlineMath(line) {
+    // 快速路径：行内没有公式定界符时直接返回，避免对每一行都启动正则扫描
+    if (line.indexOf('$') === -1 && line.indexOf('\\(') === -1) return line;
+    return line
+      .replace(/\$\$[\s\S]*?\$\$/g, (match) => ' '.repeat(match.length))
+      .replace(/\$[^$\n]+\$/g, (match) => ' '.repeat(match.length))
+      .replace(/\\\([\s\S]*?\\\)/g, (match) => ' '.repeat(match.length));
+  }
+
+  /**
+   * 查找行中"未闭合"的 <!-- 起始下标：跳过同一行内成对的 <!-- ... -->，返回其后仍未闭合的 <!-- 位置；无则返回 -1
+   * 行中开启的跨行注释（如"正文 <!-- 注释开始"换行后闭合）若不识别，注释内的括号会被当作正文检查
+   * @param {string} line
+   * @returns {number}
+   */
+  findUnclosedCommentOpen(line) {
+    if (line.indexOf('<!--') === -1) return -1;
+    let rest = line;
+    let offset = 0;
+    for (;;) {
+      const open = rest.indexOf('<!--');
+      if (open === -1) return -1;
+      const close = rest.indexOf('-->', open + 4);
+      if (close === -1) return offset + open;
+      offset += close + 3;
+      rest = rest.slice(close + 3);
+    }
+  }
+
+  /**
    * 移除单行 HTML 注释 <!-- ... -->
    * 非贪婪匹配 <!-- 到 -->，替换为等长空格以保持位置对齐（与 excess_punctuation_checker 口径一致）
    * 仅处理同一行内成对的注释；跨行注释由 checkPairPunctuation 的逐行状态机跳过
@@ -294,17 +353,29 @@ class PairPunctuationChecker {
   }
 
   /**
-   * 移除取值范围表示法
-   * 匹配 [\[\(]\s*-?\d+(\.\d+)?\s*,\s*-?\d+(\.\d+)?\s*[\]\)] 格式的取值范围（支持负数）
-   * 替换为等长占位符以保持位置对齐
+   * 移除取值范围表示法（替换为等长占位符以保持位置对齐）
    * 对应 delta-spec.md UC004 例外场景"取值范围混合括号"
+   * - 同类型括号的数值取值范围：[\[\(]\s*-?\d+(\.\d+)?\s*,\s*-?\d+(\.\d+)?\s*[\]\)]（支持负数）
+   * - 混用括号的取值范围（左闭右开 [0, N)、左开右闭 (0, N]）：边界可为数值、标识符或描述文字
+   *   （如 [0, varRef首维大小)），内容须含逗号分隔且不含其他括号
    * @param {string} line
    * @returns {string}
    */
   removeRangePatterns(line) {
-    return line.replace(/[\[\(]\s*-?\d+(\.\d+)?\s*,\s*-?\d+(\.\d+)?\s*[\]\)]/g, (match) => {
-      return ' '.repeat(match.length);
-    });
+    const blank = (match) => ' '.repeat(match.length);
+    // 混用括号的两条正则：内部字符类显式排除右侧定界符并配合贪婪量词，实现线性扫描；
+    // 懒惰量词 + 排除类在含多个 [ ( 的长行上会反复回溯。
+    // 快速路径：只有同时出现左定界符、右定界符与逗号的行才可能匹配，其余行直接跳过
+    let result = line.replace(/[\[\(]\s*-?\d+(\.\d+)?\s*,\s*-?\d+(\.\d+)?\s*[\]\)]/g, blank);
+    if (line.indexOf(',') !== -1 || line.indexOf('\uFF0C') !== -1) {
+      if (line.indexOf('[') !== -1 && line.indexOf(')') !== -1) {
+        result = result.replace(/\[\s*[^\[\](){},\uFF0C]*[,\uFF0C][^\[\](){})]*\)/g, blank);
+      }
+      if (line.indexOf('(') !== -1 && line.indexOf(']') !== -1) {
+        result = result.replace(/\(\s*[^\[\](){},\uFF0C]*[,\uFF0C][^\[\](){}\]]*\]/g, blank);
+      }
+    }
+    return result;
   }
 
   /**
@@ -316,6 +387,42 @@ class PairPunctuationChecker {
    */
   looksLikeCodeSnippet(line) {
     return /::|<<|>>|->/.test(line);
+  }
+
+  /**
+   * 判断尖括号是否为比较运算符（<=、>=、a < b、i<n、|x| > 0、x>0）而非成对尖括号
+   * HTML 标签已在预处理中剥离，正文中剩余的 < > 多为数学比较：
+   * - 后跟 = 一定是比较运算符
+   * - 后跟数字一定是比较运算符（x>0、i<3）
+   * - 左侧为空白/数字/右括号/竖线且右侧为空白或行尾：比较运算符（a > b、|x| > 0、k < len）
+   * - < 后紧跟字母且本行后续没有可配对的 >：比较运算符（如"i<n，不满足时"）
+   * <param>、<dtype> 这类占位符写法（< 后紧跟字母且本行有配对的 >、> 前紧邻字母且后接空白）
+   * 仍按成对尖括号处理；a<b 且 c>d 这类写法会互相配对，同样不报出
+   * @param {string} line
+   * @param {number} i
+   * @returns {boolean}
+   */
+  isComparisonOperator(line, i) {
+    const ch = line[i];
+    if (ch !== '<' && ch !== '>') return false;
+    if (line[i + 1] === '=') return true;
+    const prev = i > 0 ? line[i - 1] : ' ';
+    const next = i + 1 < line.length ? line[i + 1] : ' ';
+    const boundary = /\s|[|\d)\]]/;
+    if (ch === '>') {
+      if (/[0-9=(]/.test(next)) return true;
+      if (boundary.test(prev) && (next === ' ' || next === '')) return true;
+      // 紧跟在字母/数字/右括号后的 >（c>d），且本行前面没有可配对的 < → 比较运算符
+      return /[A-Za-z0-9_)\]|]/.test(prev) && line.lastIndexOf('<', i) === -1;
+    }
+    if (/[0-9]/.test(next)) return true;
+    if (next === ' ' && boundary.test(prev)) return true;
+    if (/[A-Za-z_]/.test(next)) {
+      // 紧跟在字母/数字/右括号后的 <（i<n、m<n），且本行后面没有可配对的 > → 比较运算符；
+      // 作为独立记号开头的 <（前面是空白或括号，如 <param）仍按尖括号处理，未闭合时照常报出
+      return /[A-Za-z0-9_)\]|]/.test(prev) && line.indexOf('>', i + 1) === -1;
+    }
+    return false;
   }
 
   /**
@@ -349,6 +456,11 @@ class PairPunctuationChecker {
       // 直引号计数法（不参与栈式匹配）
       if (this.sameCharPairs.includes(char)) {
         straightQuoteCounts[char]++;
+        continue;
+      }
+
+      // 比较运算符（<=、>=、a < b、|x| > 0）不是成对尖括号，跳过
+      if (this.isComparisonOperator(line, i)) {
         continue;
       }
 
@@ -487,6 +599,7 @@ class PairPunctuationChecker {
       this.fileLinesMap[filePath] = lines;
 
       const codeBlockFlags = this.isInCodeBlock(lines);
+      const mathBlockFlags = this.isInMathBlock(lines);
       const frontMatterFlags = this.isInFrontMatter(lines);
 
       // 跨行 HTML 注释状态：行首 <!-- 开启且本行未闭合时置位，遇到含 --> 的行闭合
@@ -497,6 +610,9 @@ class PairPunctuationChecker {
 
         // 跳过代码段内行（含围栏标记行）——代码内容整体不检查，由 code_lint.js 承接
         if (codeBlockFlags[index]) return;
+
+        // 跳过公式块（$$ ... $$）
+        if (mathBlockFlags[index]) return;
 
         // 跳过 YAML front matter 区间（文档元数据，非正文；口径见 rules.md 第 0 节）
         if (frontMatterFlags[index]) return;
@@ -517,8 +633,20 @@ class PairPunctuationChecker {
           return;
         }
 
+        // 行中开启的跨行 HTML 注释：同一行成对注释之外仍有未闭合的 <!-- 时，其后的内容属注释，
+        // 进入跨行注释状态；注释前的正文仍检查（行首开启的情况已在上面整体跳过）。
+        // 须在行内代码/行内公式掩码之后查找：行内代码里的未配对 <!--（如"注释以 `<!--` 开头"）不是注释起点，
+        // 否则会误入跨行注释状态，导致其后整份文档漏检（掩码等长，下标与原行一致）
+        let checkLine = line;
+        const unclosedOpen = this.findUnclosedCommentOpen(this.removeInlineMath(this.removeInlineCode(line)));
+        if (unclosedOpen !== -1) {
+          inHtmlComment = true;
+          checkLine = line.slice(0, unclosedOpen);
+          if (checkLine.trim() === '') return;
+        }
+
         // 预处理：标记例外场景
-        const processedLine = this.preprocessLine(line);
+        const processedLine = this.preprocessLine(checkLine);
 
         // 栈式扫描（正文行，按行独立栈）
         this.scanPairs(processedLine, lineNum, filePath);

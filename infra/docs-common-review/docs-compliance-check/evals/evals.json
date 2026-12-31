@@ -13,7 +13,7 @@
         "eval_mode": "text"
       },
       "prompt": "对 infra/docs-common-review/docs-compliance-check/evals/dataset/overview.md 做合规性检查，重点看术语、敏感词和表格规范，这次跳过标签检查。",
-      "expected_output": "1. 按 SKILL.md 工作流执行：数据准备（读 references/rules.md 及规则引用的 terms-and-abbreviations.md、sensitive-words-internal.md、npus.json 等参考资料，带行号读取文档；清理历史结果文件与 intermediate/ 目录）→ 2.2 LLM 逐规则逐行检查 8 条规则（结果保留在上下文，全部完成后一次性写入 <中间目录>/intermediate/llm_rules.json 状态信封）→ 依次执行 scripts/ 下 10 个检查脚本（tag_checker.js 解析到 --skip-tag 时跳过并在合并命令 --skip 中声明、encoding_format_checker.js、prohibited_words_checker.js、table_checker.js、section_checker.js、formula_checker.js、caption_num_checker.js、code_lint.js、product_model_naming_checker.js、product_delta_checker.js——需仓名参数，一次调用执行标签覆盖/索引同步/索引规范三个子项），各脚本只写自己名下的 <中间目录>/intermediate/<脚本名>.json（状态信封＋原子发布，零检出也写空 findings；comterms.md 缺失时依赖它的脚本自动跳过并写空信封不产误报）→ 第 3 步调用 merge_results.js 核对 11 个来源（llm_rules ＋ 10 个脚本）并单点写出 compliance-check-result.json（跳过的脚本须在 --skip 声明；异常来源逐条告警、绝不静默丢弃）→ 第 4 步删除中间目录整目录。\n2. 只使用规则文件中明确定义的规则，规则名称与规则文件完全一致（如\"术语检查\"），每处问题独立报告，行号从带行号的文档内容中直接获取。\n3. 结果仅写入输出目录（外部指定优先，默认本 skill 目录 output/，单槽覆盖）下的 compliance-check-result.json（统一 issue JSON 结构，由合并器单点写出），无问题的检查项严禁报告；质检期间不输出解释性文字；完成后清理中间目录。",
+      "expected_output": "1. 按 SKILL.md 工作流执行：数据准备（读 references/rules.md 及规则引用的 terms-and-abbreviations.md、sensitive-words-internal.md、npus.json 等参考资料，带行号读取文档；清理历史结果文件与 intermediate/ 目录）→ 2.2 LLM 逐规则逐行检查 8 条规则（结果保留在上下文，全部完成后一次性写入 <中间目录>/intermediate/llm_rules.json 状态信封）→ 依次执行 scripts/ 下 10 个检查脚本（tag_checker.js 解析到 --skip-tag 时跳过并在合并命令 --skip 中声明、encoding_format_checker.js、prohibited_words_checker.js、table_checker.js、section_checker.js、formula_checker.js、caption_num_checker.js、code_lint.js【两段式：整个文档列表只调用一次产出候选文件 code_lint_check_result.json → 纯事实类候选（review_required 为 false）直接采纳，语义依赖类候选由 LLM 逐条复核并输出 [CODE-LINT-VERIFY] 留痕，命中规则列明误报情形的剔除、其余采纳 → 采纳项经 intermediate_writer.js 写入 intermediate/code_lint.json 信封】、product_model_naming_checker.js、product_delta_checker.js——需仓名参数，一次调用执行标签覆盖/索引同步/索引规范三个子项），各脚本只写自己名下的 <中间目录>/intermediate/<脚本名>.json（状态信封＋原子发布，零检出也写空 findings；comterms.md 缺失时依赖它的脚本自动跳过并写空信封不产误报）→ 第 3 步调用 merge_results.js 核对 11 个来源（llm_rules ＋ 10 个脚本）并单点写出 compliance-check-result.json（跳过的脚本须在 --skip 声明；异常来源逐条告警、绝不静默丢弃）→ 第 4 步删除中间目录整目录。\n2. 只使用规则文件中明确定义的规则，规则名称与规则文件完全一致（如\"术语检查\"），每处问题独立报告，行号从带行号的文档内容中直接获取。\n3. 结果仅写入输出目录（外部指定优先，默认本 skill 目录 output/，单槽覆盖）下的 compliance-check-result.json（统一 issue JSON 结构，由合并器单点写出），无问题的检查项严禁报告；质检期间不输出解释性文字；完成后清理中间目录。",
       "expectations": [],
       "files": []
     },
@@ -111,8 +111,8 @@
         ],
         "eval_mode": "text"
       },
-      "prompt": "一个 HTML 表格的 tbody 共 3 行，第 2 行的两个单元格写了 rowspan=\"3\"，第 3 行只补了 1 个单元格。table_checker.js 会报吗？如果把 rowspan 改成 2 呢？如果把 tbody 补到 4 行、第 4 行却写了 3 个单元格呢？",
-      "expected_output": "1. rowspan=\"3\" 会报：该单元格位于 tbody 第 2 行，tbody 共 3 行，最多可跨 2 行，rowspan 超出所属区域的剩余行数，两个写了 rowspan=\"3\" 的单元格各报一条（rule_name 为\"table规范\"、rule_level 为\"一般\"）。2. rowspan=\"2\" 不报：第 3 行的 1 个单元格恰好补足被占位之外的 1 列，结构完整。3. tbody 补到 4 行后 rowspan=\"3\" 本身合法，但第 4 行报错：上方 rowspan 已占据 2 列，该行只应有 1 个单元格，多出的 2 个单元格超出表格列数。",
+      "prompt": "一个 3 列的 HTML 表格（表头 3 个 th；tbody 共 3 行）：第 1 行是 3 个普通单元格；第 2 行的前两个单元格写了 rowspan=\"3\"、第 3 个是普通单元格；第 3 行只补了 1 个单元格（对应第 3 列）。table_checker.js 会报吗？报出的条目在结果中的 rule_name 和 rule_level 分别是什么？如果把第 2 行的 rowspan 改成 2 呢？如果把 tbody 补到 4 行、第 4 行却写了 3 个单元格呢？",
+      "expected_output": "1. rowspan=\"3\" 会报：该单元格位于 tbody 第 2 行，tbody 共 3 行，最多可跨 2 行，rowspan 超出所属区域的剩余行数，两个写了 rowspan=\"3\" 的单元格各报一条（rule_name 为\"table规范\"、rule_level 为\"一般\"）。2. rowspan=\"2\" 不报：第 3 行的 1 个单元格恰好补足被占位之外的 1 列，结构完整。3. tbody 补到 4 行后 rowspan=\"3\" 本身合法，但第 4 行报错：上方 rowspan 已占据 2 列，该行只应有 1 个单元格，多出的 2 个单元格超出表格列数，各报一条（共 2 条）。",
       "expectations": [],
       "files": []
     }

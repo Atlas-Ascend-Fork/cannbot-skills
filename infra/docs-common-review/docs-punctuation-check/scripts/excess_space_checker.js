@@ -183,6 +183,28 @@ class ExcessSpaceChecker {
   }
 
   /**
+   * 判断是否处于公式块（$$ ... $$，可跨行；同一行内闭合的 $$...$$ 自成一块）
+   * 公式内的 < > , 等属数学语法，不按正文空格规则检查
+   * @param {string[]} lines
+   * @returns {boolean[]}
+   */
+  isInMathBlock(lines) {
+    const flags = new Array(lines.length).fill(false);
+    let inMath = false;
+    for (let i = 0; i < lines.length; i++) {
+      const t = lines[i].trim();
+      if (/^\$\$/.test(t)) {
+        if (!inMath && /\$\$\s*$/.test(t.slice(2))) { flags[i] = true; continue; }
+        inMath = !inMath;
+        flags[i] = true;
+        continue;
+      }
+      flags[i] = inMath;
+    }
+    return flags;
+  }
+
+  /**
    * 判断是否为回显/命令行
    * 检测行是否以 `$` 或 `#` 开头的命令行代码（代码段外的行内命令）
    * 对应 delta-spec.md Scenario 12
@@ -197,29 +219,42 @@ class ExcessSpaceChecker {
 
   /**
    * 提取行内代码
-   * 提取反引号包裹的行内代码内容并跳过，返回剔除行内代码后的文本
+   * 提取反引号包裹的行内代码内容并跳过，返回行内代码等长掩码后的文本
    * 对应 delta-design.md DD-004、delta-spec.md Scenario 13
    * @param {string} text
-   * @returns {string} 剔除行内代码后的文本
+   * @returns {string} 行内代码替换为等长占位符后的文本
    */
   extractInlineCode(text) {
-    // 匹配成对的反引号包裹内容（`xxx`），替换为空字符串
-    // 未闭合的反引号不匹配，原样返回
-    return text.replace(/`[^`]*`/g, '');
+    // 匹配成对的反引号包裹内容（`xxx`），等长替换为反引号占位符（与 excess_punctuation_checker 口径一致）。
+    // 不能删成空字符串：行内代码前的合法空格会与其后的文字/标点直接相邻，产生原文不存在的误报
+    // （如 "when `x < -1`." 会变成 "when ." 而报"英文标点左侧多余空格"，
+    // "使用 `xxx` 实现" 会变成 "使用  实现" 而报"中文之间多余空格"）。
+    // 反引号不属于中文/英文/数字/空白/受检标点，规则不会跨越它匹配；等长保证 match 位置与原行一致，
+    // 报告片段可取原行真实文本。未闭合的反引号不匹配，原样返回
+    // 行内公式（$...$ 与 \(...\)）同属"有定界符的数学内容"，按同一方式占位：
+    // 公式内外的空格是排版需要，不是行文多余空格（如 "$k \le n$，正文" 曾被报"中英文之间多余空格"）
+    return text
+      .replace(/`[^`]*`/g, (match) => '`'.repeat(match.length))
+      .replace(/\$\$[\s\S]*?\$\$/g, (match) => '`'.repeat(match.length))
+      .replace(/\$[^$\n]+\$/g, (match) => '`'.repeat(match.length))
+      .replace(/\\\([\s\S]*?\\\)/g, (match) => '`'.repeat(match.length));
   }
 
   /**
    * 提取问题片段（含上下文）
    * 从匹配位置前后各取10个字符作为上下文
-   * @param {string} text 原始行文本
+   * @param {string} text 行内代码等长掩码后的文本（match 位置与原行一致）
    * @param {Array} match 正则匹配结果（match[0]为完整匹配，match.index为起始位置）
-   * @returns {string} 含上下文的问题片段
+   * @returns {string} 含上下文的问题片段（取原行真实文本，含行内代码）
    */
   getSnippet(text, match) {
     const contextLen = 10;
+    const source = (typeof this.originalLine === 'string' && this.originalLine.length === text.length)
+      ? this.originalLine
+      : text;
     const start = Math.max(0, match.index - contextLen);
-    const end = Math.min(text.length, match.index + match[0].length + contextLen);
-    return text.substring(start, end);
+    const end = Math.min(source.length, match.index + match[0].length + contextLen);
+    return source.substring(start, end);
   }
 
   /**
@@ -453,6 +488,22 @@ class ExcessSpaceChecker {
       });
     }
 
+    // 情况1b：英文标点 + （行内代码占位符，每个反引号前至多一个空格）+ 2个以上空格 + 非竖线非空格字符
+    // 行内代码不参与空格判定，但其后确实存在的连续空格仍应报出（如 "Check. `code`  Next"）；
+    // 代码前后各一个空格的常规写法（如 "Check. `code` Next"）不报。
+    // 占位符逐个反引号匹配且至少一个（` 而非 `+`）：连续反引号的切分方式唯一，避免嵌套量词的灾难性回溯；
+    // 至少一个反引号使其与情况1（标点后直接跟多个空格）不重复
+    const re1b = new RegExp('([' + enPunct + '])(?:\\s?`)+(\\s{2,})([^|\\s])', 'g');
+    while ((match = re1b.exec(text)) !== null) {
+      this.errors.push({
+        type: 'english_punct_right_space',
+        message: '英文标点符号"' + match[1] + '"右侧多余空格',
+        line: lineNum,
+        filePath: filePath,
+        snippet: this.getSnippet(text, match)
+      });
+    }
+
     // 情况2：英文标点 + 空格+ + 行尾（末尾多余空格）
     const re2 = new RegExp('([' + enPunct + '])(\\s+)$', 'g');
     while ((match = re2.exec(text)) !== null) {
@@ -478,7 +529,10 @@ class ExcessSpaceChecker {
     const enPunct = ',.;:!?';
     // 匹配：非竖线非空格字符 + 空格+ + 英文标点（竖线为表格列分隔符：`| :--- |` 的
     // 对齐冒号左侧空格属表格语法，如 `| :--- | :--- | :--- |`，不报）
-    const re = new RegExp('([^|\\s])(\\s+)([' + enPunct + '])', 'g');
+    // 省略号排除：句点后紧跟两个及以上句点时属省略号 "..." 而非句末标点，其左侧空格不是多余空格
+    // （如序列省略 "(x[0], x[1], ..., x[N-1])"、句尾省略 "The result is ..."；
+    // 口径与 excess_punctuation_checker 把 "..." 视为省略号令牌一致）
+    const re = new RegExp('([^|\\s])(\\s+)([' + enPunct + '])(?!\\.\\.)', 'g');
     let match;
     while ((match = re.exec(text)) !== null) {
       this.errors.push({
@@ -533,20 +587,24 @@ class ExcessSpaceChecker {
     const keyWord = 'Ctrl|CTRL|Control|Shift|SHIFT|Alt|ALT|Option|OPT|Fn|FN|Cmd|CMD'
       + '|Command|Win|WIN|Meta|Super|Esc|ESC|Enter|Tab|Space|Home|End|PgUp|PgDn'
       + '|PageUp|PageDown|Ins|Del|Delete|Backspace|PrtSc|PrintScreen';
-    // 快捷键链：修饰键开头，+ 连接 1~4 个键名（键名可为词表词、F 功能键或短字母数字）
-    const chainBody = '(?:\\s*\\+\\s*(?:' + keyWord + '|F\\d{1,2}|[A-Za-z0-9]{1,4}))';
+    // 快捷键链：修饰键开头，+ 连接 1~4 个键名（键名可为词表词、F 功能键、短字母数字，或行内代码占位符——
+    // 单个按键用行内代码包裹的写法，如 Ctrl + `S` + Shift；整条快捷键都在行内代码内的不涉及"+"两侧空格）
+    const chainBody = '(?:\\s*\\+\\s*(?:' + keyWord + '|F\\d{1,2}|[A-Za-z0-9]{1,4}|`+))';
     const chainRe = new RegExp('\\b(?:' + keyWord + ')(' + chainBody + '){1,4}', 'g');
     let match;
     while ((match = chainRe.exec(text)) !== null) {
       const chain = match[0];
-      // 链中任一"+"两侧出现空格 → 报告（每条链只报一次）
+      // 链中任一"+"两侧出现空格 → 报告（每条链只报一次）；片段取原行对应真实文本（占位符还原为行内代码）
       if (/\s\+|\+\s/.test(chain)) {
+        const source = (typeof this.originalLine === 'string' && this.originalLine.length === text.length)
+          ? this.originalLine
+          : text;
         this.errors.push({
           type: 'shortcut_key_space',
           message: '快捷键组合中"+"前后不应有空格',
           line: lineNum,
           filePath: filePath,
-          snippet: chain
+          snippet: source.substring(match.index, match.index + chain.length)
         });
       }
     }
@@ -564,6 +622,7 @@ class ExcessSpaceChecker {
       const content = fs.readFileSync(filePath, 'utf8');
       const lines = content.split(/\r?\n/);
       const codeBlockFlags = this.isInCodeBlock(lines);
+      const mathBlockFlags = this.isInMathBlock(lines);
       const frontMatterFlags = this.isInFrontMatter(lines);
 
       lines.forEach((line, index) => {
@@ -572,13 +631,17 @@ class ExcessSpaceChecker {
         // 跳过代码段内行（含围栏标记行）
         if (codeBlockFlags[index]) return;
 
+        // 跳过公式块（$$ ... $$）
+        if (mathBlockFlags[index]) return;
+
         // 跳过 YAML front matter 区间（文档元数据，非正文；口径见 rules.md 第 0 节）
         if (frontMatterFlags[index]) return;
 
         // 跳过回显/命令行
         if (this.isEchoOrCommand(line)) return;
 
-        // 提取并跳过行内代码（反引号包裹内容）
+        // 提取并跳过行内代码（反引号包裹内容等长掩码；记录原行供报告片段取真实文本）
+        this.originalLine = line;
         const textToCheck = this.extractInlineCode(line);
 
         // 执行 7 条多余空格校验规则

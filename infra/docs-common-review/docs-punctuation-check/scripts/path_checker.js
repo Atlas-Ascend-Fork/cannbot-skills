@@ -154,7 +154,8 @@ class PathChecker {
   checkPathSymbols(filePath) {
     try {
       const content = fs.readFileSync(filePath, 'utf8');
-      const lines = content.split('\n');
+      // 统一换行符：按 \n 切分会残留 \r
+      const lines = content.split(/\r?\n/);
       this.fileLinesMap[filePath] = lines;
       const codeBlockFlags = this.isInCodeBlock(lines);
       const frontMatterFlags = this.isInFrontMatter(lines);
@@ -263,14 +264,29 @@ class PathChecker {
 
   /**
    * 校验 Linux 路径
+  /**
+   * 剥离 URL 与 HTML 标签（等长替换，保持列位置），避免其中的 "/"、":" 等被误识别为路径符号
+   * 注意：行内代码（反引号内容）不剥离——文档中的文件路径按惯例写在行内代码里，仍须检查
+   * @param {string} line
+   * @returns {string}
+   */
+  stripNonPathSyntax(line) {
+    return line
+      .replace(/\w+:\/\/[^\s]*/g, (m) => ' '.repeat(m.length))
+      .replace(/\/?[a-zA-Z][^>]*>/g, (m) => ' '.repeat(m.length));
+  }
+
+  /**
+   * Linux 路径检查
    * 对应 delta-spec.md 4.3 Linux路径校验规则 + Scenario 5-7
    * @param {string} line
    * @param {number} lineNum
    * @param {string} filePath
    */
   checkLinuxPath(line, lineNum, filePath) {
-    // 剥离 URL（如 https://gitcode.com/...）和 HTML 标签（如 </colgroup>）避免误识别为 Linux 路径
-    const cleanedLine = line.replace(/\w+:\/\/[^\s]*/g, '').replace(/\/?[a-zA-Z][^>]*>/g, '');
+    // 两侧带空格的 "//" 是整除/注释等代码运算符（如 `[M // 64 + groupNum, N, 1]`），不是路径分隔符——
+    // 路径中的连续斜杠两侧不会有空格（如 /usr/local//ascend），予以区分
+    const cleanedLine = this.stripNonPathSyntax(line).replace(/\s\/\/\s/g, (m) => ' '.repeat(m.length));
 
     // 如果该行包含 Windows 盘符路径，则跳过 Linux 路径检查（避免误报）
     // 使用负向回顾断言排除 URL 协议（如 https:// 中的 s:/）
@@ -363,8 +379,7 @@ class PathChecker {
    * @param {string} filePath
    */
   checkIllegalChars(line, lineNum, filePath) {
-    // 剥离 URL（如 https://gitcode.com/...）和 HTML 标签（如 </colgroup>）避免误识别为路径
-    const cleanedLine = line.replace(/\w+:\/\/[^\s]*/g, '').replace(/\/?[a-zA-Z][^>]*>/g, '');
+    const cleanedLine = this.stripNonPathSyntax(line);
 
     // 识别行中的路径内容（Windows路径或Linux路径）
     // 使用负向回顾断言排除 URL 协议（如 https:// 中的 s:/）

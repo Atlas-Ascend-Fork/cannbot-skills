@@ -40,7 +40,8 @@ const WARNING_ITEMS = ['markdownlint', 'codespell-check'];
 
 function usage() {
   console.error('用法: node aggregate.js --inputs=<f1,f2,...> --mode=<ci-gated|full|custom> --output=<file>'
-    + ' [--timing=<file|dir>] [--failed-file=<file>] [--format=csv,md] [--stamp]');
+    + ' [--timing=<file|dir>] [--failed-file=<file>] [--format=csv,md] [--stamp]'
+    + ' [--path-prefix=<项目根目录>]');
   process.exit(1);
 }
 
@@ -64,6 +65,8 @@ function parseArgs(argv) {
       args.failedFile = val;
     } else if (key === 'format') {
       args.format = val.split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
+    } else if (key === 'path-prefix') {
+      args.pathPrefix = val.split('\\').join('/').replace(/\/+$/, '');
     } else {
       console.error('未知参数: ' + a);
       usage();
@@ -293,10 +296,20 @@ function csvEscape(v) {
   return s;
 }
 
-function toCsv(issues) {
+// 导出 csv / md 时"文件"列的显示名：未指定 --path-prefix 时沿用 file_name（仅文件名）；
+// 指定时显示相对该目录的完整路径（含子目录），避免不同目录下的同名文件无法区分。
+// JSON 产物的 file_name 字段不受影响（保持统一 11 字段契约）
+function fileLabelOf(issue, prefix) {
+  if (!prefix) return issue.file_name;
+  const p = (issue.location || '').replace(/:\d+$/, '');
+  if (p.indexOf(prefix + '/') === 0) return p.slice(prefix.length + 1);
+  return issue.file_name;
+}
+
+function toCsv(issues, pathPrefix) {
   const lines = [FIELDS.map(csvEscape).join(',')];
   for (const i of issues) {
-    lines.push(FIELDS.map(f => csvEscape(i[f])).join(','));
+    lines.push(FIELDS.map(f => csvEscape(f === 'file_name' ? fileLabelOf(i, pathPrefix) : i[f])).join(','));
   }
   return '﻿' + lines.join('\r\n') + '\r\n';
 }
@@ -308,7 +321,7 @@ function mdEscape(v) {
   return s.replace(/\s+$/, '');
 }
 
-function toMd(summary, issues) {
+function toMd(summary, issues, pathPrefix) {
   const lvl = k => (summary.by_level[k] || 0);
   const lines = [];
   lines.push('# 通用文档质检报告');
@@ -340,7 +353,7 @@ function toMd(summary, issues) {
   lines.push('| --- | --- | --- | --- | --- | --- |');
   for (const i of issues) {
     const row = [
-      i.rule_level, i.rule_item, mdEscape(i.file_name),
+      i.rule_level, i.rule_item, mdEscape(fileLabelOf(i, pathPrefix)),
       i.line_number === '' ? '-' : i.line_number,
       mdEscape(i.description), mdEscape(i.suggestion)
     ];
@@ -358,6 +371,10 @@ function main() {
     process.exit(2);
   }
   loaded.issues.sort(compareIssues);
+  // 指定 --path-prefix 时按显示路径排序，使同名文件（各目录下的 README_en.md 等）不交错呈现
+  if (args.pathPrefix) {
+    loaded.issues.sort((a, b) => cmpStr(fileLabelOf(a, args.pathPrefix), fileLabelOf(b, args.pathPrefix)) || compareIssues(a, b));
+  }
   const failed = loadFailed(args.failedFile);
   const timingData = loadTiming(args.timing);
   const summary = buildSummary(args.mode, loaded.issues, loaded.used, loaded.skipped, args.stamp, timingData, failed);
@@ -372,12 +389,12 @@ function main() {
   const base = args.output.replace(/\.json$/i, '');
   if (args.format.indexOf('csv') >= 0) {
     const p = base + '.csv';
-    fs.writeFileSync(p, toCsv(loaded.issues), 'utf8');
+    fs.writeFileSync(p, toCsv(loaded.issues, args.pathPrefix), 'utf8');
     console.log('CSV 已生成: ' + p);
   }
   if (args.format.indexOf('md') >= 0) {
     const p = base + '.md';
-    fs.writeFileSync(p, toMd(summary, loaded.issues), 'utf8');
+    fs.writeFileSync(p, toMd(summary, loaded.issues, args.pathPrefix), 'utf8');
     console.log('Markdown 已生成: ' + p);
   }
 }

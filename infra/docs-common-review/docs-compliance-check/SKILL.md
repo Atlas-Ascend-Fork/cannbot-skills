@@ -11,7 +11,7 @@ description: |
    - Markdown 产品型号命名合规检查（产品型号须使用规范命名全称，不允许变体——全部文档生效）
   - Markdown 产品文档规范检查（4 个子项：产品标签覆盖、产品标签取值一致性、索引文件同步、索引文件规范——产品标签体系与索引结构）
   - Markdown 表格/图片描述编号连续性检查（表 N/图 N 间隔 1 递增）
-  - Markdown 代码块格式检查（代码行宽超限 120 字符、缩进、Tab 空格混用、括号配对；python/cpp/shell/cmake/makefile/java/js/ts/go/rust 块）
+  - Markdown 代码块格式检查（代码行宽超限 120 字符、缩进、Tab 空格混用、括号配对；python/cpp/shell/cmake/makefile/java/js/ts/go/rust 块；脚本候选＋LLM 复核，判定为误报的不报出）
   - 审查/检查 Markdown 文档合规性
   触发词：合规检查、术语检查、隐私信息检查、敏感词检查、标签检查、编码格式检查、table规范、章节规范、空章节检查、目录层级检查、公式检查、公式格式检查、引用检查、锚点检查、链接形式检查、引用块检查、表图编号检查、代码块格式检查、代码行宽检查、产品文档规范检查、产品型号命名检查、产品标签检查、索引检查
   仅承接用户点名的合规类专项检查；通用质检（多检查项组合、全量模式、门禁模式）请使用统一入口 docs-common-review。
@@ -36,10 +36,10 @@ metadata:
 ### 2. 结果落盘纪律（单写者中间文件＋单点合并）
 
 - LLM 规则检查（步骤 2.2）的结果保留在上下文中，2.2 完成后**一次性**写入 `<中间目录>/intermediate/llm_rules.json`（状态信封格式，见「输出」节）
-- 每个脚本（步骤 2.3 ~ 2.12）**只写自己名下的** `<中间目录>/intermediate/<脚本名>.json`，禁止写任何其他文件
+- 每个脚本（步骤 2.3 ~ 2.12）**只写自己名下的** `<中间目录>/intermediate/<脚本名>.json`，禁止写任何其他文件；唯一例外是 code_lint.js——它只写候选文件 `<中间目录>/code_lint_check_result.json`，其信封 `intermediate/code_lint.json` 由步骤 2.10.2 的复核采纳项经 `scripts/intermediate_writer.js` CLI 写出
 - 最终结果文件 `compliance-check-result.json` 仅由合并器（步骤 3 的 merge_results.js）单点写出，任何检查方不得直接写最终文件
 - 中间文件**零检出也必须落盘**（status:ok + findings:[]）——"文件存在"即"检查完成"，与"未执行"明确区分；合并器基于文件系统事实判定各来源异常，不依赖执行者自觉或对话上下文记忆
-- **质检期间**：禁止输出任何解释性文字、总结、表格
+- **质检期间**：禁止输出任何解释性文字、总结、表格（CHECKPOINT 与 [CODE-LINT-VERIFY] 留痕等协议性输出除外）
 - **最终输出时**：保证输出到文件，无需输出到控制台
 - 输出格式**只能**是标准 JSON
 
@@ -60,6 +60,7 @@ metadata:
 - LLM 规则检查（步骤 2.2，依据 `references/rules.md` 第 1 节及其引用的参考资料）与脚本检查（步骤 2.3 ~ 2.12，依据 `references/rules.md` 第 2 节）相互独立、互为补充，各自写入独立中间文件，互不覆盖
 - "敏感词检查"存在两个数据源：LLM 依据 sensitive-words-internal.md（全部章节），脚本 prohibited_words_checker.js 依据 references/prohibited-words.json 机器词库；两个词库内容不完全相同，**任一来源检出的真实问题都必须保留至最终结果**
 - 合并器只跳过**异常来源**（文件缺失/损坏/自报失败），ok 来源的检出全部纳入最终结果，**严禁以任何理由丢弃**
+- **唯一例外——代码块格式检查的脚本候选**：code_lint.js 的检出是待复核候选（提示级），按步骤 2.10.2 复核——纯事实类候选直接采纳；语义依赖类候选由 LLM 逐条复核，仅当判定命中 `references/rules.md`"代码块格式检查"条目列明的误报情形并留痕剔除依据时才不进入最终结果，判定为真问题或无法确定是否为误报的一律采纳。本例外不适用于其他脚本来源
 - **已检出的问题禁止在写入前删除**；仅当确认误报（如命中参考资料中的例外说明、词在代码块内等）才可在写入前剔除，且必须在上下文中保留剔除依据
 - **严禁**以"脚本未检出"为由删除 LLM 依据规则文件检出的真实问题，**严禁**以"LLM 未检出"为由删除脚本写出的结果，反之亦然
 
@@ -204,6 +205,7 @@ metadata:
 
 - 删除 `<输出目录>/compliance-check-result.json`（如存在）——最终文件由步骤 3 的合并器单点写出，检查过程中不创建
 - 删除 `<中间目录>/intermediate/` 整目录（如存在）——避免历史中间文件干扰合并器对各来源的异常判定
+- 删除 `<中间目录>/code_lint_check_result.json`（如存在）——避免上一轮运行的候选被误当作本轮结果
 
 完成后必须在对话中输出 [CHECKPOINT: 数据准备完成]
 
@@ -220,7 +222,7 @@ metadata:
 | 5 | 2.7 | scripts/section_checker.js | 章节规范 |
 | 6 | 2.8 | scripts/formula_checker.js | 公式格式检查 |
 | 7 | 2.9 | scripts/caption_num_checker.js | 表图编号连续 |
-| 8 | 2.10 | scripts/code_lint.js | 代码块格式检查 |
+| 8 | 2.10.1 | scripts/code_lint.js | 代码块格式检查（候选产出；2.10.2 为 LLM 复核，不是脚本） |
 | 9 | 2.11 | scripts/product_model_naming_checker.js | 产品型号命名合规检查（全部文档生效） |
 | 10 | 2.12 | scripts/product_delta_checker.js | 产品文档规范（子项①标签覆盖＋②索引同步＋③索引规范） |
 
@@ -325,11 +327,45 @@ metadata:
 
 完成后必须在对话中输出 [CHECKPOINT: 表图编号连续性检查完成]
 
-#### 2.10 执行代码块格式检查脚本
+#### 2.10 代码块格式检查（两段式：脚本产出候选 → LLM 复核）
+
+本检查为**两段式**：code_lint.js 产出候选 → LLM 复核（纯事实类直接采纳，语义依赖类逐条复核）→ 仅采纳项进入最终结果。脚本对代码语义的判定存在已知盲区（对齐续行、片段型代码块、围栏错配等），**语义依赖类候选不等于问题**：判定为误报的候选不报出，其余照常报出。
+
+##### 2.10.1 脚本产出候选
 
 - 调用当前技能目录下 `scripts/code_lint.js` 脚本
-- 命令格式：`node <技能目录绝对路径>/scripts/code_lint.js <md文件绝对路径> <中间目录>/intermediate/code_lint.json`
-- 该检查为**脚本直出**（格式判定确定性，无 LLM 复核步骤）：通用规则（行宽超限——各语言统一上限 120 字符、行尾空白、Tab 空格混用、括号不配对、连续空行）覆盖 python/cpp/shell/cmake/makefile/java/javascript/typescript/go/rust 围栏代码块，其中 python/cpp/shell 附加语言专项规则（缩进与空格风格）；展示类块与无标注块跳过
+- 命令格式：`node <技能目录绝对路径>/scripts/code_lint.js <路径> <中间目录>/code_lint_check_result.json`，`<路径>` 可以是单个文件、目录或英文逗号分隔的多个路径
+- **整个文档列表只调用一次**（目录与多路径由脚本内部展开）：**禁止逐文件多次调用**——候选文件为覆盖写，多次调用会丢失先前文件的候选，且不产生任何告警
+- 该文件为**候选文件**（11 字段结构，含 file_name、行号与 snippet），不是最终结果，不进入合并
+- 通用规则（行宽超限——各语言统一上限 120 字符、行尾空白、Tab 空格混用、括号不配对、连续空行）覆盖 python/cpp/shell/cmake/makefile/java/javascript/typescript/go/rust 围栏代码块，其中 python/cpp/shell 附加语言专项规则（缩进与空格风格）；展示类块与无标注块跳过
+- **缩进规则为意图级判定**（缩进须为本块缩进单位的倍数，不写死 4 空格）：python 固定按 PEP 8 的 4 空格；cpp 按块内开括号后的缩进增量推断本块缩进单位（候选 4/2，取命中最多者，无法推断时取 4；候选可经 `references/code-lint-config.json` 按文档约定配置），仅报不是本块缩进单位倍数的行——整块统一 2 空格缩进的示例（如 aclnn 调用示例模板）不误报，4 空格块内孤立的 2 空格行仍检出；检出条目的 description/suggestion 携带"本块缩进单位=N"事实信息，便于阅读者复核
+
+- 退出码 1 表示有候选，不是执行失败；退出码 2 为执行异常（候选文件写入 error 信封）
+
+完成后必须在对话中输出 [CHECKPOINT: 代码块格式候选产出完成]
+
+##### 2.10.2 LLM 复核代码块格式候选（纯事实类直接采纳，语义依赖类逐条复核）
+
+候选条目带有 `review_required` 字段：`false` 为**纯事实类**（行尾多余空格、Tab 空格混用、行宽超限、连续空行、Tab 缩进——判定只依赖本行字符，脚本不会判错）；`true` 为**语义依赖类**（缩进、括号配对、未闭合结构、空格风格）。
+
+**硬性约束（违反任一项即判定本步骤未执行）**：
+
+- **纯事实类直接采纳**：`review_required` 为 false 的候选不逐条回读，全部计入采纳项；留痕合并为一行 `[CODE-LINT-VERIFY] 纯事实类 N 条直接采纳（<按规则计数>）`
+- **禁止整批搬运**：严禁用任何脚本或命令（node/Python 单行程序、cat/copy、重定向、JSON 合并等）把 `review_required` 为 true 的候选整体写入、追加或合并到 `intermediate/code_lint.json`（复核信封）——这些候选只是待复核的原始脚本输出，每一条都必须经下方步骤逐条判定后，采纳项才允许进入信封 findings
+- **逐条留痕**：对 `review_required` 为 true 的**每一条**候选，必须在对话中输出一行留痕：`[CODE-LINT-VERIFY] #<序号> <file_name> L<行号> <description 摘要> → 采纳/剔除（<误报情形编号＋一句话原因>）`；逐条留痕行数必须与 `review_required` 为 true 的候选条数一致（剔除项也要留痕），缺任何一条即判定复核未执行
+- **信封只收"采纳"项**：`intermediate/code_lint.json` 的 findings ＝ 纯事实类候选全部 ＋ 逐条留痕为"采纳"的候选，数量必须与两者之和一致；采纳项只写统一 11 字段（`rule`、`review_required` 是候选文件的辅助字段，不得写入信封），字段值逐字照抄候选条目，禁止改写
+- **默认采纳**：只有判定为误报（命中 `references/rules.md`"代码块格式检查"条目列明的误报情形）才剔除；无法确定是否为误报 → 采纳
+
+1. **读取候选**：读取 `<中间目录>/code_lint_check_result.json` 内容（status 应为 ok）
+2. **纯事实类直接采纳**：`review_required` 为 false 的候选不逐条回读，全部计入采纳项，并输出一行合并留痕（含按规则的条数）
+3. **逐条回读上下文判定**（仅 `review_required` 为 true 的候选）：对每个候选，按其 file_name 与行号回读对应文件的对应行及其所在代码块（同一文件同一代码块的候选可合并为一次回读，但判定与留痕仍逐条），对照 `references/rules.md`"代码块格式检查"条目的误报情形判定：
+   - 误报情形①（代码块语言误判或围栏错配）→ 剔除
+   - 误报情形②（缩进类：不在括号内的对齐续行，或无开括号片段且各行缩进一致）→ 剔除
+   - 误报情形③（括号配对/未闭合结构类：有意截取的片段）→ 剔除
+   - 误报情形④（空格风格类：为对齐相邻行有意保留的空格）→ 剔除
+   - 不属于任何误报情形（行宽确实超限、行尾确有多余空白、与同层级语句相比确实错位的缩进等）→ 采纳
+   - 无法确定 → 采纳
+4. **写出信封**：复核完成后，将采纳项一次性写入 `<中间目录>/intermediate/code_lint.json`——先以 write 工具将采纳项数组（只含统一 11 字段，不带 `rule`、`review_required`）写入 `<中间目录>/temp/code_lint_findings.json`，再执行 `node <技能目录绝对路径>/scripts/intermediate_writer.js <中间目录>/intermediate/code_lint.json code_lint ok @<中间目录>/temp/code_lint_findings.json`（零采纳用 `ok empty`）；禁止手工编辑/重定向写信封。候选文件缺失、损坏或 status 为 error 时，执行 `node <技能目录绝对路径>/scripts/intermediate_writer.js <中间目录>/intermediate/code_lint.json code_lint error "<原因>"`，禁止静默跳过；剔除项不进入 findings
 
 完成后必须在对话中输出 [CHECKPOINT: 代码块格式检查完成]
 
@@ -360,6 +396,7 @@ metadata:
 - 调用合并器：`node <技能目录绝对路径>/scripts/merge_results.js <中间目录>/intermediate <输出目录>/compliance-check-result.json`
 - **跳过项声明（强制）**：若本次运行有任何脚本步骤被跳过（`--skip-tag`/`--skip-encoding` 参数、内容模式跳过 2.7/2.9、或 comterms.md 缺失导致脚本自动跳过并写空信封——后者不需 `--skip` 声明，合并器按正常空信封处理），命令末尾必须追加 `--skip <逗号分隔的脚本名>`（如 `--skip tag_checker,section_checker,caption_num_checker`）；被跳过的来源在合并摘要中记"已跳过"、不计异常；**未声明跳过而缺失的中间文件仍按异常告警**（防止执行者以"跳过"为借口掩盖真实崩溃）
 - 合并器基于**文件系统事实**核对 11 个预期来源（llm_rules ＋ 10 个脚本）：文件缺失＝未执行或崩溃、JSON 解析失败＝损坏、status:"error"＝自报失败；ok 来源的检出全部纳入最终结果，异常来源逐条告警、绝不静默丢弃
+- **code_lint 复核结果转达**：合并摘要中 `code_lint: N 条` 为复核后的采纳数；向用户转达合并摘要时一并说明代码块格式候选的复核情况（采纳 N 条 / 剔除 M 条，剔除依据见 [CODE-LINT-VERIFY] 留痕）。若摘要出现"按脚本候选全量纳入，未经复核"，说明复核信封异常、合并器已回退为候选全量纳入——须如实告知用户该部分未经复核，建议重跑代码块格式检查
 - **异常感知（强制）**：若合并摘要报告任何来源异常（退出码 2），必须在回执中如实向用户报告异常来源与影响范围（"该来源结果未纳入最终文件"），并给出排查或重跑建议，禁止隐瞒；全部正常（退出码 0）时向用户转达合并摘要
 - 若步骤 1.2 存在获取失败的术语数据源，必须在本步如实向用户说明失败的数据源名称与影响范围（如"昇腾术语表获取失败，本次术语检查仅基于其余数据源执行"），禁止隐瞒
 
@@ -432,6 +469,7 @@ docs-compliance-check/
 │   ├── prohibited-words.json (机器敏感词词库，prohibited_words_checker.js 使用)
 │   ├── sensitive-words-internal.md (敏感词和不规范用语（对内），LLM 敏感词检查依据)
 │   ├── npus.json (产品型号规范命名与产品标签取值映射，产品型号命名/标签覆盖检查数据源)
+│   ├── code-lint-config.json (cpp 缩进单位候选配置，code_lint.js 使用)
 │   └── terms-and-abbreviations.md (术语和缩略语)
 ├── scripts/
 │   ├── tag_checker.js (标签检查脚本，数据源 references/npus.json)
@@ -441,7 +479,7 @@ docs-compliance-check/
 │   ├── prohibited_words_checker.js (敏感词检查脚本)
 │   ├── formula_checker.js (公式格式检查脚本)
 │   ├── caption_num_checker.js (表图编号连续性检查脚本)
-│   ├── code_lint.js (代码块格式检查脚本：行宽上限 120、缩进、空格风格；--selftest 为状态机金丝雀自检——改动 analyzeCodeLines 后必须跑通)
+│   ├── code_lint.js (代码块格式检查候选脚本：行宽上限 120、缩进单位一致性、空格风格；候选经 LLM 复核后由 intermediate/code_lint.json 信封进入合并；--selftest 为状态机金丝雀自检——改动 analyzeCodeLines 后必须跑通)
 │   ├── selftest_corpus.json (code_lint 自检语料：误报归零/真违规精确命中/未闭合诊断/掩码不变量断言)
 │   ├── product_model_naming_checker.js (产品型号命名合规检查——全部文档生效，数据源 references/npus.json)
 │   ├── product_delta_checker.js (产品文档规范——子项①标签覆盖＋②取值一致性)
@@ -456,7 +494,7 @@ docs-compliance-check/
 ## 约束与边界
 
 - **场景约束**：一段内容场景不校验MD专属格式（标题层级等需完整文档结构的检查——章节规范与表图编号连续两脚本在内容模式跳过，见步骤 2.7/2.9），仅聚焦基础规范和核心正确性；代码块格式检查为局部检查，内容场景正常执行
-- **规则外发现的处置策略为规则化**：合规问题判定标准清晰，发现规则未覆盖的问题时走新增规则/扩充词库路径，不引入 ai_inferred 推断机制——确定性判定严格优于概率性投票；合规类误报（隐私信息/敏感词方向）的审查代价高，提示级+投票制的容错空间在本域不可接受
+- **规则外发现的处置策略为规则化**：合规问题判定标准清晰，发现规则未覆盖的问题时走新增规则/扩充词库路径，不引入 ai_inferred 推断机制——确定性判定严格优于概率性投票；合规类误报（隐私信息/敏感词方向）的审查代价高，提示级+投票制的容错空间在本域不可接受。唯一引入模型复核的脚本规则是"代码块格式检查"（code_lint.js）：其候选为提示级，脚本对代码语义的判定存在已知盲区，故按步骤 2.10.2 以规则列明的误报情形逐条裁决、默认采纳；该模式不外推到其他脚本规则
 
 ## 注意事项
 

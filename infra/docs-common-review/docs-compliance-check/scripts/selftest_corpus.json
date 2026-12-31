@@ -37,7 +37,52 @@
   {
     "name": "逻辑行错位缩进仍检出（cpp）",
     "markdown": "# c\n\n```cpp\nint main() {\n    int a = 1;\n   int b = 2;\n}\n```\n",
-    "expect": [{ "rule": "cpp-indent-not-4-space", "line": 6 }]
+    "expect": [{ "rule": "cpp-indent-inconsistent", "line": 6 }]
+  },
+  {
+    "name": "块内统一 2 空格缩进不误报（cpp，aclnn 调用示例模板风格）",
+    "markdown": "# c\n\n```cpp\nint main() {\n  aclTensor* self = nullptr;\n  CHECK_RET(ret == ACL_SUCCESS,\n            LOG_PRINT(\"aclrtMalloc failed. ERROR: %d\\n\", ret); return ret);\n  if (workspaceSize > 0) {\n    ret = aclrtMalloc(&workspaceAddr, workspaceSize, ACL_MEM_MALLOC_HUGE_FIRST);\n  }\n  return 0;\n}\n```\n",
+    "expect": []
+  },
+  {
+    "name": "2 空格块内奇数缩进仍检出（cpp）",
+    "markdown": "# c\n\n```cpp\nint main() {\n  int a = 1;\n   int b = 2;\n  return 0;\n}\n```\n",
+    "expect": [{ "rule": "cpp-indent-inconsistent", "line": 6 }]
+  },
+  {
+    "name": "4 空格块内孤立 2 空格行仍检出（cpp）",
+    "markdown": "# c\n\n```cpp\nint main() {\n    int a = 1;\n  int b = 2;\n    return 0;\n}\n```\n",
+    "expect": [{ "rule": "cpp-indent-inconsistent", "line": 6 }]
+  },
+  {
+    "name": "无法推断缩进单位（块内无开括号）时按默认 4 判定（cpp）",
+    "markdown": "# c\n\n```cpp\n  int a = 1;\n```\n",
+    "expect": [{ "rule": "cpp-indent-inconsistent", "line": 4 }]
+  },
+  {
+    "name": "缩进的闭合围栏正确结束代码块，其后 HTML 不当代码检查（cpp）",
+    "markdown": "# c\n\n```cpp\nint main() {\n   int a = 1;\n}\n   ```\n<table>\n  <tr><td>-</td></tr>\n</table>\n```\n",
+    "expect": [{ "rule": "cpp-indent-inconsistent", "line": 5 }]
+  },
+  {
+    "name": "Python 交互式示例的解释器回显行不报空格/行宽（python）",
+    "markdown": "# c\n\n```python\n>>> x = torch.arange(1., 8)\n>>> x\ntensor([ 1.,  2.,  3.,  4.,  5.,  6.,  7.,  8.,  9., 10., 11., 12., 13., 14., 15., 16., 17., 18., 19., 20.])\n>>> def f(a,\n...       b):\n...     return a + b\n>>> f(1,  2)\n3\n```\n",
+    "expect": [{ "rule": "py-multiple-spaces-after-comma", "line": 10 }]
+  },
+  {
+    "name": "Python 交互式提示符行不参与缩进检查（python）",
+    "markdown": "# c\n\n```python\n  >>> if x:\n  ...     pass\n```\n",
+    "expect": []
+  },
+  {
+    "name": "列表项内缩进围栏的代码块去掉围栏缩进后检查，顶层语句不误报（cpp）",
+    "markdown": "# c\n\n- 示例：\n\n  ```cpp\n  #include <iostream>\n  int main() {\n      int a = 1;\n  }\n  ```\n",
+    "expect": []
+  },
+  {
+    "name": "带语言标注的围栏行属代码块内容而非闭合围栏（cpp）",
+    "markdown": "# c\n\n````cpp\n```text\n   int a = 1;\n```\n````\n```\n",
+    "expect": [{ "rule": "cpp-indent-inconsistent", "line": 5 }]
   },
   {
     "name": "shell 管道真违规",
@@ -70,8 +115,53 @@
     "expect": []
   },
   {
+    "name": "宏实参内分号后的续行缩进豁免（cpp）",
+    "markdown": "# c\n\n```cpp\nint main() {\n    CHECK_RET(ret == ACL_SUCCESS,\n              LOG_PRINT(\"aclnnX failed. ERROR: %d\\n\", ret);\n              return ret);\n    return 0;\n}\n```\n",
+    "expect": []
+  },
+  {
+    "name": "lambda 语句体内缩进仍检查（cpp）",
+    "markdown": "# c\n\n```cpp\nint main() {\n    foo([]() {\n     int x = 1;\n    });\n    return 0;\n}\n```\n",
+    "expect": [{ "rule": "cpp-indent-inconsistent", "line": 6 }]
+  },
+  {
+    "name": "初始化列表跨行缩进豁免（cpp）",
+    "markdown": "# c\n\n```cpp\nint main() {\n    std::vector<float> data = {0, 1.5, -2.0,\n                               3.25, 4.0};\n    return 0;\n}\n```\n",
+    "expect": []
+  },
+  {
+    "name": "注释行之后的错位缩进仍检出（cpp）",
+    "markdown": "# c\n\n```cpp\nint main() {\n    int a = 1;\n    // release resources\n  int b = 2;\n    return 0;\n}\n```\n",
+    "expect": [{ "rule": "cpp-indent-inconsistent", "line": 7 }]
+  },
+  {
     "name": "行尾空白物理行仍全查（python）",
     "markdown": "# c\n\n```python\nx = 1   \n```\n",
     "expect": [{ "rule": "trailing-whitespace", "line": 4 }]
+  },
+  {
+    "name": "heredoc 内容行的行宽/行尾空白/连续空行不报（shell）",
+    "markdown": "# c\n\n```bash\ncat <<EOF\n{\"key\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}   \n\n\n\nEOF\necho done\n```\n",
+    "expect": []
+  },
+  {
+    "name": "三引号字符串内容行的行宽/行尾空白不报（python）",
+    "markdown": "# c\n\n```python\nusage = \"\"\"\n提示信息：aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa   \n\"\"\"\nprint(usage)\n```\n",
+    "expect": []
+  },
+  {
+    "name": "原始字符串内容行的行宽/行尾空白不报（cpp）",
+    "markdown": "# c\n\n```cpp\nconst char* s = R\"(\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa   \n)\";\nreturn 0;\n```\n",
+    "expect": []
+  },
+  {
+    "name": "长注释行仍报行宽（cpp）",
+    "markdown": "# c\n\n```cpp\n// aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n```\n",
+    "expect": [{ "rule": "line-too-long", "line": 4 }]
+  },
+  {
+    "name": "块注释内的长行仍报行宽（cpp）——注释不是数据",
+    "markdown": "# c\n\n```cpp\n/*\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n*/\n```\n",
+    "expect": [{ "rule": "line-too-long", "line": 5 }]
   }
 ]

@@ -16,6 +16,9 @@ const path = require('path');
  * - status:"ok"     → 正常，findings 参与合并（含空数组＝正常无检出）
  * - --skip 声明     → 合法跳过（用户参数 --skip-tag/--skip-encoding 或内容模式），
  *                     在摘要中记"已跳过"，不计异常；未声明而缺失的仍按异常告警
+ * - 两段式来源回退  → code_lint 的候选文件（<中间目录>/code_lint_check_result.json）经 LLM 复核后由
+ *                     intermediate/code_lint.json 进入合并；复核信封缺失/损坏/自报失败时，回退为按候选
+ *                     文件全量纳入（未经复核）并在摘要中标注——宁多报不丢失脚本检出
  *
  * 用法: node merge_results.js <中间文件目录> <最终结果JSON绝对路径> [--skip w1,w2]
  * 退出码: 0 = 全部来源正常（含合法跳过）；2 = 存在异常来源（最终文件仍写出，含全部 ok 来源检出）
@@ -84,6 +87,52 @@ function main() {
   const anomalies = [];
   const summary = [];
 
+  // 两段式来源的候选文件：复核信封异常时回退为候选全量纳入（未经复核），不静默丢失脚本检出
+  const CANDIDATE_FILES = {
+    code_lint: path.join(intermediateDir, '..', 'code_lint_check_result.json')
+  };
+
+  // 统一 11 字段；code_lint 候选附带的 rule / review_required 仅供复核使用，不进入最终结果
+  const RESULT_FIELDS = [
+    'rule_group', 'rule_item', 'rule_type', 'rule_name', 'snippet', 'description',
+    'rule_level', 'file_name', 'line_number', 'location', 'suggestion'
+  ];
+  const toResult = (worker, f) => {
+    if (worker !== 'code_lint') {
+      return f;
+    }
+    const o = {};
+    for (const k of RESULT_FIELDS) {
+      if (f[k] !== undefined) {
+        o[k] = f[k];
+      }
+    }
+    return o;
+  };
+
+  const fail = (worker, msg) => {
+    const candidatePath = CANDIDATE_FILES[worker];
+    let n = 0;
+    if (candidatePath && fs.existsSync(candidatePath)) {
+      try {
+        const c = JSON.parse(fs.readFileSync(candidatePath, 'utf8').replace(/^\uFEFF/, ''));
+        if (c && c.status === 'ok' && Array.isArray(c.findings)) {
+          const kept = c.findings.filter(f => f && typeof f === 'object').map(f => toResult(worker, f));
+          merged.push(...kept);
+          n = kept.length;
+        }
+      } catch (e) {
+        // 候选文件损坏 → 无可回退的候选
+      }
+    }
+    if (n > 0) {
+      summary.push(`${worker}: ${n} 条（按脚本候选全量纳入，未经复核）`);
+      anomalies.push(`${msg}——已按脚本候选全量纳入 ${n} 条（未经复核）`);
+    } else {
+      anomalies.push(msg);
+    }
+  };
+
   for (const worker of EXPECTED_WORKERS) {
     if (skipList.includes(worker)) {
       summary.push(`${worker}: 已跳过（用户参数或内容模式）`);
@@ -93,7 +142,7 @@ function main() {
     const filePath = path.join(intermediateDir, worker + '.json');
 
     if (!fs.existsSync(filePath)) {
-      anomalies.push(`${worker}: 中间文件缺失（未执行或崩溃）`);
+      fail(worker, `${worker}: 中间文件缺失（未执行或崩溃）`);
       continue;
     }
 
@@ -102,27 +151,27 @@ function main() {
       // 容错剥离 UTF-8 BOM（LLM/编辑器写入 llm_rules.json 等中间文件时可能携带）
       payload = JSON.parse(fs.readFileSync(filePath, 'utf8').replace(/^\uFEFF/, ''));
     } catch (e) {
-      anomalies.push(`${worker}: 中间文件损坏（JSON 解析失败）`);
+      fail(worker, `${worker}: 中间文件损坏（JSON 解析失败）`);
       continue;
     }
 
     if (!payload || typeof payload !== 'object' || typeof payload.status !== 'string') {
-      anomalies.push(`${worker}: 中间文件结构非法（缺 status 信封）`);
+      fail(worker, `${worker}: 中间文件结构非法（缺 status 信封）`);
       continue;
     }
 
     if (payload.status === 'error') {
-      anomalies.push(`${worker}: 自报失败（${payload.error || '未提供错误信息'}）`);
+      fail(worker, `${worker}: 自报失败（${payload.error || '未提供错误信息'}）`);
       continue;
     }
 
     if (payload.status !== 'ok') {
-      anomalies.push(`${worker}: 未知状态 "${payload.status}"`);
+      fail(worker, `${worker}: 未知状态 "${payload.status}"`);
       continue;
     }
 
     const findings = Array.isArray(payload.findings) ? payload.findings : [];
-    merged.push(...findings.filter(f => f && typeof f === 'object'));
+    merged.push(...findings.filter(f => f && typeof f === 'object').map(f => toResult(worker, f)));
     summary.push(`${worker}: ${findings.length} 条`);
   }
 
@@ -141,7 +190,8 @@ function main() {
   if (anomalies.length > 0) {
     console.log('===== 异常来源 =====');
     anomalies.forEach(a => console.log('  [警告] ' + a));
-    console.log(`合并完成：${merged.length} 条结果，${anomalies.length} 个来源异常——异常来源的结果未纳入最终文件，须向用户如实报告并排查`);
+    console.log(`合并完成：${merged.length} 条结果，${anomalies.length} 个来源异常——异常来源须向用户如实报告并排查`
+      + `（摘要标注"按脚本候选全量纳入"的来源为未经复核的脚本候选）`);
     process.exit(2);
   }
   console.log(`合并完成：${merged.length} 条结果，全部 ${EXPECTED_WORKERS.length - skipList.length} 个来源正常`

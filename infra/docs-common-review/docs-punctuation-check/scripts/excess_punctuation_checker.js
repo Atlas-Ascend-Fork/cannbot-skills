@@ -225,6 +225,7 @@ class ExcessPunctuationChecker {
   preprocessLine(line) {
     let processed = line;
     processed = this.removeInlineCode(processed);
+    processed = this.removeHtmlEntities(processed);
     processed = this.removeHtmlComments(processed);
     processed = this.removeMarkdownHeadings(processed);
     processed = this.removeMarkdownEmphasis(processed);
@@ -259,9 +260,35 @@ class ExcessPunctuationChecker {
    * @returns {string}
    */
   removeInlineCode(line) {
-    return line.replace(/`[^`]+`/g, (match) => {
-      return '`'.repeat(match.length);
-    });
+    // 行内公式（$...$、$$...$$、\(...\)）与行内代码同属"有定界符的字面内容"，按同一方式占位：
+    // 公式内的 , . | 等是数学语法，不参与连续标点判定
+    let result = line.replace(/`[^`]+`/g, (match) => '`'.repeat(match.length));
+    // 快速路径：行内没有公式定界符时直接返回，避免对每一行都启动正则扫描
+    if (line.indexOf('$') === -1 && line.indexOf('\\(') === -1) return result;
+    return result
+      .replace(/\$\$[\s\S]*?\$\$/g, (match) => '`'.repeat(match.length))
+      .replace(/\$[^$\n]+\$/g, (match) => '`'.repeat(match.length))
+      .replace(/\\\([\s\S]*?\\\)/g, (match) => '`'.repeat(match.length));
+  }
+
+  /**
+   * 查找行中"未闭合"的 <!-- 起始下标：跳过同一行内成对的 <!-- ... -->，返回其后仍未闭合的 <!-- 位置；无则返回 -1
+   * 行中开启的跨行注释（如"正文 <!-- 注释开始"换行后闭合）若不识别，注释内的 -- 等会被当作连续标点
+   * @param {string} line
+   * @returns {number}
+   */
+  findUnclosedCommentOpen(line) {
+    if (line.indexOf('<!--') === -1) return -1;
+    let rest = line;
+    let offset = 0;
+    for (;;) {
+      const open = rest.indexOf('<!--');
+      if (open === -1) return -1;
+      const close = rest.indexOf('-->', open + 4);
+      if (close === -1) return offset + open;
+      offset += close + 3;
+      rest = rest.slice(close + 3);
+    }
   }
 
   /**
@@ -276,6 +303,17 @@ class ExcessPunctuationChecker {
     return line.replace(/<!--.*?-->/g, (match) => {
       return ' '.repeat(match.length);
     });
+  }
+
+  /**
+   * 移除 HTML 实体（如 &quot; &lt; &gt; &amp; &#39;）
+   * 实体是字面内容而非行文标点，其结尾分号若参与连续标点判定会误报
+   * （如 "默认值为&quot;&quot;。" 曾被报"连续标点 ;。"）；替换为等长反引号占位符，与行内代码同一约定
+   * @param {string} line
+   * @returns {string}
+   */
+  removeHtmlEntities(line) {
+    return line.replace(/&[a-zA-Z][a-zA-Z0-9]*;|&#\d+;/g, (match) => '`'.repeat(match.length));
   }
 
   /**
@@ -452,6 +490,20 @@ class ExcessPunctuationChecker {
   }
 
   /**
+    * 判断是否为数学绝对值竖线（如 |diagonal|、|x| > 0）
+    * 竖线内侧紧邻标识符/数字/括号时是绝对值符号而非行文标点，不参与连续标点收集
+    * @param {string} line
+    * @param {number} idx
+    * @returns {boolean}
+    */
+  isMathBar(line, idx) {
+    if (line[idx] !== '|') return false;
+    // 内侧紧邻汉字时（如 |对角线|）同样按绝对值符号处理
+    const inner = /[A-Za-z0-9_(\[\u4e00-\u9fff]/;
+    return inner.test(line[idx + 1] || '') || /[A-Za-z0-9_)\]\u4e00-\u9fff]/.test(line[idx - 1] || '');
+  }
+
+  /**
    * 判断连续标点串是否为语言自带的运算符/语法令牌
    * 整体等于白名单令牌时为代码语法；!! 仅后接标识符字符时为双重否定，
    * ?: ?= ?! 仅前接 ( 时为正则分组构造（正文中的 好!!、什么?! 仍按连续标点报告）
@@ -539,8 +591,8 @@ class ExcessPunctuationChecker {
 
     let i = 0;
     while (i < line.length) {
-      // 跳过非标点字符；数值正负号（- 或 + 后紧跟数字）视为符号而非标点，同样跳过
-      if (!this.punctuationSet.has(line[i]) || this.isSignAt(line, i)) {
+      // 跳过非标点字符；数值正负号（- 或 + 后紧跟数字）、数学绝对值竖线视为符号而非标点，同样跳过
+      if (!this.punctuationSet.has(line[i]) || this.isSignAt(line, i) || this.isMathBar(line, i)) {
         i++;
         continue;
       }
@@ -549,9 +601,9 @@ class ExcessPunctuationChecker {
       const start = i;
       const consecutiveChars = [];
       while (i < line.length) {
-        // 当前字符是标点，收集；遇到数值正负号则连续标点到此结束
+        // 当前字符是标点，收集；遇到数值正负号或绝对值竖线则连续标点到此结束
         if (this.punctuationSet.has(line[i])) {
-          if (this.isSignAt(line, i)) {
+          if (this.isSignAt(line, i) || this.isMathBar(line, i)) {
             break;
           }
           consecutiveChars.push(line[i]);
@@ -564,8 +616,8 @@ class ExcessPunctuationChecker {
           while (j < line.length && /\s/.test(line[j])) {
             j++;
           }
-          // 空白后是数值正负号，不合并，停止收集
-          if (this.isSignAt(line, j)) {
+          // 空白后是数值正负号或绝对值竖线，不合并，停止收集
+          if (this.isSignAt(line, j) || this.isMathBar(line, j)) {
             break;
           }
           // 空白后仍是标点，跳过空白继续收集
@@ -676,8 +728,20 @@ class ExcessPunctuationChecker {
         // 跳过水平分割线/YAML分隔符
         if (this.isHorizontalRule(line)) return;
 
+        // 行中开启的跨行 HTML 注释：同一行成对注释之外仍有未闭合的 <!-- 时，其后的内容属注释，
+        // 进入跨行注释状态；注释前的正文仍检查（行首开启的情况已在上面整体跳过）。
+        // 须在行内代码/行内公式掩码之后查找：行内代码里的未配对 <!--（如"注释以 `<!--` 开头"）不是注释起点，
+        // 否则会误入跨行注释状态，导致其后整份文档漏检（掩码等长，下标与原行一致）
+        let checkLine = line;
+        const unclosedOpen = this.findUnclosedCommentOpen(this.removeInlineCode(line));
+        if (unclosedOpen !== -1) {
+          inHtmlComment = true;
+          checkLine = line.slice(0, unclosedOpen);
+          if (checkLine.trim() === '') return;
+        }
+
         // 预处理：移除行内代码、相对路径、CLI选项
-        let processedLine = this.preprocessLine(line);
+        let processedLine = this.preprocessLine(checkLine);
 
         // 表格行（表头或内容行）：将 | 替换为空格
         if (tableRowFlags[index]) {
