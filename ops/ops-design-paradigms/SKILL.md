@@ -36,6 +36,7 @@ description: 当需要设计或修订 Broadcast、Reduction、ArgReduce、Contra
 | 当前问题 | 入口 |
 |---|---|
 | Broadcast、Reduction、Contraction、IndexGather、ScatterUpdate 方案与资源规划 | [范式索引表](references/paradigms/routes.yaml) |
+| Padding 边界填充（constant/edge/reflect/symmetric/circular、负 padding 裁剪、paddings 布局） | [范式索引表](references/paradigms/routes.yaml) 中的 Padding 入口，或直接读 [Padding 范式入口](references/paradigms/padding/patterns.md) |
 | NumericalStable 数值稳定化、DynamicShape 值依赖契约 | [范式索引表](references/paradigms/routes.yaml) 中的对应修饰范式入口，再按开发步骤读取根索引 |
 | Ascend C regbase 开发方法 | [开发指导](references/knowledge/regbase_development_guide.md) |
 | Ascend C API、实现模式、精度风险或开发经验 | [知识分类索引](references/knowledge/index.md) |

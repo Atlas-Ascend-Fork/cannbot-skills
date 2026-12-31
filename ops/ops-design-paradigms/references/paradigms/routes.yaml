@@ -23,7 +23,7 @@
 # Ascend C 使用 references/paradigms/general-methodology.md；DSL 使用 references/paradigms/general-methodology-dsl.md。
 #
 # 未配置路由的 paradigm（按 fallback 走通用方法论）：
-#   Padding, AtomicUpdate,
+#   AtomicUpdate,
 #   Spectral,
 #   CollectiveCommunication, FusedComposite,
 #   以及 ReductionComposite,
@@ -31,6 +31,8 @@
 
 routes:
   paradigms:
+    Padding:
+      - references/paradigms/padding/patterns.md
     Broadcast:
       - references/paradigms/broadcast/patterns.md
     SortSelect:

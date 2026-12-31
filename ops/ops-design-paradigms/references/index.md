@@ -14,6 +14,7 @@
 | 问题 | 参考 |
 |---|---|
 | Broadcast 算法、形状归一化与切分 | [Broadcast 入口](paradigms/broadcast/patterns.md) |
+| Padding 边界填充（constant/edge/reflect/symmetric/circular 五模式、负 padding 裁剪、paddings 布局、维度坍缩、空 tensor） | [Padding 入口](paradigms/padding/patterns.md) |
 | Reduction 归约轴、缓存树与资源规划 | [Reduction 入口](paradigms/reduction/patterns.md) |
 | Quantization 量化路由：属性/张量参数判定、fake-quant 与属性驱动 real-quant、MX、粒度 | [Quantization 入口](paradigms/quantization/patterns.md) |
 | 数值稳定化公式、累加精度、Pass 结构与额外 Buffer 预算 | [NumericalStable 入口](paradigms/numerical_stable/patterns.md) |
