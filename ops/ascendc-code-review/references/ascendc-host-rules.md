@@ -25,6 +25,7 @@
 | HOST-7 | L2_DFX_PHASE_1/2 宏的接口名与参数列表必须与函数签名一致 | 编码规范 | 中 | [适用: Host] |
 | HOST-8 | 整型转 float32 等浮点类型前必须检查精度损失与取值范围 | 数值安全 | 高 | [适用: Host] |
 | HOST-9 | Host Tiling 定长数组写入必须证明容量覆盖所有动态维度 | 内存安全 | 高 | [适用: Host] |
+| HOST-10 | Host 侧全量输入 Tensor 须闭环处理非连续输入，禁止未连续化、未拒绝即透传至按连续布局处理的下游 | 参数校验 | 高 | [适用: Host] |
 
 ---
 
@@ -743,3 +744,190 @@ if (shapeInfo_.dim <= NDDMA_MAX_DIM_NUM) {
 4. 对 `shapeInfo_.dim`、`permSize`、`GetDimNum()` 及派生计数分别构造边界值，至少覆盖容量、容量加一和算子声明的最大合法值。
 5. 对高维路径核对 BIG_DIM、SMALL_SHAPE 或其他模板分支，确认跳过的定长数组不会被后续路径读取。
 6. 只有找到位于首次写入前、保护同一个实际变量的上游校验时，才能将该路径作为有效防御证据。
+
+## HOST-10: Host 侧全量输入 Tensor 须闭环处理非连续输入，禁止未连续化、未拒绝即透传至按连续布局处理的下游
+
+**严重级别**：高
+
+### 问题描述
+
+aclnn 接口收到的 `aclTensor` 可能是带 stride 的非连续视图（如转置 `transpose(0, 1)`、隔行切片 `[::2, :]`，或 storage shape 与 view shape 不一致的 Tensor），其逻辑 shape 与设备内存排布不满足行主序连续关系。Host 侧必须对**全部输入 Tensor**（不仅主输入 `self`/`x`，还包含 `seedTensor`/`offsetTensor`/`weight`/`bias`/`mask`/`indices` 等辅助输入与可选输入）逐一建立非连续输入闭环。本条按 aclnn 接口的实现方式分两类检查：
+
+- **手写 `op_api/` 入口的算子**（L2 入口、L0 路由、`op_host/` Tiling）：每个输入满足以下任一形态——入口按算子契约显式拒绝非连续输入并返回错误；入口经 `l0op::Contiguous` 连续化且后续仅使用其返回值；Tiling 与下游 Kernel 已核实按 stride 或 storage shape 寻址；算子契约本身不支持非连续输入，且接口文档已明确标注该输入为不支持（须连续）。
+- **自动生成 aclnn 接口的算子**（算子目录下无 `op_api/`）：非连续输入的处理方式由 `op_host/*_def.cpp` 中输入的连续性声明决定，须按框架默认行为判断，不能把「未声明」当作「透传」：
+
+  | 原型声明情况 | 框架行为 | 对该输入的检查 |
+  | --- | --- | --- |
+  | 该输入声明 `.AutoContiguous()`；或同算子任一输入声明了 `.AutoContiguous()` 且该输入未声明 `.IgnoreContiguous()` | 框架在进入算子前把非连续输入自动转换为连续布局 | 视为支持非连续 Tensor，核对文档标注一致即可 |
+  | 全算子无任何 `.AutoContiguous()`，且该输入未声明 `.IgnoreContiguous()` | 框架默认校验连续性，新版框架会拦截非连续输入并报错 | 不能直接按契约不支持处理：Tiling 与下游 Kernel 已核实按 stride 寻址的，说明算子本身具备支持非连续的能力，判 `PASS` 并建议在原型中补 `.IgnoreContiguous()` 声明；无法核实时按契约不支持处理，若接口文档标为支持，属于文档与实现不一致 |
+  | 该输入声明 `.IgnoreContiguous()`（透传） | 框架跳过连续性校验，非连续视图按原 stride 进入 Tiling 与 Kernel | 必须核实 Tiling 与 Kernel 按 stride 寻址，否则存在读错数据的风险 |
+
+  部分新版 opbase 提供按参数替代接口 `.NonContiguousBehavior(...)`（以目标 CANN 版本的 `op_def.h` 是否声明该接口为准），其枚举值按同样的三类处理：自动转连续、拦截、透传。
+
+典型违规形态包括：
+
+1. **L2 入口不对称连续化与透传**：`op_api/aclnn_*.cpp` 仅对主输入调用 `l0op::Contiguous(self, ...)`，辅助输入（如 `seedTensor`）既未连续化、也未做 `IsContiguous` 拒绝检查，便原样传给内部子算子，而下游 Tiling 按连续布局读取 storage shape 或按 origin shape 切分。
+2. **连续化返回值未生效**：调用 `l0op::Contiguous(param, executor)` 后，后续传给 L0 接口的仍是原 `param`（返回值被丢弃或仅用于判空）。
+3. **L0 / OpDef 路由只约束主输入**：`CheckSupport*` / `IsAiCoreSupport` 仅包含对主输入的 `!IsContiguous(self)` 判断，辅助输入的非连续视图被直接放行至按连续布局实现的 AI Core 分支。
+4. **Tiling 按连续假设消费视图 Tensor**：Tiling 未结合 `context->GetInputStride(idx)` 与 `context->InputIsView(idx)` 判断连续性，直接把 origin shape 的维度乘积当作连续元素数，或直接用 `GetStorageShape()` 的维度参与切分，导致 TilingData 与 Kernel 实际寻址不一致（切分错误、校验误报或结果错误）。
+5. **自动生成 aclnn 接口的算子原型声明与实现不符**：输入声明了 `.IgnoreContiguous()`（透传），但 Tiling 未结合视图标志与 stride 判断、下游 Kernel 按连续公式寻址，非连续视图被放行到按连续布局处理的实现；或全算子无任何 `.AutoContiguous()`（非连续输入会被框架拦截），接口文档却把该输入标为支持非连续 Tensor；或同一输入同时声明 `.AutoContiguous()` 与 `.IgnoreContiguous()`（框架在代码生成阶段报错）。
+
+**适用范围划界**：本条检查 Host 侧对全量输入 Tensor 非连续视图的闭环处理——手写入口算子的入口拒绝、连续化、路由与 Tiling 闭环，以及自动生成 aclnn 接口算子的 `.AutoContiguous()` 声明完备性——并在该类缺陷上作为主报条款。输入的固定 rank、维度范围、广播关系、dtype 等通用校验仍由 `ascendc-topk.md` TOPK-6 主报；0 元素空张量的闭环处理由本文件 HOST-5 主报；「外部数据使用前须校验」的通用要求见 `cpp-general.md` GEN-1.1，同一非连续透传缺陷在上述条款之间不重复计数。接口文档「非连续Tensor」标注与原型声明不一致时按形态 5 判违规：文档标为支持而实现会拦截或拒绝非连续输入的，直接判 `FAIL`；文档标为不支持而框架实际会自动转连续的，在 `fix_suggestion` 中提示同步修正标注。声明 `.IgnoreContiguous()`（或等价的透传配置）的输入不受框架保护，须按手写入口的方式核实 Tiling 与 Kernel 按 stride 寻址，证据不足时按跨层证据原则降级。**调用路径范围**：入口拒绝、`l0op::Contiguous` 连续化与算子原型的连续性声明只在 aclnn 单算子调用路径（含 PyTorch 单算子直调）生效；GE 图模式下输入不经过 aclnn 入口，也不做自动连续化，非连续输入只能依靠 Tiling 与 Kernel 按 stride 寻址。图模式下同样执行步骤 2 的第 4 项跨层核验，不因原型已声明 `.AutoContiguous()` 而判定合规。本条只检查输入，输出侧的连续性声明不在检查范围内。
+
+### 错误示例
+
+```cpp
+// 反例1: L2 入口仅连续化主输入，辅助输入 seedTensor 的非连续视图原样透传
+// （ops-math random/stateless_sample_multinomial/op_api/aclnn_multinomial.cpp，PR !10177 分析）
+auto selfContiguous = l0op::Contiguous(self, uniqueExecutor.get());
+CHECK_RET(selfContiguous != nullptr, ACLNN_ERR_PARAM_NULLPTR);
+
+auto offsetAddOut = AddOffsetTensor(offsetTensor, offset, uniqueExecutor.get());
+CHECK_RET(offsetAddOut != nullptr, ACLNN_ERR_INNER_NULLPTR);
+
+if (IsArch35(curArch)) {
+    ...
+    // ❌ seedTensor 未调用 l0op::Contiguous，也无 IsContiguous 拒绝，非连续视图直接传给子算子
+    auto exp1Random = l0op::StatelessExponential(expInput, seedTensor, offsetAddOut, 1.0f,
+                                                 uniqueExecutor.get());
+    ...
+}
+// 后果（PR !10177 描述）：seedTensor 非连续时 arch35 的 StatelessExponential Tiling 读取 storage shape
+// 报 shape size 校验失败；offsetTensor 非连续时 l0op::Add 的 BroadcastTiling 校验失败。
+```
+
+```cpp
+// 反例2: Tiling 未判断视图连续性，按连续布局读取（示意形态）
+auto xShape = context->GetInputShape(0);   // storage shape 为 (8, 16) 的切片视图，origin shape 为 (4, 8)
+int64_t elemNum = xShape->GetStorageShape().GetShapeSize();  // ❌ 把含间隔的存储长度当作连续元素数
+...
+// ❌ 全程未读取 context->GetInputStride(0) 与 context->InputIsView(0)
+```
+
+```cpp
+// 反例3: 自动生成 aclnn 接口的算子，输入声明 IgnoreContiguous（透传），但下游按连续布局处理（示意形态）
+this->Input("x")
+    .ParamType(REQUIRED)
+    .DataType({ge::DT_FLOAT16, ge::DT_BF16})
+    .Format({ge::FORMAT_ND, ge::FORMAT_ND})
+    .UnknownShapeFormat({ge::FORMAT_ND, ge::FORMAT_ND})
+    .IgnoreContiguous();   // ❌ 声明透传，但下面的 Tiling 与 Kernel 都没有按 stride 寻址
+// 对应 Tiling（op_host/demo_tiling.cpp）
+int64_t elemNum = context->GetInputShape(0)->GetOriginShape().GetShapeSize();   // 未读取 GetInputStride(0) / InputIsView(0)
+// 对应 Kernel（op_kernel/demo_simt_kernel.cpp）
+int64_t offset = idx0 * dim1 + idx1;   // 按连续公式计算 GM 偏移
+// 原理：声明 .IgnoreContiguous() 后框架不再校验连续性，非连续视图按原 stride 进入 Tiling 与 Kernel；
+//       注意「未声明 .AutoContiguous()」不等于透传——同算子有输入声明 .AutoContiguous() 时，该输入也会被
+//       框架自动转连续；全算子都没有 .AutoContiguous() 时，非连续输入会被框架拦截报错。
+// 后果：Kernel 读取的是视图底层的整块存储而不是视图所指向的数据。例如 shape (4, 8)、stride (1, 32) 的
+//       隔行切片视图，本应读取第 0、2、4、6 行，实际读成第 0、1 行，计算结果错误；若下游 Tiling
+//       读取 storage shape 做 shape 校验，则在执行前报 shape 校验失败。入口不会返回参数错误。
+```
+
+### 正确示例
+
+```cpp
+// 正例1: L2 入口按算子契约显式拒绝非连续输入（示意形态）
+// 算子仅支持连续输入时，在入口对非连续输入直接返回参数错误
+if (!IsContiguous(self)) {
+    OP_LOGE(ACLNN_ERR_PARAM_INVALID, "Input tensor self must be contiguous.");
+    return ACLNN_ERR_PARAM_INVALID;
+}
+```
+
+```cpp
+// 正例2: 对每个输入分别连续化，后续仅使用返回值（示意形态）
+auto xContiguous = l0op::Contiguous(x, uniqueExecutor.get());
+CHECK_RET(xContiguous != nullptr, ACLNN_ERR_INNER_NULLPTR);
+auto weightContiguous = l0op::Contiguous(weight, uniqueExecutor.get());
+CHECK_RET(weightContiguous != nullptr, ACLNN_ERR_INNER_NULLPTR);
+// ✅ 后续仅使用连续化结果，不再使用原 x / weight
+opOut = l0op::DemoAiCore(xContiguous, weightContiguous, uniqueExecutor.get());
+```
+
+```cpp
+// 正例3: Tiling 结合视图标志与 stride 判断连续性，非连续视图不放行到按连续寻址的 Kernel
+// （ops-math math/select/op_host/arch35/select_simt_tiling.cpp）
+bool SelectSimtTiling::IsAligned(const gert::Shape& viewShape, int64_t dtypeSize, int64_t accessSize,
+                                 bool isView, int64_t offset, const gert::Stride* stride)
+{
+    if (!isView) {
+        return true;
+    }
+    ...
+    // ✅ 按 storage shape 判断连续性（origin shape 可能与 storage shape 不同）
+    bool isContiguous = false;
+    OP_CHECK_IF((Ops::Base::IsTensorContiguous(viewShape, stride, isContiguous) != ge::GRAPH_SUCCESS),
+                OP_LOGD(context_->GetNodeName(), "IsTensorContiguous check failed"), return false);
+    if (!isContiguous) {
+        return false;
+    }
+    ...
+}
+```
+
+```cpp
+// 正例4: 自动生成 aclnn 接口的算子，全量输入逐个声明 AutoContiguous，非连续输入由框架自动连续化
+// （ops-nn optim/apply_adam_w_quant/op_host/apply_adam_w_quant_def.cpp，
+//   var / grad / m / v / qmap_m / qmap_v / absmax_m / absmax_v / step 共 9 个输入均如此声明。
+//   按框架联动约束，只要任一输入声明了 .AutoContiguous()，其余未声明 .IgnoreContiguous() 的输入也会被
+//   自动转连续；逐个声明是为了让意图明确，未逐个声明不构成违规）
+this->Input("var")
+    .ParamType(REQUIRED)
+    .DataType({ge::DT_FLOAT, ge::DT_FLOAT16, ge::DT_BF16})
+    .Format({ge::FORMAT_ND, ge::FORMAT_ND, ge::FORMAT_ND})
+    .UnknownShapeFormat({ge::FORMAT_ND, ge::FORMAT_ND, ge::FORMAT_ND})
+    .AutoContiguous();
+this->Input("grad")
+    .ParamType(REQUIRED)
+    .DataType({ge::DT_FLOAT, ge::DT_FLOAT16, ge::DT_BF16})
+    .Format({ge::FORMAT_ND, ge::FORMAT_ND, ge::FORMAT_ND})
+    .UnknownShapeFormat({ge::FORMAT_ND, ge::FORMAT_ND, ge::FORMAT_ND})
+    .AutoContiguous();
+...
+```
+
+```cpp
+// 正例5: 输入声明 IgnoreContiguous（透传）时，Tiling 结合视图标志处理非连续输入
+// （ops-nn activation/softplus_grad/op_host，gradients / features 两个输入均声明 .IgnoreContiguous()）
+// 原型：softplus_grad_def.cpp
+this->Input("gradients")
+    .ParamType(REQUIRED)
+    .DataType({ge::DT_BF16, ge::DT_FLOAT16, ge::DT_FLOAT})
+    .Format({ge::FORMAT_ND, ge::FORMAT_ND, ge::FORMAT_ND})
+    .UnknownShapeFormat({ge::FORMAT_ND, ge::FORMAT_ND, ge::FORMAT_ND})
+    .IgnoreContiguous();
+// Tiling：arch35/softplus_grad_tiling.cpp
+// ✅ 按 InputIsView 区分视图 shape 与 storage shape；声明透传后仍须继续核实 Kernel 的寻址方式
+const gert::Shape& inShape = context->InputIsView(i) ? inShapePtr->GetShape() : inShapePtr->GetStorageShape();
+```
+
+### 注意事项
+
+1. **先确认算子的 aclnn 接口实现方式**：以算子目录下是否存在手写 `op_api/` 目录为准。存在时检查入口代码（注意事项 2 至 4）；不存在时检查 `op_host/*_def.cpp` 中输入的 `.AutoContiguous()` 声明（注意事项 5 至 7）。两类算子的检查不能互相替代。
+2. **禁止盲信主输入已连续化**：检视 `op_api/` 入口时，即使看到 `l0op::Contiguous(self, ...)`，也必须逐一核对连续化覆盖了**哪些输入**以及**哪些分支**（平台分支、dtype 分支、`replacement` 等模式分支），常见漏检正是只处理了主输入却放行了辅助输入，或仅在部分分支做了连续化。
+3. **区分「按契约不支持」与「缺陷」**：入口显式拒绝非连续输入（返回参数错误）且与接口文档标注一致时属于合规（`PASS`）。算子实现本身不支持非连续输入、接口文档也明确把该输入标注为不支持（如「×（须连续）」）时，同样属于按契约不支持，判 `PASS`：此时入口没有拒绝检查、下游按连续布局处理都不是缺陷，调用方按文档保证输入连续即可。只有文档未标注为不支持（或标为支持），而非连续视图被放行到**已核实按连续布局处理**的下游，或连续化返回值未被使用时才判 `FAIL`；缺失下游 Kernel 源码证据时不得推定下游按连续布局处理，须降级为 `SUSPICIOUS`。
+4. **与连续布局等价的视图不报**：0 维标量、元素总数为 1 的 Tensor，以及仅因长度为 1 的维度造成 stride 差异的 Tensor，与连续布局等价，不作为本条问题。
+5. **`.AutoContiguous()` 即支持非连续，且会联动到其他输入**：声明后由框架完成连续化，不需要 Kernel 按 stride 寻址，也不要求 Tiling 判断连续性；接口文档该输入的「非连续Tensor」列应标为支持（如「√（自动转连续）」）。按框架联动约束，同算子任一输入声明 `.AutoContiguous()` 后，其余未声明 `.IgnoreContiguous()` 的输入（含 `ParamType(OPTIONAL)` 的可选输入）也会被自动转连续，未逐个声明不构成违规。
+6. **区分「未声明」与「透传」**：全算子没有任何 `.AutoContiguous()` 时，未声明的输入遇到非连续数据会被框架拦截报错，属于按契约不支持，不会静默读错；只有声明 `.IgnoreContiguous()`（或等价透传配置）的输入才会按原 stride 进入 Tiling 与 Kernel。
+7. **自动生成 aclnn 接口算子的判定顺序**：先看原型声明，再看文档标注，最后才看下游源码。(a) 输入被自动转连续（见注意事项 5）且文档标为支持，或框架会拦截（见注意事项 6）且文档标为不支持，判 `PASS`。(b) 框架会拦截但文档标为支持非连续：用户按文档传入非连续数据会直接报错，文档与实现不一致，判 `FAIL`，不依赖下游源码；例外是已查阅源码核实 Tiling 与 Kernel 按 stride 寻址，此时算子具备支持能力，只缺原型声明，判 `PASS` 并在 `fix_suggestion` 中建议补 `.IgnoreContiguous()`。(c) 输入声明了透传：**已查阅源码证实**下游 Tiling 或 Kernel 按连续布局寻址时判 `FAIL`；缺失下游源码时判 `SUSPICIOUS` 并列出待核实项，不得推定。同一场景只按上述顺序取第一个命中的结论，不得同时给出 `FAIL` 与 `SUSPICIOUS`。
+8. **与 TOPK-6 / HOST-5 / GEN-1.1 的归属边界**：`TOPK-6` 主报 Host/Tiling 通用输入校验（固定 rank、维度范围、广播、dtype）；`HOST-5` 主报 0 元素空张量闭环；`GEN-1.1` 为外部数据合法性校验的通用要求；本条（`HOST-10`）为默认必检主规则，主报 Host 侧多输入 Tensor（尤其是辅助输入）的非连续视图入口拒绝、连续化、算子原型 `.AutoContiguous()` 声明与下游 stride 闭环，同一缺陷不重复计数。
+
+### 专属检视方法
+
+**步骤1 — 确认接口实现方式并枚举全量输入 Tensor**：先查看算子目录是否存在 `op_api/`。手写入口的算子，列出 `op_api/`（L2 入口、L0 分发）与 `op_host/`（`OpDef::CheckSupport`、Tiling）接收的全部输入 Tensor；自动生成 aclnn 接口的算子，列出 `op_host/*_def.cpp` 中每个 `this->Input("...")` 及其 `ParamType`。两类都要同时列出主输入与辅助输入，如 `self`/`x`、`weight`/`bias`、`mask`、`indices`、`seedTensor`/`offsetTensor` 等。
+
+**步骤2 — 逐输入代入「仅该输入为非连续视图」推演全链路**：对步骤1中的每个输入 Tensor，分别代入「其余输入连续、仅该输入为带 stride 的非连续视图（如转置视图 shape `(8, 4)`、stride `(1, 8)`，或 storage shape 与 view shape 不一致的切片视图）」的场景。自动生成 aclnn 接口的算子检查第 1 项，再对透传输入继续执行第 4 项；手写入口的算子检查第 2 至 4 项；GE 图模式下的算子执行第 4 项：
+
+1. **算子原型声明（自动生成 aclnn 接口的算子，`op_host/*_def.cpp`）**：对每个输入确认其属于自动转连续、框架拦截、透传三类中的哪一类（判定方法见问题描述）。属于透传的输入（声明了 `.IgnoreContiguous()` 或等价的透传配置），以及全算子没有任何 `.AutoContiguous()` 时未声明的输入，只要检视材料包含下游源码，都转第 4 项核实是否按 stride 寻址；逐项比对接口文档「非连续Tensor」标注与所属类别是否一致；同一输入同时声明 `.AutoContiguous()` 与 `.IgnoreContiguous()` 时直接指出框架会在代码生成阶段报错。
+2. **L2 入口（`aclnn_*.cpp`）**：检查是否对该输入调用 `IsContiguous` 并在非连续时返回错误；若调用 `l0op::Contiguous(param, ...)`，确认后续（含全部平台分支与模式分支）传入 L0 接口的都是其返回值而非原 `param`。
+3. **L0 / OpDef 路由（`op_api/*.cpp`、`*_def.cpp`）**：检查 `CheckSupport*`、`IsAiCoreSupport`、`CheckIfAICoreSupported` 的非连续判断覆盖了哪些输入；判断返回 `false` 时沿调用方确认 fallback 分支对非连续输入的处理。
+4. **Tiling 与下游 Kernel 跨层核验（`*_tiling.cpp` + 对应平台 Kernel）**：检查 Tiling 是否结合视图标志与 stride 判断连续性，接口须按输入的 `ParamType` 对应：REQUIRED 输入用 `InputIsView` / `GetInputStride`，OPTIONAL 输入用 `OptionalInputIsView` / `GetOptionalInputStride`，DYNAMIC 输入用 `DynamicInputIsView` / `GetDynamicInputStride`；storage shape 与 origin shape 的使用是否与视图状态一致；随后追踪至目标平台的下游 Kernel，确认其地址计算按 stride 寻址还是按 `idx0 * dim1 + idx1` 这类连续公式，禁止只看 Host 代码便推定下游不支持非连续输入。
+
+**步骤3 — 三档判定与合规边界**（对同一输入只取第一个命中的结论）：
+
+- **合规（`PASS`）**：满足以下任一且**已查阅源码或原型定义证实**：入口对该输入显式拒绝非连续并返回错误，且与接口文档标注一致；入口已连续化且后续仅使用返回值；接口文档明确把该输入标注为不支持非连续（如「×（须连续）」），即算子按契约只接受连续输入；自动生成 aclnn 接口的算子中，该输入会被框架自动转连续且文档标为支持，或会被框架拦截且文档标为不支持；该输入未做任何连续性声明，但 Tiling 与下游 Kernel 已核实按 stride 寻址（算子本身支持非连续输入，在 `fix_suggestion` 中建议补声明 `.IgnoreContiguous()`）；Tiling 与下游 Kernel 已核实按 stride / storage shape 寻址，非连续视图不会被路由到按连续布局处理的实现；该输入与连续布局等价（见注意事项 4）。
+- **明确错误（`FAIL` + `HIGH`）**：满足以下任一确定性证据：入口未拒绝、未连续化（或连续化返回值未被使用）、或原型声明了透传，非连续视图因此进入下游，接口文档未把该输入标注为不支持非连续，且**已核实**对应平台下游 Tiling 或 Kernel 按连续布局处理（按连续公式寻址、按 storage shape 直接切分或因此校验失败）；Host 侧自身已确定出错，例如 Tiling 把 storage shape 的存储长度当作连续元素数写入 TilingData；自动生成 aclnn 接口的算子中，非连续输入会被框架拦截（或被入口拒绝），接口文档把该输入标为支持非连续 Tensor，且 Tiling 与下游 Kernel 未核实按 stride 寻址（已核实按 stride 寻址的，问题只是原型缺少声明，在 `fix_suggestion` 中建议补 `.IgnoreContiguous()`）；同一输入同时声明 `.AutoContiguous()` 与 `.IgnoreContiguous()`。
+- **跨层证据不足（`SUSPICIOUS`）**：入口未拒绝、未连续化，或原型声明了透传，但**检视材料缺失对应平台下游 Kernel 源码**，无法核实其寻址方式时；或仅见 Tiling 未结合视图标志与 stride 判断连续性、按连续假设推导 TilingData，而缺少下游 Kernel 源码时，按 `core/methodology.md` 跨层证据原则**禁止推定下游不支持判 `FAIL/HIGH`**，应判 `SUSPICIOUS`（`MED`/`LOW`）并明确列出待核实的输入与 Kernel 侧寻址方式。
+
+**步骤4 — 范围过滤与意见输出**：PR 模式重点检视 diff 新增/修改的算子原型、Host 入口、平台路由、CheckSupport 与 Tiling（允许读取同算子 `op_api/aclnn_*.cpp` 等调用方与对应平台 `op_kernel/` 下游代码完成跨层核验）；确认 `FAIL` 时归类 `lv1 / shape/校验缺失`，在 `problem_desc` 中逐项写明每个输入 Tensor、平台分支与下游核验结论（证据不足判 `SUSPICIOUS` 时写明具体缺口），在 `fix_suggestion` 中给出明确处理方案（自动生成 aclnn 接口的算子：需要支持非连续输入时在原型中声明 `.AutoContiguous()`，Tiling 与 Kernel 已按 stride 寻址的输入也可改为声明 `.IgnoreContiguous()`，声明了透传的输入须让 Tiling 与 Kernel 按 stride 寻址，否则改为 `.AutoContiguous()`；手写入口算子对每个输入调用 `l0op::Contiguous` 并使用返回值、入口增加非连续拒绝并返回 `ACLNN_ERR_PARAM_INVALID`、Tiling 结合 stride 判断连续性或 Kernel 侧按 stride 寻址），并提示同步接口文档中的「非连续Tensor」支持标注。
